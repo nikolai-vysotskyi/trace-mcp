@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 500" role="img" aria-labelledby="t1 d1">
-<title id="t1">Nokia 3310 from scratch: total tokens per run. WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 74,306.33; Zodchi published 6.3 Astra low 11,013 on a different model and harness</title>
-<desc id="d1">Horizontal bar chart on a log scale. WITHOUT trace-mcp baseline 1,972,823 tokens; agentic one-shot rc.6 mean 4,805,813; trace-mcp oneshot mean across three from-scratch runs on master f3dc3e38f (post-#2193) 74,306.33 (median 75,314); Zodchi published 6.3 Astra low 11,013, shown for scale only on a different model and harness.</desc>
+<title id="t1">Nokia 3310 from scratch: total tokens per run. WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013 on a different model and harness</title>
+<desc id="d1">Horizontal bar chart on a log scale. WITHOUT trace-mcp baseline 1,972,823 tokens; agentic one-shot rc.6 mean 4,805,813; trace-mcp oneshot rc.10 mean across three from-scratch runs 63,790.67 (median 51,311); Zodchi published 6.3 Astra low 11,013, shown for scale only on a different model and harness.</desc>
 <rect width="1160" height="500" rx="14" fill="#151515"/>
 <rect x="0.5" y="0.5" width="1159" height="499" rx="13.5" fill="none" stroke="#333333"/>
 <text x="40" y="40" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" letter-spacing="1" fill="#979797">TRACE-MCP / BENCHMARKS</text>
@@ -19,21 +19,21 @@
 <rect x="340" y="146" width="650" height="26" rx="4" fill="#222222"/>
 <rect x="340" y="146" width="511.2" height="26" rx="4" fill="#979797"/>
 <text x="861.2" y="164" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#ededed">1,972,823</text>
-<text x="318" y="228" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="560" fill="#ededed">Agentic rc.6 (pre-fix)</text>
-<text x="318" y="250" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">mean of 2 runs, MCP on · pre-fix</text>
+<text x="318" y="228" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="560" fill="#ededed">Agentic one-shot rc.6</text>
+<text x="318" y="250" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">mean of 2 runs, MCP enabled</text>
 <rect x="340" y="216" width="650" height="26" rx="4" fill="#222222"/>
 <rect x="340" y="216" width="587.3" height="26" rx="4" fill="#E54047"/>
 <text x="937.3" y="234" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#ededed">4,805,813</text>
-<text x="318" y="298" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="560" fill="#ededed">trace-mcp oneshot · 26 Dec</text>
-<text x="318" y="320" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">from scratch, n=3 · median 75,314</text>
+<text x="318" y="298" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="560" fill="#ededed">trace-mcp oneshot rc.10</text>
+<text x="318" y="320" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">from scratch, n=3 · median 51,311</text>
 <rect x="340" y="286" width="650" height="26" rx="4" fill="#222222"/>
-<rect x="340" y="286" width="230.6" height="26" rx="4" fill="#5B8CFF"/>
-<text x="580.6" y="304" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#ededed">74,306.33</text>
+<rect x="340" y="286" width="217.6" height="26" rx="4" fill="#5B8CFF"/>
+<text x="567.6" y="304" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#ededed">63,790.67</text>
 <text x="318" y="368" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="560" fill="#ededed">Zodchi published</text>
 <text x="318" y="390" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">6.3 Astra low · other model + harness</text>
 <rect x="340" y="356" width="650" height="26" rx="4" fill="#222222"/>
 <rect x="340" y="356" width="67.3" height="26" rx="4" fill="#D4A843"/>
 <text x="417.3" y="374" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" fill="#ededed">11,013</text>
 <line x1="40" y1="452" x2="1120" y2="452" stroke="#333333" stroke-width="1"/>
-<text x="40" y="481" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">Runner n=3: 67,791 / 75,314 / 79,814 · Source: 26 Dec 2026 rerun on master f3dc3e38f (post-#2193)</text>
+<text x="40" y="481" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#979797">Runner n=3: 41,203 / 51,311 / 98,858 · Source: benchmarks/oneshot/results-rc10.json · 25 Dec 2026</text>
 </svg>
