@@ -30,6 +30,8 @@ export const update = {
   settingsAppRow: '应用',
   settingsDaemonRow: '守护进程',
   settingsCheck: '检查更新',
+  channelNotConfigured: '更新通道未配置',
+  errorChannelNotConfigured: '更新通道未配置 — 请重新安装应用以更新。',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: '更新失败',
   errorRateLimited: '触发限流 ({{seconds}} 秒)',

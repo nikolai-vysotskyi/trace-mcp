@@ -30,6 +30,8 @@ export const update = {
   settingsAppRow: '앱',
   settingsDaemonRow: '데몬',
   settingsCheck: '업데이트 확인',
+  channelNotConfigured: '업데이트 채널이 구성되지 않았습니다',
+  errorChannelNotConfigured: '업데이트 채널이 구성되지 않았습니다 — 업데이트하려면 앱을 다시 설치하세요.',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: '업데이트 실패',
   errorRateLimited: '요율 제한 ({{seconds}}초)',

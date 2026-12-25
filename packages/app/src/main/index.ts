@@ -15,7 +15,17 @@ import {
   shouldBackgroundRecheck,
 } from './update-check-policy';
 import { ACCESSORY_APP, createTray, restoreAppearance, showMenuWindow } from './tray';
-import { updateChannelFor } from './update-channel';
+import {
+  electronUpdaterConfigPath,
+  isUpdaterConfigError,
+  probeUpdaterConfig,
+  updateChannelFor,
+} from './update-channel';
+import {
+  markUpdaterConfigUnavailable,
+  runUpdateCheck,
+  type UpdaterConfigState,
+} from './update-check-flow';
 import { detectMcpClients } from '../shared/mcp-detector';
 import { guessFirstProject } from '../shared/project-guess';
 import { getMulticaAgentWirings } from './multica-agents';
@@ -973,41 +983,21 @@ function startBackgroundUpdateChecks(): void {
   }, BACKGROUND_UPDATE_CHECK_TICK_MS);
 }
 
-async function checkForUpdate() {
-  const now = Date.now();
-  // Every path through here counts — renderer IPC and the background net
-  // below — so the net can tell "checked recently" from "silent for hours".
-  lastUpdateCheckAt = now;
-  const current = app.getVersion().replace(/^v/, '');
+// One diagnostic line per process for a missing/unusable updater config, not
+// one per 10-minute renderer poll (or background net tick).
+const updateChannelState: UpdaterConfigState = {};
 
-  if (UPDATE_CHANNEL === 'electron-updater') {
-    try {
-      const updater = await getAutoUpdater();
-      const result = await updater.checkForUpdates();
-      const latest = result?.updateInfo?.version?.replace(/^v/, '');
-      const outcome = !latest
-        ? { available: false, current, lastChecked: now }
-        : {
-            available: cmpSemver(latest, current) > 0,
-            current,
-            latest,
-            lastChecked: now,
-          };
-      // TRA-2104: successes were never logged, so update.log showed hundreds
-      // of failures and zero successes — indistinguishable from "never works".
-      appendUpdateLog({ event: 'check-for-update:ok', ...outcome });
-      return outcome;
-    } catch (err) {
-      const message = (err as Error)?.message ?? String(err);
-      appendUpdateLog({
-        event: 'check-for-update:electron-updater-failed',
-        error: message,
-        transient: isTransientUpdateError(message),
-      });
-      return { available: false, current, lastChecked: now, error: toUpdateErrorMessage(err) };
-    }
-  }
+function currentUpdaterConfig() {
+  const configPath = electronUpdaterConfigPath({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+  });
+  return { configPath, status: probeUpdaterConfig(configPath) };
+}
 
+// The non-electron-updater check: npm registry first, GitHub Releases fallback.
+async function checkForUpdateViaRegistry(current: string, now: number) {
   // Try npm registry first — unauthenticated, no practical rate limit.
   try {
     const npm = await fetchLatestFromNpm();
@@ -1087,6 +1077,34 @@ async function checkForUpdate() {
       error: toUpdateErrorMessage(err),
     };
   }
+}
+
+async function checkForUpdate() {
+  const now = Date.now();
+  // Every path through here counts — renderer IPC and the background net
+  // below — so the net can tell "checked recently" from "silent for hours".
+  lastUpdateCheckAt = now;
+  const current = app.getVersion().replace(/^v/, '');
+  const { configPath, status } = currentUpdaterConfig();
+
+  return runUpdateCheck({
+    channel: UPDATE_CHANNEL,
+    current,
+    now,
+    updaterConfigPath: configPath,
+    updaterConfigReady: status === 'ready',
+    checkElectronUpdater: async () => {
+      const updater = await getAutoUpdater();
+      const result = await updater.checkForUpdates();
+      return { latest: result?.updateInfo?.version };
+    },
+    checkFallback: () => checkForUpdateViaRegistry(current, now),
+    log: appendUpdateLog,
+    state: updateChannelState,
+    describeError: toUpdateErrorMessage,
+    isTransient: isTransientUpdateError,
+    isUpdaterConfigError,
+  });
 }
 
 // IPC: check for a daemon update — independent of the app-bundle check above.
@@ -1547,6 +1565,16 @@ const inFlightNpmUpdate: { current: ReturnType<typeof performNpmGlobalUpdate> | 
 
 ipcMain.handle('apply-update', async () => {
   if (UPDATE_CHANNEL === 'electron-updater') {
+    const { configPath, status } = currentUpdaterConfig();
+    if (status !== 'ready') {
+      // Same one-time diagnostic the check path writes: a missing app-update.yml
+      // is a configuration state, not a stack for the user to read.
+      markUpdaterConfigUnavailable(updateChannelState, appendUpdateLog, {
+        configPath,
+        reason: status === 'missing' ? 'missing' : 'unusable',
+      });
+      return { ok: false, error: t('update:errorChannelNotConfigured') };
+    }
     // No npm involvement: electron-updater downloads the artifact described by
     // the channel file (latest-mac.yml / latest.yml) and installs it on
     // quit/restart. Progress reaches the renderer over `update-progress`.
@@ -1566,6 +1594,14 @@ ipcMain.handle('apply-update', async () => {
       // A failed download leaves nothing behind: the next check starts clean
       // rather than parking the user in a state they cannot leave (TRA-431).
       downloadPercent = undefined;
+      if (isUpdaterConfigError(err)) {
+        markUpdaterConfigUnavailable(updateChannelState, appendUpdateLog, {
+          configPath,
+          reason: 'unusable',
+          error: summary,
+        });
+        return { ok: false, error: t('update:errorChannelNotConfigured') };
+      }
       appendUpdateLog({ event: 'apply-update:failed', summary });
       return { ok: false, error: `${summary}\n\n${t('update:errorFullLog', { path: updateLogPath() })}` };
     }

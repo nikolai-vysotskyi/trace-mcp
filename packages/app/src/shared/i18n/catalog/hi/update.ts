@@ -30,6 +30,8 @@ export const update = {
   settingsAppRow: 'ऐप',
   settingsDaemonRow: 'डेमॉन',
   settingsCheck: 'अपडेट देखें',
+  channelNotConfigured: 'अपडेट चैनल कॉन्फ़िगर नहीं है',
+  errorChannelNotConfigured: 'अपडेट चैनल कॉन्फ़िगर नहीं है — अपडेट करने के लिए ऐप को फिर से इंस्टॉल करें।',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: 'अपडेट विफल रहा',
   errorRateLimited: 'दर सीमा लगी ({{seconds}} सेकंड)',

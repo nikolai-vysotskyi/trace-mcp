@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { updateChannelFor } from '../update-channel';
+import {
+  electronUpdaterConfigPath,
+  isUpdaterConfigError,
+  probeUpdaterConfig,
+  updateChannelFor,
+} from '../update-channel';
 
 describe('updateChannelFor', () => {
   it('gives both packaged platforms electron-updater', () => {
@@ -22,5 +27,80 @@ describe('updateChannelFor', () => {
     for (const p of platforms) {
       expect(['electron-updater', 'none']).toContain(updateChannelFor(p));
     }
+  });
+});
+
+describe('electronUpdaterConfigPath', () => {
+  it('mirrors electron-updater packaged and dev config locations', () => {
+    expect(
+      electronUpdaterConfigPath({
+        isPackaged: true,
+        resourcesPath: '/Applications/trace-mcp.app/Contents/Resources',
+        appPath: '/Applications/trace-mcp.app/Contents/Resources/app.asar',
+      }),
+    ).toBe('/Applications/trace-mcp.app/Contents/Resources/app-update.yml');
+    expect(
+      electronUpdaterConfigPath({
+        isPackaged: false,
+        resourcesPath: '/Electron.app/Contents/Resources',
+        appPath: '/repo/packages/app',
+      }),
+    ).toBe('/repo/packages/app/dev-app-update.yml');
+  });
+});
+
+describe('probeUpdaterConfig', () => {
+  it('reports a missing file as missing', () => {
+    expect(
+      probeUpdaterConfig('/x/app-update.yml', () => {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      }),
+    ).toBe('missing');
+  });
+
+  it('reports an empty or non-config file as unusable', () => {
+    expect(probeUpdaterConfig('/x/app-update.yml', () => '   \n')).toBe('unusable');
+    expect(probeUpdaterConfig('/x/app-update.yml', () => 'something else')).toBe('unusable');
+  });
+
+  it('accepts a real electron-builder config', () => {
+    expect(
+      probeUpdaterConfig(
+        '/x/app-update.yml',
+        () => 'provider: github\nowner: nikolai-vysotskyi\nrepo: trace-mcp\n',
+      ),
+    ).toBe('ready');
+  });
+});
+
+describe('isUpdaterConfigError', () => {
+  it('recognises missing/unusable config errors', () => {
+    expect(
+      isUpdaterConfigError(
+        Object.assign(
+          new Error(
+            "ENOENT: no such file or directory, open '/Users/x/Applications/trace-mcp.app/Contents/Resources/app-update.yml'",
+          ),
+          { code: 'ENOENT' },
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isUpdaterConfigError(
+        new Error("ENOENT: no such file or directory, open '/repo/dev-app-update.yml'"),
+      ),
+    ).toBe(true);
+    expect(
+      isUpdaterConfigError(Object.assign(new Error('bad yaml'), { name: 'YAMLException' })),
+    ).toBe(true);
+  });
+
+  it('does not swallow ordinary network/feed failures', () => {
+    expect(
+      isUpdaterConfigError(
+        new Error('HttpError: 404 GET https://github.com/x/y/releases/latest-mac.yml'),
+      ),
+    ).toBe(false);
+    expect(isUpdaterConfigError(new Error('net::ERR_HTTP2_SERVER_REFUSED_STREAM'))).toBe(false);
   });
 });

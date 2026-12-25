@@ -111,6 +111,45 @@ it('keeps the daemon row readable when the app check has failed', () => {
   expect(screen.getByText('v3.13.0 available')).toBeTruthy();
 });
 
+/* Missing app-update.yml: the app row says "Up to date" with a muted note and
+   never prints the raw ENOENT; the daemon row is completely unaffected. */
+it('shows the channel-not-configured note without an error or affecting the daemon row', () => {
+  renderSettings({
+    update: update({
+      state: {
+        available: false,
+        current: '4.0.0-rc.10',
+        lastChecked: Date.now(),
+        updateChannelUnavailable: true,
+      },
+    }),
+    daemonUpdate: daemonUpdate({
+      state: { available: false, current: '3.13.0', lastChecked: Date.now() },
+    }),
+  });
+  expect(screen.getAllByText(/Up to date/)).toHaveLength(2);
+  expect(screen.getByText('Update channel not configured')).toBeTruthy();
+  expect(screen.getByText(/Daemon · v3.13.0/)).toBeTruthy();
+  expect(document.body.textContent).not.toContain('ENOENT');
+  expect(document.body.textContent).not.toContain('app-update.yml');
+});
+
+it('normalizes a raw app-update.yml ENOENT in the app row instead of showing it', () => {
+  renderSettings({
+    update: update({
+      state: {
+        available: false,
+        current: '4.0.0-rc.10',
+        lastChecked: Date.now(),
+        error:
+          "ENOENT: no such file or directory, open '/Users/nikolai/Applications/trace-mcp.app/Contents/Resources/app-update.yml'",
+      },
+    }),
+  });
+  expect(screen.getByText('Update channel not configured')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('ENOENT');
+});
+
 /* Both rows fall back to the same `npm install -g` when there is no
    electron-updater channel. Main serializes the install itself, but a
    button left clickable would still queue a click silently instead of

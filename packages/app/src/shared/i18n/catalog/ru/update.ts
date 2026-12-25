@@ -34,6 +34,8 @@ export const update = {
   settingsAppRow: 'Приложение',
   settingsDaemonRow: 'Демон',
   settingsCheck: 'Проверить обновления',
+  channelNotConfigured: 'Канал обновлений не настроен',
+  errorChannelNotConfigured: 'Канал обновлений не настроен — переустановите приложение, чтобы обновить его.',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: 'Не удалось обновить',
   errorRateLimited: 'превышен лимит запросов ({{seconds}} с)',

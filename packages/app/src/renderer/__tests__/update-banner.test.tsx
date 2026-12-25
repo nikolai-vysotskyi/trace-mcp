@@ -19,6 +19,8 @@ type CheckResult = {
   current?: string;
   latest?: string;
   lastChecked?: number;
+  error?: string;
+  updateChannelUnavailable?: boolean;
   staleRoots?: { root: string; version: string }[];
   duplicateApps?: { path: string; version: string; running: boolean }[];
 };
@@ -200,6 +202,45 @@ describe('update states', () => {
     expect(screen.queryByText('Show the other copy in Finder')).toBeNull();
     // No card in the sidebar when there is nothing to do about it.
     expect(container.querySelector('.update-card')).toBeNull();
+  });
+
+  /* Missing app-update.yml: the fallback answer is a normal available update,
+     with a muted channel note — never the raw ENOENT as an error. */
+  it('shows an update found through the fallback with a muted channel note, no ENOENT', async () => {
+    mockApi({
+      available: true,
+      current: '4.0.0-rc.10',
+      latest: '4.0.0-rc.11',
+      lastChecked: Date.now(),
+      updateChannelUnavailable: true,
+    });
+
+    const { container } = render(<Card />);
+
+    await screen.findByText(/v4\.0\.0-rc\.11 available/);
+    expect(screen.getByText('Update channel not configured')).toBeTruthy();
+    expect(container.textContent).not.toContain('ENOENT');
+    expect(container.textContent).not.toContain('app-update.yml');
+  });
+
+  it('turns a raw app-update.yml ENOENT into the muted note in the menu header', async () => {
+    mockApi({
+      available: false,
+      current: '4.0.0-rc.10',
+      lastChecked: Date.now(),
+      error:
+        "ENOENT: no such file or directory, open '/Users/nikolai/Applications/trace-mcp.app/Contents/Resources/app-update.yml'",
+    });
+
+    render(<Menu />);
+    fireEvent.click(screen.getByRole('button', { name: /trace-mcp/ }));
+    const status = document.querySelector('.ws-ctx-header .status');
+    await waitFor(() => expect(status?.textContent).toContain('Up to date'));
+    expect(status?.textContent).not.toContain('ENOENT');
+    expect(status?.className).toContain('is-ok');
+    expect(document.querySelector('.ws-ctx-header .status-note')?.textContent).toBe(
+      'Update channel not configured',
+    );
   });
 });
 

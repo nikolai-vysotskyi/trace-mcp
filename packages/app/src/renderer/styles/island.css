@@ -780,6 +780,15 @@ body.ws-resizing [data-lattice-claude] { pointer-events: none !important; }
   min-width: 0;
   white-space: normal;
 }
+.ws-ctx-header .status-note {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--label-secondary);
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
 
 /* A label that has to wrap inside a fixed box. German compounds must be
    breakable there or they overflow; Korean words must not be. `break-word`
