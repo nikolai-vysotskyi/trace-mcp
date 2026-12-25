@@ -153,7 +153,8 @@ impl Tool for GetFeatureContextTool {
             payload.insert("totalTokens".into(), json!(context.total_tokens));
             payload.insert("truncated".into(), json!(context.truncated));
             payload.insert("evidence".into(), evidence);
-            return Ok(Value::Object(payload));
+            // TS serializes through `jh`/`j`, which drops null-valued keys.
+            return Ok(common::strip_nulls(Value::Object(payload)));
         }
 
         // Base item projection: add `file` (freshness keys off it); minimal
@@ -240,10 +241,10 @@ impl Tool for GetFeatureContextTool {
             md.insert("content".into(), json!(content));
             md.insert("format".into(), json!("markdown"));
             md.insert("_meta".into(), meta);
-            return Ok(Value::Object(md));
+            return Ok(common::strip_nulls(Value::Object(md)));
         }
 
-        Ok(Value::Object(payload))
+        Ok(common::strip_nulls(Value::Object(payload)))
     }
 }
 
@@ -396,6 +397,8 @@ fn type_bonus(kind: &str) -> f64 {
         "variable" => 0.2,
         "enum_case" => 0.3,
         "namespace" => 0.1,
+        "module" => 0.2,
+        "decorator" => 0.25,
         "heading" | "tag" => 0.05,
         _ => 0.1,
     }

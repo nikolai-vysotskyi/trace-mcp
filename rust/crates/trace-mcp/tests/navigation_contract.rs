@@ -642,7 +642,7 @@ fn get_context_bundle_metadata_only_json_and_markdown_content() {
     assert!(callers
         .iter()
         .any(|c| c["symbol_id"] == "src/orders.ts::OrderService::checkout#method"));
-    assert_eq!(payload["_meta"]["confidence"], json!(0.8));
+    assert_eq!(payload["_meta"]["confidence"], json!(0.97));
     assert!(payload["totalTokens"].as_i64().unwrap() <= 4000);
     assert_eq!(payload["coverage"]["primary"]["requested"], 1);
     assert_eq!(payload["coverage"]["primary"]["full"], 1);
@@ -2071,7 +2071,7 @@ fn suggest_queries_reports_stats_languages_pagerank_and_examples() {
 
 #[test]
 fn get_feature_context_ranks_assembles_and_degrades_with_evidence() {
-    let (_tmp, server) = index_and_server("nav-feature-context");
+    let (tmp, server) = index_and_server("nav-feature-context");
 
     let (is_error, payload) = call_tool(
         &server,
@@ -2103,6 +2103,11 @@ fn get_feature_context_ranks_assembles_and_degrades_with_evidence() {
     );
     assert!(payload["_meta"]["confidence"].as_f64().is_some());
     assert!(payload["_meta"]["confidence_signals"]["freshness"].is_number());
+    // TS `queryMentionsName`: the description mentions the top symbol `login`.
+    assert_eq!(
+        payload["_meta"]["confidence_signals"]["identity_match"],
+        json!(0.85)
+    );
 
     // detail_level=minimal compacts items to {name, file, content, tokens}.
     let (is_error, minimal) = call_tool(
@@ -2183,4 +2188,29 @@ fn get_feature_context_ranks_assembles_and_degrades_with_evidence() {
     assert!(content.contains("## Matches"));
     assert!(content.contains("### `login` — src/auth.ts"));
     assert!(!content.contains("```"));
+
+    // TS serializes via `jh`/`j`, which drops null-valued keys: a symbol
+    // without an FQN must omit `fqn` instead of emitting `fqn: null`.
+    {
+        let store = Store::open(tmp.db_path()).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE symbols SET fqn = NULL WHERE symbol_id = 'src/auth.ts::AuthService::login#method'",
+                [],
+            )
+            .unwrap();
+    }
+    let (is_error, stripped) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "login password" }),
+    );
+    assert!(!is_error, "{stripped}");
+    let top = &stripped["items"][0];
+    assert_eq!(top["name"], "login");
+    assert!(
+        top.get("fqn").is_none(),
+        "null fqn must be stripped from feature-context items: {top}"
+    );
 }

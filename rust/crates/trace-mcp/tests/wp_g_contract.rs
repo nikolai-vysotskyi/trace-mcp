@@ -36,6 +36,15 @@ fn base_options() -> ServerOptions {
     }
 }
 
+fn has_null_value(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Array(items) => items.iter().any(has_null_value),
+        Value::Object(map) => map.values().any(has_null_value),
+        _ => false,
+    }
+}
+
 const NAV_TOOL_NAMES: [&str; 12] = [
     "get_outline",
     "get_symbol",
@@ -610,6 +619,17 @@ fn resources_read_contract_on_fixture() {
     assert_eq!(dead["total_exports"], 18);
     assert!(dead["total_dead"].as_i64().unwrap() > 0);
     assert!(!dead["dead_symbols"].as_array().unwrap().is_empty());
+    // TS `j()` drops nulls and the resource skips the tool-only fields.
+    for key in ["file_pattern", "hint", "evidence", "truncated"] {
+        assert!(
+            dead.get(key).is_none(),
+            "project://dead-code must not emit {key}: {dead}"
+        );
+    }
+    assert!(
+        !has_null_value(&dead),
+        "null key leaked into dead-code: {dead}"
+    );
 
     let untested: Value = serde_json::from_str(
         reads["project://untested"]["contents"][0]["text"]
@@ -626,6 +646,13 @@ fn resources_read_contract_on_fixture() {
         .unwrap()
         .iter()
         .all(|item| item.get("line").is_some() && item.get("signature").is_some()));
+    assert!(untested["exports"].get("file_pattern").is_none());
+    assert!(untested["exports"].get("evidence").is_none());
+    assert!(untested["untested"].get("file_pattern").is_none());
+    assert!(
+        !has_null_value(&untested),
+        "null key leaked into untested: {untested}"
+    );
 
     let surprises: Value = serde_json::from_str(
         reads["project://surprises"]["contents"][0]["text"]
@@ -652,6 +679,33 @@ fn resources_read_contract_on_fixture() {
     assert!(err
         .to_string()
         .contains("Resource project://missing not found"));
+}
+
+#[test]
+fn dead_code_resources_strip_tool_only_and_null_keys_on_zero_dead() {
+    let tmp = TempDir::new("wp-g-zero-dead");
+    let store = trace_store::Store::open_in_memory().unwrap();
+
+    let dead = resources::project_dead_code(&store, tmp.path()).unwrap();
+    assert_eq!(dead["total_dead"], 0);
+    assert_eq!(dead["total_exports"], 0);
+    assert_eq!(dead["dead_symbols"], json!([]));
+    for key in ["file_pattern", "truncated", "hint", "evidence"] {
+        assert!(
+            dead.get(key).is_none(),
+            "zero-dead project://dead-code must not emit {key}: {dead}"
+        );
+    }
+    assert!(!has_null_value(&dead), "null key leaked: {dead}");
+
+    let exports = resources::project_untested(&store).unwrap();
+    assert_eq!(exports["exports"]["total_dead"], 0);
+    assert_eq!(exports["untested"]["total_untested"], 0);
+    for key in ["file_pattern", "evidence"] {
+        assert!(exports["exports"].get(key).is_none());
+    }
+    assert!(exports["untested"].get("file_pattern").is_none());
+    assert!(!has_null_value(&exports), "null key leaked: {exports}");
 }
 
 #[test]

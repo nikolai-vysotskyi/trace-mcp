@@ -7,9 +7,9 @@
 //! `src/tools/register/session.ts` and `src/tools/register/state.ts`.
 //! Payload builders use the slice's available tables (`files`, `symbols`,
 //! `edges`, `nodes`, `routes`, `components`, `migrations`, `orm_models`,
-//! `communities`, `community_members`); analyses that belong to later work
-//! packages (dead-code scanning, communities, git churn) return the same
-//! empty-but-valid shapes TS returns on a fresh index. See
+//! `communities`, `community_members`); `project://dead-code` and
+//! `project://untested` run the real analyses, while unported summaries keep
+//! the same empty-but-valid shapes TS returns on a fresh index. See
 //! `docs/rust-wp-g.md` for the documented gaps.
 
 use std::collections::{HashMap, HashSet};
@@ -1042,35 +1042,23 @@ pub fn project_dead_code(store: &Store, project_root: &Path) -> Result<Value> {
 }
 
 /// `project://untested` payload: `{ exports: getDeadExports(store),
-/// untested: getUntestedExports(store) }`.
+/// untested: getUntestedExports(store) }`, serialized through TS `j()` (which
+/// drops null-valued keys such as absent `file_pattern`/`line`/`signature`).
 pub fn project_untested(store: &Store) -> Result<Value> {
+    use crate::tools::navigation::common::strip_nulls;
+
     let exports = crate::tools::family_core::dead_code::resource_dead_exports(store)?;
     let (untested_items, total_exports) =
         crate::tools::family_analysis::compute_untested_exports(store, None)?;
-    // TS `getUntestedExports` always emits `line` and `signature` (null when
-    // absent); the shared helper omits absent keys, so re-add them here.
-    let untested_items: Vec<Value> = untested_items
-        .into_iter()
-        .map(|item| {
-            let mut map = match item {
-                Value::Object(map) => map,
-                other => return other,
-            };
-            map.entry("line".to_string()).or_insert(Value::Null);
-            map.entry("signature".to_string()).or_insert(Value::Null);
-            Value::Object(map)
-        })
-        .collect();
     let total_untested = untested_items.len();
-    Ok(json!({
+    Ok(strip_nulls(json!({
         "exports": exports,
         "untested": {
-            "file_pattern": Value::Null,
             "untested": untested_items,
             "total_exports": total_exports,
             "total_untested": total_untested,
         },
-    }))
+    })))
 }
 
 /// `project://surprises` payload (empty until `detect_communities` runs).

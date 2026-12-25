@@ -710,6 +710,51 @@ pub fn aggregate_freshness(levels: &[&str]) -> Value {
     })
 }
 
+/// Lowercase ASCII-alphanumeric-only form, mirroring TS `normalizeIdentifier`.
+fn normalize_identifier(value: &str) -> String {
+    value
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+/// Query tokens normalized for natural-language symbol mention detection.
+fn normalized_query_tokens(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// True when a normalized symbol name appears as one query token or as the
+/// concatenation of 2-3 adjacent query tokens (e.g. "get user profile" →
+/// `getuserprofile` matching `getUserProfile`). Mirrors TS `queryMentionsName`.
+fn query_mentions_name(query: &str, normalized_name: &str) -> bool {
+    if normalized_name.len() < 3 {
+        return false;
+    }
+    let tokens = normalized_query_tokens(query);
+    if tokens.is_empty() {
+        return false;
+    }
+    for i in 0..tokens.len() {
+        let mut joined = String::new();
+        for token in tokens.iter().skip(i).take(3) {
+            joined.push_str(token);
+            if joined.len() > normalized_name.len() {
+                break;
+            }
+            if joined == normalized_name {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn identity_score(query: &str, name: Option<&str>, fqn: Option<&str>) -> f64 {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -720,11 +765,33 @@ fn identity_score(query: &str, name: Option<&str>, fqn: Option<&str>) -> f64 {
     if n == q || f == q {
         return 1.0;
     }
+    // Separator-insensitive exact match: `auth_service` vs `AuthService`.
+    let q_norm = normalize_identifier(&q);
+    let n_norm = normalize_identifier(&n);
+    let f_norm = normalize_identifier(&f);
+    if !q_norm.is_empty() && (q_norm == n_norm || q_norm == f_norm) {
+        return 1.0;
+    }
     if f.ends_with(&format!(".{q}"))
         || f.ends_with(&format!("/{q}"))
         || f.ends_with(&format!("::{q}"))
     {
         return 0.7;
+    }
+    // Normalized trailing FQN segment (e.g. `foo_bar` vs `pkg.FooBar`).
+    if !f.is_empty() && !q_norm.is_empty() {
+        if let Some(last) = f
+            .split([':', '#', '.', '/', '\\'])
+            .rfind(|segment| !segment.is_empty())
+        {
+            if normalize_identifier(last) == q_norm {
+                return 0.7;
+            }
+        }
+    }
+    // Natural-language query that names the top symbol.
+    if !n_norm.is_empty() && query_mentions_name(query, &n_norm) {
+        return 0.85;
     }
     0.0
 }
@@ -772,8 +839,27 @@ pub fn compute_confidence(
         .unwrap_or(0.0);
     let total = fresh + edited + stale;
     let freshness = if total > 0.0 { fresh / total } else { 1.0 };
-    let confidence =
-        (0.4 * top1_strength + 0.25 * top_gap + 0.2 * identity + 0.15 * freshness).clamp(0.0, 1.0);
+    // Competitive-tie damping: only when scores actually vary (synthetic
+    // all-ones lists are not ranked and must not shrink as they grow).
+    let mut tie_count = 1usize;
+    for score in scores.iter().skip(1) {
+        if score.is_finite() && (score - top1).abs() <= 1e-9 {
+            tie_count += 1;
+        } else {
+            break;
+        }
+    }
+    let has_score_variation = scores
+        .iter()
+        .any(|score| score.is_finite() && (score - top1).abs() > 1e-9);
+    let tie_penalty = if has_score_variation {
+        (0.025 * tie_count.saturating_sub(1) as f64).min(0.2)
+    } else {
+        0.0
+    };
+    let confidence = (0.4 * top1_strength + 0.25 * top_gap + 0.2 * identity + 0.15 * freshness
+        - tie_penalty)
+        .clamp(0.0, 1.0);
     Some(json!({
         "confidence": num(round3(confidence)),
         "confidence_signals": {
@@ -1149,6 +1235,87 @@ mod tests {
     fn xxh64_known_vectors() {
         assert_eq!(xxh64_hex(b""), "ef46db3751d8e999");
         assert_eq!(xxh64_hex(b"hello"), "26c7827d889f6da3");
+    }
+
+    #[test]
+    fn identity_score_mirrors_ts_branches() {
+        // Separator-insensitive exact matches (camelCase vs snake_case).
+        assert_eq!(
+            identity_score("auth_service", Some("AuthService"), None),
+            1.0
+        );
+        assert_eq!(
+            identity_score("authservice", Some("auth_service"), None),
+            1.0
+        );
+        // Normalized trailing FQN segment.
+        assert_eq!(
+            identity_score("authservice", Some("x"), Some("pkg.AuthService")),
+            0.7
+        );
+        assert_eq!(
+            identity_score("foo_bar", Some("x"), Some("pkg.FooBar")),
+            0.7
+        );
+        // Natural-language mention of the top symbol.
+        assert_eq!(identity_score("login password", Some("login"), None), 0.85);
+        assert_eq!(
+            identity_score(
+                "how does get user profile work",
+                Some("getUserProfile"),
+                None
+            ),
+            0.85
+        );
+        // Short names do not trigger mention detection.
+        assert_eq!(identity_score("go to io", Some("io"), None), 0.0);
+        assert_eq!(identity_score("zzz", Some("login"), None), 0.0);
+    }
+
+    #[test]
+    fn compute_confidence_applies_tie_penalty_only_with_score_variation() {
+        let summary = json!({
+            "fresh": 1,
+            "edited_uncommitted": 0,
+            "stale_index": 0,
+            "repo_is_stale": false,
+        });
+        // Distinct top scores: no penalty, identity mention = 0.85.
+        let distinct = compute_confidence(
+            &[1.0, 0.5, 0.2],
+            Some("login"),
+            None,
+            Some("login password"),
+            &summary,
+        )
+        .unwrap();
+        assert_eq!(
+            distinct["confidence_signals"]["identity_match"],
+            json!(0.85)
+        );
+        assert!((distinct["confidence"].as_f64().unwrap() - 0.845).abs() < 1e-9);
+
+        // Two-way tie at top with variation below: 0.025 penalty.
+        let tied = compute_confidence(
+            &[1.0, 1.0, 0.5],
+            Some("other"),
+            None,
+            Some("login password"),
+            &summary,
+        )
+        .unwrap();
+        assert_eq!(tied["confidence_signals"]["identity_match"], json!(0));
+        assert!((tied["confidence"].as_f64().unwrap() - 0.525).abs() < 1e-9);
+
+        // Large tie pile-up caps the penalty at 0.2.
+        let mut pile = vec![1.0; 12];
+        pile.push(0.5);
+        let capped = compute_confidence(&pile, Some("other"), None, None, &summary).unwrap();
+        assert!((capped["confidence"].as_f64().unwrap() - 0.35).abs() < 1e-9);
+
+        // Synthetic all-ones lists are not ranked and never get damped.
+        let synthetic = compute_confidence(&[1.0, 1.0, 1.0], None, None, None, &summary).unwrap();
+        assert!((synthetic["confidence"].as_f64().unwrap() - 0.55).abs() < 1e-9);
     }
 
     #[test]

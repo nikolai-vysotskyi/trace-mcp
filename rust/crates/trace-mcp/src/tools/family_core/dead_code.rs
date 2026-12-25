@@ -679,20 +679,33 @@ fn specifier_gap_languages(store: &Store, file_pattern: Option<&str>) -> Result<
 
 /// `project://dead-code` payload: multi-signal analysis with the resource's
 /// fixed options (`threshold: 0.5`, `limit: 50`, no file pattern). Mirrors
-/// TS `getDeadCodeV2(store, { threshold: 0.5, limit: 50, projectRoot })`.
+/// TS `getDeadCodeV2(store, { threshold: 0.5, limit: 50, projectRoot })`,
+/// including its `j()` null stripping and absence of the tool-only
+/// `truncated`/`hint`/`evidence` fields.
 pub fn resource_dead_code(store: &Store, root: &Path) -> Result<Value> {
-    multi_signal_dead_code(store, root, None, 0.5, 50, &[])
+    use crate::tools::navigation::common::strip_nulls;
+
+    let mut value = multi_signal_dead_code(store, root, None, 0.5, 50, &[])?;
+    if let Value::Object(ref mut map) = value {
+        map.remove("truncated");
+        map.remove("hint");
+        map.remove("evidence");
+    }
+    Ok(strip_nulls(value))
 }
 
 /// `project://untested` `exports` sub-payload: `getDeadExports(store)` with no
 /// `projectRoot` (no intra-file source read) and no limit, excluding the
-/// tool-only `evidence` field so the resource shape matches the TS return.
+/// tool-only `evidence` field and nulls so the resource shape matches the TS
+/// `j(getDeadExports(store))` return.
 pub fn resource_dead_exports(store: &Store) -> Result<Value> {
+    use crate::tools::navigation::common::strip_nulls;
+
     let mut value = dead_exports(store, None, None, i64::MAX)?;
     if let Value::Object(ref mut map) = value {
         map.remove("evidence");
     }
-    Ok(value)
+    Ok(strip_nulls(value))
 }
 
 pub struct GetDeadCodeTool;
