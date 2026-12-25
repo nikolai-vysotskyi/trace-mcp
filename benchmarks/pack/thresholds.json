@@ -1,0 +1,16 @@
+{
+  "schema": "pack-bench-thresholds/v1",
+  "budgetBoundMaxUnusedPct": 5,
+  "maxExactOverBudgetTokens": 200,
+  "maxExactOverBudgetPct": 9,
+  "missingRequiredFilesMax": 0,
+  "evidenceRecallMin": 0.71,
+  "truncatedEvidenceRecallMin": 0.14,
+  "requireDeterministic": true,
+  "requirePackIdStable": true,
+  "requireRankOrderWhenSupported": true,
+  "requireRustParity": false,
+  "requireAutoBudgetReducesTokens": true,
+  "toolBreakEvenMinRatio": null,
+  "toolOverheadShareMaxPct": null
+}

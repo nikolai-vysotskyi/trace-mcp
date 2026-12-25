@@ -102,7 +102,7 @@ these rows into our savings tables.
 3. Update `measuredAt` only when the latest measured generation changed.
 4. Keep `summarize.mjs` reading the file as-is; it selects the latest
    `measurement` (or pass `--measurement rcN`) and renders all tables + savings
-   percentages. `node benchmarks/oneshot-runner/summarize.mjs --measurement rc8`
+   percentages. `node benchmarks/oneshot/summarize.mjs --measurement rc8`
    must remain reproducible for the historical rc.8 view.
 5. Do not delete failed runs or edit older numbers; add `note` explaining a
    changed baseline or caveat. Dates stay in `Asia/Dubai` when written.

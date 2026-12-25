@@ -4,8 +4,8 @@
  *
  * Deterministic and dependency-free. No LLM, no network.
  *
- *   node benchmarks/oneshot-runner/summarize.mjs
- *   node benchmarks/oneshot-runner/summarize.mjs --measurement rc8
+ *   node benchmarks/oneshot/summarize.mjs
+ *   node benchmarks/oneshot/summarize.mjs --measurement rc8
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,9 +19,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--measurement') measurement = argv[++i];
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      process.stdout.write(
-        'Usage: node benchmarks/oneshot-runner/summarize.mjs [--measurement rc8]\n',
-      );
+      process.stdout.write('Usage: node benchmarks/oneshot/summarize.mjs [--measurement rc8]\n');
       process.exit(0);
     } else throw new Error(`Unknown argument: ${argv[i]}`);
   }

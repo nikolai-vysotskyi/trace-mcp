@@ -1,0 +1,5 @@
+{
+  "schema": "oneshot-offline-thresholds/v1",
+  "maxPromptTokenGrowthPct": 25,
+  "strictPrompt": false
+}
