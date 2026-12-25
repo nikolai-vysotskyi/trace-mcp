@@ -28,7 +28,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use trace_index::{walk_repo_report, CancelToken, PathFilter, WalkOptions};
+use trace_index::{walk_repo_report, CancelToken, PathFilter, WalkOptions, WalkedFile};
 
 use crate::time::now_ms;
 
@@ -749,12 +749,30 @@ impl WalkDurationWindow {
 
 // ── Snapshot diffing ─────────────────────────────────────────────────────
 
-/// One watched file's change signature.
+/// One watched file's change signature. `mtime_ms` uses [NO_MTIME_MS] when the
+/// platform/stat call has no mtime, keeping the struct at 16 bytes instead of
+/// 24 (`Option<i64>` would pad it); a watcher holds one per watched file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileStamp {
     pub size: u64,
-    pub mtime_ms: Option<i64>,
+    pub mtime_ms: i64,
 }
+
+/// Sentinel for [`FileStamp::mtime_ms`] when no modification time is known.
+pub const NO_MTIME_MS: i64 = i64::MIN;
+
+fn stamp_from_walk(file: &WalkedFile) -> FileStamp {
+    FileStamp {
+        size: file.size,
+        mtime_ms: file.mtime_ms.unwrap_or(NO_MTIME_MS),
+    }
+}
+
+/// In-memory watcher snapshot: repo-relative POSIX path → change signature.
+/// Keys are boxed slices rather than `String` (16 B vs 24 B) because a large
+/// watched repo keeps one entry per file resident (plus a scratch copy while
+/// a scan refreshes it).
+pub type SnapshotMap = HashMap<Box<str>, FileStamp>;
 
 /// Result of diffing two snapshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -773,7 +791,7 @@ fn build_walk_options(opts: &WatchOptions, cancel: Option<&CancelToken>) -> Walk
 }
 
 /// Release an oversized map after the watched tree shrank substantially.
-fn shrink_map_if_oversized(map: &mut HashMap<String, FileStamp>) {
+fn shrink_map_if_oversized(map: &mut SnapshotMap) {
     let len = map.len();
     let cap = map.capacity();
     let target = if len == 0 {
@@ -804,7 +822,7 @@ fn snapshot_root_with_walk(
     root: &Path,
     opts: &WatchOptions,
     walk_opts: &WalkOptions,
-    snapshot: &mut HashMap<String, FileStamp>,
+    snapshot: &mut SnapshotMap,
 ) -> bool {
     let Ok(report) = walk_repo_report(root, walk_opts) else {
         return false;
@@ -820,13 +838,8 @@ fn snapshot_root_with_walk(
         if !opts.should_process(&file.relative_path) {
             continue;
         }
-        snapshot.insert(
-            file.relative_path,
-            FileStamp {
-                size: file.size,
-                mtime_ms: file.mtime_ms,
-            },
-        );
+        let stamp = stamp_from_walk(&file);
+        snapshot.insert(file.relative_path.into(), stamp);
     }
     shrink_map_if_oversized(snapshot);
     true
@@ -838,7 +851,7 @@ fn snapshot_root_with_walk(
 pub fn snapshot_root_into(
     root: &Path,
     opts: &WatchOptions,
-    snapshot: &mut HashMap<String, FileStamp>,
+    snapshot: &mut SnapshotMap,
     cancel: Option<&CancelToken>,
 ) -> bool {
     let walk_opts = build_walk_options(opts, cancel);
@@ -851,34 +864,31 @@ pub fn snapshot_root_cancellable(
     root: &Path,
     opts: &WatchOptions,
     cancel: Option<&CancelToken>,
-) -> Option<HashMap<String, FileStamp>> {
-    let mut snapshot = HashMap::new();
+) -> Option<SnapshotMap> {
+    let mut snapshot = SnapshotMap::new();
     snapshot_root_into(root, opts, &mut snapshot, cancel).then_some(snapshot)
 }
 
 /// Walk `root` and snapshot every watch-eligible file (relative POSIX path →
 /// size/mtime). Returns `None` when the walk could not run or was incomplete:
 /// callers must not treat an incomplete walk as deletions.
-pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<HashMap<String, FileStamp>> {
+pub fn snapshot_root(root: &Path, opts: &WatchOptions) -> Option<SnapshotMap> {
     snapshot_root_cancellable(root, opts, None)
 }
 
 /// Diff two snapshots (previous → next). Deterministic sorted output.
-pub fn diff_snapshots(
-    previous: &HashMap<String, FileStamp>,
-    next: &HashMap<String, FileStamp>,
-) -> SnapshotDiff {
+pub fn diff_snapshots(previous: &SnapshotMap, next: &SnapshotMap) -> SnapshotDiff {
     let mut changed = Vec::new();
     let mut deleted = Vec::new();
     for (path, stamp) in next {
-        match previous.get(path) {
+        match previous.get(path.as_ref()) {
             Some(old) if old == stamp => {}
-            _ => changed.push(path.clone()),
+            _ => changed.push(path.to_string()),
         }
     }
     for path in previous.keys() {
-        if !next.contains_key(path) {
-            deleted.push(path.clone());
+        if !next.contains_key(path.as_ref()) {
+            deleted.push(path.to_string());
         }
     }
     changed.sort();
@@ -896,8 +906,8 @@ fn refresh_snapshot(
     root: &Path,
     opts: &WatchOptions,
     walk_opts: &WalkOptions,
-    snapshot: &mut HashMap<String, FileStamp>,
-    scratch: &mut HashMap<String, FileStamp>,
+    snapshot: &mut SnapshotMap,
+    scratch: &mut SnapshotMap,
     diff: &mut SnapshotDiff,
 ) -> bool {
     let Ok(report) = walk_repo_report(root, walk_opts) else {
@@ -916,11 +926,8 @@ fn refresh_snapshot(
         if !opts.should_process(&file.relative_path) {
             continue;
         }
-        let stamp = FileStamp {
-            size: file.size,
-            mtime_ms: file.mtime_ms,
-        };
-        match snapshot.remove_entry(&file.relative_path) {
+        let stamp = stamp_from_walk(&file);
+        match snapshot.remove_entry(file.relative_path.as_str()) {
             Some((old_key, old_stamp)) => {
                 if old_stamp != stamp {
                     // Reuse the old key in the next map and move the
@@ -930,15 +937,15 @@ fn refresh_snapshot(
                 scratch.insert(old_key, stamp);
             }
             None => {
-                // New path: one clone because the map and the diff both keep
+                // New path: one copy because the map and the diff both keep
                 // the path.
-                scratch.insert(file.relative_path.clone(), stamp);
+                scratch.insert(file.relative_path.as_str().into(), stamp);
                 diff.changed.push(file.relative_path);
             }
         }
     }
     for (path, _) in snapshot.drain() {
-        diff.deleted.push(path);
+        diff.deleted.push(String::from(path));
     }
     std::mem::swap(snapshot, scratch);
     if diff.changed.len() > 1 {
@@ -1036,7 +1043,7 @@ impl FileWatcher {
     pub fn start_with_baseline(
         root: impl Into<String>,
         opts: WatchOptions,
-        baseline: Option<HashMap<String, FileStamp>>,
+        baseline: Option<SnapshotMap>,
         on_changes: WatchCallback,
         on_deletes: Option<WatchCallback>,
         on_rescan: Option<RescanCallback>,
@@ -1154,7 +1161,7 @@ fn watch_loop(
     root_path: std::path::PathBuf,
     root_label: String,
     opts: WatchOptions,
-    baseline: Option<HashMap<String, FileStamp>>,
+    baseline: Option<SnapshotMap>,
     on_changes: WatchCallback,
     on_deletes: Option<WatchCallback>,
     on_rescan: Option<RescanCallback>,
@@ -1181,7 +1188,7 @@ fn watch_loop(
     if stop.load(Ordering::SeqCst) || cancel.is_cancelled() {
         return;
     }
-    let mut scratch: HashMap<String, FileStamp> = HashMap::new();
+    let mut scratch: SnapshotMap = HashMap::new();
     let mut diff = SnapshotDiff::default();
     let mut walk_samples = WalkDurationWindow::default();
     let mut queue = DebounceQueue::new(opts.debounce_ms);
@@ -1786,6 +1793,15 @@ mod tests {
             adaptive_poll_interval_ms(1_000, 100, window.median_ms()),
             30_000
         );
+    }
+
+    #[test]
+    fn file_stamp_and_snapshot_key_stay_compact() {
+        // One entry exists per watched file (snapshot + scratch during a scan).
+        // `Option<i64>` would pad FileStamp to 24 bytes and `String` is 24
+        // bytes on 64-bit, so keep both compact and fail if a field regresses.
+        assert_eq!(std::mem::size_of::<FileStamp>(), 16);
+        assert!(std::mem::size_of::<Box<str>>() <= 16);
     }
 
     #[test]

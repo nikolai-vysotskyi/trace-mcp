@@ -391,9 +391,10 @@ const REST_CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const REST_CACHE_MAX_ENTRY_BYTES: usize = 4 * 1024 * 1024;
 const REST_CACHE_MAX_ENTRIES: usize = 64;
 // Serialized `/api/projects/graph` bodies (100k-node graphs are 15–40 MB)
-// live outside the 4 MB REST cap; a handful per daemon is enough because the
-// graph result cache already bounds the underlying `GraphResult`s.
-const GRAPH_BODY_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+// live outside the 4 MB REST cap. Budget one large graph body (≤ 48 MiB) per
+// graph result: the previous 128 MiB cap let four multi-MB bodies pin a
+// third of the daemon's idle footprint after the TTL had already expired.
+const GRAPH_BODY_CACHE_MAX_BYTES: usize = 48 * 1024 * 1024;
 const GRAPH_BODY_CACHE_MAX_ENTRIES: usize = 4;
 const GRAPH_CACHE_TTL_MS: u64 = 30_000;
 const SMELLS_CACHE_TTL_MS: u64 = 10_000;
@@ -1039,13 +1040,18 @@ fn graph_options(params: &GraphParams, include_bottlenecks: bool) -> GraphOption
 
 // ── Per-version graph result cache ───────────────────────────────────────
 
-const GRAPH_RESULT_CACHE_MAX_ENTRIES: usize = 8;
-const GRAPH_RESULT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const GRAPH_RESULT_CACHE_MAX_ENTRIES: usize = 4;
+const GRAPH_RESULT_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Idle TTL for cached graph results. Unlike the body cache it is not keyed by
+/// query params, but an idle UI project should not pin its whole `GraphResult`
+/// (several MB) for the daemon's lifetime; a later request rebuilds it once.
+const GRAPH_RESULT_CACHE_TTL_MS: u64 = 5 * 60_000;
 
 struct GraphResultCacheEntry {
     project_root: String,
     version: String,
     bytes: usize,
+    expires_at: u64,
     graph: Arc<GraphResult>,
 }
 
@@ -1152,11 +1158,15 @@ fn estimate_graph_bytes(graph: &GraphResult) -> usize {
     node_bytes + edge_bytes + community_bytes
 }
 
-fn get_cached_graph_result(key: &str) -> Option<Arc<GraphResult>> {
+fn get_cached_graph_result(key: &str, now: u64) -> Option<Arc<GraphResult>> {
     let mut guard = graph_result_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let pos = guard.iter().position(|(existing, _)| existing == key)?;
+    if now >= guard[pos].1.expires_at {
+        guard.remove(pos);
+        return None;
+    }
     let (key, entry) = guard.remove(pos);
     let graph = Arc::clone(&entry.graph);
     guard.push((key, entry));
@@ -1168,6 +1178,7 @@ fn set_cached_graph_result(
     project_root: &str,
     version: &str,
     graph: Arc<GraphResult>,
+    now: u64,
 ) {
     let bytes = estimate_graph_bytes(&graph);
     if bytes > GRAPH_RESULT_CACHE_MAX_BYTES {
@@ -1197,6 +1208,7 @@ fn set_cached_graph_result(
             project_root: project_root.to_string(),
             version: version.to_string(),
             bytes,
+            expires_at: now + GRAPH_RESULT_CACHE_TTL_MS,
             graph,
         },
     ));
@@ -1212,11 +1224,12 @@ fn obtain_graph(
         return build_graph_data(store, opts).map(|graph| (Arc::new(graph), true));
     };
     let key = graph_result_cache_key(project_root, version, opts);
-    if let Some(graph) = get_cached_graph_result(&key) {
+    let now = now_ms();
+    if let Some(graph) = get_cached_graph_result(&key, now) {
         return Ok((graph, false));
     }
     let graph = Arc::new(build_graph_data(store, opts)?);
-    set_cached_graph_result(key, project_root, version, Arc::clone(&graph));
+    set_cached_graph_result(key, project_root, version, Arc::clone(&graph), now);
     Ok((graph, true))
 }
 
@@ -2941,6 +2954,34 @@ fn handle_full_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse 
     }
 }
 
+/// Drop expired analysis cache entries. TTLs are short (graph 30 s, smells
+/// 10 s, coverage/full-stats 60/30 s), but a cache only prunes lazily when that
+/// same cache is read or written again — so multi-MB graph bodies and coverage
+/// payloads for an idle project could stay resident indefinitely. The daemon
+/// maintenance ticks call this so expiry alone releases the bodies.
+pub(crate) fn purge_expired_analysis_caches(now: u64) {
+    rest_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .purge_expired(now);
+    graph_body_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .purge_expired(now);
+    full_stats_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(_, entry)| entry.expires_at > now);
+    coverage_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|_, entry| !coverage_entry_expired(entry, now));
+    graph_result_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(_, entry)| now < entry.expires_at);
+}
+
 /// Drop every per-project analysis cache and observer connection for a root
 /// that is being removed (or unloaded). Called from the project-removal path;
 /// safe to call for an unknown root.
@@ -2976,6 +3017,11 @@ pub(crate) fn clear_project_analysis_caches(project_root: &str, db_path: &Path) 
 mod tests {
     use super::*;
 
+    /// Serializes tests that share the process-wide analysis caches. Rust runs
+    /// tests in parallel threads, and each uses synthetic timestamps that would
+    /// otherwise purge or evict entries another test is still asserting on.
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     fn test_graph_params(offset: Option<i64>, limit: Option<i64>) -> GraphParams {
         GraphParams {
             scope: "project".to_string(),
@@ -3008,6 +3054,7 @@ mod tests {
 
     #[test]
     fn graph_body_cache_serves_large_body_without_reserializing() {
+        let _cache_guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = "/__trace_test_graph_body_large__/project";
         let params = test_graph_params(None, None);
         let opts = graph_options(&params, params.include_bottlenecks);
@@ -3153,6 +3200,7 @@ mod tests {
 
     #[test]
     fn graph_body_cache_invalidates_on_version_change_and_project_removal() {
+        let _cache_guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = "/__trace_test_graph_body_version__/project";
         let scope = format!("graph|{root}");
         let params = test_graph_params(None, None);
@@ -3486,6 +3534,7 @@ mod tests {
 
     #[test]
     fn analysis_caches_prune_bound_and_clear_for_removed_root() {
+        let _cache_guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // ── coverage cache: prune expired on insert + cap at 64 oldest-out ──
         let cov_base = "/__trace_test_cov__";
         let now = 5_000_000u64;
@@ -3587,8 +3636,13 @@ mod tests {
             edges: Vec::new(),
             communities: Vec::new(),
         });
-        set_cached_graph_result(graph_key.clone(), root, "v1", graph);
-        assert!(get_cached_graph_result(&graph_key).is_some());
+        set_cached_graph_result(graph_key.clone(), root, "v1", Arc::clone(&graph), now);
+        assert!(get_cached_graph_result(&graph_key, now + 1).is_some());
+        assert!(
+            get_cached_graph_result(&graph_key, now + GRAPH_RESULT_CACHE_TTL_MS + 1).is_none(),
+            "idle graph result must expire so resident projects do not pin multi-MB graphs"
+        );
+        set_cached_graph_result(graph_key.clone(), root, "v1", graph, now);
         let body_key = graph_body_cache_key(&graph_key, &test_graph_params(None, None));
         set_cached_graph_body(
             Some(&body_key),
@@ -3621,8 +3675,107 @@ mod tests {
             .unwrap()
             .iter()
             .any(|(key, _)| key == root));
-        assert!(get_cached_graph_result(&graph_key).is_none());
+        assert!(get_cached_graph_result(&graph_key, now + 1).is_none());
         assert!(!observers().lock().unwrap().contains(&db_path));
+    }
+
+    #[test]
+    fn purge_expired_analysis_caches_releases_expired_entries() {
+        let _cache_guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // All four caches use their real TTLs; the purge time lies past every
+        // TTL but below the timestamps other tests in this module use, and
+        // CACHE_TEST_LOCK keeps their live entries from being mutated
+        // concurrently while this test asserts on shared cache state.
+        let base = 1u64;
+        let purge_at = base + 65_000;
+        let cov_root = "/__trace_test_purge__/coverage";
+        let rest_key = "__trace_test_purge__|rest";
+        let fs_key = "/__trace_test_purge__/full_stats";
+        let body_key = "__trace_test_purge__|body";
+        rest_cache().lock().unwrap().set(
+            rest_key.to_string(),
+            create_response_entry(
+                vec![b'r'; 64],
+                "application/json",
+                Vec::new(),
+                "purge-test",
+                "v1",
+                10_000,
+                base,
+            ),
+            base,
+        );
+        set_cached_graph_body(
+            Some(body_key),
+            create_response_entry(
+                vec![b'g'; 64],
+                "application/json",
+                Vec::new(),
+                "purge-test",
+                "v1",
+                10_000,
+                base,
+            ),
+            base,
+        );
+        set_cached_full_stats(fs_key, b"{}", base);
+        set_cached_coverage(cov_root, &empty_coverage(), base);
+        let graph_key = "__trace_test_purge__|graph_result";
+        graph_result_cache().lock().unwrap().push((
+            graph_key.to_string(),
+            GraphResultCacheEntry {
+                project_root: cov_root.to_string(),
+                version: "v1".to_string(),
+                bytes: 8,
+                expires_at: base + 10,
+                graph: Arc::new(GraphResult {
+                    nodes: Vec::new(),
+                    edges: Vec::new(),
+                    communities: Vec::new(),
+                }),
+            },
+        ));
+        // Entries still exist before expiry.
+        assert!(rest_cache()
+            .lock()
+            .unwrap()
+            .get(rest_key, base + 800)
+            .is_some());
+        assert!(get_cached_graph_body(Some(body_key), base + 800).is_some());
+        assert!(full_stats_cache()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(key, _)| key == fs_key));
+        assert!(coverage_cache().lock().unwrap().contains_key(cov_root));
+
+        purge_expired_analysis_caches(purge_at);
+
+        // The maintenance purge drops them even though no later request
+        // touched these keys.
+        assert!(!rest_cache()
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|(key, _)| key == rest_key));
+        assert!(!graph_body_cache()
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|(key, _)| key == body_key));
+        assert!(!full_stats_cache()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(key, _)| key == fs_key));
+        assert!(!coverage_cache().lock().unwrap().contains_key(cov_root));
+        assert!(!graph_result_cache()
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(key, _)| key == graph_key));
     }
 
     #[test]
