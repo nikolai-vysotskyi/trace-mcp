@@ -3,6 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import type { DetectedMcpClient } from './mcp-detector-types';
+import {
+  MCP_CLIENT_SPECS,
+  type McpClientFormat,
+  type McpClientName,
+  resolveMcpClientPath,
+} from './mcp-detector-registry';
 import { listOrchestratorConnectors, resolveOrchestratorCli } from './orchestrator';
 
 export * from './mcp-detector-types';
@@ -15,17 +21,97 @@ function readIfExists(filePath: string): string | null {
   }
 }
 
-function vscodeUserDir(
-  platform = os.platform(),
-  home = process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || os.homedir(),
-): string {
-  if (platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'Code', 'User');
+/** Either server key counts as configured (`trace-mcp` is the pre-TRA-611 name). */
+function hasServerKey(map: unknown): boolean {
+  if (!map || typeof map !== 'object') return false;
+  const m = map as Record<string, unknown>;
+  return 'trace' in m || 'trace-mcp' in m;
+}
+
+function parseJson(raw: string): Record<string, unknown> | null {
+  try {
+    return parseJsonc(raw) as Record<string, unknown> | null;
+  } catch {
+    return null;
   }
-  if (platform === 'win32') {
-    return path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'Code', 'User');
+}
+
+const CODEX_TOML_HEADER = /^\[mcp_servers\s*\.\s*["']?trace(?:-mcp)?["']?\s*(?:\.[^\]]*)?\]/m;
+
+/** `[[mcp_servers]]` array-of-tables (Mistral Vibe): any block whose `name` is trace. */
+function vibeHasTrace(content: string): boolean {
+  let inBlock = false;
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim();
+    if (/^\[\[\s*mcp_servers\s*\]\]$/.test(line)) {
+      inBlock = true;
+      continue;
+    }
+    if (inBlock && line.startsWith('[')) {
+      // A sub-table (`[mcp_servers.auth]`) belongs to the current block; a
+      // fresh array element or unrelated table ends it.
+      if (!/^\[\s*mcp_servers\./.test(line)) inBlock = false;
+      continue;
+    }
+    if (!inBlock) continue;
+    if (/^name\s*=\s*["']trace(?:-mcp)?["']/.test(line)) return true;
   }
-  return path.join(home, '.config', 'Code', 'User');
+  return false;
+}
+
+function probeTraceEntry(format: McpClientFormat, raw: string): boolean {
+  switch (format) {
+    case 'amp-jsonc': {
+      const parsed = parseJson(raw);
+      return hasServerKey(parsed?.['amp.mcpServers']);
+    }
+    case 'zed-jsonc': {
+      const parsed = parseJson(raw);
+      return hasServerKey(parsed?.context_servers);
+    }
+    case 'opencode-json':
+    case 'crush-json': {
+      const parsed = parseJson(raw);
+      const mcp = parsed?.mcp as Record<string, unknown> | undefined;
+      if (hasServerKey(mcp)) return true;
+      return hasServerKey(mcp?.servers);
+    }
+    case 'codex-toml':
+      return CODEX_TOML_HEADER.test(raw);
+    case 'vibe-toml':
+      return vibeHasTrace(raw);
+    case 'hermes-yaml':
+      return /^mcp_servers\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
+    case 'goose-yaml':
+      return /^extensions\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
+    case 'mcp-servers':
+    case 'factory-json':
+    case 'muse-json':
+    default: {
+      const parsed = parseJson(raw);
+      return hasServerKey(parsed?.mcpServers);
+    }
+  }
+}
+
+/** True when the workspace is a JetBrains IDE config dir with an mcpServer.xml. */
+function detectJetbrains(home: string, platform: string): string | null {
+  const jbConfigBase =
+    platform === 'darwin'
+      ? path.join(home, 'Library', 'Application Support', 'JetBrains')
+      : platform === 'win32'
+        ? path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'JetBrains')
+        : path.join(home, '.config', 'JetBrains');
+  if (!fs.existsSync(jbConfigBase)) return null;
+  try {
+    for (const dir of fs.readdirSync(jbConfigBase)) {
+      const mcpXml = path.join(jbConfigBase, dir, 'options', 'mcpServer.xml');
+      if (fs.existsSync(mcpXml)) return mcpXml;
+    }
+  } catch {
+    /* can't read dir */
+  }
+  return null;
 }
 
 /**
@@ -33,165 +119,71 @@ function vscodeUserDir(
  * Reused across the CLI init command and Electron desktop app.
  */
 export function detectMcpClients(projectRoot?: string, customHome?: string): DetectedMcpClient[] {
-  const HOME = customHome?.trim() || process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || os.homedir();
+  const HOME =
+    customHome?.trim() || process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || os.homedir();
   const platform = os.platform();
   const clients: DetectedMcpClient[] = [];
-
-  const checkConfig = (name: DetectedMcpClient['name'], configPath: string) => {
-    try {
-      const raw = readIfExists(configPath);
-      if (raw === null) return;
-      const content = JSON.parse(raw);
-      // Either server key counts as configured. TRA-610 renames the entry
-      // `trace-mcp` → `trace`; which of the two it is drives no UI here, and
-      // the Migrate affordance reads `clients status`, which can tell them
-      // apart. This only answers "is it wired up at all".
-      const servers = content?.mcpServers;
-      const hasTraceMcp = !!(servers?.['trace'] ?? servers?.['trace-mcp']);
-      clients.push({ name, configPath, hasTraceMcp });
-    } catch {
-      // Malformed JSON — still report as detected but without trace-mcp
-      clients.push({ name, configPath, hasTraceMcp: false });
-    }
+  const ctx = {
+    home: HOME,
+    projectRoot,
+    platform,
+    env: process.env,
+    exists: (p: string) => fs.existsSync(p),
+    join: path.join,
   };
 
-  // Claude Code: project-level .mcp.json (only if projectRoot given)
+  const pushFile = (name: McpClientName, configPath: string, format: McpClientFormat): void => {
+    const raw = readIfExists(configPath);
+    if (raw === null) return;
+    let hasTraceMcp = false;
+    try {
+      hasTraceMcp = probeTraceEntry(format, raw);
+    } catch {
+      hasTraceMcp = false;
+    }
+    clients.push({ name, configPath, hasTraceMcp });
+  };
+
+  // Claude Code and Claw Code read both a project file and a global file (and
+  // Claude Code also accepts mcpServers in ~/.claude/settings.json) — report
+  // every file that exists, project first, matching their own search order.
   if (projectRoot) {
-    checkConfig('claude-code', path.join(projectRoot, '.mcp.json'));
+    pushFile('claude-code', path.join(projectRoot, '.mcp.json'), 'mcp-servers');
   }
-  // Claude Code: global — mcpServers can live in either file
-  checkConfig('claude-code', path.join(HOME, '.claude.json'));
-  checkConfig('claude-code', path.join(HOME, '.claude', 'settings.json'));
+  pushFile('claude-code', path.join(HOME, '.claude.json'), 'mcp-servers');
+  pushFile('claude-code', path.join(HOME, '.claude', 'settings.json'), 'mcp-servers');
 
-  // Claw Code: project-level .claw.json
   if (projectRoot) {
-    checkConfig('claw-code', path.join(projectRoot, '.claw.json'));
+    pushFile('claw-code', path.join(projectRoot, '.claw.json'), 'mcp-servers');
   }
-  // Claw Code: global settings
-  checkConfig('claw-code', path.join(HOME, '.claw', 'settings.json'));
+  pushFile('claw-code', path.join(HOME, '.claw', 'settings.json'), 'mcp-servers');
 
-  // Claude Desktop
-  if (platform === 'darwin') {
-    checkConfig(
-      'claude-desktop',
-      path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
-    );
-  } else if (platform === 'win32') {
-    const appData = process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming');
-    checkConfig('claude-desktop', path.join(appData, 'Claude', 'claude_desktop_config.json'));
-  }
+  for (const spec of MCP_CLIENT_SPECS) {
+    if (spec.name === 'claude-code' || spec.name === 'claw-code') continue;
+    // Manual clients have no file to probe; JetBrains / Warp / Orchestrator
+    // have their own presence checks below.
+    if (spec.format === 'manual' || spec.format === 'orchestrator') continue;
+    if (spec.name === 'jetbrains-ai' || spec.name === 'warp') continue;
 
-  // Cursor: global first, then project-level
-  checkConfig('cursor', path.join(HOME, '.cursor', 'mcp.json'));
-  if (projectRoot && !clients.some((c) => c.name === 'cursor')) {
-    checkConfig('cursor', path.join(projectRoot, '.cursor', 'mcp.json'));
-  }
-
-  // Windsurf: global first, then project-level
-  checkConfig('windsurf', path.join(HOME, '.windsurf', 'mcp.json'));
-  if (projectRoot && !clients.some((c) => c.name === 'windsurf')) {
-    checkConfig('windsurf', path.join(projectRoot, '.windsurf', 'mcp.json'));
-  }
-
-  // Continue: global mcpServers dir first, then project-level
-  checkConfig('continue', path.join(HOME, '.continue', 'mcpServers', 'mcp.json'));
-  if (projectRoot && !clients.some((c) => c.name === 'continue')) {
-    checkConfig('continue', path.join(projectRoot, '.continue', 'mcpServers', 'mcp.json'));
-  }
-
-  // Junie: global ~/.junie/mcp/mcp.json, project .junie/mcp/mcp.json
-  checkConfig('junie', path.join(HOME, '.junie', 'mcp', 'mcp.json'));
-  if (projectRoot && !clients.some((c) => c.name === 'junie')) {
-    checkConfig('junie', path.join(projectRoot, '.junie', 'mcp', 'mcp.json'));
+    const globalPath = resolveMcpClientPath(spec.name, 'global', ctx);
+    if (globalPath && fs.existsSync(globalPath)) {
+      pushFile(spec.name, globalPath, spec.format);
+      continue;
+    }
+    if (projectRoot && !spec.alwaysGlobal && spec.projectPath) {
+      const projPath = spec.projectPath(ctx);
+      if (projPath && fs.existsSync(projPath)) {
+        pushFile(spec.name, projPath, spec.format);
+      }
+    }
   }
 
   // JetBrains AI Assistant: detect via IDE mcpServer.xml in JetBrains config dirs
   {
-    const jbConfigBase =
-      platform === 'darwin'
-        ? path.join(HOME, 'Library', 'Application Support', 'JetBrains')
-        : platform === 'win32'
-          ? path.join(process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming'), 'JetBrains')
-          : path.join(HOME, '.config', 'JetBrains');
-
-    if (fs.existsSync(jbConfigBase)) {
-      try {
-        const dirs = fs.readdirSync(jbConfigBase);
-        for (const dir of dirs) {
-          const mcpXml = path.join(jbConfigBase, dir, 'options', 'mcpServer.xml');
-          if (fs.existsSync(mcpXml)) {
-            // Found at least one JetBrains IDE with MCP support
-            clients.push({ name: 'jetbrains-ai', configPath: mcpXml, hasTraceMcp: false });
-            break;
-          }
-        }
-      } catch {
-        /* can't read dir */
-      }
+    const mcpXml = detectJetbrains(HOME, platform);
+    if (mcpXml) {
+      clients.push({ name: 'jetbrains-ai', configPath: mcpXml, hasTraceMcp: false });
     }
-  }
-
-  // Codex: global ~/.codex/config.toml, project .codex/config.toml
-  {
-    const checkToml = (name: DetectedMcpClient['name'], tomlPath: string) => {
-      try {
-        const content = readIfExists(tomlPath);
-        if (content === null) return;
-        const hasTraceMcp = /\[mcp_servers\s*\.\s*["']?trace(-mcp)?["']?\s*\]/.test(content);
-        clients.push({ name, configPath: tomlPath, hasTraceMcp });
-      } catch {
-        clients.push({ name, configPath: tomlPath, hasTraceMcp: false });
-      }
-    };
-
-    checkToml('codex', path.join(HOME, '.codex', 'config.toml'));
-    if (projectRoot && !clients.some((c) => c.name === 'codex')) {
-      checkToml('codex', path.join(projectRoot, '.codex', 'config.toml'));
-    }
-  }
-
-  // AMP (Sourcegraph): JSON/JSONC at ~/.config/amp/settings.json[c],
-  // workspace at .amp/settings.json[c]. Top-level key is `amp.mcpServers`
-  // (note the literal dot in the key name — flat key, not nested under `amp`).
-  // Parsed structurally rather than matched by regex: these files carry
-  // comments, and a commented-out entry is not a configured server.
-  {
-    const checkAmp = (configPath: string) => {
-      try {
-        const content = readIfExists(configPath);
-        if (content === null) return;
-        const parsed = parseJsonc(content) as Record<string, unknown> | null;
-        const servers = parsed?.['amp.mcpServers'] as Record<string, unknown> | undefined;
-        const hasTraceMcp = !!(servers?.['trace'] ?? servers?.['trace-mcp']);
-        clients.push({ name: 'amp', configPath, hasTraceMcp });
-      } catch {
-        clients.push({ name: 'amp', configPath, hasTraceMcp: false });
-      }
-    };
-    const ampUserBase = path.join(HOME, '.config', 'amp');
-    for (const file of ['settings.jsonc', 'settings.json']) {
-      const p = path.join(ampUserBase, file);
-      if (fs.existsSync(p)) {
-        checkAmp(p);
-        break;
-      }
-    }
-    if (projectRoot && !clients.some((c) => c.name === 'amp')) {
-      const ampProjectBase = path.join(projectRoot, '.amp');
-      for (const file of ['settings.jsonc', 'settings.json']) {
-        const p = path.join(ampProjectBase, file);
-        if (fs.existsSync(p)) {
-          checkAmp(p);
-          break;
-        }
-      }
-    }
-  }
-
-  // Factory Droid: JSON at ~/.factory/mcp.json (user) or .factory/mcp.json (project).
-  checkConfig('factory-droid', path.join(HOME, '.factory', 'mcp.json'));
-  if (projectRoot && !clients.some((c) => c.name === 'factory-droid')) {
-    checkConfig('factory-droid', path.join(projectRoot, '.factory', 'mcp.json'));
   }
 
   // Warp: detection via app presence
@@ -221,135 +213,6 @@ export function detectMcpClients(projectRoot?: string, customHome?: string): Det
         configPath: '<Warp Settings → Agents → MCP servers>',
         hasTraceMcp: false,
       });
-    }
-  }
-
-  // Hermes Agent: always-global YAML config at ~/.hermes/config.yaml (or $HERMES_HOME).
-  {
-    const hermesHome = process.env.HERMES_HOME ?? path.join(HOME, '.hermes');
-    const yamlPath = path.join(hermesHome, 'config.yaml');
-    try {
-      const content = readIfExists(yamlPath);
-      if (content !== null) {
-        const hasTraceMcp = /^mcp_servers\s*:\s*$[\s\S]*?^\s+trace(-mcp)?\s*:/m.test(content);
-        clients.push({ name: 'hermes', configPath: yamlPath, hasTraceMcp });
-      }
-    } catch {
-      clients.push({ name: 'hermes', configPath: yamlPath, hasTraceMcp: false });
-    }
-  }
-
-  const vscUser = vscodeUserDir(platform, HOME);
-
-  // Cline
-  {
-    const clineDir = path.join(
-      vscUser,
-      'globalStorage',
-      'saoudrizwan.claude-dev',
-      'settings',
-    );
-    if (fs.existsSync(clineDir)) {
-      checkConfig('cline', path.join(clineDir, 'cline_mcp_settings.json'));
-    }
-  }
-
-  // KiloCode
-  {
-    const kiloDir = path.join(vscUser, 'globalStorage', 'kilocode.kilo-code', 'settings');
-    if (fs.existsSync(kiloDir)) {
-      checkConfig('kilocode', path.join(kiloDir, 'mcp_settings.json'));
-    }
-  }
-
-  // Antigravity (Google agentic IDE) lives under ~/.gemini/config/.
-  // ~/.gemini/settings.json belonged to the deprecated Gemini CLI (removed in
-  // TRA-1931) and is deliberately never read: each checkConfig reads exactly
-  // one path (TRA-1659).
-  checkConfig('antigravity', path.join(HOME, '.gemini', 'config', 'mcp_config.json'));
-
-  // Zed: `context_servers` (not `mcpServers`) in settings.json. Manual
-  // entries carry source:"custom"; either server key counts as configured.
-  // User file ~/.config/zed (macOS/Linux; $XDG_CONFIG_HOME honored), project
-  // .zed/settings.json. Source: https://zed.dev/docs/ai/mcp (TRA-1658).
-  {
-    const checkZed = (configPath: string) => {
-      try {
-        const content = readIfExists(configPath);
-        if (content === null) return;
-        const parsed = parseJsonc(content) as Record<string, unknown> | null;
-        const servers = parsed?.context_servers as Record<string, unknown> | undefined;
-        const hasTraceMcp = !!(servers?.['trace'] ?? servers?.['trace-mcp']);
-        clients.push({ name: 'zed', configPath, hasTraceMcp });
-      } catch {
-        clients.push({ name: 'zed', configPath, hasTraceMcp: false });
-      }
-    };
-    const xdg = process.env.XDG_CONFIG_HOME?.trim();
-    const zedUserPath =
-      platform === 'win32'
-        ? path.join(
-            process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming'),
-            'Zed',
-            'settings.json',
-          )
-        : path.join(xdg ? xdg : path.join(HOME, '.config'), 'zed', 'settings.json');
-    checkZed(zedUserPath);
-    if (projectRoot && !clients.some((c) => c.name === 'zed')) {
-      checkZed(path.join(projectRoot, '.zed', 'settings.json'));
-    }
-  }
-
-  // MiniMax Code: standard mcpServers JSON, global-only. Primary
-  // ~/.minimax/mcp.json (also <dir>/mcp/mcp.json), legacy ~/.mavis
-  // equivalents — first existing file wins, mirroring the writer
-  // (TRA-1670).
-  for (const p of [
-    path.join(HOME, '.minimax', 'mcp.json'),
-    path.join(HOME, '.minimax', 'mcp', 'mcp.json'),
-    path.join(HOME, '.mavis', 'mcp', 'mcp.json'),
-    path.join(HOME, '.mavis', 'mcp.json'),
-  ]) {
-    if (fs.existsSync(p)) {
-      checkConfig('minimax-code', p);
-      break;
-    }
-  }
-
-  // Kimi Code CLI
-  checkConfig('kimi', path.join(HOME, '.kimi', 'mcp.json'));
-
-  // OpenCode: JSON/JSONC with `mcp` key at ~/.config/opencode/opencode.json[c] (user)
-  // or opencode.json[c] (project).
-  {
-    const checkOpenCode = (configPath: string) => {
-      try {
-        const content = readIfExists(configPath);
-        if (content === null) return;
-        const parsed = parseJsonc(content) as Record<string, unknown> | null;
-        const servers = parsed?.mcp as Record<string, unknown> | undefined;
-        const hasTraceMcp = !!(servers?.['trace'] ?? servers?.['trace-mcp']);
-        clients.push({ name: 'opencode', configPath, hasTraceMcp });
-      } catch {
-        clients.push({ name: 'opencode', configPath, hasTraceMcp: false });
-      }
-    };
-    const openCodeUserBase = path.join(HOME, '.config', 'opencode');
-    for (const file of ['opencode.jsonc', 'opencode.json']) {
-      const p = path.join(openCodeUserBase, file);
-      if (fs.existsSync(p)) {
-        checkOpenCode(p);
-        break;
-      }
-    }
-    if (projectRoot && !clients.some((c) => c.name === 'opencode')) {
-      for (const file of ['opencode.jsonc', 'opencode.json']) {
-        const p = path.join(projectRoot, file);
-        if (fs.existsSync(p)) {
-          checkOpenCode(p);
-          break;
-        }
-      }
     }
   }
 

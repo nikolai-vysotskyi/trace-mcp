@@ -25,6 +25,21 @@ import {
   runOrchestratorCli,
 } from '../../packages/app/src/shared/orchestrator.js';
 import type { DetectedMcpClient, InitStepResult } from './types.js';
+import {
+  ALL_MCP_CLIENT_NAMES as REGISTRY_ALL_MCP_CLIENT_NAMES,
+  ALWAYS_GLOBAL_CLIENTS as REGISTRY_ALWAYS_GLOBAL_CLIENTS,
+  CLAUDE_FAMILY_CONFIG_DIR as REGISTRY_CLAUDE_FAMILY_CONFIG_DIR,
+  getMcpClientSpec,
+  MCP_CLIENT_PICKUP as REGISTRY_MCP_CLIENT_PICKUP,
+  resolveMcpClientPath,
+  type McpClientFormat,
+  type McpClientName,
+  type McpClientPathContext,
+  type McpClientPickup,
+  type McpClientSpec,
+} from '../../packages/app/src/shared/mcp-detector-registry.js';
+
+export type { McpClientPickup };
 
 function getHome(): string {
   return getHomeDir();
@@ -1561,63 +1576,8 @@ function writeCodexTomlEntry(configPath: string, entry: McpServerEntry): 'create
  * nothing". Never add a running-guard off this table: only a proven
  * background rewrite earns one, and only `claude-desktop` has it.
  */
-export type McpClientPickup = 'hot-reload' | 'reload-window' | 'restart-session' | 'restart-app';
-
-export const MCP_CLIENT_PICKUP: Record<DetectedMcpClient['name'], McpClientPickup | null> = {
-  // No hot-reload; open feature requests (anomalyco/claude-code#40059, #24057, #13281).
-  'claude-code': 'restart-session',
-  // CLI agent, same shape as claude-code (conservative — no pickup docs found).
-  'claw-code': 'restart-session',
-  // Reads the config at launch (plus the background-rewrite clobber above).
-  'claude-desktop': 'restart-app',
-  // cursor.com/docs/mcp: "Save the file and restart Cursor". Community reports
-  // auto-detect, but 2026 regressions show only a full restart is reliable.
-  cursor: 'restart-app',
-  // Refresh button in Manage MCPs re-reads mcp_config.json, no restart
-  // (docs.devin.ai/windsurf/plugins/cascade/mcp); a window reload also applies.
-  windsurf: 'reload-window',
-  // "Continue: Reload Configuration" command / reload the extension
-  // (docs.continue.dev, connector.zone guides).
-  continue: 'reload-window',
-  // JetBrains docs ("Clients Auto-Configuration"): "Restart your client for
-  // the configuration to take effect".
-  junie: 'restart-app',
-  // Manual setup through the IDE — n/a.
-  'jetbrains-ai': null,
-  // Config shared by CLI/desktop/IDE; restart the client (docs, issue #7767).
-  codex: 'restart-session',
-  // Conservative — no pickup docs found for the YAML agent config.
-  hermes: 'restart-session',
-  // Guides: "Restart Amp" / "Restart VS Code and Amp CLI after making changes".
-  amp: 'restart-session',
-  // Manual setup through Warp Settings — n/a.
-  warp: null,
-  // Conservative — no pickup docs found for the CLI agent config.
-  'factory-droid': 'restart-session',
-  // McpHub watches cline_mcp_settings.json via chokidar and reconnects
-  // changed servers itself (cline/cline src/services/mcp/McpHub.ts).
-  cline: 'hot-reload',
-  // Cline fork, but the watcher's lineage in the current extension is
-  // unproven — conservative.
-  kilocode: 'reload-window',
-  // Reload window / manual server reload (antigravity.google/docs + guides).
-  antigravity: 'reload-window',
-  // No pickup confirmation in official docs (third-party guides claim saving
-  // settings.json restarts the context-server process). Conservative
-  // restart-app until verified on a live Zed (TRA-1658 review).
-  zed: 'restart-app',
-  // No pickup docs found; desktop app + CLI read the data-dir files at
-  // launch. Conservative restart-app (TRA-1670).
-  'minimax-code': 'restart-app',
-  // Conservative — no pickup docs found (kimi-cli reads ~/.kimi/mcp.json).
-  kimi: 'restart-session',
-  // Config + MCP servers are connected once at startup; hot-reload is an open
-  // feature request (anomalyco/opencode#39987).
-  opencode: 'restart-session',
-  // Connectors are read when a session starts; sessions already open keep the
-  // connectors they started with (ao connector --help).
-  orchestrator: 'restart-session',
-};
+export const MCP_CLIENT_PICKUP: Record<McpClientName, McpClientPickup | null> =
+  REGISTRY_MCP_CLIENT_PICKUP;
 
 /**
  * Per-client config status:
@@ -1691,11 +1651,10 @@ export interface McpClientStatus {
  * exported so `clients update` targets exactly the same set without a second,
  * possibly-drifting list.
  */
-export const CLAUDE_FAMILY_CONFIG_DIR: Partial<Record<DetectedMcpClient['name'], string>> = {
-  'claude-code': '.claude',
-  'claude-desktop': '.claude',
-  'claw-code': '.claw',
-};
+export const CLAUDE_FAMILY_CONFIG_DIR: Partial<Record<DictClientName, string>> =
+  REGISTRY_CLAUDE_FAMILY_CONFIG_DIR;
+
+type DictClientName = DetectedMcpClient['name'];
 
 /** PreToolUse redirect state: only the Claude family runs hooks (TRA-1698). */
 function detectHookState(name: DetectedMcpClient['name']): ClientHookState {
@@ -1717,45 +1676,15 @@ function detectEnforcementLevel(name: DetectedMcpClient['name']): EnforcementLev
 }
 
 /** Every client we know how to surface in `clients status`. */
-export const ALL_MCP_CLIENT_NAMES: ReadonlyArray<DetectedMcpClient['name']> = [
-  'claude-code',
-  'claw-code',
-  'claude-desktop',
-  'cursor',
-  'windsurf',
-  'continue',
-  'junie',
-  'codex',
-  'amp',
-  'factory-droid',
-  'hermes',
-  'jetbrains-ai',
-  'warp',
-  'cline',
-  'kilocode',
-  'antigravity',
-  'minimax-code',
-  'zed',
-  'kimi',
-  'opencode',
-  'orchestrator',
-];
+export const ALL_MCP_CLIENT_NAMES: ReadonlyArray<DetectedMcpClient['name']> =
+  REGISTRY_ALL_MCP_CLIENT_NAMES;
 
 /**
  * Clients whose config file is user-level no matter which scope was asked
  * for — `getConfigPath` ignores `projectRoot` for these, so a project-scoped
  * run would otherwise pin one project's path into a shared global file.
  */
-const ALWAYS_GLOBAL_CLIENTS: ReadonlySet<DetectedMcpClient['name']> = new Set([
-  'claude-desktop',
-  'hermes',
-  'cline',
-  'kilocode',
-  'antigravity',
-  'minimax-code',
-  'kimi',
-  'orchestrator',
-]);
+const ALWAYS_GLOBAL_CLIENTS = REGISTRY_ALWAYS_GLOBAL_CLIENTS;
 
 /**
  * Build the entry we'd write for `name` right now. Single source of truth
@@ -2106,185 +2035,21 @@ export function getProjectPromptsStatus(projectRoot: string): ProjectPromptsStat
   };
 }
 
+function clientPathContext(projectRoot?: string): McpClientPathContext {
+  return {
+    home: getHome(),
+    projectRoot,
+    platform: process.platform,
+    env: process.env,
+    exists: (p: string) => fs.existsSync(p),
+    join: (...parts: string[]) => path.join(...parts),
+  };
+}
+
 export function getConfigPath(
   name: DetectedMcpClient['name'],
   projectRoot: string,
   scope: McpScope,
 ): string | null {
-  switch (name) {
-    case 'claude-code':
-      return scope === 'global'
-        ? path.join(getHome(), '.claude.json') // user-level MCP in Claude Code
-        : path.join(projectRoot, '.mcp.json');
-    case 'claw-code':
-      return scope === 'global'
-        ? path.join(getHome(), '.claw', 'settings.json')
-        : path.join(projectRoot, '.claw.json');
-    case 'claude-desktop':
-      // Claude Desktop is always global
-      return process.platform === 'darwin'
-        ? path.join(
-            getHome(),
-            'Library',
-            'Application Support',
-            'Claude',
-            'claude_desktop_config.json',
-          )
-        : path.join(
-            process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-            'Claude',
-            'claude_desktop_config.json',
-          );
-    case 'cursor':
-      return scope === 'global'
-        ? path.join(getHome(), '.cursor', 'mcp.json')
-        : path.join(projectRoot, '.cursor', 'mcp.json');
-    case 'windsurf':
-      return scope === 'global'
-        ? path.join(getHome(), '.windsurf', 'mcp.json')
-        : path.join(projectRoot, '.windsurf', 'mcp.json');
-    case 'continue':
-      return scope === 'global'
-        ? path.join(getHome(), '.continue', 'mcpServers', 'mcp.json')
-        : path.join(projectRoot, '.continue', 'mcpServers', 'mcp.json');
-    case 'junie':
-      return scope === 'global'
-        ? path.join(getHome(), '.junie', 'mcp', 'mcp.json')
-        : path.join(projectRoot, '.junie', 'mcp', 'mcp.json');
-    case 'codex':
-      return scope === 'global'
-        ? path.join(getHome(), '.codex', 'config.toml')
-        : path.join(projectRoot, '.codex', 'config.toml');
-    case 'jetbrains-ai':
-      return null; // Configured through IDE Settings UI, not a file we can write
-    case 'warp':
-      return null; // Configured through Warp Settings UI; cloud-synced storage
-    case 'amp': {
-      const base =
-        scope === 'global'
-          ? path.join(getHome(), '.config', 'amp')
-          : path.join(projectRoot, '.amp');
-      // Prefer existing .jsonc, fall back to .json. Otherwise create .json.
-      const jsoncPath = path.join(base, 'settings.jsonc');
-      const jsonPath = path.join(base, 'settings.json');
-      if (fs.existsSync(jsoncPath)) return jsoncPath;
-      if (fs.existsSync(jsonPath)) return jsonPath;
-      return jsonPath;
-    }
-    case 'factory-droid':
-      return scope === 'global'
-        ? path.join(getHome(), '.factory', 'mcp.json')
-        : path.join(projectRoot, '.factory', 'mcp.json');
-    case 'hermes':
-      // Hermes Agent is always-global; project scope is a no-op here.
-      return path.join(process.env.HERMES_HOME ?? path.join(getHome(), '.hermes'), 'config.yaml');
-    case 'cline':
-      // Cline (VS Code extension saoudrizwan.claude-dev): standard mcpServers JSON,
-      // global-only (lives in VS Code globalStorage, no per-project variant).
-      // Source: cline_mcp_settings.json documented shape.
-      return path.join(
-        vscodeUserDir(),
-        'globalStorage',
-        'saoudrizwan.claude-dev',
-        'settings',
-        'cline_mcp_settings.json',
-      );
-    case 'kilocode':
-      // KiloCode legacy VS Code extension (kilocode.kilo-code): standard mcpServers
-      // JSON, global-only. The newer CLI (>= v7) uses a non-standard ~/.config/kilo/
-      // kilo.jsonc shape we deliberately do not write; we target the standard
-      // extension config only.
-      return path.join(
-        vscodeUserDir(),
-        'globalStorage',
-        'kilocode.kilo-code',
-        'settings',
-        'mcp_settings.json',
-      );
-    case 'antigravity':
-      // Antigravity (Google agentic IDE): standard mcpServers JSON, global-only.
-      // Source: ~/.gemini/config/mcp_config.json — NOT ~/.gemini/settings.json,
-      // which belonged to the deprecated Gemini CLI (removed in TRA-1931).
-      // Same parent dir, different file; the writer/detector must never touch
-      // settings.json (TRA-1659).
-      return path.join(getHome(), '.gemini', 'config', 'mcp_config.json');
-    case 'zed': {
-      // Zed: `context_servers` in settings.json (not `mcpServers`). User file
-      // ~/.config/zed (macOS/Linux; $XDG_CONFIG_HOME honored on Linux),
-      // %APPDATA%\Zed on Windows; project layer <project>/.zed/settings.json
-      // overrides it. Source: https://zed.dev/docs/ai/mcp
-      if (scope === 'project') return path.join(projectRoot, '.zed', 'settings.json');
-      if (process.platform === 'win32') {
-        return path.join(
-          process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-          'Zed',
-          'settings.json',
-        );
-      }
-      const xdg = process.env.XDG_CONFIG_HOME?.trim();
-      return path.join(xdg ? xdg : path.join(getHome(), '.config'), 'zed', 'settings.json');
-    }
-    case 'minimax-code': {
-      // MiniMax Code (open-source, MIT): standard mcpServers JSON, global-only.
-      // Primary data dir ~/.minimax (their resolver migrates ~/.mavis itself);
-      // both <dir>/mcp.json and <dir>/mcp/mcp.json are read, writes go to
-      // <dir>/mcp.json. Prefer an existing file so we edit where the user's
-      // data is; create at the primary otherwise. Their own CLI writes the
-      // project layer <project>/.mcp.json (shared filename/shape with Claude
-      // Code, which reads it too), so init targets global only.
-      // Source: MiniMax-AI/minimax-code,
-      // packages/local-runtime-v2/src/service/mcp/ (TRA-1670).
-      const candidates = [
-        path.join(getHome(), '.minimax', 'mcp.json'),
-        path.join(getHome(), '.minimax', 'mcp', 'mcp.json'),
-        path.join(getHome(), '.mavis', 'mcp', 'mcp.json'),
-        path.join(getHome(), '.mavis', 'mcp.json'),
-      ];
-      return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
-    }
-    case 'kimi':
-      // Kimi Code CLI (Moonshot): standard mcpServers JSON at ~/.kimi/mcp.json,
-      // global-only. Source: https://moonshotai.github.io/kimi-cli/en/customization/mcp.html
-      return path.join(getHome(), '.kimi', 'mcp.json');
-    case 'opencode': {
-      if (scope === 'global') {
-        const dir = path.join(getHome(), '.config', 'opencode');
-        const jsonc = path.join(dir, 'opencode.jsonc');
-        return fs.existsSync(jsonc) ? jsonc : path.join(dir, 'opencode.json');
-      }
-      const projJsonc = path.join(projectRoot, 'opencode.jsonc');
-      return fs.existsSync(projJsonc) ? projJsonc : path.join(projectRoot, 'opencode.json');
-    }
-    case 'orchestrator':
-      // Connectors are managed through `ao connector` against the local
-      // daemon, not a config file trace-mcp writes. Status/config helpers
-      // resolve the CLI path directly so the launcher health scan never
-      // mistakes the binary for a JSON config.
-      return null;
-    default:
-      return null;
-  }
-}
-
-/**
- * VS Code User data dir — Cline and KiloCode (VS Code extensions) store their
- * MCP settings under globalStorage/<extension-id>/settings/ inside it. Verified
- * per-OS locations (mid-2026):
- *   macOS:   ~/Library/Application Support/Code/User
- *   Windows: %APPDATA%\Code\User
- *   Linux:   ~/.config/Code/User
- * Source: https://code.visualstudio.com/docs/getstarted/settings#_settings-file-locations
- */
-function vscodeUserDir(): string {
-  if (process.platform === 'darwin') {
-    return path.join(getHome(), 'Library', 'Application Support', 'Code', 'User');
-  }
-  if (process.platform === 'win32') {
-    return path.join(
-      process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-      'Code',
-      'User',
-    );
-  }
-  return path.join(getHome(), '.config', 'Code', 'User');
+  return resolveMcpClientPath(name, scope, clientPathContext(projectRoot));
 }

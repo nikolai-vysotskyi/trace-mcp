@@ -1,25 +1,6 @@
-export type DetectedMcpClientName =
-  | 'claude-code'
-  | 'claw-code'
-  | 'claude-desktop'
-  | 'cursor'
-  | 'windsurf'
-  | 'continue'
-  | 'junie'
-  | 'jetbrains-ai'
-  | 'codex'
-  | 'hermes'
-  | 'amp'
-  | 'warp'
-  | 'factory-droid'
-  | 'cline'
-  | 'kilocode'
-  | 'antigravity'
-  | 'minimax-code'
-  | 'zed'
-  | 'kimi'
-  | 'opencode'
-  | 'orchestrator';
+import type { McpClientName } from './mcp-detector-registry';
+
+export type DetectedMcpClientName = McpClientName;
 
 export interface DetectedMcpClient {
   name: DetectedMcpClientName;
@@ -27,26 +8,6 @@ export interface DetectedMcpClient {
   hasTraceMcp: boolean;
 }
 
-export const MCP_CLIENT_DISPLAY_NAMES: Record<DetectedMcpClientName, string> = {
-  'claude-code': 'Claude Code',
-  'claw-code': 'Claw Code',
-  'claude-desktop': 'Claude Desktop',
-  cursor: 'Cursor',
-  windsurf: 'Windsurf',
-  continue: 'Continue',
-  junie: 'Junie',
-  'jetbrains-ai': 'JetBrains AI Assistant',
-  codex: 'Codex',
-  hermes: 'Hermes Agent',
-  amp: 'AMP',
-  warp: 'Warp',
-  'factory-droid': 'Factory Droid',
-  cline: 'Cline',
-  kilocode: 'KiloCode',
-  antigravity: 'Antigravity',
-  'minimax-code': 'MiniMax Code',
-  zed: 'Zed',
-  kimi: 'Kimi Code CLI',
-  opencode: 'OpenCode',
-  orchestrator: 'Orchestrator',
-};
+// Re-exported here so existing app imports keep working. New code can import
+// the registry directly (`mcp-detector-registry`).
+export { MCP_CLIENT_DISPLAY_NAMES } from './mcp-detector-registry';
