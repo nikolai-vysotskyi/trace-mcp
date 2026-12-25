@@ -38,6 +38,9 @@ beforeEach(async () => {
   vi.stubEnv('COPILOT_HOME', '');
   vi.stubEnv('VIBE_HOME', '');
   vi.stubEnv('HERMES_HOME', '');
+  vi.stubEnv('AUTOHAND_HOME', '');
+  vi.stubEnv('CODEWHALE_MCP_CONFIG', '');
+  vi.stubEnv('DEEPSEEK_MCP_CONFIG', '');
   vi.stubEnv('PATH', path.join(sandbox, 'empty-path'));
   vi.stubEnv('AO_INSTALL_BIN_DIR', '');
   vi.stubEnv('TRACE_MCP_AO_BIN', '');
@@ -689,6 +692,279 @@ describe('Windsurf config path', () => {
     expect(fs.existsSync(path.join(fakeHome, '.codeium', 'windsurf', 'mcp_config.json'))).toBe(
       false,
     );
+  });
+});
+
+describe('docs-verified clients', () => {
+  it('mastra-code: standard mcpServers JSON globally and per project without cwd', () => {
+    const globalFile = path.join(fakeHome, '.mastracode', 'mcp.json');
+    expect(getConfigPath('mastra-code', projectRoot, 'global')).toBe(globalFile);
+    const [step] = configureMcpClients(['mastra-code'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('created');
+    expect(step.target).toBe(globalFile);
+    const parsed = JSON.parse(fs.readFileSync(globalFile, 'utf-8'));
+    expect(parsed.mcpServers.trace).toEqual({ command: getLauncherPath(), args: ['serve'] });
+    expect(statusOf('mastra-code').status).toBe('up_to_date');
+    expect(configureMcpClients(['mastra-code'], projectRoot, { scope: 'global' })[0].action).toBe(
+      'already_configured',
+    );
+
+    const projectFile = path.join(projectRoot, '.mastracode', 'mcp.json');
+    expect(getConfigPath('mastra-code', projectRoot, 'project')).toBe(projectFile);
+    configureMcpClients(['mastra-code'], projectRoot, { scope: 'project' });
+    const projectEntry = JSON.parse(fs.readFileSync(projectFile, 'utf-8')).mcpServers.trace;
+    expect(projectEntry).toEqual({ command: getLauncherPath(), args: ['serve'] });
+    expect(projectEntry.cwd).toBeUndefined();
+    expect(statusOf('mastra-code', 'project').status).toBe('up_to_date');
+
+    removeMcpClients(['mastra-code'], projectRoot, { scope: 'global' });
+    expect(statusOf('mastra-code').status).toBe('missing');
+  });
+
+  it('open-interpreter: TOML [mcp_servers.trace] globally and in a trusted project', () => {
+    const globalFile = path.join(fakeHome, '.openinterpreter', 'config.toml');
+    expect(getConfigPath('open-interpreter', projectRoot, 'global')).toBe(globalFile);
+    const [step] = configureMcpClients(['open-interpreter'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('created');
+    expect(step.target).toBe(globalFile);
+    const content = fs.readFileSync(globalFile, 'utf-8');
+    expect(content).toContain('[mcp_servers.trace]');
+    expect(content).toContain(`command = "${getLauncherPath()}"`);
+    expect(content).toContain('args = ["serve"]');
+    expect(content).not.toContain('cwd =');
+    expect(statusOf('open-interpreter').status).toBe('up_to_date');
+    expect(
+      configureMcpClients(['open-interpreter'], projectRoot, { scope: 'global' })[0].action,
+    ).toBe('already_configured');
+
+    const projectFile = path.join(projectRoot, '.openinterpreter', 'config.toml');
+    expect(getConfigPath('open-interpreter', projectRoot, 'project')).toBe(projectFile);
+    configureMcpClients(['open-interpreter'], projectRoot, { scope: 'project' });
+    const projectContent = fs.readFileSync(projectFile, 'utf-8');
+    expect(projectContent).toContain('[mcp_servers.trace]');
+    expect(projectContent).toContain(`cwd = "${projectRoot}"`);
+    expect(statusOf('open-interpreter', 'project').status).toBe('up_to_date');
+
+    removeMcpClients(['open-interpreter'], projectRoot, { scope: 'global' });
+    expect(statusOf('open-interpreter').status).toBe('missing');
+  });
+
+  it('codewhale: fresh files use servers (never both keys), preserves other servers', () => {
+    const target = path.join(fakeHome, '.codewhale', 'mcp.json');
+    expect(getConfigPath('codewhale', projectRoot, 'global')).toBe(target);
+    const [step] = configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('created');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(Object.keys(parsed)).toEqual(['servers']);
+    expect(parsed.servers.trace).toEqual({ command: getLauncherPath(), args: ['serve'] });
+    expect(parsed.mcpServers).toBeUndefined();
+    expect(statusOf('codewhale').status).toBe('up_to_date');
+
+    write(
+      target,
+      JSON.stringify({
+        servers: { other: { command: '/x/other', args: [] } },
+      }),
+    );
+    configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    const updated = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(updated.servers.other).toBeDefined();
+    expect(updated.servers.trace.args).toEqual(['serve']);
+    expect(updated.mcpServers).toBeUndefined();
+    expect(statusOf('codewhale').status).toBe('up_to_date');
+  });
+
+  it('codewhale: honors an existing mcpServers alias instead of adding servers', () => {
+    const target = path.join(fakeHome, '.codewhale', 'mcp.json');
+    write(
+      target,
+      JSON.stringify({
+        mcpServers: { other: { command: '/x/other', args: [] } },
+      }),
+    );
+    const [step] = configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.servers).toBeUndefined();
+    expect(parsed.mcpServers.other).toBeDefined();
+    expect(parsed.mcpServers.trace).toEqual({
+      command: getLauncherPath(),
+      args: ['serve'],
+    });
+    expect(statusOf('codewhale').status).toBe('up_to_date');
+
+    removeMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    const after = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(after.mcpServers.trace).toBeUndefined();
+    expect(after.mcpServers.other).toBeDefined();
+    expect(after.servers).toBeUndefined();
+    expect(statusOf('codewhale').status).toBe('missing');
+  });
+
+  it('codewhale: migrates a legacy trace-mcp key and clears a duplicate from the alias bucket', () => {
+    const target = path.join(fakeHome, '.codewhale', 'mcp.json');
+    write(
+      target,
+      JSON.stringify({
+        servers: {
+          'trace-mcp': { command: '/old/trace', args: ['serve'] },
+          other: { command: '/x/other', args: [] },
+        },
+        mcpServers: { trace: { command: '/old/trace', args: ['serve'] } },
+      }),
+    );
+    const status = statusOf('codewhale');
+    expect(status.status).toBe('stale');
+    expect(status.staleReason).toBe('legacy-key');
+    const [step] = configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.servers['trace-mcp']).toBeUndefined();
+    expect(parsed.servers.other).toBeDefined();
+    expect(parsed.servers.trace).toEqual({ command: getLauncherPath(), args: ['serve'] });
+    expect(parsed.mcpServers.trace).toBeUndefined();
+    expect(statusOf('codewhale').status).toBe('up_to_date');
+  });
+
+  it('codewhale: project .codewhale/mcp.json omits cwd, and env overrides the global path', () => {
+    const projectFile = path.join(projectRoot, '.codewhale', 'mcp.json');
+    expect(getConfigPath('codewhale', projectRoot, 'project')).toBe(projectFile);
+    configureMcpClients(['codewhale'], projectRoot, { scope: 'project' });
+    const entry = JSON.parse(fs.readFileSync(projectFile, 'utf-8')).servers.trace;
+    expect(entry.cwd).toBeUndefined();
+    expect(statusOf('codewhale', 'project').status).toBe('up_to_date');
+
+    const override = path.join(sandbox, 'custom-codewhale', 'mcp.json');
+    vi.stubEnv('CODEWHALE_MCP_CONFIG', override);
+    expect(getConfigPath('codewhale', projectRoot, 'global')).toBe(override);
+    configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    expect(fs.existsSync(override)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(override, 'utf-8')).servers.trace.args).toEqual(['serve']);
+  });
+
+  it('codewhale: edits the legacy ~/.deepseek/mcp.json when only that file exists', () => {
+    const legacy = path.join(fakeHome, '.deepseek', 'mcp.json');
+    write(legacy, JSON.stringify({ servers: {} }));
+    expect(getConfigPath('codewhale', projectRoot, 'global')).toBe(legacy);
+    configureMcpClients(['codewhale'], projectRoot, { scope: 'global' });
+    expect(JSON.parse(fs.readFileSync(legacy, 'utf-8')).servers.trace.args).toEqual(['serve']);
+    expect(fs.existsSync(path.join(fakeHome, '.codewhale', 'mcp.json'))).toBe(false);
+  });
+
+  it('autohand: writes and removes an mcp.servers array entry while preserving config', () => {
+    const target = path.join(fakeHome, '.autohand', 'config.json');
+    expect(getConfigPath('autohand', projectRoot, 'global')).toBe(target);
+    write(
+      target,
+      JSON.stringify({
+        provider: 'openrouter',
+        mcp: {
+          enabled: true,
+          servers: [{ name: 'other', transport: 'stdio', command: '/x/other', args: [] }],
+        },
+      }),
+    );
+    const [step] = configureMcpClients(['autohand'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    expect(step.target).toBe(target);
+    let parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.provider).toBe('openrouter');
+    expect(parsed.mcp.enabled).toBe(true);
+    expect(parsed.mcp.servers).toHaveLength(2);
+    expect(parsed.mcp.servers[0]).toEqual({
+      name: 'other',
+      transport: 'stdio',
+      command: '/x/other',
+      args: [],
+    });
+    expect(parsed.mcp.servers[1]).toEqual({
+      name: 'trace',
+      transport: 'stdio',
+      command: getLauncherPath(),
+      args: ['serve'],
+    });
+    expect(statusOf('autohand').status).toBe('up_to_date');
+    expect(configureMcpClients(['autohand'], projectRoot, { scope: 'global' })[0].action).toBe(
+      'already_configured',
+    );
+
+    const [removed] = removeMcpClients(['autohand'], projectRoot, { scope: 'global' });
+    expect(removed.action).toBe('removed');
+    parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.provider).toBe('openrouter');
+    expect(parsed.mcp.servers).toHaveLength(1);
+    expect(parsed.mcp.servers[0].name).toBe('other');
+    expect(statusOf('autohand').status).toBe('missing');
+    expect(removeMcpClients(['autohand'], projectRoot, { scope: 'global' })[0].action).toBe(
+      'already_absent',
+    );
+  });
+
+  it('autohand: migrates a legacy trace-mcp array entry instead of duplicating it', () => {
+    const target = path.join(fakeHome, '.autohand', 'config.json');
+    write(
+      target,
+      JSON.stringify({
+        mcp: {
+          servers: [
+            { name: 'trace-mcp', transport: 'stdio', command: '/old/trace', args: ['serve'] },
+          ],
+        },
+      }),
+    );
+    const status = statusOf('autohand');
+    expect(status.status).toBe('stale');
+    expect(status.staleReason).toBe('legacy-key');
+    configureMcpClients(['autohand'], projectRoot, { scope: 'global' });
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.mcp.servers).toEqual([
+      {
+        name: 'trace',
+        transport: 'stdio',
+        command: getLauncherPath(),
+        args: ['serve'],
+      },
+    ]);
+    expect(statusOf('autohand').status).toBe('up_to_date');
+  });
+
+  it('autohand: project .autohand/config.json omits cwd and AUTOHAND_HOME relocates the global file', () => {
+    const projectFile = path.join(projectRoot, '.autohand', 'config.json');
+    expect(getConfigPath('autohand', projectRoot, 'project')).toBe(projectFile);
+    configureMcpClients(['autohand'], projectRoot, { scope: 'project' });
+    const entry = JSON.parse(fs.readFileSync(projectFile, 'utf-8')).mcp.servers[0];
+    expect(entry.name).toBe('trace');
+    expect(entry.cwd).toBeUndefined();
+    expect(statusOf('autohand', 'project').status).toBe('up_to_date');
+
+    const customHome = path.join(sandbox, 'autohand-home');
+    vi.stubEnv('AUTOHAND_HOME', customHome);
+    expect(getConfigPath('autohand', projectRoot, 'global')).toBe(
+      path.join(customHome, 'config.json'),
+    );
+  });
+
+  it('memcode: user-level only, standard mcpServers at ~/.memcode/mcp.json', () => {
+    const target = path.join(fakeHome, '.memcode', 'mcp.json');
+    expect(getConfigPath('memcode', projectRoot, 'global')).toBe(target);
+    expect(getConfigPath('memcode', projectRoot, 'project')).toBe(target);
+
+    const [step] = configureMcpClients(['memcode'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('created');
+    expect(step.target).toBe(target);
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.mcpServers.trace).toEqual({ command: getLauncherPath(), args: ['serve'] });
+    expect(statusOf('memcode').status).toBe('up_to_date');
+
+    const [projectStep] = configureMcpClients(['memcode'], projectRoot, { scope: 'project' });
+    expect(projectStep.target).toBe(target);
+    expect(projectStep.action).toBe('already_configured');
+    expect(fs.existsSync(path.join(projectRoot, '.mcp.json'))).toBe(false);
+
+    expect(removeMcpClients(['memcode'], projectRoot, { scope: 'global' })[0].action).toBe(
+      'removed',
+    );
+    expect(statusOf('memcode').status).toBe('missing');
   });
 });
 

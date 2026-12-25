@@ -536,7 +536,8 @@ it('says nothing about restart for a hot-reload client', async () => {
 /* Every registry client renders. The original 21 plus the 2026 expansion
    (Qwen Code, Copilot CLI, Kiro, Auggie, Devin, OMP, Pi, Command Code, Roo
    Code, Amazon Q, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush, Muse Code,
-   Trae, Aider, OpenHands, Gemini CLI, Docker Agent); the seven manual-only
+   Trae, Aider, OpenHands, Gemini CLI, Docker Agent, Mastra Code, Open
+   Interpreter, Codewhale, Autohand Code, Memcode); the seven manual-only
    clients skip Connect. */
 it('renders every known client row', async () => {
   api().getMcpClientStatuses.mockResolvedValue({ ok: true, statuses: [] });
@@ -560,10 +561,15 @@ it('renders every known client row', async () => {
     'Crush',
     'Muse Code',
     'Docker Agent',
+    'Mastra Code',
+    'Open Interpreter',
+    'Codewhale',
+    'Autohand Code',
+    'Memcode',
   ]) {
     expect(await screen.findByText(label)).toBeTruthy();
   }
-  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(35);
+  expect(screen.getAllByRole('button', { name: 'Connect' })).toHaveLength(40);
 });
 
 // ── Client search ─────────────────────────────────────────────────────────
