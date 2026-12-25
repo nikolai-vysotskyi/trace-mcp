@@ -1,0 +1,245 @@
+{
+  "schema": "pack-efficiency-bench/v1",
+  "measuredAt": "2026-12-25",
+  "fixture": "benchmarks/token-economy/fixtures/sample-repo",
+  "fixtureSourceFiles": 43,
+  "task": "change token signing behavior",
+  "tool": "get_task_context",
+  "mode": "pack",
+  "tokenBudget": 16000,
+  "estimator": {
+    "source": "src/utils/token-counter.ts",
+    "primary": "estimateTokens",
+    "secondary": "estimateTokensAccurate"
+  },
+  "normalization": "pack response root replaced with <ROOT>; packId replaced with 0000000000000000 (same lengths class as the wire values); raw reads have no paths normalized",
+  "pack": {
+    "fileCount": 20,
+    "fullFileCount": 20,
+    "truncatedFileCount": 0,
+    "files": [
+      {
+        "path": "src/analysis/graph.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 728
+      },
+      {
+        "path": "src/api/routes.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 899
+      },
+      {
+        "path": "src/auth.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 1451
+      },
+      {
+        "path": "src/consumers/consumer01.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer02.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer03.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer04.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer05.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer06.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer07.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer08.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer09.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer10.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer11.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer12.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer13.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer14.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/consumers/consumer15.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 122
+      },
+      {
+        "path": "src/token.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 798
+      },
+      {
+        "path": "tests/auth.test.ts",
+        "status": "existing",
+        "truncated": false,
+        "contentChars": 511
+      }
+    ],
+    "responseChars": 10266,
+    "responseBytes": 10266,
+    "estimateTokens": 2952,
+    "estimateTokensAccurate": 3170,
+    "reportedEstimatedTokens": 2976,
+    "tokenBudget": 16000,
+    "mode": "understand",
+    "checkCount": 0
+  },
+  "rawTaskReads": {
+    "files": [
+      "src/api/routes.ts",
+      "src/auth.ts",
+      "src/token.ts",
+      "src/utils/format.ts",
+      "tests/auth.test.ts"
+    ],
+    "fileCount": 5,
+    "chars": 3879,
+    "bytes": 3881,
+    "estimateTokens": 1118,
+    "estimateTokensAccurate": 1032
+  },
+  "rawSourceReads": {
+    "files": [
+      "app/Models/User.php",
+      "app/Support/helpers.php",
+      "src/analysis/cycle-a.ts",
+      "src/analysis/cycle-b.ts",
+      "src/analysis/graph.ts",
+      "src/api/routes.ts",
+      "src/auth.ts",
+      "src/consumers/consumer01.ts",
+      "src/consumers/consumer02.ts",
+      "src/consumers/consumer03.ts",
+      "src/consumers/consumer04.ts",
+      "src/consumers/consumer05.ts",
+      "src/consumers/consumer06.ts",
+      "src/consumers/consumer07.ts",
+      "src/consumers/consumer08.ts",
+      "src/consumers/consumer09.ts",
+      "src/consumers/consumer10.ts",
+      "src/consumers/consumer11.ts",
+      "src/consumers/consumer12.ts",
+      "src/consumers/consumer13.ts",
+      "src/consumers/consumer14.ts",
+      "src/consumers/consumer15.ts",
+      "src/consumers/consumer16.ts",
+      "src/consumers/consumer17.ts",
+      "src/consumers/consumer18.ts",
+      "src/consumers/consumer19.ts",
+      "src/consumers/consumer20.ts",
+      "src/consumers/consumer21.ts",
+      "src/consumers/consumer22.ts",
+      "src/consumers/consumer23.ts",
+      "src/consumers/consumer24.ts",
+      "src/consumers/consumer25.ts",
+      "src/consumers/consumer26.ts",
+      "src/consumers/consumer27.ts",
+      "src/consumers/consumer28.ts",
+      "src/consumers/consumer29.ts",
+      "src/consumers/consumer30.ts",
+      "src/quality/complexity.ts",
+      "src/token.ts",
+      "src/ui/Button.tsx",
+      "src/utils/format.ts",
+      "src/utils/math.js",
+      "tests/auth.test.ts"
+    ],
+    "fileCount": 43,
+    "chars": 11464,
+    "bytes": 11466,
+    "estimateTokens": 3332,
+    "estimateTokensAccurate": 3063
+  },
+  "ratios": {
+    "estimateTokens": {
+      "packVsRawSource": {
+        "savedPct": 11.4,
+        "ratio": 1.13
+      },
+      "packVsRawTask": {
+        "savedPct": -164.04,
+        "ratio": 0.38
+      }
+    },
+    "estimateTokensAccurate": {
+      "packVsRawSource": {
+        "savedPct": -3.49,
+        "ratio": 0.97
+      },
+      "packVsRawTask": {
+        "savedPct": -207.17,
+        "ratio": 0.33
+      }
+    }
+  },
+  "checks": {
+    "packWithinBudget": true,
+    "packContainsRequiredFiles": true,
+    "packIsUnderstandMode": true,
+    "packSmallerThanRawSource": true
+  }
+}
