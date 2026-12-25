@@ -97,4 +97,9 @@ export const overview = {
   removeTitle: '{{name}} を削除しますか？',
   removeBody: 'ここでの追跡が止まります。ディスク上のファイルは変更されません。',
   removeConfirm: 'サービスを削除',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · ファイル {{files}} · シンボル {{symbols}} · 検出 {{problems}}',
+  summaryLineNoFindings: '{{status}} · ファイル {{files}} · シンボル {{symbols}}',
+  summaryNotIndexed: 'まだインデックスされていません — このプロジェクトをインデックスしてコードグラフ検索、品質チェック、節約の追跡を始めましょう。',
 } as const;
