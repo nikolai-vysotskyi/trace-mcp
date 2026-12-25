@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DaemonSetupState } from './daemon-install';
+import type {
+  EngineChoice,
+  EngineSetResult,
+  EngineStatus,
+} from '../shared/engine-types.js';
 
 /* Window chrome the renderer has to lay out around, answered synchronously
    because it gates first paint. `titleBarStyle: 'hiddenInset'` is set for
@@ -25,6 +30,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openInIde: (bundlePath: string, filePath: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('open-in-ide', bundlePath, filePath),
   restartDaemon: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('restart-daemon'),
+  /** Settings → Engine: effective engine, source and Rust binary usability. */
+  getEngineStatus: (): Promise<EngineStatus> => ipcRenderer.invoke('engine:status'),
+  /** Persist TRACE_MCP_ENGINE to launcher.env; caller follows with restartDaemon(). */
+  setEngine: (engine: EngineChoice): Promise<EngineSetResult> =>
+    ipcRenderer.invoke('engine:set', engine),
   /** TRA-525: OS-level daemon liveness, so "busy" can be told from "not running". */
   daemonProcessAlive: (): Promise<boolean> => ipcRenderer.invoke('daemon:process-alive'),
   /* TRA-438: the app installs its own daemon on first launch. Until that

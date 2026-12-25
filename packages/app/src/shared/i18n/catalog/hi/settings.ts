@@ -27,6 +27,33 @@ export const settings = {
   'app.language': 'भाषा',
   'appearance.theme': 'थीम',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'इंजन',
+  'engine.choice': 'इंजन',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint': 'Rust डिफ़ॉल्ट और अनुशंसित इंजन है। Node.js / TypeScript पुराना फ़ॉलबैक है।',
+  'engine.effective': 'प्रभावी इंजन',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (पुराना)',
+  'engine.source': 'चयन स्रोत',
+  'engine.sourceEnv': 'वातावरण',
+  'engine.sourceNoRust': 'वातावरण (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'डिफ़ॉल्ट',
+  'engine.binary': 'Rust बाइनरी',
+  'engine.binaryAvailable': 'उपलब्ध',
+  'engine.binaryUnusable': 'मिला, लेकिन उपयोग योग्य नहीं',
+  'engine.binaryMissing': 'नहीं मिला',
+  'engine.envOverride':
+    '{{variable}} सेट है और इस नियंत्रण को ओवरराइड करता है। यहाँ इंजन चुनने के लिए इसे हटाएँ।',
+  'engine.fallback': 'कोई उपयोग योग्य Rust बाइनरी नहीं — Node.js पर फ़ॉलबैक।',
+  'engine.restarting': 'डेमन पुनः आरंभ हो रहा है…',
+  'engine.switched': '{{engine}} पर स्विच किया गया।',
+  'engine.nextStart': 'जुड़े MCP सत्र अगली बार शुरू होने पर बदलाव अपनाएँगे।',
+  'engine.saveFailed': 'इंजन सेटिंग अपडेट नहीं हो सकी।',
+  'engine.loading': 'इंजन जाँचा जा रहा है…',
+
   'empty.loading': 'सेटिंग्स लोड हो रही हैं…',
   'empty.unreadableTitle': 'सेटिंग्स पढ़ी नहीं जा सकीं',
   'empty.unreadableBody':
