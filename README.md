@@ -86,23 +86,25 @@ Cheaper is not the same as better, so the same 60 pull requests were reviewed tw
 
 Two tasks — greenfield Nokia 3310 and an existing Laravel repo ("Scenario C") — with paired `WITHOUT trace-mcp` baselines, one model and one harness per arm. Figures are **total tokens** (input + cache + output + reasoning) as the provider reported them; the full method, per-run tables, samples and caveats are on the [benchmarks page](https://trace-mcp.com/benchmarks.html).
 
-| Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | `trace-mcp oneshot` rc.8 | Saved vs WITHOUT |
+| Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | `trace-mcp oneshot` rc.10 | Saved vs WITHOUT |
 |---|---:|---:|---:|---:|
-| Nokia 3310, plain prompt (runner n=3; baseline n=1) | 1,972,823 | 4,805,813 mean (n=2) | **38,607 mean** | **98.04%** |
-| Scenario C, existing Laravel repo (runner n=1 per prompt) | 132,312.5 mean | 164,954 mean | **18,742 mean** | **85.84%** |
-| Nokia 3310, all runner runs (n=5) | 1,972,823 fresh / 2,804,344 archived | — | **40,911 mean**, median 42,447 | **97.93% / 98.54%** |
+| Nokia 3310, plain prompt (runner n=3; baseline n=1) | 1,972,823 | 4,805,813 mean (n=2) | **63,790.67 mean**, median 51,311 | **96.77%** fresh / **97.73%** archived |
+| Scenario C, existing Laravel repo (runner n=3 per prompt) | 132,312.5 mean | 164,954 mean | **14,464.67 mean** total / **13,072.33** at 8k | **89.07%** / **90.12%** |
+| Nokia 3310, all successful runner runs (plain only, n=3; zodchi 0/2 timed out) | 1,972,823 fresh / 2,804,344 archived | — | **63,790.67 mean**, median 51,311 | **96.77% / 97.73%** |
+
+Per prompt at the default budget, Scenario C p1 cost **13,441.67** tokens (**86.30%** saved; 3/3 pass, mean 10.33/11) and p2 **15,487.67** (**90.70%** saved; 3/3 pass, 11/11 ×3). The 8k budget gave p1 **7,458.00** (92.40% saved) and p2 **18,686.67** (88.78% saved; 2/3 runs used a second model call); all four cells passed 3/3. On this sample the Nokia plain mean is **+65.23% above rc.8's 38,606.67** (one 98,858-token run used 2 calls; one run succeeded after a 300 s timeout retry), so the median and per-run savings are the stable figures. Nokia Zodchi-style is **not reported — 0/2 succeeded** (both runs hit the upstream 300 s model timeout with 0 tokens); the prior rc.8 mean there was 44,367 (n=2).
 
 <p align="center">
-  <img src="docs/images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published baseline 74,986 to 11,013" width="820" />
+  <img src="docs/images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="820" />
   <br/>
-  <sub>Figure 1 &mdash; Nokia 3310, total tokens per run on a log scale. Sources: <code>nokia-runner-benchmark-rc8.md</code>, <code>nokia-oneshot-rc6.md</code>. Method and caveats: <a href="https://trace-mcp.com/benchmarks.html">benchmarks page</a>.</sub>
+  <sub>Figure 1 &mdash; Nokia 3310, total tokens per run on a log scale. Sources: <code>benchmarks/oneshot/results-rc10.json</code> (rc.10) and the committed rc.6 baselines. Method and caveats: <a href="https://trace-mcp.com/benchmarks.html">benchmarks page</a>.</sub>
 </p>
 
-**How the runner did it.** `trace-mcp oneshot` (4.0.0-rc.8) builds the deterministic task pack, makes **one** OpenAI-compatible completion, parses the JSON patch, then runs the existing `verify_patch` (isolated copy, syntax check, stale check, apply only on pass) — no agent loop. The agentic rc.6 arm had MCP connected but kept calling host tools after the pack: on the same Nokia task it spent 1.90M to 7.71M tokens (mean 4,805,813), **143.6% more** than the baseline; on Scenario C it spent 149,846 to 180,062 (mean 164,954), **24.7% more** than its baseline. The runner saved **82.37%** on Scenario C comprehension and **87.88%** on the edit prompt.
+**How the runner did it.** `trace-mcp oneshot` (4.0.0-rc.10) builds the deterministic task pack, makes **one** OpenAI-compatible completion, parses the JSON patch, then runs the existing `verify_patch` (isolated copy, syntax check, stale check, apply only on pass) — no agent loop. rc.10's pack selection restores eval pass rates (all four Scenario C cells 3/3). The agentic rc.6 arm had MCP connected but kept calling host tools after the pack: on the same Nokia task it spent 1.90M to 7.71M tokens (mean 4,805,813), **143.6% more** than the baseline; on Scenario C it spent 149,846 to 180,062 (mean 164,954), **24.7% more** than its baseline. The runner saved **86.30%** on Scenario C comprehension and **90.70%** on the edit prompt at the default budget.
 
-**Not a like-for-like win over Zodchi.** Zodchi publishes a **-91.6%** site mean and **-85.3%** on its 6.3 Astra low cell (74,986 to 11,013), on GPT-6.x and Codex CLI, against a 55-128k baseline and a three-stub starting repo. Our percentage is higher on our own paired baselines, but our absolute totals are higher too (28.8-53.7k on Nokia, 17.3-20.3k on Scenario C against their 7,990-12,326 low cells). [Side-by-side and caveats](https://trace-mcp.com/benchmarks.html#comparison-with-zodchis-published-numbers).
+**Not a like-for-like win over Zodchi.** Zodchi publishes a **-91.6%** site mean and **-85.3%** on its 6.3 Astra low cell (74,986 to 11,013), on GPT-6.x and Codex CLI, against a 55-128k baseline and a three-stub starting repo. Our percentage is higher on our own paired baselines, but our absolute totals are higher too (Nokia plain 41.2-98.9k, Scenario C 7.1-22.8k against their 7,990-12,326 low cells). [Side-by-side and caveats](https://trace-mcp.com/benchmarks.html#comparison-with-zodchis-published-numbers).
 
-**Method and limits.** Model `opencode-go/deepseek-v4.1-flash#low` for every arm; runner `trace-mcp` 4.0.0-rc.8 (`fd79af831`), agentic 4.0.0-rc.6 on OpenCode v2.6.7; measured 25 December 2026. Quality is static checks plus syntax (`node --check` / `php -l`), not functional tests. Nokia samples are small (runner n=3 plain, n=2 Zodchi-style; agentic n=2 plain) and reasoning varies widely. [Full tables, per-run records and reproduction](https://trace-mcp.com/benchmarks.html).
+**Method and limits.** Model `opencode-go/deepseek-v4.1-flash#low` for every arm; runner `trace-mcp` 4.0.0-rc.10 (`2e11e9c1e`), agentic 4.0.0-rc.6 on OpenCode v2.6.7; measured 25 December 2026. Quality is static checks plus syntax (`node --check` / `php -l`), not functional tests. Nokia samples are small (runner plain n=3; zodchi n=2 planned, 0/2 upstream timeouts; agentic n=2 plain) and reasoning varies widely. [Full tables, per-run records and reproduction](https://trace-mcp.com/benchmarks.html).
 
 ### One-shot runner
 

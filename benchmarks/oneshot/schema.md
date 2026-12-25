@@ -1,9 +1,10 @@
-# `results-rc8.json` schema (`oneshot-runner-bench/v1`)
+# `results-rc10.json` schema (`oneshot-runner-bench/v1`)
 
 Structured record of the measured one-shot runner benchmark and its baselines.
 Fields are copied from run summaries/eval outputs; unknown or unmeasured values
-are `null`, never guessed. New rc measurements are **appended**, not written
-over old ones.
+are `null`, never guessed. New rc measurements are written to a new
+`results-rcN.json` file with the same shape; old files are kept unchanged
+(`results-rc8.json` remains the labelled prior reference).
 
 ## Top level
 
@@ -13,9 +14,9 @@ over old ones.
 | `measuredAt` | Date of the latest measurement (`YYYY-MM-DD`, `timezone` applies) |
 | `timezone` | IANA zone for dates/walls (`Asia/Dubai`) |
 | `description` | Human summary of what is in the file |
-| `provenance` | Runner version, commit, model (`opencode-go/...#low`), endpoint, source documents, run-collection directories, isolation summary |
+| `provenance` | Runner version, commit, model (`opencode-go/...#low`), endpoint, source documents, run-collection run ids, isolation summary |
 | `tokenAccounting` | Formula and field definitions (`total = prompt + output + reasoning`, savings formula) |
-| `methodology` | Runner flow, task descriptions, sample sizes, caveats |
+| `methodology` | Runner flow, task descriptions, sample sizes, caveats (failed runs listed, excluded from means) |
 | `comparisons` | Which baseline IDs each suite's runner blocks are compared against, and which measurement is the current runner |
 | `suites` | `scenario-c` and `nokia`, each with `baselines[]` and `runs[]` |
 | `externalReferences` | Non-apples-to-apples published references (Zodchi), explicitly labelled external |
@@ -26,9 +27,9 @@ Common fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `id` | string | Run directory / stable identifier (`C_p1_fixed_with_r6`, `O_plain_runner_r1_rc8`, `A_without_r2`) |
+| `id` | string | Run directory / stable identifier (`C_p1_fixed_with_r56`, `O_plain_runner_r1_rc10`, `A_without_r2`) |
 | `suite` | `"scenario-c"` \| `"nokia"` | Task suite |
-| `measurement` | string | `rc8` runner, `rc6` agentic baseline, `archived` for `A_without_r2`; future runs use e.g. `rc9` |
+| `measurement` | string | `rc10` runner, `rc6` agentic baseline, `archived` for `A_without_r2`; prior file uses `rc8` |
 | `arm` | `"runner"` \| `"without"` \| `"agentic-with"` | Arm: one-shot CLI, fresh/archived agentic WITHOUT, rc.6 agentic WITH |
 | `task` | string | `p1`/`p2` for Scenario C, `nokia-3310` for Nokia |
 | `taskType` | string? | `comprehension` / `edit` (Scenario C) |
@@ -51,7 +52,7 @@ Common fields:
 | `toolCalls` | number? | Agentic tool-call count (rc.6 baselines) |
 | `traceCallsByTool` | object? | Agentic harness `trace_mcp_calls_by_tool` (`{ get_task_context: 1, ... }`) |
 | `guardBlocks` | number? | Agentic guard block count |
-| `note` | string? | Run-specific caveat (single-file baseline, outlier, 0 trace calls, etc.) |
+| `note` | string? | Run-specific caveat (single-file baseline, outlier, 0 trace calls, timeout/retry, etc.) |
 
 `tokens` object:
 
@@ -90,19 +91,21 @@ model/effort rows with `changePct` as published (negative = reduction), plus
 notes on their single-call gateway arm and visual-smoke quality. Never pool
 these rows into our savings tables.
 
-## Appending a new rc measurement
+## Adding a new rc measurement
 
-1. Add runner runs under the matching `suites.<suite>.runs[]` with
-   `measurement: "rcN"`, new unique `id`s, and the same fields. Add new fresh
-   baselines under `baselines[]` if the baseline changed; keep old rc6/archived
-   rows.
+1. Create `results-rcN.json` with the same schema: runner runs under the
+   matching `suites.<suite>.runs[]` with `measurement: "rcN"`, new unique
+   `id`s, and the same fields. Add new fresh baselines under `baselines[]` if
+   the baseline changed; keep old rc6/archived rows.
 2. Set `provenance.runnerVersion` / `masterCommit` / source documents and
    `methodology` caveats for the new rc; add or update the record ids in
    `comparisons` if a new baseline replaces the old one.
-3. Update `measuredAt` only when the latest measured generation changed.
-4. Keep `summarize.mjs` reading the file as-is; it selects the latest
-   `measurement` (or pass `--measurement rcN`) and renders all tables + savings
-   percentages. `node benchmarks/oneshot/summarize.mjs --measurement rc8`
-   must remain reproducible for the historical rc.8 view.
+3. Set `measuredAt` to the latest measured generation.
+4. `summarize.mjs` reads `results-rc10.json` by default; pass
+   `--results results-rc8.json --measurement rc8` (or `--measurement rcN` on a
+   file containing several measurements) to render an older view, which must
+   remain reproducible.
 5. Do not delete failed runs or edit older numbers; add `note` explaining a
-   changed baseline or caveat. Dates stay in `Asia/Dubai` when written.
+   changed baseline or caveat, and exclude failed runs (`rc !== 0`) from
+   means (report "not reported" for a group with zero successful runs).
+   Dates stay in `Asia/Dubai` when written.

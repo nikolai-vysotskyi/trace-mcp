@@ -2495,7 +2495,7 @@ updated: 2026-12-25
         <div class="section-meta-tag"><span class="label">Benchmarks / measured</span></div>
         <div>
           <h2 class="section-title">Measured end to end: <span class="em">total tokens per task.</span></h2>
-          <p class="section-lede">The one-shot runner (<code>trace-mcp oneshot</code>) builds one task pack, makes one model call and verifies the patch. On paired <code>WITHOUT trace-mcp</code> baselines it used <strong>97.93%</strong> fewer total tokens on Nokia 3310 (n=5) and <strong>85.84%</strong> on an existing Laravel repo (mean of two prompts).</p>
+          <p class="section-lede">The one-shot runner (<code>trace-mcp oneshot</code>, 4.0.0-rc.10) builds one task pack, makes one model call and verifies the patch. On paired <code>WITHOUT trace-mcp</code> baselines it used <strong>96.77%</strong> fewer total tokens on Nokia 3310 plain (n=3; median 51,311) and <strong>89.07%</strong> on an existing Laravel repo (Scenario C default mean of two prompts, n=3 per prompt; <strong>90.12%</strong> at 8k). All four Scenario C cells passed 3/3.</p>
         </div>
       </div>
 
@@ -2505,37 +2505,51 @@ updated: 2026-12-25
             <table class="bench-table">
               <caption>Total tokens (input + cache + output + reasoning), lower is better</caption>
               <thead>
-                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6</th><th scope="col">oneshot rc.8</th><th scope="col">Saved</th></tr>
+                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6</th><th scope="col">oneshot rc.10</th><th scope="col">Saved</th></tr>
               </thead>
               <tbody>
                 <tr>
                   <th scope="row">Nokia 3310, plain prompt<span>runner n=3; baseline n=1</span></th>
                   <td>1,972,823</td>
                   <td>4,805,813 mean</td>
-                  <td><strong class="bench-best">38,607</strong></td>
-                  <td><strong class="bench-best">98.04%</strong></td>
+                  <td><strong class="bench-best">63,790.67</strong></td>
+                  <td><strong class="bench-best">96.77%</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Scenario C, Laravel repo<span>runner n=1 per prompt</span></th>
+                  <th scope="row">Scenario C, Laravel repo — understand<span>runner n=3; default budget</span></th>
+                  <td>98,110</td>
+                  <td>180,062</td>
+                  <td><strong class="bench-best">13,441.67</strong></td>
+                  <td><strong class="bench-best">86.30%</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Scenario C, Laravel repo — edit, verify<span>runner n=3; default budget</span></th>
+                  <td>166,515</td>
+                  <td>149,846</td>
+                  <td><strong class="bench-best">15,487.67</strong></td>
+                  <td><strong class="bench-best">90.70%</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Scenario C, mean of both prompts<span>runner n=3 per prompt; default / 8k</span></th>
                   <td>132,312.5 mean</td>
                   <td>164,954 mean</td>
-                  <td><strong class="bench-best">18,742</strong></td>
-                  <td><strong class="bench-best">85.84%</strong></td>
+                  <td><strong class="bench-best">14,464.67</strong> / 13,072.33</td>
+                  <td><strong class="bench-best">89.07%</strong> / 90.12%</td>
                 </tr>
                 <tr>
-                  <th scope="row">Nokia 3310, all runner runs<span>n=5; archived baseline 2,804,344</span></th>
+                  <th scope="row">Nokia 3310, all successful runs<span>plain only n=3; zodchi 0/2 timed out; archived baseline 2,804,344</span></th>
                   <td>1,972,823 fresh</td>
                   <td>&mdash;</td>
-                  <td><strong class="bench-best">40,911</strong></td>
-                  <td><strong class="bench-best">97.93% / 98.54%</strong></td>
+                  <td><strong class="bench-best">63,790.67</strong></td>
+                  <td><strong class="bench-best">96.77% fresh / 97.73% archived</strong></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div class="bench-caveats">
-            <p class="bench-caveat"><strong>Same model; static quality gate.</strong> Every arm used <code>opencode-go/deepseek-v4.1-flash#low</code>. Runner edits passed <code>verify_patch</code> and <code>node --check</code> / <code>php -l</code> plus static evals; no functional test was run.</p>
-            <p class="bench-caveat"><strong>Small samples.</strong> Runner n=5 on Nokia and n=1 per prompt on Scenario C; agentic rc.6 n=2 on Nokia and n=1 per prompt. Reasoning varies widely across runs.</p>
-            <p class="bench-caveat"><strong>Zodchi is not like-for-like.</strong> Its published 6.3 Astra low cell is 74,986 &rarr; 11,013 (&minus;85.3%) on GPT-6.x and Codex CLI against a 55&ndash;128k baseline. A higher percentage does not mean lower absolute tokens.</p>
+            <p class="bench-caveat"><strong>Same model; static quality gate.</strong> Every arm used <code>opencode-go/deepseek-v4.1-flash#low</code>. Runner edits passed <code>verify_patch</code> and <code>node --check</code> / <code>php -l</code> plus static evals; all four Scenario C cells passed 3/3, but no functional test was run.</p>
+            <p class="bench-caveat"><strong>Small samples.</strong> Runner n=3 per Scenario C cell and n=3 Nokia plain; Nokia Zodchi-style n=2 planned, 0/2 succeeded (300 s model timeouts); agentic rc.6 n=2 on Nokia and n=1 per prompt. Reasoning varies widely; the Nokia plain mean is +65.23% above rc.8 on this sample (one 98,858-token run and a retry), median 51,311.</p>
+            <p class="bench-caveat"><strong>Zodchi is not like-for-like.</strong> Its published 6.3 Astra low cell is 74,986 &rarr; 11,013 (&minus;85.3%) on GPT-6.x and Codex CLI against a 55&ndash;128k baseline. A higher percentage does not mean lower absolute tokens; our absolute runner totals are 7.1&ndash;98.9k vs their low cells 7,990&ndash;12,326.</p>
           </div>
           <div class="bench-run">
             <code>trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json</code><br>
@@ -2544,14 +2558,14 @@ updated: 2026-12-25
         </div>
         <div class="bench-figures">
           <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
-            <figcaption>Nokia 3310, total tokens per run (log scale). Sources: <code>nokia-runner-benchmark-rc8.md</code>, <code>nokia-oneshot-rc6.md</code>; measured 25 Dec 2026.</figcaption>
+            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
+            <figcaption>Nokia 3310, total tokens per run (log scale). Runner rc.10 plain mean of 3 runs, median 51,311, range 41,203–98,858. Sources: <code>benchmarks/oneshot/results-rc10.json</code>, rc.6 baselines; measured 25 Dec 2026.</figcaption>
           </figure>
           <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: runner 98.04% on Nokia plain, 85.84% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: runner 98.04% on Nokia plain, 85.84% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
-            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline. Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
+            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: runner 96.77% on Nokia plain, 89.07% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: runner 96.77% on Nokia plain, 89.07% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
+            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline. Runner rc.10 at default budget; Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
           </figure>
         </div>
       </div>
