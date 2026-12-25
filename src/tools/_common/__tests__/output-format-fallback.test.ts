@@ -15,7 +15,7 @@ vi.mock('@toon-format/toon', async (importOriginal) => {
   };
 });
 
-import { encodeResponse, encodeResponseWithFormat } from '../output-format.js';
+import { encodeResponse, encodeResponseWithFormat, encodeToolResponse } from '../output-format.js';
 
 describe('output-format — TOON encode error fallback', () => {
   let stderrSpy: ReturnType<typeof vi.spyOn>;
@@ -58,5 +58,23 @@ describe('output-format — TOON encode error fallback', () => {
     const result = encodeResponseWithFormat(payload, 'auto', { deterministic: true });
     expect(result.format).toBe('json');
     expect(result.text).toBe('{"a":2,"b":1}');
+  });
+
+  it('encodeToolResponse auto falls back to the custom JSON path when TOON throws', () => {
+    const payload = { items: [{ id: 1 }], _meta: { freshness: 'fresh' } };
+    const jhOutput = '{"items":[{"id":1}],"_hints":[{"tool":"get_symbol"}]}';
+    const encodeJson = vi.fn(() => jhOutput);
+    const text = encodeToolResponse(payload, 'auto', encodeJson);
+    expect(text).toBe(jhOutput);
+    expect(encodeJson).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(text)._hints).toHaveLength(1);
+  });
+
+  it('encodeToolResponse explicit toon falls back to the custom JSON path when TOON throws', () => {
+    const payload = { items: [{ id: 1 }] };
+    const jhOutput = '{"items":[{"id":1}],"_budget_level":"info"}';
+    const encodeJson = vi.fn(() => jhOutput);
+    expect(encodeToolResponse(payload, 'toon', encodeJson)).toBe(jhOutput);
+    expect(encodeJson).toHaveBeenCalledTimes(1);
   });
 });

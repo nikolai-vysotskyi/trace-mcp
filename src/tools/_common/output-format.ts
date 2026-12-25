@@ -24,6 +24,9 @@ export type OutputFormat = 'json' | 'markdown' | 'toon' | 'auto';
 /** Maximum TOON/JSON byte ratio for "auto" to choose TOON (0.85 = ≥15% saved). */
 export const AUTO_TOON_MAX_RATIO = 0.85;
 
+/** The same cutoff as an integer percentage, so the comparison stays exact. */
+const AUTO_TOON_MAX_PERCENT = Math.round(AUTO_TOON_MAX_RATIO * 100);
+
 export const OutputFormatSchema = z
   .enum(['json', 'markdown', 'toon', 'auto'])
   .optional()
@@ -53,7 +56,7 @@ export function selectAutoOutputFormat(jsonText: string, toonText: string): 'jso
   const jsonBytes = Buffer.byteLength(jsonText, 'utf8');
   const toonBytes = Buffer.byteLength(toonText, 'utf8');
   if (jsonBytes === 0) return 'json';
-  return toonBytes * 100 <= jsonBytes * 85 ? 'toon' : 'json';
+  return toonBytes * 100 <= jsonBytes * AUTO_TOON_MAX_PERCENT ? 'toon' : 'json';
 }
 
 export interface EncodedResponse {
@@ -135,4 +138,45 @@ export function encodeResponse(
   options?: { deterministic?: boolean },
 ): string {
   return encodeResponseWithFormat(payload, format, options).text;
+}
+
+/**
+ * Route a tool payload through `format`, using `encodeJson` for the JSON
+ * output path. Tools whose JSON response is built by the server's `jh`
+ * (sanitizeValue, `_hints`, budget notices, null stripping) must use this
+ * instead of `encodeResponse`: with plain `JSON.stringify`, an "auto" or
+ * encode-error fallback would silently drop everything `jh` adds.
+ *
+ * - `"toon"` → the shared TOON encoder (same bytes as `encodeResponse(..., "toon")`);
+ *   if TOON encoding fails, falls back to `encodeJson()` — the same JSON path
+ *   `"json"` uses, never raw `JSON.stringify`.
+ * - `"auto"` → TOON only when it is ≤85% of the bytes of the JSON this call
+ *   would emit (`encodeJson()`); otherwise the exact `encodeJson()` text. The
+ *   answered text is therefore byte-for-byte one of the two explicit outputs,
+ *   and an "auto" call that does not pick TOON is identical to `"json"`.
+ * - anything else (json / markdown-as-json / undefined) → `encodeJson()`.
+ *
+ * `encodeJson` runs at most once. TOON is encoded from `payload` before
+ * `encodeJson` is called so a JSON path that attaches fields to the payload
+ * object cannot leak them into the TOON candidate.
+ */
+export function encodeToolResponse(
+  payload: unknown,
+  format: OutputFormat | undefined,
+  encodeJson: () => string,
+  options?: { deterministic?: boolean },
+): string {
+  if (format === 'toon') {
+    const toonText = tryToonEncode(payload, options?.deterministic === true);
+    return toonText ?? encodeJson();
+  }
+  if (format !== 'auto') {
+    return encodeJson();
+  }
+  const toonText = tryToonEncode(payload, options?.deterministic === true);
+  const jsonText = encodeJson();
+  if (toonText !== null && selectAutoOutputFormat(jsonText, toonText) === 'toon') {
+    return toonText;
+  }
+  return jsonText;
 }

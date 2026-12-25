@@ -34,11 +34,7 @@ import { markToolConsultation } from '../../../server/consultation-markers.js';
 import { CHANGE_IMPACT_METHODOLOGY } from '../../shared/confidence.js';
 import { buildEmptyResultNote } from '../../shared/empty-note.js';
 import { compactOutlineSymbols, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
-import {
-  OutputFormatSchema,
-  encodeResponse,
-  usesToonEncoding,
-} from '../../_common/output-format.js';
+import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
 
 /**
  * On a get_outline miss, the file may simply not be indexed yet (new/renamed
@@ -341,9 +337,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
     },
     async ({ path: filePath, detail_level, nested, min_loc_for_nesting, output_format }) => {
       const encode = (payload: unknown): string =>
-        usesToonEncoding(output_format)
-          ? encodeResponse(payload, output_format)
-          : jh('get_outline', payload);
+        encodeToolResponse(payload, output_format, () => jh('get_outline', payload));
       // TRA-1660: agents pass absolute paths — fold to the indexed relative
       // spelling up front so auto-index, fallback extraction, and explored
       // tracking all operate on one canonical form.

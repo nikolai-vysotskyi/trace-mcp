@@ -7303,6 +7303,13 @@ exactly like the existing `"toon"` path.
   that branch on the format route `"auto"` through the shared encoder too.
 - No global config/env default was added in this change, so default behaviour
   is unchanged.
+- For `search`, `get_outline` and `get_feature_context` the JSON output goes
+  through the server's `jh` helper (`sanitizeValue`, `_hints`, budget notices,
+  null stripping). `auto` compares TOON against that **actual JSON text** and,
+  when JSON wins (or TOON encoding fails), returns it verbatim: an `auto` reply
+  that does not pick TOON is byte-for-byte identical to `"json"`, and one that
+  picks TOON is byte-for-byte the `"toon"` reply. The other ten tools' JSON
+  path is `JSON.stringify`, so their fallback is unchanged.
 
 ### Measured on the committed fixture — bytes, not user tokens
 
@@ -7319,7 +7326,9 @@ payload** as JSON, TOON (forced), and `auto`.
 > `get_change_impact`, `get_dead_code`, `search_text`) do not currently declare
 > `output_format` in their schema, so their rows are a forecast from re-encoding
 > the returned JSON payload; `search`, `get_outline`, and `get_untested_symbols`
-> are wired and reflect the live `auto` path.
+> declare `output_format`. On a live server `search`/`get_outline` JSON goes
+> through `jh` (hints, budget notices, null stripping); the hints and notices
+> dominate on this fixture, so the decisions above stand.
 
 | tool | scenario | items | json_bytes | toon_bytes | ratio (toon/json) | toon mode | auto | auto_bytes | bytes_saved |
 |---|---|---:|---:|---:|---:|:---:|:---:|---:|---:|

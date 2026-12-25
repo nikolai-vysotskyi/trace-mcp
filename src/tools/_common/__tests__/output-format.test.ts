@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { decode as toonDecode } from '@toon-format/toon';
 import {
   AUTO_TOON_MAX_RATIO,
   OutputFormatSchema,
   encodeResponse,
   encodeResponseWithFormat,
+  encodeToolResponse,
   isToonRequested,
   selectAutoOutputFormat,
   usesToonEncoding,
@@ -228,6 +229,93 @@ describe('output-format', () => {
       expect(usesToonEncoding('json')).toBe(false);
       expect(usesToonEncoding('markdown')).toBe(false);
       expect(usesToonEncoding(undefined)).toBe(false);
+    });
+  });
+
+  describe('encodeToolResponse — custom JSON path (server jh)', () => {
+    // TOON's per-level indentation makes it larger than JSON on deep nesting.
+    const deep = (depth: number): Record<string, unknown> => {
+      let value: Record<string, unknown> = { g: 1 };
+      for (let i = 0; i < depth; i++) value = { a: value };
+      return value;
+    };
+    const payload = {
+      error: 'degraded',
+      detail: deep(12),
+      _meta: { freshness: 'stale', confidence: 0.2 },
+    };
+
+    // Models what the server's jh adds on top of the payload: hints, budget
+    // notices and sanitized strings.
+    const jsonWithHints = () =>
+      JSON.stringify({
+        ...payload,
+        _hints: [{ tool: 'get_symbol', args: { symbol_id: 'x' }, why: 'Read the source' }],
+      });
+
+    it('auto returns the exact encodeJson output when TOON does not win', () => {
+      const encodeJson = vi.fn(jsonWithHints);
+      const text = encodeToolResponse(payload, 'auto', encodeJson);
+      expect(encodeJson).toHaveBeenCalledTimes(1);
+      expect(text).toBe(jsonWithHints());
+      // jh's additions survive — this is not a raw JSON.stringify bypass.
+      expect(JSON.parse(text)._hints).toHaveLength(1);
+      expect(JSON.parse(text)._meta).toEqual({ freshness: 'stale', confidence: 0.2 });
+    });
+
+    it('auto compares TOON against the encodeJson output, not raw JSON', () => {
+      // Raw JSON is far too small for TOON to win; a jh-shaped hint payload
+      // pushes the real JSON output over the 15% break-even line.
+      const hintedJson = () =>
+        JSON.stringify({
+          ...payload,
+          _hints: Array.from({ length: 40 }, (_, i) => ({
+            tool: 'get_symbol',
+            args: { symbol_id: `src/file.ts::sym${i}#function` },
+            why: 'Read the full source of the top result',
+          })),
+        });
+      const toon = encodeResponse(payload, 'toon');
+      expect(Buffer.byteLength(toon, 'utf8') * 100).toBeLessThanOrEqual(
+        Buffer.byteLength(hintedJson(), 'utf8') * 85,
+      );
+      const text = encodeToolResponse(payload, 'auto', hintedJson);
+      expect(text).toBe(toon);
+      // The TOON candidate is the plain payload — what explicit "toon" emits.
+      expect(toonDecode(text)).toEqual(payload);
+    });
+
+    it('"toon" and non-auto formats route to their explicit paths', () => {
+      const encodeJson = vi.fn(() => JSON.stringify(payload));
+      expect(encodeToolResponse(payload, 'toon', encodeJson)).toBe(encodeResponse(payload, 'toon'));
+      expect(encodeJson).not.toHaveBeenCalled();
+      expect(encodeToolResponse(payload, 'json', encodeJson)).toBe(JSON.stringify(payload));
+      expect(encodeToolResponse(payload, undefined, encodeJson)).toBe(JSON.stringify(payload));
+      expect(encodeToolResponse(payload, 'markdown', encodeJson)).toBe(JSON.stringify(payload));
+      expect(encodeJson).toHaveBeenCalledTimes(3);
+    });
+
+    it('auto falls back to the exact encodeJson output for a primitive payload', () => {
+      expect(encodeToolResponse('text', 'auto', () => '"jh-shaped"')).toBe('"jh-shaped"');
+    });
+
+    it('auto emits TOON only when it is ≤85% of the encodeJson bytes', () => {
+      const tabular = {
+        items: Array.from({ length: 20 }, (_, i) => ({
+          file: `src/services/module${i}.ts`,
+          line: i + 1,
+          name: `symbol_${i}`,
+        })),
+        total: 20,
+      };
+      const toon = encodeResponse(tabular, 'toon');
+      // With no jh additions, TOON is comfortably under the cutoff.
+      expect(encodeToolResponse(tabular, 'auto', () => JSON.stringify(tabular))).toBe(toon);
+      // Shrink the JSON-only side until TOON is above 85% — auto must keep JSON.
+      const toonBytes = Buffer.byteLength(toon, 'utf8');
+      const paddedJson = 'x'.repeat(Math.floor((toonBytes * 100) / 85) - 1);
+      expect(Buffer.byteLength(paddedJson, 'utf8') * 85).toBeLessThan(toonBytes * 100);
+      expect(encodeToolResponse(tabular, 'auto', () => paddedJson)).toBe(paddedJson);
     });
   });
 
