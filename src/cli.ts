@@ -3094,6 +3094,13 @@ program
           res.end(JSON.stringify({ error: 'Missing project (?project= or JSON { "project" })' }));
           return;
         }
+        const writeStopping = (): void => {
+          res.writeHead(503, {
+            'Content-Type': 'application/json',
+            'Retry-After': '5',
+          });
+          res.end(JSON.stringify({ error: 'project is stopping', retryAfterSec: 5 }));
+        };
         const clearRoot =
           projectManager.getProject(projectRoot)?.root ??
           getProject(projectRoot)?.root ??
@@ -3120,6 +3127,10 @@ program
           );
           return;
         }
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
         const loaded = await loadConfig(clearRoot);
         if (!loaded.isOk()) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -3128,6 +3139,12 @@ program
               error: `Failed to load project config: ${(loaded.error as { message?: string }).message ?? JSON.stringify(loaded.error)}`,
             }),
           );
+          return;
+        }
+        // Re-check before any config/quarantine mutation: await loadConfig can
+        // yield to an idle-unload or removal that started stopProject().
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
           return;
         }
         const policy = resolveLimitPolicy(loaded.value.security);
@@ -3168,6 +3185,10 @@ program
           );
           return;
         }
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
         let managed = projectManager.getProject(clearRoot);
         if (managed) {
           managed.config = fresh.value;
@@ -3194,6 +3215,13 @@ program
             res.end(JSON.stringify({ error: 'Failed to add project' }));
             return;
           }
+        }
+        // Last check before scheduling: addProject()/updateConfig above may
+        // have yielded while a teardown began. Never start indexAll against a
+        // project whose pipeline/DB stopProject() is disposing.
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
         }
         scheduleForcedReindex(managed);
         res.writeHead(202, { 'Content-Type': 'application/json' });
