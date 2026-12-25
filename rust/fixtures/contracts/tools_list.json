@@ -289,7 +289,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:\"pack\"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format: \"markdown\"` supported.",
+      "description": "All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:\"pack\"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format` supported; pack markdown is display-only (use json for verify_patch).",
       "inputSchema": {
         "properties": {
           "detail_level": {
@@ -321,7 +321,7 @@
             "type": "string"
           },
           "output_format": {
-            "description": "\"json\" (default, structured fields) or \"markdown\" (single LLM-optimized document with code fences, ~15-20% cheaper).",
+            "description": "\"json\" (default, structured) or \"markdown\" (LLM-optimized; pack mode: plain-text model view).",
             "enum": ["json", "markdown"],
             "type": "string"
           },
