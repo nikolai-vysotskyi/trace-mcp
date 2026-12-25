@@ -144,6 +144,27 @@ describe('Savings value metrics', () => {
     ).toBeTruthy();
   });
 
+  it('explains in the empty state what is counted and how far along it is', async () => {
+    mockFetch({
+      ...REPORT,
+      enough_data: false,
+      calls: 8,
+      min_measured_calls: 25,
+      value: undefined,
+    });
+    render(<Savings />);
+
+    expect(await screen.findByText('Not enough measured calls yet')).toBeTruthy();
+    expect(screen.getByText('8 of 25 measured calls recorded so far.')).toBeTruthy();
+    expect(
+      screen.getByText(/MCP tool calls your agent makes to trace-mcp, not from clicks in this app/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/The figure is a floor: the file-reading baseline is estimated/),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Read the method' })).toBeTruthy();
+  });
+
   it('falls back to the report totals on a daemon that predates the value block', async () => {
     const { value: _drop, ...legacy } = REPORT;
     mockFetch(legacy);

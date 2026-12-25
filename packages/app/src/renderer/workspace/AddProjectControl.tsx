@@ -124,6 +124,12 @@ export function AddProjectControl({ onAdd, variant = 'compact' }: AddProjectCont
           >
             {t('emptyTitle')}
           </span>
+          <span
+            className="text-[13px] text-center"
+            style={{ color: 'var(--label)', maxWidth: 420 }}
+          >
+            {t('emptyValueProp')}
+          </span>
           <span className="text-[13px] text-center" style={{ color: 'var(--label-secondary)' }}>
             {t('emptySubtitle')}
           </span>

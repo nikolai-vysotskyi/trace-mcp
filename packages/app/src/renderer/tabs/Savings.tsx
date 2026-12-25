@@ -298,7 +298,30 @@ export function Savings() {
                 icon="savings"
                 title={t('notEnoughTitle')}
                 subtitle={report.reason ?? t('notEnoughSubtitle')}
-              />
+              >
+                <div className="flex flex-col items-center gap-2 px-4 pb-2">
+                  <p
+                    className="text-[13px] leading-[18px] tabular-nums"
+                    style={{ color: 'var(--label)', margin: 0 }}
+                  >
+                    {t('notEnoughCount', {
+                      calls: formatNumber(report.calls),
+                      min: formatNumber(report.min_measured_calls ?? 25),
+                    })}
+                  </p>
+                  <div className="max-w-[420px] text-left">
+                    <InfoNote>{t('notEnoughHow')}</InfoNote>
+                  </div>
+                  {report.methodology_url && (
+                    <Button
+                      size="small"
+                      onClick={() => window.open(report.methodology_url, '_blank')}
+                    >
+                      {t('methodLink')}
+                    </Button>
+                  )}
+                </div>
+              </EmptyState>
             )}
           </div>
         )}

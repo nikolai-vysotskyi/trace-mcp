@@ -76,4 +76,8 @@ export const savings = {
   perToolEmpty: 'El ahorro por herramienta aparece aquí cuando trace-mcp haya medido llamadas.',
   chartToolAria: 'Tokens ahorrados por herramienta',
   chartTrendLegend: 'Cada barra son tokens ahorrados ese día (o semana).',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '{{calls}} de {{min}} llamadas medidas registradas hasta ahora.',
+  notEnoughHow: 'El ahorro proviene de las llamadas a herramientas MCP que tu agente hace a trace-mcp, no de clics en esta app. La cifra es un límite inferior: la base de lectura de archivos es estimada y solo cuentan las llamadas medidas.',
 };

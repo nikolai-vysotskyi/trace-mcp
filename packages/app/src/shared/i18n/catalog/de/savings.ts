@@ -76,4 +76,8 @@ export const savings = {
   perToolEmpty: 'Einsparungen pro Tool erscheinen hier, sobald trace-mcp Tool-Aufrufe gemessen hat.',
   chartToolAria: 'Gesparte Tokens nach Tool',
   chartTrendLegend: 'Jeder Balken zeigt gesparte Tokens an diesem Tag (oder in dieser Woche).',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '{{calls}} von {{min}} gemessenen Aufrufen bisher aufgezeichnet.',
+  notEnoughHow: 'Ersparnisse stammen aus den MCP-Tool-Aufrufen, die dein Agent an trace-mcp richtet — nicht aus Klicks in dieser App. Der Wert ist eine Untergrenze: Die Vergleichsbasis (Dateien lesen) ist geschätzt und nur gemessene Aufrufe zählen.',
 };

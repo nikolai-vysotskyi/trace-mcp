@@ -185,7 +185,7 @@ export const settings = {
   /* ── Schema: AI and embeddings ─────────────────────────────────────── */
   'schema.ai.provider.label': 'Provider',
   'schema.ai.provider.description':
-    'onnx = local zero-config. ollama/lmstudio = local with model choice. gemini = Google Generative Language API (consumer, AIza key). vertex = Google Vertex AI (GCP, OAuth bearer token + project/location). voyage = Voyage AI embeddings only. Others = cloud APIs.',
+    'onnx = local zero-config; downloads a ~23 MB model on first use. ollama/lmstudio = local with model choice. gemini = Google Generative Language API (consumer, AIza key). vertex = Google Vertex AI (GCP, OAuth bearer token + project/location). voyage = Voyage AI embeddings only. Others = cloud APIs.',
   'schema.ai.embedding.label': 'Use embeddings',
   'schema.ai.embedding.description':
     'Generate vector embeddings for semantic search and reranking. Turn off to disable semantic search while keeping inference.',
@@ -424,4 +424,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'Send one daily active-install count. Turn off to opt out.',
   'schema.telemetry.max_rows.label': 'Latency rows to keep',
   'schema.telemetry.max_rows.description': 'Older rows are pruned above this count. Set 0 to keep every row.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'These settings control the local trace-mcp daemon and how it indexes and answers for your projects. Changes apply when you save.',
 } as const;

@@ -166,7 +166,7 @@ export const settings = {
 
   'schema.ai.provider.label': 'Fournisseur',
   'schema.ai.provider.description':
-    'onnx = local, sans configuration. ollama/lmstudio = local avec choix du modèle. gemini = Google Generative Language API (grand public, clé AIza). vertex = Google Vertex AI (GCP, jeton OAuth + projet/région). voyage = embeddings Voyage AI uniquement. Les autres = API cloud.',
+    'onnx = local, sans configuration (télécharge un modèle d’environ 23 Mo au premier usage). ollama/lmstudio = local avec choix du modèle. gemini = Google Generative Language API (grand public, clé AIza). vertex = Google Vertex AI (GCP, jeton OAuth + projet/région). voyage = embeddings Voyage AI uniquement. Les autres = API cloud.',
   'schema.ai.embedding.label': 'Utiliser les embeddings',
   'schema.ai.embedding.description':
     'Générer des vecteurs pour la recherche sémantique et le reclassement. Désactivez pour couper la recherche sémantique tout en gardant l’inférence.',
@@ -408,4 +408,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'Envoyer un décompte quotidien des installations actives. Désactiver pour vous exclure.',
   'schema.telemetry.max_rows.label': 'Lignes de latence à conserver',
   'schema.telemetry.max_rows.description': 'Les lignes plus anciennes sont élaguées au-delà de ce nombre. 0 conserve toutes les lignes.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'Ces réglages contrôlent le démon local trace-mcp et sa façon d’indexer et de répondre pour vos projets. Les modifications s’appliquent à l’enregistrement.',
 } as const;

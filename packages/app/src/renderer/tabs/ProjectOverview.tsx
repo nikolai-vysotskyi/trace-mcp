@@ -625,6 +625,29 @@ export function ProjectOverview({
   const badgeLabel = (value: string): string =>
     BADGE_KEY[value] ? t(BADGE_KEY[value]) : value;
 
+  /* The one-line orientation at the top of the surface: status plus the
+     numbers a newcomer came to check. Findings only join once both scans
+     have answered — a zero during loading would claim a clean scan. */
+  const findingsLoaded = smellsLoad === 'ready' && securityLoad === 'ready';
+  const findingsTotal = (smells?.total ?? 0) + (security?.findings.length ?? 0);
+  const summaryText =
+    stats && stats.files === 0 && !stats.lastIndexed
+      ? t('summaryNotIndexed')
+      : stats
+        ? findingsLoaded
+          ? t('summaryLine', {
+              status: statusLabel,
+              files: formatNumber(stats.files),
+              symbols: formatNumber(stats.symbols),
+              problems: formatNumber(findingsTotal),
+            })
+          : t('summaryLineNoFindings', {
+              status: statusLabel,
+              files: formatNumber(stats.files),
+              symbols: formatNumber(stats.symbols),
+            })
+        : null;
+
   /* One condition, one sentence — even when it breaks four sections (TRA-662).
      Every section here reads the same daemon, so two of them failing together
      is one fact said twice, which is what TRA-469 removed for the daemon-DOWN
@@ -835,6 +858,16 @@ export function ProjectOverview({
                 <span className="tabular-nums">· {progress.percent}%</span>
               )}
             </div>
+          )}
+
+          {summaryText && (
+            <p
+              role="status"
+              className="text-[12px] leading-4 px-1 tabular-nums"
+              style={{ color: 'var(--label-secondary)', margin: 0, marginBottom: -12 }}
+            >
+              {summaryText}
+            </p>
           )}
 
           {collapsed && (

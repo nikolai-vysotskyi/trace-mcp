@@ -75,4 +75,8 @@ export const savings = {
   perToolEmpty: 'trace-mcp が呼び出しを計測すると、ツール別の節約がここに表示されます。',
   chartToolAria: 'ツール別の節約トークン',
   chartTrendLegend: '各バーはその日（または週）に節約したトークンです。',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '{{min}} 件中 {{calls}} 件の計測済み呼び出しを記録済みです。',
+  notEnoughHow: '節約量は、エージェントが trace-mcp に対して行う MCP ツール呼び出しから計算されます（このアプリ内のクリックではありません）。数値は下限です。ファイル読み取りの基準は推定値で、計測済みの呼び出しのみが対象です。',
 };

@@ -209,6 +209,21 @@ describe('ProjectOverview surface', () => {
 
   /* TRA-1675. The Workspace Security column is a bare count — this is the
      list behind it: severity badge, rule name and id, file:line and snippet. */
+  it('starts the project window with a one-line summary of the index', async () => {
+    mockApi({
+      '/stats': STATS,
+      '/coverage': COVERAGE,
+      '/subprojects': {},
+      '/smells': NO_SMELLS,
+      '/security': SECURITY_WITH_FINDINGS,
+    });
+    render(<ProjectOverview root={ROOT} />);
+
+    expect(
+      await screen.findByText('Ready · Files 77 · Symbols 337 · Findings 2'),
+    ).toBeTruthy();
+  });
+
   it('lists security findings with severity, rule and location', async () => {
     mockApi({
       '/stats': STATS,

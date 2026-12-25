@@ -75,4 +75,8 @@ export const savings = {
   perToolEmpty: 'trace-mcp가 호출을 측정하면 도구별 절약이 여기에 표시됩니다.',
   chartToolAria: '도구별 절약 토큰',
   chartTrendLegend: '각 막대는 그날(또는 주)의 절약 토큰입니다.',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '{{min}}개 중 {{calls}}개의 측정된 호출이 지금까지 기록되었습니다.',
+  notEnoughHow: '절감량은 에이전트가 trace-mcp에 보내는 MCP 도구 호출에서 나옵니다(이 앱의 클릭이 아님). 수치는 하한선입니다. 파일 읽기 기준은 추정값이며 측정된 호출만 계산됩니다.',
 };

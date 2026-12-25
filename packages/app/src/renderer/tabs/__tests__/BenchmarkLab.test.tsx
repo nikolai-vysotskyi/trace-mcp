@@ -94,7 +94,10 @@ const RUN = {
 
 vi.mock('../../hooks/useDaemon', () => ({
   useDaemon: () => ({
-    projects: [{ root: '/tmp/proj', status: 'ready' }],
+    projects: [
+      { root: '/tmp/proj', status: 'ready' },
+      { root: '/tmp/trace-mcp', status: 'ready' },
+    ],
     restarting: false,
     restartDaemon: vi.fn(),
   }),
@@ -141,6 +144,26 @@ describe('BenchmarkLab', () => {
     expect(screen.getByText(/Shipped preset: search, outlines/)).toBeTruthy();
     expect(screen.queryByText(/Default surface\./)).toBeNull();
     expect(await screen.findByText('No runs yet')).toBeTruthy();
+    // The battery's scope and method are stated before the first run, with a
+    // link to runs that were already published.
+    expect(
+      screen.getByText(/This battery measures trace-mcp on its own codebase/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Every figure is measured/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View published results' })).toBeTruthy();
+    // The trace-mcp checkout is preselected when it is registered.
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('/tmp/trace-mcp');
+  });
+
+  it('disables the run and explains why when the selected project is not trace-mcp', async () => {
+    okReads();
+    render(<BenchmarkLab />);
+    await screen.findByText('No runs yet');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '/tmp/proj' } });
+    expect(screen.getByText(/Pick the trace-mcp project/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run benchmark' }).hasAttribute('disabled')).toBe(
+      true,
+    );
   });
 
   it('runs the battery and renders the returned record, not a recomputation', async () => {
@@ -182,7 +205,7 @@ describe('BenchmarkLab', () => {
     const post = seen.find((s) => s.url.endsWith('/api/benchmark-lab/run'));
     expect(post?.init?.method).toBe('POST');
     expect(JSON.parse(String(post?.init?.body))).toMatchObject({
-      project: '/tmp/proj',
+      project: '/tmp/trace-mcp',
       arms: ['file-reading', 'minimal', 'standard'],
     });
   });

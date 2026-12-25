@@ -56,4 +56,8 @@ export const benchmarklab = {
   sectionMethod: '方法',
   methodBody:
     '所有数字均为实测：在同一固定测试集上的精确 token 数（o200k_base）。基线 = 无 trace-mcp、无索引的文件读取；预设测量随附的 trace-mcp 工具。v1 不测量第三方服务。',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: '这套测试衡量的是 trace-mcp 在自身代码库上的表现——问题针对 trace-mcp 自己的文件和符号，而不是你的项目。',
+  publishedResults: '查看已发布的结果',
 };

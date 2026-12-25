@@ -172,7 +172,7 @@ export const settings = {
 
   'schema.ai.provider.label': 'Провайдер',
   'schema.ai.provider.description':
-    'onnx — локально и без настройки. ollama/lmstudio — локально, с выбором модели. gemini — Google Generative Language API (потребительский, ключ AIza). vertex — Google Vertex AI (GCP, токен OAuth + проект и регион). voyage — только эмбеддинги Voyage AI. Остальные — облачные API.',
+    'onnx — локально и без настройки (при первом запуске скачивает модель ~23 МБ). ollama/lmstudio — локально, с выбором модели. gemini — Google Generative Language API (потребительский, ключ AIza). vertex — Google Vertex AI (GCP, токен OAuth + проект и регион). voyage — только эмбеддинги Voyage AI. Остальные — облачные API.',
   'schema.ai.embedding.label': 'Использовать эмбеддинги',
   'schema.ai.embedding.description':
     'Строить векторные эмбеддинги для семантического поиска и переранжирования. Выключите, чтобы отключить семантический поиск, оставив вывод.',
@@ -412,4 +412,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'Раз в день отправлять число активных установок. Выключите, чтобы отказаться.',
   'schema.telemetry.max_rows.label': 'Строк задержек к хранению',
   'schema.telemetry.max_rows.description': 'Старые строки удаляются сверх этого числа. 0 сохраняет все строки.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'Эти настройки управляют локальным демоном trace-mcp и тем, как он индексирует ваши проекты и отвечает по ним. Изменения применяются после сохранения.',
 } as const;

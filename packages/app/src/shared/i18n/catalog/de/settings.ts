@@ -172,7 +172,7 @@ export const settings = {
   /* ── Schema: AI and embeddings ─────────────────────────────────────── */
   'schema.ai.provider.label': 'Anbieter',
   'schema.ai.provider.description':
-    'onnx = lokal, ohne Konfiguration. ollama/lmstudio = lokal mit Modellauswahl. gemini = Google Generative Language API (Consumer, AIza-Schlüssel). vertex = Google Vertex AI (GCP, OAuth-Bearer-Token + Projekt/Region). voyage = nur Voyage-AI-Embeddings. Übrige = Cloud-APIs.',
+    'onnx = lokal, ohne Konfiguration (lädt beim ersten Gebrauch ein ~23 MB großes Modell herunter). ollama/lmstudio = lokal mit Modellauswahl. gemini = Google Generative Language API (Consumer, AIza-Schlüssel). vertex = Google Vertex AI (GCP, OAuth-Bearer-Token + Projekt/Region). voyage = nur Voyage-AI-Embeddings. Übrige = Cloud-APIs.',
   'schema.ai.embedding.label': 'Embeddings verwenden',
   'schema.ai.embedding.description':
     'Vektor-Embeddings für semantische Suche und Reranking erzeugen. Ausschalten, um die semantische Suche zu deaktivieren und die Inferenz zu behalten.',
@@ -411,4 +411,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'Einmal täglich eine aktiv-Installationen-Zahl senden. Zum Abmelden ausschalten.',
   'schema.telemetry.max_rows.label': 'Aufzubewahrende Latenzzeilen',
   'schema.telemetry.max_rows.description': 'Ältere Zeilen werden über diesem Wert entfernt. 0 behält alle Zeilen.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'Diese Einstellungen steuern den lokalen trace-mcp-Daemon und wie er deine Projekte indiziert und beantwortet. Änderungen gelten nach dem Speichern.',
 } as const;

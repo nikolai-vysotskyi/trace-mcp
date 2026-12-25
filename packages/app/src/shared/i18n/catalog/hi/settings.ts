@@ -156,7 +156,7 @@ export const settings = {
 
   'schema.ai.provider.label': 'प्रोवाइडर',
   'schema.ai.provider.description':
-    'onnx = लोकल, बिना कॉन्फ़िग। ollama/lmstudio = लोकल, मॉडल चुनने की सुविधा के साथ। gemini = Google Generative Language API (कंज़्यूमर, AIza key)। vertex = Google Vertex AI (GCP, OAuth bearer token + project/location)। voyage = केवल Voyage AI embeddings। बाकी = क्लाउड API।',
+    'onnx = लोकल, बिना कॉन्फ़िग (पहले इस्तेमाल पर ~23 MB मॉडल डाउनलोड करता है)। ollama/lmstudio = लोकल, मॉडल चुनने की सुविधा के साथ। gemini = Google Generative Language API (कंज़्यूमर, AIza key)। vertex = Google Vertex AI (GCP, OAuth bearer token + project/location)। voyage = केवल Voyage AI embeddings। बाकी = क्लाउड API।',
   'schema.ai.embedding.label': 'Embeddings इस्तेमाल करें',
   'schema.ai.embedding.description':
     'सिमैंटिक सर्च और reranking के लिए वेक्टर embeddings बनाएँ। बंद करने पर inference चलती रहेगी, सिमैंटिक सर्च बंद हो जाएगी।',
@@ -383,4 +383,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'रोज़ एक सक्रिय-इंस्टॉल गिनती भेजें। ऑप्ट आउट करने के लिए बंद करें।',
   'schema.telemetry.max_rows.label': 'रखी जाने वाली लेटेंसी पंक्तियाँ',
   'schema.telemetry.max_rows.description': 'इस संख्या से ऊपर पुरानी पंक्तियाँ हटाई जाती हैं। सब रखने के लिए 0 रखें।',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'ये सेटिंग्स स्थानीय trace-mcp daemon को नियंत्रित करती हैं और यह आपके प्रोजेक्ट को कैसे इंडेक्स और उत्तर देता है। बदलाव सेव करने के बाद लागू होते हैं।',
 } as const;

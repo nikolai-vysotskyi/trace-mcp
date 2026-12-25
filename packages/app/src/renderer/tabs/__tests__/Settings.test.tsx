@@ -240,6 +240,15 @@ it('opens an explanation of the backend-supported telemetry settings', async () 
   ).toBeTruthy();
 });
 
+it('opens with a plain-language intro and names the local ONNX download', () => {
+  renderSettings();
+  expect(
+    screen.getByText(/These settings control the local trace-mcp daemon/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^AI and embeddings/ }));
+  expect(screen.getByText(/downloads a ~23 MB model on first use/)).toBeTruthy();
+});
+
 it('explains tool exposure fields that previously had only a label', async () => {
   renderSettings();
   fireEvent.click(screen.getByRole('button', { name: /^Tool exposure/ }));

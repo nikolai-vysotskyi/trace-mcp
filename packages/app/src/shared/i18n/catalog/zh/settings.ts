@@ -148,7 +148,7 @@ export const settings = {
 
   'schema.ai.provider.label': '提供方',
   'schema.ai.provider.description':
-    'onnx = 本地零配置。ollama/lmstudio = 本地且可选模型。gemini = Google Generative Language API（面向个人，AIza 密钥）。vertex = Google Vertex AI（GCP，OAuth token + 项目和区域）。voyage = 仅 Voyage AI 嵌入。其余 = 云端 API。',
+    'onnx = 本地零配置（首次使用时下载约 23 MB 的模型）。ollama/lmstudio = 本地且可选模型。gemini = Google Generative Language API（面向个人，AIza 密钥）。vertex = Google Vertex AI（GCP，OAuth token + 项目和区域）。voyage = 仅 Voyage AI 嵌入。其余 = 云端 API。',
   'schema.ai.embedding.label': '使用嵌入',
   'schema.ai.embedding.description':
     '为语义搜索和重排生成向量嵌入。关闭后语义搜索停用，但推理仍然可用。',
@@ -367,4 +367,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': '每天发送一次活跃安装数。关闭即可退出。',
   'schema.telemetry.max_rows.label': '保留的延迟行数',
   'schema.telemetry.max_rows.description': '超过此数量会清理旧行。设为 0 保留所有行。',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: '这些设置控制本地 trace-mcp 守护进程，以及它如何为你的项目建立索引和作答。保存后更改生效。',
 } as const;

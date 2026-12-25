@@ -1967,6 +1967,12 @@ export function Settings({
         <div className="flex flex-col gap-6 px-4 py-4 mx-auto w-full" style={{ maxWidth: 720 }}>
           {screen.type === 'list' && (
             <>
+              <p
+                className="px-1 text-[13px] leading-[18px]"
+                style={{ color: 'var(--label-secondary)', margin: 0, marginBottom: -12 }}
+              >
+                {t('settings:intro')}
+              </p>
               {/* Daemon card — the STATE leads. The PID is diagnostic detail
                   and lives behind "Copy daemon details" in the overflow menu. */}
               <Card>

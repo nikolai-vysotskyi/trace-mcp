@@ -57,4 +57,8 @@ export const benchmarklab = {
   sectionMethod: 'Méthode',
   methodBody:
     'Chaque chiffre est mesuré : tokens exacts (o200k_base) sur la même batterie figée. Référence = lecture de fichiers sans trace-mcp ni index ; les presets mesurent les outils trace-mcp livrés. La v1 ne mesure aucun serveur tiers.',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: 'Cette batterie mesure trace-mcp sur son propre code — les questions portent sur les fichiers et symboles de trace-mcp, pas sur votre projet.',
+  publishedResults: 'Voir les résultats publiés',
 };

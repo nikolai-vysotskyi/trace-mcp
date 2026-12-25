@@ -151,7 +151,7 @@ export const settings = {
 
   'schema.ai.provider.label': '제공자',
   'schema.ai.provider.description':
-    'onnx = 설정 없이 로컬 실행. ollama/lmstudio = 모델을 고를 수 있는 로컬 실행. gemini = Google Generative Language API (개인용, AIza 키). vertex = Google Vertex AI (GCP, OAuth 베어러 토큰 + 프로젝트/리전). voyage = Voyage AI 임베딩 전용. 그 외 = 클라우드 API.',
+    'onnx = 설정 없이 로컬 실행(처음 사용할 때 ~23MB 모델 다운로드). ollama/lmstudio = 모델을 고를 수 있는 로컬 실행. gemini = Google Generative Language API (개인용, AIza 키). vertex = Google Vertex AI (GCP, OAuth 베어러 토큰 + 프로젝트/리전). voyage = Voyage AI 임베딩 전용. 그 외 = 클라우드 API.',
   'schema.ai.embedding.label': '임베딩 사용',
   'schema.ai.embedding.description':
     '시맨틱 검색과 재순위를 위한 벡터 임베딩을 생성합니다. 끄면 추론은 유지한 채 시맨틱 검색만 비활성화됩니다.',
@@ -381,4 +381,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': '하루 한 번 활성 설치 수를 보냅니다. 거부하려면 끄세요.',
   'schema.telemetry.max_rows.label': '보관할 지연 행 수',
   'schema.telemetry.max_rows.description': '이 수를 넘는 오래된 행은 정리됩니다. 0이면 모두 보관합니다.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: '이 설정은 로컬 trace-mcp 데몬과 프로젝트 인덱싱·응답 방식을 제어합니다. 변경 사항은 저장할 때 적용됩니다.',
 } as const;

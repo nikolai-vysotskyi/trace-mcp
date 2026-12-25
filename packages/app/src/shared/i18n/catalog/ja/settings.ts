@@ -152,7 +152,7 @@ export const settings = {
 
   'schema.ai.provider.label': 'プロバイダ',
   'schema.ai.provider.description':
-    'onnx = ローカルで設定不要。ollama/lmstudio = ローカルでモデルを選択可能。gemini = Google Generative Language API（一般向け、AIza キー）。vertex = Google Vertex AI（GCP、OAuth ベアラートークン + プロジェクト/リージョン）。voyage = Voyage AI の埋め込みのみ。その他 = クラウド API。',
+    'onnx = ローカルで設定不要（初回使用時に約 23 MB のモデルをダウンロード）。ollama/lmstudio = ローカルでモデルを選択可能。gemini = Google Generative Language API（一般向け、AIza キー）。vertex = Google Vertex AI（GCP、OAuth ベアラートークン + プロジェクト/リージョン）。voyage = Voyage AI の埋め込みのみ。その他 = クラウド API。',
   'schema.ai.embedding.label': '埋め込みを使う',
   'schema.ai.embedding.description':
     'セマンティック検索とリランクのためにベクトル埋め込みを生成します。オフにすると、推論は残したままセマンティック検索を無効にできます。',
@@ -382,4 +382,7 @@ export const settings = {
   'schema.telemetry.usage_ping.description': 'アクティブなインストール数を 1 日 1 回送信します。オプトアウトはオフに。',
   'schema.telemetry.max_rows.label': '保持する遅延行数',
   'schema.telemetry.max_rows.description': 'この数を超えた古い行は削除されます。0 ですべて保持します。',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'これらの設定はローカルの trace-mcp デーモンと、プロジェクトのインデックス作成・応答方法を制御します。変更は保存時に反映されます。',
 } as const;

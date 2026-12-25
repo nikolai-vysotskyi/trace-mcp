@@ -170,4 +170,6 @@ export const workspace = {
   daemonCommandRestart: 'reinício',
   daemonExitCode: ' (código {{code}})',
 
+  /* ── First-run clarity (UX audit) ── */
+  emptyValueProp: 'Indexe um repositório para pesquisar o grafo de código, verificar a qualidade e acompanhar a economia de tokens.',
 } as const;

@@ -83,4 +83,8 @@ export const savings = {
   perToolEmpty: 'Per-tool savings appear here after trace-mcp has measured tool calls.',
   chartToolAria: 'Tokens saved by tool',
   chartTrendLegend: 'Each bar is tokens saved on that day (or week).',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '{{calls}} of {{min}} measured calls recorded so far.',
+  notEnoughHow: 'Savings come from the MCP tool calls your agent makes to trace-mcp, not from clicks in this app. The figure is a floor: the file-reading baseline is estimated and only measured calls count.',
 };

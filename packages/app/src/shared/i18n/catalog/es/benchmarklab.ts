@@ -57,4 +57,8 @@ export const benchmarklab = {
   sectionMethod: 'Método',
   methodBody:
     'Todo número es medido: tokens exactos (o200k_base) sobre la misma batería fijada. Baseline = lectura de archivos sin trace-mcp y sin índice; los presets miden las herramientas trace-mcp distribuidas. La v1 no mide servidores ajenos.',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: 'Esta batería mide trace-mcp sobre su propio código: las preguntas se refieren a archivos y símbolos de trace-mcp, no a tu proyecto.',
+  publishedResults: 'Ver los resultados publicados',
 };

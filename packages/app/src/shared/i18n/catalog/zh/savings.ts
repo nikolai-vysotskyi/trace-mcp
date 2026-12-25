@@ -75,4 +75,8 @@ export const savings = {
   perToolEmpty: 'trace-mcp 测量工具调用后，按工具的节省会显示在这里。',
   chartToolAria: '各工具节省的 Token',
   chartTrendLegend: '每根柱子是当天（或当周）节省的 Token。',
+
+  /* ── First-run clarity (UX audit) ── */
+  notEnoughCount: '已记录 {{min}} 次测量调用中的 {{calls}} 次。',
+  notEnoughHow: '节省量来自你的智能体对 trace-mcp 发起的 MCP 工具调用，而不是本应用中的点击。该数字是下限：文件读取基线为估算值，且只计算已测量的调用。',
 };
