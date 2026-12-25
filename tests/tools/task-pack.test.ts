@@ -88,9 +88,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.estimatedTokens).toBeGreaterThan(0);
     expect(pack.attempts).toBe(0);
 
-    // Files sorted ascending by path.
+    // Files are emitted in rank order (task-named file first), not alphabetically.
     const paths = pack.files.map((f) => f.path);
-    expect(paths).toEqual([...paths].sort());
+    expect(paths[0]).toBe('app.js');
     expect(pack.allowedPaths).toEqual(paths);
 
     const app = pack.files.find((f) => f.path === 'app.js')!;
@@ -143,8 +143,10 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(big.truncated).toBe(true);
     expect(big.content.length).toBeGreaterThan(0);
     expect(big.content.length).toBeLessThan(bigSource.length);
-    // Line-aligned prefix.
-    expect(bigSource.startsWith(big.content)).toBe(true);
+    // Truncated content is a structural summary, not a raw file prefix:
+    // outline metadata plus comment-stripped code that keeps source lines.
+    expect(big.content.startsWith('[file 500 lines,')).toBe(true);
+    expect(big.content).toContain('const value0 = 0;');
 
     // Out-of-range budgets are clamped to [100, 30000].
     const clampedHigh = await getTaskPack(store, root, {

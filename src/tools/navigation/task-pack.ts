@@ -10,19 +10,27 @@
  *
  * Token economy:
  * - Task-relevant files (named, route-hinted or context-selected) get full
- *   content while the budget allows.
+ *   content while the budget allows; files are emitted in rank order and any
+ *   leftover budget is spent top-down instead of staying idle.
  * - Files that do not fit (and low-signal candidates) carry a structural
- *   summary instead of a raw prefix: imports, symbol signatures with line
- *   ranges, routes, compact task-context snippets, and comment-stripped code
- *   that keeps source lines verbatim for `edits`. Such entries keep
- *   `truncated: true` whenever the content is not byte-identical to the file.
+ *   summary instead of a raw prefix: total lines/chars, imports, symbol
+ *   signatures with line ranges, routes, compact task-context snippets, and
+ *   comment-stripped code that keeps source lines verbatim for `edits`. Such
+ *   entries keep `truncated: true` whenever the content is not byte-identical
+ *   to the file.
  * - Low-value files (off-target tests, migrations, configs, docs, lockfiles)
  *   are skipped unless the task names or asks for them; exact-content
  *   duplicates and tail lexical-only noise are bounded.
+ * - Ranking combines task mentions, context graph, route hints, content BM25
+ *   (cached per file) and indexed structured signal (symbol names/signatures/
+ *   summaries, routes, path segments), bounded below explicit hints.
  * - `estimatedTokens` is the calibrated conservative BPE estimate of
  *   `JSON.stringify(pack)` (see `src/utils/token-counter.ts`), used for budget
  *   fitting; the calibrated estimator is typically within ~10-15% of the
  *   accurate mean and avoids the old chars/4×1.15 overestimate of JSON.
+ * - `formatPackForModel` renders the same pack as plain text (no JSON
+ *   escaping, no verifier-only fields) for model-facing callers; the stored
+ *   pack JSON stays backward compatible.
  */
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -91,6 +99,10 @@ const LEXICAL_BM25_K1 = 1.2;
 const LEXICAL_BM25_B = 0.75;
 const LEXICAL_STEM_BONUS = 2.0;
 const LEXICAL_MAX_WEIGHT = 80;
+/** Extra weight from indexed symbols/routes/path segments (symbol-level recall). */
+const LEXICAL_STRUCTURED_MAX_WEIGHT = 25;
+/** Bound on cached per-file lexical document stats (disk-read avoidance). */
+const LEXICAL_CACHE_MAX_ENTRIES = 4096;
 
 /** English function words plus stack/toolchain names that only name the stack. */
 const LEXICAL_EN_STOPWORDS = new Set(
@@ -121,6 +133,74 @@ const LEXICAL_RU_STOPWORDS = new Set(
   ).split(/\s+/),
 );
 
+const RU_NOUN_ENDINGS = [
+  '',
+  'а',
+  'я',
+  'ы',
+  'и',
+  'у',
+  'ю',
+  'е',
+  'о',
+  'ом',
+  'ем',
+  'ой',
+  'ей',
+  'ам',
+  'ям',
+  'ах',
+  'ях',
+  'ов',
+  'ев',
+  'ами',
+  'ями',
+] as const;
+
+function ruWordForms(stem: string, endings: readonly string[] = RU_NOUN_ENDINGS): string[] {
+  return endings.map((ending) => `${stem}${ending}`);
+}
+
+/**
+ * Exact forms for short/ambiguous Russian roots. Prefix matching on these
+ * dropped domain words (`файловый`, `классификация`, `полезный`, ...); only
+ * the generic prompt nouns/verbs are filtered.
+ */
+const LEXICAL_RU_STOP_FORMS = new Set<string>([
+  'как',
+  ...ruWordForms('файл'),
+  ...ruWordForms('класс'),
+  ...ruWordForms('пол', ['е', 'я', 'ю', 'ем', 'ях', 'ей', 'ям', 'ями']),
+  ...ruWordForms('контрол', ['ь', 'я', 'ю', 'ем', 'е']),
+  ...[
+    'который',
+    'которая',
+    'которое',
+    'которые',
+    'которого',
+    'которой',
+    'которому',
+    'которую',
+    'котором',
+    'которых',
+    'которым',
+    'которыми',
+    'открыть',
+    'открыт',
+    'открыта',
+    'открыто',
+    'открыты',
+    'открывает',
+    'открывают',
+    'открывается',
+    'открываться',
+    'открывать',
+    'открывая',
+    'открытие',
+    'открытия',
+  ],
+]);
+
 /**
  * Russian stems for generic prompt/instruction wording that would otherwise
  * match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
@@ -139,15 +219,7 @@ const LEXICAL_RU_STOP_ROOTS = [
   'через',
   'измен',
   'синт',
-  'файл',
-  'контрол',
-  'котор',
-  'как',
-  'поля',
-  'поле',
-  'класс',
   'услов',
-  'откры',
 ];
 
 const GREENFIELD_FILES = ['index.html', 'style.css', 'app.js'];
@@ -217,6 +289,7 @@ export interface TaskPackOutput {
   mode: PackMode;
   root: string;
   base: string | null;
+  /** Files in rank order (explicit path order for create mode). */
   files: PackFileEntry[];
   checks: PackCheckEntry[];
   maxAttempts: number;
@@ -279,6 +352,7 @@ function lexicalTokenize(text: string): string[] {
 
 function isLexicalStopword(token: string): boolean {
   if (LEXICAL_EN_STOPWORDS.has(token) || LEXICAL_RU_STOPWORDS.has(token)) return true;
+  if (LEXICAL_RU_STOP_FORMS.has(token)) return true;
   return LEXICAL_RU_STOP_ROOTS.some((root) => token.startsWith(root));
 }
 
@@ -621,13 +695,119 @@ function snippetsByFile(
   return out;
 }
 
+interface LexicalDocStats {
+  size: number;
+  mtimeMs: number;
+  tf: Map<string, number>;
+  len: number;
+}
+
+const lexicalDocCache = new Map<string, LexicalDocStats>();
+
+/** Content-token stats for one file, cached by path + size + mtime. */
+function cachedLexicalDoc(abs: string): LexicalDocStats | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(abs);
+  } catch {
+    return null;
+  }
+  if (stat.size > PACK_MAX_RANK_FILE_BYTES) return null;
+  const cached = lexicalDocCache.get(abs);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
+  let text: string;
+  try {
+    text = fs.readFileSync(abs, 'utf8');
+  } catch {
+    return null;
+  }
+  const terms = lexicalTerms(text);
+  if (terms.length === 0) return null;
+  const tf = new Map<string, number>();
+  for (const term of terms) {
+    const prefix = lexicalPrefix(term);
+    tf.set(prefix, (tf.get(prefix) ?? 0) + 1);
+  }
+  const doc: LexicalDocStats = { size: stat.size, mtimeMs: stat.mtimeMs, tf, len: terms.length };
+  if (lexicalDocCache.size >= LEXICAL_CACHE_MAX_ENTRIES) lexicalDocCache.clear();
+  lexicalDocCache.set(abs, doc);
+  return doc;
+}
+
+/** Tokenize identifier-style structured fields (camelCase + snake_case aware). */
+function structuredTokens(text: string): string[] {
+  const spaced = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  const out: string[] = [];
+  for (const token of lexicalTokenize(spaced)) {
+    if (token.length >= LEXICAL_MIN_TOKEN_LEN && !isLexicalStopword(token)) out.push(token);
+    if (token.includes('_')) {
+      for (const part of token.split('_')) {
+        if (part.length >= LEXICAL_MIN_TOKEN_LEN && !isLexicalStopword(part)) out.push(part);
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Add BM25 lexical scores from task terms over eligible indexed file contents.
- * This lets natural-language (including Russian) tasks surface key files even
- * when no path/route hint resolves (e.g. comprehension questions).
+ * Weighted structured terms per file from indexed symbols (name/signature/
+ * summary/kind), route URIs/handlers and path segments — no disk reads.
+ */
+function buildStructuredFieldMap(rows: FileRow[], store: Store): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  const addField = (filePath: string, text: string | null | undefined, weight: number): void => {
+    if (!text) return;
+    let field = out.get(filePath);
+    if (!field) {
+      field = new Map<string, number>();
+      out.set(filePath, field);
+    }
+    for (const token of structuredTokens(text)) {
+      const prefix = lexicalPrefix(token);
+      field.set(prefix, (field.get(prefix) ?? 0) + weight);
+    }
+  };
+  const symbolsByFile = new Map<number, SymbolRow[]>();
+  for (const symbol of store.getSymbolsByFileIds(rows.map((r) => r.id))) {
+    const list = symbolsByFile.get(symbol.file_id);
+    if (list) list.push(symbol);
+    else symbolsByFile.set(symbol.file_id, [symbol]);
+  }
+  const routesByFile = new Map<number, RouteLike[]>();
+  for (const route of store.getAllRoutes() as RouteLike[]) {
+    if (route.file_id == null) continue;
+    const list = routesByFile.get(route.file_id);
+    if (list) list.push(route);
+    else routesByFile.set(route.file_id, [route]);
+  }
+  for (const row of rows) {
+    const segments = row.path.split('/');
+    addField(row.path, segments.join(' '), 1);
+    addField(row.path, segments[segments.length - 1] ?? '', 1);
+    for (const symbol of symbolsByFile.get(row.id) ?? []) {
+      addField(row.path, symbol.name, 3);
+      addField(row.path, symbol.signature, 2);
+      addField(row.path, symbol.summary, 1);
+      addField(row.path, symbol.kind, 1);
+    }
+    for (const route of routesByFile.get(row.id) ?? []) {
+      addField(row.path, route.uri, 2);
+      addField(row.path, route.method, 1);
+      addField(row.path, routeRef(route), 2);
+    }
+  }
+  return out;
+}
+
+/**
+ * Add lexical scores from task terms: BM25 over eligible file contents (cached
+ * by path/size/mtime) plus a bounded boost from indexed symbols, routes and
+ * path segments. This lets natural-language (including Russian) tasks surface
+ * key files even when no path/route hint resolves.
  */
 function addLexicalRanking(
   root: string,
+  store: Store,
   rows: FileRow[],
   task: string,
   add: (p: string, s: number) => void,
@@ -639,69 +819,78 @@ function addLexicalRanking(
   for (const row of rows) {
     const abs = packReadableExistingAbs(root, row.path, row);
     if (!abs) continue;
-    let size: number;
-    try {
-      size = fs.lstatSync(abs).size;
-    } catch {
-      continue;
-    }
-    if (size > PACK_MAX_RANK_FILE_BYTES) continue;
-    let text: string;
-    try {
-      text = fs.readFileSync(abs, 'utf8');
-    } catch {
-      continue;
-    }
-    const terms = lexicalTerms(text);
-    if (terms.length === 0) continue;
-    const tf = new Map<string, number>();
-    for (const term of terms) {
-      const prefix = lexicalPrefix(term);
-      tf.set(prefix, (tf.get(prefix) ?? 0) + 1);
-    }
-    docs.set(row.path, { tf, len: terms.length });
-  }
-  if (docs.size === 0) return;
-
-  const n = docs.size;
-  let totalLen = 0;
-  for (const doc of docs.values()) totalLen += doc.len;
-  const avgdl = totalLen / n;
-  const df = new Map<string, number>();
-  for (const q of query) {
-    let count = 0;
-    for (const doc of docs.values()) if (doc.tf.has(q)) count += 1;
-    df.set(q, count);
+    const doc = cachedLexicalDoc(abs);
+    if (doc) docs.set(row.path, { tf: doc.tf, len: doc.len });
   }
 
-  const raw: Array<[string, number]> = [];
-  let maxRaw = 0;
-  for (const [filePath, doc] of docs) {
+  const contentNormalized = new Map<string, number>();
+  if (docs.size > 0) {
+    const n = docs.size;
+    let totalLen = 0;
+    for (const doc of docs.values()) totalLen += doc.len;
+    const avgdl = totalLen / n;
+    const df = new Map<string, number>();
+    for (const q of query) {
+      let count = 0;
+      for (const doc of docs.values()) if (doc.tf.has(q)) count += 1;
+      df.set(q, count);
+    }
+    let maxRaw = 0;
+    for (const [filePath, doc] of docs) {
+      let score = 0;
+      for (const q of query) {
+        const dfq = df.get(q) ?? 0;
+        if (dfq === 0) continue;
+        const tf = doc.tf.get(q) ?? 0;
+        if (tf === 0) continue;
+        const idf = Math.log(1 + (n - dfq + 0.5) / (dfq + 0.5));
+        const denom =
+          tf + LEXICAL_BM25_K1 * (1 - LEXICAL_BM25_B + (LEXICAL_BM25_B * doc.len) / avgdl);
+        score += (idf * (tf * (LEXICAL_BM25_K1 + 1))) / denom;
+      }
+      if (score <= 0) continue;
+      const base = path.posix.basename(filePath).toLowerCase();
+      const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+      for (const stemTerm of lexicalTerms(stem.replace(/[_.-]+/g, ' '))) {
+        if (query.includes(lexicalPrefix(stemTerm))) score += LEXICAL_STEM_BONUS;
+      }
+      if (score <= 0) continue;
+      contentNormalized.set(filePath, score);
+      if (score > maxRaw) maxRaw = score;
+    }
+    if (maxRaw > 0) {
+      for (const [filePath, score] of contentNormalized) {
+        contentNormalized.set(filePath, score / maxRaw);
+      }
+    } else {
+      contentNormalized.clear();
+    }
+  }
+
+  const structured = buildStructuredFieldMap(rows, store);
+  const structuredNormalized = new Map<string, number>();
+  let maxStructured = 0;
+  for (const [filePath, field] of structured) {
     let score = 0;
     for (const q of query) {
-      const dfq = df.get(q) ?? 0;
-      if (dfq === 0) continue;
-      const tf = doc.tf.get(q) ?? 0;
-      if (tf === 0) continue;
-      const idf = Math.log(1 + (n - dfq + 0.5) / (dfq + 0.5));
-      const denom =
-        tf + LEXICAL_BM25_K1 * (1 - LEXICAL_BM25_B + (LEXICAL_BM25_B * doc.len) / avgdl);
-      score += (idf * (tf * (LEXICAL_BM25_K1 + 1))) / denom;
+      const hit = field.get(q);
+      if (hit) score += hit;
     }
     if (score <= 0) continue;
-    const base = path.posix.basename(filePath).toLowerCase();
-    const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
-    for (const stemTerm of lexicalTerms(stem.replace(/[_.-]+/g, ' '))) {
-      if (query.includes(lexicalPrefix(stemTerm))) score += LEXICAL_STEM_BONUS;
-    }
-    if (score <= 0) continue;
-    raw.push([filePath, score]);
-    if (score > maxRaw) maxRaw = score;
+    structuredNormalized.set(filePath, score);
+    if (score > maxStructured) maxStructured = score;
   }
-  if (maxRaw <= 0) return;
-  for (const [filePath, score] of raw) {
-    const scaled = Math.max(1, Math.round((score / maxRaw) * LEXICAL_MAX_WEIGHT));
-    add(filePath, scaled);
+
+  const matchedPaths = new Set<string>([
+    ...contentNormalized.keys(),
+    ...structuredNormalized.keys(),
+  ]);
+  for (const filePath of matchedPaths) {
+    const contentPart = (contentNormalized.get(filePath) ?? 0) * LEXICAL_MAX_WEIGHT;
+    const structuredRatio =
+      maxStructured > 0 ? (structuredNormalized.get(filePath) ?? 0) / maxStructured : 0;
+    const scaled = Math.round(contentPart + structuredRatio * LEXICAL_STRUCTURED_MAX_WEIGHT);
+    if (scaled > 0) add(filePath, Math.max(1, scaled));
   }
 }
 
@@ -806,7 +995,7 @@ function rankCandidates(
     if (ENTRY_BASENAMES.has(base)) add(entry.path, 20);
   }
 
-  addLexicalRanking(root, pool, task, add);
+  addLexicalRanking(root, store, pool, task, add);
 
   let contextMinScore = PACK_FULL_CONTEXT_MIN_SCORE;
   if (contextResult) {
@@ -1150,7 +1339,7 @@ function routesForFileSummary(store: Store, row: FileRow, symbols: SymbolRow[]):
   return lines;
 }
 
-/** Structured outline: imports, symbol signatures with line ranges, routes. */
+/** Structured outline: total size, imports, symbol signatures with line ranges, routes. */
 function buildStructuralOutline(
   store: Store,
   row: FileRow | undefined,
@@ -1167,6 +1356,12 @@ function buildStructuralOutline(
     seen.add(line);
     lines.push(line);
   };
+  const rawLines = fullContent.split('\n');
+  const lineCount =
+    rawLines.length > 0 && rawLines[rawLines.length - 1] === ''
+      ? rawLines.length - 1
+      : rawLines.length;
+  push(`[file ${lineCount} lines, ${fullContent.length} chars]`);
   const importRe =
     /^\s*(?:use\s+[^;]+;|import\s+.+|from\s+\S+\s+import\s+.+|require(?:_once)?\s*\(.+?\)?\s*;?|include(?:_once)?\s+.+|namespace\s+.+|package\s+[\w.]+;?|#include\s+.+|export\s+default\s+.+|module\.exports\s*=.*|export\s*=.*)$/;
   let importCount = 0;
@@ -1279,12 +1474,13 @@ function assemblePack(
   mode: PackMode,
   root: string,
   base: string | null,
-  states: PackFileState[],
+  orderedStates: PackFileState[],
   checks: PackCheckEntry[],
   tokenBudget: number,
 ): TaskPackOutput {
-  const sorted = [...states].sort((a, b) => compareStrings(a.path, b.path));
-  const files: PackFileEntry[] = sorted.map((state) => {
+  // `orderedStates` is rank order (or deterministic path order for create);
+  // do not re-sort alphabetically or the payload loses its priority signal.
+  const files: PackFileEntry[] = orderedStates.map((state) => {
     if (state.status === 'new') {
       return { path: state.path, status: 'new', content: '' };
     }
@@ -1309,7 +1505,7 @@ function assemblePack(
     patchContract: { files: PATCH_CONTRACT.files, edits: PATCH_CONTRACT.edits },
     tokenBudget,
     estimatedTokens: 0,
-    allowedPaths: sorted.map((s) => s.path),
+    allowedPaths: orderedStates.map((s) => s.path),
     attempts: 0,
   };
 }
@@ -1378,7 +1574,7 @@ function fitContentWithinBudget(
   const existingOrdered = orderedStates.filter((s) => s.status === 'existing');
 
   const estimateCurrent = (): number => {
-    const pack = assemblePack(packId, task, mode, root, base, states, checks, tokenBudget);
+    const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
     return estimatePackTokens(pack);
   };
   const estimateWith = (state: PackFileState, content: string, truncated: boolean): number => {
@@ -1407,8 +1603,10 @@ function fitContentWithinBudget(
   }
   const reserveCap = Math.floor(fitLimit * PACK_SUMMARY_RESERVE_RATIO);
 
-  // Phase 1: give task-relevant files their FULL content while leaving enough
-  // budget for structural summaries of lower-ranked files.
+  // Phase 1: give task-relevant files their FULL content in rank order while
+  // leaving enough budget for structural summaries of lower-ranked files.
+  // Stop at the first eligible file that cannot fit: a smaller lower-ranked
+  // file must not take full-body room that the higher-ranked key file needs.
   const fullPaths = new Set<string>();
   for (let i = 0; i < existingOrdered.length; i++) {
     const state = existingOrdered[i]!;
@@ -1419,6 +1617,8 @@ function fitContentWithinBudget(
       state.content = state.fullContent;
       state.truncated = false;
       fullPaths.add(state.path);
+    } else {
+      break;
     }
   }
 
@@ -1477,9 +1677,88 @@ function fitContentWithinBudget(
     state.truncated = state.content !== state.fullContent;
   }
 
-  const pack = assemblePack(packId, task, mode, root, base, states, checks, tokenBudget);
+  // Phase 3: top up remaining budget in rank order. Shares in phase 2 are
+  // fair-share estimates; if lower-ranked summaries are small they leave
+  // budget idle, and the highest-ranked incomplete file should claim it first.
+  for (const state of existingOrdered) {
+    if (!state.truncated && state.content === state.fullContent) continue;
+    const summaryTarget = state.summary.length > 0 ? state.summary : state.fullContent;
+    const fullTargetFits =
+      state.fullEligible &&
+      state.fullContent.length > 0 &&
+      estimateWith(state, state.fullContent, false) <= fitLimit;
+    // Only fall back to full content when it actually fits; otherwise expand
+    // the structural summary (never a raw file prefix).
+    const target = fullTargetFits ? state.fullContent : summaryTarget;
+    if (!target || state.content.length >= target.length) continue;
+    if (estimateCurrent() >= fitLimit) break;
+    if (estimateWith(state, target, target !== state.fullContent) <= fitLimit) {
+      state.content = target;
+      state.truncated = target !== state.fullContent;
+      continue;
+    }
+    let lo = 0;
+    let hi = target.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi + 1) / 2);
+      if (estimateWith(state, snippetPrefix(target, mid), true) <= fitLimit) lo = mid;
+      else hi = mid - 1;
+    }
+    const top = snippetPrefix(target, lo);
+    if (top.length > state.content.length) {
+      state.content = top;
+      state.truncated = top !== state.fullContent;
+    }
+  }
+
+  const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
   finalizeEstimatedTokens(pack);
   return pack;
+}
+
+/**
+ * Render a task pack as a plain-text, model-facing document.
+ *
+ * Unlike `JSON.stringify(pack)`, this does not JSON-escape source code (no
+ * `\n`/`\"` overhead) and omits verifier-only fields (`sha256`, `packId`,
+ * `root`, `base`, `tokenBudget`, `estimatedTokens`, `allowedPaths`, `attempts`,
+ * `patchContract`, full check commands). Files are emitted in payload order
+ * (rank order) with headers carrying status and truncation. Deterministic:
+ * the fence length adapts to the longest backtick run in any body so content
+ * cannot close its own block. The stored pack JSON stays unchanged.
+ */
+export function formatPackForModel(pack: TaskPackOutput): string {
+  const out: string[] = [];
+  out.push('# Task', pack.task.trimEnd(), '');
+  const meta: string[] = [`Mode: ${pack.mode}`];
+  const checkNames = pack.checks.map((c) => c.name).filter((n) => n.length > 0);
+  if (checkNames.length > 0) meta.push(`Checks: ${checkNames.join(', ')}`);
+  out.push(meta.join('\n'), '');
+  out.push(`Files (${pack.files.length}, in priority order):`, '');
+
+  let longestRun = 0;
+  for (const file of pack.files) {
+    let run = 0;
+    for (let i = 0; i < file.content.length; i++) {
+      if (file.content[i] === '`') {
+        run += 1;
+        if (run > longestRun) longestRun = run;
+      } else {
+        run = 0;
+      }
+    }
+  }
+  const fence = '`'.repeat(Math.max(3, longestRun + 1));
+  for (const file of pack.files) {
+    const flags: string[] = [file.status];
+    if (file.truncated) flags.push('truncated');
+    out.push(`## ${file.path} (${flags.join(', ')})`);
+    if (file.content.length > 0) {
+      out.push(fence, file.content.replace(/\n$/, ''), fence);
+    }
+    out.push('');
+  }
+  return `${out.join('\n').trimEnd()}\n`;
 }
 
 /**
@@ -1522,7 +1801,7 @@ export async function getTaskPack(
         ? [...explicit].sort(compareStrings)
         : hints.length > 0
           ? [...new Set(hints)].sort(compareStrings)
-          : [...GREENFIELD_FILES];
+          : [...GREENFIELD_FILES].sort(compareStrings);
     const limited = explicit.length > 0 ? chosen : chosen.slice(0, PACK_MAX_FILES);
     for (const p of limited) {
       const state = packFileStateForPath(root, p, store.getFile(p), '');
@@ -1582,7 +1861,7 @@ export async function getTaskPack(
       state,
       store,
       row,
-      state.fullEligible && state.snippetBase.trim().length > 0,
+      state.snippetBase.trim().length > 0,
       summaryMaxChars,
     );
     state.summaryOutline = built.outline;

@@ -6,7 +6,7 @@ import { renderSectionsMarkdown } from '../../../scoring/markdown-render.js';
 import { computeRetrievalConfidence } from '../../../scoring/retrieval-confidence.js';
 import type { ServerContext } from '../../../server/types.js';
 import { getTaskContext } from '../../navigation/task-context.js';
-import { getTaskPack } from '../../navigation/task-pack.js';
+import { getTaskPack, formatPackForModel } from '../../navigation/task-pack.js';
 import { sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 
@@ -57,7 +57,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         .enum(['json', 'markdown'])
         .optional()
         .describe(
-          '"json" (default, structured fields) or "markdown" (single LLM-optimized document with code fences, ~15-20% cheaper).',
+          '"json" (default, structured fields) or "markdown" (single LLM-optimized document with code fences, ~15-20% cheaper; pack mode: plain-text model view without hashes/verifier fields).',
         ),
     },
     async ({
@@ -77,6 +77,9 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           files,
           verifyConfig: ctx.config?.verify,
         });
+        if (output_format === 'markdown') {
+          return { content: [{ type: 'text', text: formatPackForModel(pack) }] };
+        }
         return { content: [{ type: 'text', text: JSON.stringify(sanitizeValue(pack)) }] };
       }
       const budgetState = {

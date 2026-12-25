@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { encode as encodeO200k } from 'gpt-tokenizer/encoding/o200k_base';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TraceMcpConfig } from '../../src/config.js';
 import type { Store } from '../../src/db/store.js';
@@ -7,7 +8,11 @@ import { IndexingPipeline } from '../../src/indexer/pipeline.js';
 import { LaravelPlugin } from '../../src/indexer/plugins/integration/framework/laravel/index.js';
 import { PhpLanguagePlugin } from '../../src/indexer/plugins/language/php/index.js';
 import { PluginRegistry } from '../../src/plugin-api/registry.js';
-import { getTaskPack, type TaskPackOutput } from '../../src/tools/navigation/task-pack.js';
+import {
+  formatPackForModel,
+  getTaskPack,
+  type TaskPackOutput,
+} from '../../src/tools/navigation/task-pack.js';
 import { estimateTokensCalibrated } from '../../src/utils/token-counter.js';
 import { createTestStore, createTmpDir, removeTmpDir, writeFixtureFile } from '../test-utils.js';
 
@@ -42,6 +47,29 @@ let store: Store;
 
 function accurateTokens(pack: TaskPackOutput): number {
   return estimateTokensCalibrated(JSON.stringify(pack), 'accurate');
+}
+
+const o200kTokens = (text: string): number => encodeO200k(text).length;
+
+/** o200k token decomposition: JSON escaping/meta vs raw text model view. */
+function decomposition(pack: TaskPackOutput): Record<string, number> {
+  const json = JSON.stringify(pack);
+  const modelText = formatPackForModel(pack);
+  const rawContentTokens = pack.files.reduce((sum, f) => sum + o200kTokens(f.content), 0);
+  const escapingTokens = pack.files.reduce(
+    (sum, f) => sum + Math.max(0, o200kTokens(JSON.stringify(f.content)) - o200kTokens(f.content)),
+    0,
+  );
+  const jsonTokens = o200kTokens(json);
+  const modelTokens = o200kTokens(modelText);
+  return {
+    jsonTokens,
+    rawContentTokens,
+    escapingTokens,
+    envelopeAndMetaTokens: jsonTokens - rawContentTokens - escapingTokens,
+    modelTokens,
+    modelSavingPct: Math.round(((jsonTokens - modelTokens) / Math.max(1, jsonTokens)) * 1000) / 10,
+  };
 }
 
 function summary(pack: TaskPackOutput): Record<string, unknown> {
@@ -168,7 +196,10 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
       }),
     };
     const metrics = Object.fromEntries(
-      Object.entries(packs).map(([key, pack]) => [key, summary(pack)]),
+      Object.entries(packs).map(([key, pack]) => [
+        key,
+        { ...summary(pack), decomposition: decomposition(pack) },
+      ]),
     );
     console.log('task-pack-metrics', JSON.stringify({ baseline: BASELINE, current: metrics }));
 
@@ -180,7 +211,12 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
       const accurate = accurateTokens(pack);
       expect(pack.estimatedTokens).toBeGreaterThanOrEqual(accurate);
       expect(pack.estimatedTokens / accurate).toBeLessThanOrEqual(1.3);
+      // Model-facing plain-text view avoids JSON escaping and verifier fields.
+      const d = decomposition(pack);
+      expect(d.modelTokens).toBeLessThan(d.jsonTokens);
+      expect(d.modelSavingPct).toBeGreaterThanOrEqual(5);
     }
+    expect(decomposition(packs.p2_16k).modelSavingPct).toBeGreaterThanOrEqual(10);
 
     // Default existing-repo budget cut (~40% on the Scenario C edit prompt).
     expect(accurateTokens(packs.p2_16k)).toBeLessThanOrEqual(

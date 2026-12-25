@@ -106,7 +106,8 @@ describe('task pack structural summaries', () => {
     expect(file.content.length).toBeLessThan(source.length);
     expect(file.content.length).toBeGreaterThan(0);
     expect(file.content).not.toContain('filler comment');
-    // Outline: imports, signatures with line ranges, routes.
+    // Outline: total size, imports, signatures with line ranges, routes.
+    expect(file.content).toContain('[file 232 lines,');
     expect(file.content).toContain("import { Service } from './service';");
     expect(file.content).toContain('export class ThingService (L224-232)');
     expect(file.content).toContain('loadThing(id: string): Thing (L225-228)');
@@ -208,5 +209,161 @@ describe('task pack selection, low-value filtering and dedup', () => {
     expect(paths).toContain('src/real.ts');
     expect(paths.filter((p) => p === 'src/a.ts' || p === 'src/copy-b.ts')).toHaveLength(1);
     expect(paths).toContain('src/a.ts');
+  });
+});
+
+describe('task pack rank order and budget allocation', () => {
+  it('emits files in rank order (not alphabetical) and keeps allowedPaths in sync', async () => {
+    const root = tmpFixture({
+      'src/a-noise.ts': 'export const noise = 1;\n',
+      'src/z-target.ts': 'export function target() { return 1; }\n',
+    });
+    const store = createTestStore();
+    indexTsFile(store, 'src/a-noise.ts', 'export const noise = 1;\n');
+    indexTsFile(store, 'src/z-target.ts', 'export function target() { return 1; }\n');
+
+    const pack = await getTaskPack(store, root, {
+      task: 'fix the bug in src/z-target.ts where target returns the wrong value',
+    });
+    expect(pack.files[0]?.path).toBe('src/z-target.ts');
+    expect(pack.files[0]?.path).not.toBe(pack.files[1]?.path);
+    expect(pack.allowedPaths).toEqual(pack.files.map((f) => f.path));
+    // Deterministic: same inputs give identical output.
+    const again = await getTaskPack(store, root, {
+      task: 'fix the bug in src/z-target.ts where target returns the wrong value',
+    });
+    expect(again).toEqual(pack);
+  });
+
+  it('spends remaining budget on the highest-ranked large file instead of idling', async () => {
+    const keyLines: string[] = ["import { x } from './x';", 'export class KeyService {'];
+    for (let i = 0; i < 400; i++) {
+      keyLines.push(`  method${i}(value: number): number {`);
+      keyLines.push(`    return value + ${i};`);
+      keyLines.push('  }');
+    }
+    keyLines.push('  criticalFix(): number {', '    return 42;', '  }', '}');
+    const keySource = `${keyLines.join('\n')}\n`;
+    const helperSource = 'export const wrong = 1;\n';
+    const root = tmpFixture({ 'z-key.ts': keySource, 'a-helper.ts': helperSource });
+    const store = createTestStore();
+    const keyId = store.insertFile('z-key.ts', 'typescript', 'h-key', keySource.length);
+    store.insertSymbol(keyId, {
+      symbolId: 'z-key.ts::KeyService#class',
+      name: 'KeyService',
+      kind: 'class',
+      fqn: 'KeyService',
+      byteStart: 0,
+      byteEnd: keySource.length,
+      lineStart: 2,
+      lineEnd: keyLines.length,
+      signature: 'export class KeyService',
+    });
+    store.insertSymbol(keyId, {
+      symbolId: 'z-key.ts::KeyService::criticalFix#method',
+      name: 'criticalFix',
+      kind: 'method',
+      fqn: 'KeyService.criticalFix',
+      byteStart: 0,
+      byteEnd: keySource.length,
+      lineStart: keyLines.length - 3,
+      lineEnd: keyLines.length - 1,
+      signature: 'criticalFix(): number',
+    });
+    indexTsFile(store, 'a-helper.ts', helperSource);
+
+    const task =
+      'fix the bug in z-key.ts where criticalFix returns the wrong value; z-key.ts needs care';
+    const pack = await getTaskPack(store, root, { task, tokenBudget: 700 });
+    const paths = pack.files.map((f) => f.path);
+    expect(paths[0]).toBe('z-key.ts');
+    expect(paths).toContain('a-helper.ts');
+    expect(pack.allowedPaths).toEqual(paths);
+    const key = pack.files.find((f) => f.path === 'z-key.ts')!;
+    expect(key.truncated).toBe(true);
+    expect(key.content.length).toBeGreaterThan(0);
+    // Structural summary: outline metadata + signatures, not a raw file head.
+    expect(key.content.startsWith('[file ')).toBe(true);
+    expect(key.content).toContain('export class KeyService (L2-');
+    expect(key.content).toContain('criticalFix(): number');
+    expect(pack.estimatedTokens).toBeLessThanOrEqual(700);
+    // Top-up uses the remaining budget on the highest-ranked incomplete file.
+    expect(pack.estimatedTokens).toBeGreaterThanOrEqual(Math.floor(700 * 0.8));
+    const helper = pack.files.find((f) => f.path === 'a-helper.ts')!;
+    expect(key.content.length).toBeGreaterThan(helper.content.length);
+  });
+});
+
+describe('task pack ranking with indexed structure and Russian stopwords', () => {
+  it('ranks files from symbol names/signatures and route URIs even without content matches', async () => {
+    const root = tmpFixture({
+      'src/target.ts': 'export const x = 1;\n',
+      'src/plain.ts': 'export const plain = 1;\n',
+      'routes/web.ts': 'export const routes = [];\n',
+    });
+    const store = createTestStore();
+    const targetId = indexTsFile(store, 'src/target.ts', 'export const x = 1;\n');
+    indexTsFile(store, 'src/plain.ts', 'export const plain = 1;\n');
+    const routesId = indexTsFile(store, 'routes/web.ts', 'export const routes = [];\n');
+    store.insertSymbol(targetId, {
+      symbolId: 'src/target.ts::calculateSubscriptionTax#function',
+      name: 'calculateSubscriptionTax',
+      kind: 'function',
+      fqn: 'calculateSubscriptionTax',
+      byteStart: 0,
+      byteEnd: 18,
+      lineStart: 1,
+      lineEnd: 1,
+      signature: 'function calculateSubscriptionTax(amount: number): number',
+    });
+    store.insertRoute(
+      { uri: '/api/subscription-tax', method: 'GET', controllerSymbolId: 'TaxController@show' },
+      routesId,
+    );
+
+    // Symbol name/signature signal: target content has no task terms.
+    const symbolPack = await getTaskPack(store, root, {
+      task: 'fix calculateSubscriptionTax rounding',
+    });
+    expect(symbolPack.files[0]?.path).toBe('src/target.ts');
+
+    // Route URI signal: routes/web.ts content has no task terms.
+    const routePack = await getTaskPack(store, root, {
+      task: 'explain how subscription-tax is handled',
+    });
+    expect(routePack.files.map((f) => f.path)).toContain('routes/web.ts');
+
+    // Deterministic across repeated calls.
+    const again = await getTaskPack(store, root, {
+      task: 'fix calculateSubscriptionTax rounding',
+    });
+    expect(again).toEqual(symbolPack);
+  });
+
+  it('keeps Russian domain words sharing a prefix with prompt stopwords', async () => {
+    const root = tmpFixture({
+      'a-noise.ts': 'export const n = 1;\n',
+      'b-noise.ts': 'export const n = 2;\n',
+      'c-noise.ts': 'export const n = 3;\n',
+      'z-file-shaped.ts': "export const note = 'файловый';\n",
+      'z-classification.ts': "export const note = 'классификация';\n",
+    });
+    const store = createTestStore();
+    for (const rel of [
+      'a-noise.ts',
+      'b-noise.ts',
+      'c-noise.ts',
+      'z-file-shaped.ts',
+      'z-classification.ts',
+    ]) {
+      indexTsFile(store, rel, fs.readFileSync(path.join(root, rel), 'utf8'));
+    }
+
+    // 'файловый' starts with 'файл' and 'классификация' starts with 'класс';
+    // both must still be treated as domain terms (old broad roots dropped them).
+    const filePack = await getTaskPack(store, root, { task: 'Опиши файловый гейт' });
+    expect(filePack.files.map((f) => f.path)).toContain('z-file-shaped.ts');
+    const classPack = await getTaskPack(store, root, { task: 'Опиши классификацию' });
+    expect(classPack.files.map((f) => f.path)).toContain('z-classification.ts');
   });
 });
