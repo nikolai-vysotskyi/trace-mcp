@@ -234,7 +234,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token Benchmarks — One-Shot Runner and MCP Savings, Measured</a></h3>
-<p class="article-card-desc">Measured token cost of trace-mcp&#39;s one-shot runner and MCP workflow on greenfield and existing-code tasks, with baselines, Zodchi comparison and caveats.</p>
+<p class="article-card-desc">Measured token cost of trace-mcp oneshot on a Nokia 3310 task and an existing Laravel app, with demos, charts, baselines and caveats.</p>
 </div>
 
 <div class="article-card">
