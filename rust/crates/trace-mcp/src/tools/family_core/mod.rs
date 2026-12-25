@@ -15,7 +15,7 @@
 mod core_tools;
 mod dead_code;
 mod git_tools;
-mod helpers;
+pub(crate) mod helpers;
 mod project_info;
 mod projects_tools;
 pub mod quality_tools;

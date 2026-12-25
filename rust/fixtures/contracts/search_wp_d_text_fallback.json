@@ -1,4 +1,13 @@
 {
+  "_meta": {
+    "coverage": {
+      "fallback_scan": true,
+      "indexed_files": 4,
+      "indexed_symbols": 20
+    },
+    "reasons": ["fallback_scan"],
+    "verdict": "degraded"
+  },
   "fallback_text_matches": [
     {
       "column": 4,

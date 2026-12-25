@@ -97,7 +97,14 @@ fn get_outline_projects_decorators_freshness_and_minimal() {
         .expect("login");
     assert_eq!(login["decorators"], json!(["Log"]));
     assert_eq!(payload["_freshness"], "fresh");
-    assert!(payload.get("_meta").is_none());
+    assert_eq!(payload["_meta"]["verdict"], "found");
+    assert_eq!(payload["_meta"]["reasons"], json!([]));
+    assert!(
+        payload["_meta"]["coverage"]["indexed_files"]
+            .as_i64()
+            .unwrap()
+            >= 6
+    );
     assert!(payload.get("_hints").is_none());
 
     // Minimal detail drops freshness/meta and compacts rows.
@@ -109,7 +116,10 @@ fn get_outline_projects_decorators_freshness_and_minimal() {
     assert!(!is_error);
     assert_eq!(minimal["detail_level"], "minimal");
     assert!(minimal.get("_freshness").is_none());
-    assert!(minimal.get("_meta").is_none());
+    assert_eq!(
+        minimal["_meta"],
+        json!({ "verdict": "found", "reasons": [] })
+    );
     let first = &minimal["symbols"][0];
     assert!(first.get("name").is_some());
     assert!(first.get("line").is_some());
@@ -264,7 +274,8 @@ fn get_symbol_flexible_lookup_and_contract() {
     assert_contract_matches("wp_c_get_symbol_login.json", &payload);
     assert!(payload["source"].as_str().unwrap().contains("this.check"));
     assert!(payload.get("_hints").is_none());
-    assert!(payload.get("_meta").is_none());
+    assert_eq!(payload["_meta"]["verdict"], "found");
+    assert_eq!(payload["_meta"]["reasons"], json!([]));
     // summary is null in the index and must be omitted from the payload.
     assert!(payload.get("summary").is_none());
 

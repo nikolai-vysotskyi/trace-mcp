@@ -262,7 +262,9 @@ fn single_navigation_payloads_drop_advisory_metadata() {
     assert!(symbol["source"].as_str().is_some());
     assert!(symbol["line_start"].is_number());
     assert!(symbol["line_end"].is_number());
-    assert!(symbol.get("_meta").is_none(), "single get_symbol _meta");
+    assert_eq!(symbol["_meta"]["verdict"], "found");
+    assert_eq!(symbol["_meta"]["reasons"], json!([]));
+    assert!(symbol["_meta"]["coverage"].is_object());
     assert!(symbol.get("_hints").is_none(), "single get_symbol _hints");
     assert_eq!(symbol["_freshness"], "fresh");
     let symbol_chars = symbol.to_string().chars().count();
@@ -274,7 +276,8 @@ fn single_navigation_payloads_drop_advisory_metadata() {
     let (is_error, outline) =
         call_tool_json(&server, "get_outline", json!({"path": "src/main.js"}));
     assert!(!is_error, "{outline}");
-    assert!(outline.get("_meta").is_none(), "single get_outline _meta");
+    assert_eq!(outline["_meta"]["verdict"], "found");
+    assert_eq!(outline["_meta"]["reasons"], json!([]));
     assert_eq!(outline["_freshness"], "fresh");
     for row in outline["symbols"].as_array().unwrap() {
         assert!(row["symbolId"].is_string());

@@ -1,5 +1,14 @@
 {
   "_freshness": "fresh",
+  "_meta": {
+    "coverage": {
+      "indexed_files": 8,
+      "indexed_symbols": 42,
+      "stale": false
+    },
+    "reasons": [],
+    "verdict": "found"
+  },
   "language": "typescript",
   "path": "src/auth.ts",
   "symbols": [

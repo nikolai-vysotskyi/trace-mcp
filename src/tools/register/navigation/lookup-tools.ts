@@ -35,6 +35,12 @@ import { CHANGE_IMPACT_METHODOLOGY } from '../../shared/confidence.js';
 import { buildEmptyResultNote } from '../../shared/empty-note.js';
 import { compactOutlineSymbols, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
+import {
+  baseSignals,
+  lookupErrorSignals,
+  mergeVerdictMeta,
+  readStoreCoverage,
+} from '../../_common/result-verdict.js';
 
 /**
  * On a get_outline miss, the file may simply not be indexed yet (new/renamed
@@ -74,7 +80,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'get_symbol',
-    'Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.',
+    'Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output. `_meta.verdict` says found|absent|partial|degraded.',
     {
       symbol_id: optionalNonEmptyString(512).describe('The symbol_id to look up'),
       fqn: optionalNonEmptyString(512).describe('The fully qualified name to look up'),
@@ -100,6 +106,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
         verifyAgainstGit: verify_against_git,
       });
 
+      let errorRawFile: string | null = null;
       if (result.isErr()) {
         const input = symbol_id ?? fqn;
         if (input) {
@@ -110,6 +117,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
               : input.includes('/') || input.includes('\\')
                 ? input
                 : null;
+          errorRawFile = rawFile;
           const rest = sep >= 0 ? input.slice(sep + 2) : null;
 
           // 1. Check if file belongs to a registered descendant project
@@ -233,9 +241,14 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
       if (result.isErr()) {
         const stats = store.getStats();
+        const storeCoverage = readStoreCoverage(store);
         const isRootSession = projectRoot === '/' || isDangerousProjectRoot(projectRoot) !== null;
         if (isRootSession && stats.totalFiles === 0) {
           const registered = listProjects().map((p) => p.root);
+          const rootSignals = baseSignals(storeCoverage, {
+            matchCount: 0,
+            stale: null,
+          });
           return {
             content: [
               {
@@ -250,6 +263,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                   message: `Session is running at filesystem root ('${projectRoot}'). Relative paths cannot be resolved because no repository is bound to this session.`,
                   registeredProjects: registered,
                   help: 'Use call_project_tool(project=..., tool="get_symbol", args={ symbol_id: ... }), or configure your client with a project directory.',
+                  _meta: mergeVerdictMeta(undefined, rootSignals),
                 }),
               },
             ],
@@ -261,16 +275,27 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
           result.error.code === 'NOT_FOUND' && !result.error.reason
             ? notFound(result.error.id, result.error.candidates, 'unknown_symbol')
             : result.error;
+        const errorSignals = lookupErrorSignals(store, projectRoot, {
+          rawFile: errorRawFile,
+          ambiguous:
+            (error.code === 'NOT_FOUND' &&
+              Array.isArray((error as { candidates?: unknown }).candidates) &&
+              (error as { candidates?: unknown[] }).candidates!.length > 0) ||
+            false,
+          coverage: storeCoverage,
+        });
+        const errorPayload: Record<string, unknown> = {
+          ...(formatToolError(error, {
+            projectRoot,
+            totalFiles: store.getStats().totalFiles,
+          }) as Record<string, unknown>),
+        };
+        errorPayload._meta = mergeVerdictMeta(errorPayload._meta, errorSignals);
         return {
           content: [
             {
               type: 'text',
-              text: j(
-                formatToolError(error, {
-                  projectRoot,
-                  totalFiles: store.getStats().totalFiles,
-                }),
-              ),
+              text: j(errorPayload),
             },
           ],
           isError: true,
@@ -285,6 +310,11 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       // Phase 4a: attribute this read to a recent ranked retrieval event when possible.
       ctx.rankingLedger?.recordAcceptance(projectRoot, symbol.symbol_id);
       const freshness = computeFileFreshness(projectRoot, file);
+      const successSignals = baseSignals(readStoreCoverage(store), {
+        matchCount: 1,
+        truncated: !!truncated,
+        stale: freshness !== 'fresh',
+      });
       return {
         content: [
           {
@@ -303,6 +333,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
               ...(truncated ? { truncated: true } : {}),
               ...(git_mismatch ? { git_mismatch: true } : {}),
               _freshness: freshness,
+              _meta: mergeVerdictMeta(undefined, successSignals),
             }),
           },
         ],
@@ -312,7 +343,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'get_outline',
-    'Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: "toon"` supported.',
+    'Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: "toon"` supported. `_meta.verdict` says found|absent|partial|degraded.',
     {
       path: z.string().max(512).describe('Relative file path from project root (or absolute path)'),
       detail_level: DetailLevelSchema,
@@ -338,6 +369,15 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
     async ({ path: filePath, detail_level, nested, min_loc_for_nesting, output_format }) => {
       const encode = (payload: unknown): string =>
         encodeToolResponse(payload, output_format, () => jh('get_outline', payload));
+      const withVerdict = <T extends Record<string, unknown>>(
+        payload: T,
+        signals: Parameters<typeof mergeVerdictMeta>[1],
+      ): T => ({
+        ...payload,
+        _meta: mergeVerdictMeta(payload._meta, signals, {
+          minimal: isMinimal(detail_level),
+        }),
+      });
       // TRA-1660: agents pass absolute paths — fold to the indexed relative
       // spelling up front so auto-index, fallback extraction, and explored
       // tracking all operate on one canonical form.
@@ -354,6 +394,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       // Zero-index fallback: if index is empty, use regex-based extraction
       const stats = store.getStats();
       if (stats.totalFiles === 0) {
+        const zeroCoverage = readStoreCoverage(store);
         try {
           const fbResult = fallbackOutline(projectRoot, normalizedPath);
           markToolConsultation(projectRoot, 'get_outline', { path: normalizedPath });
@@ -361,10 +402,19 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
             content: [
               {
                 type: 'text',
-                text: encode({
-                  ...fbResult,
-                  _hint: emptyIndexHint(projectRoot, 'full symbol extraction'),
-                }),
+                text: encode(
+                  withVerdict(
+                    {
+                      ...fbResult,
+                      _hint: emptyIndexHint(projectRoot, 'full symbol extraction'),
+                    },
+                    baseSignals(zeroCoverage, {
+                      matchCount: fbResult.symbols.length,
+                      fallbackScan: true,
+                      stale: null,
+                    }),
+                  ),
+                ),
               },
             ],
           };
@@ -416,10 +466,19 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
               content: [
                 {
                   type: 'text',
-                  text: encode({
-                    ...fbResult,
-                    _hint: `Resolved path to registered project '${resolved.projectRoot}'. Empty index for session root '${projectRoot}' (0 files). Use call_project_tool or connect directly to '${resolved.projectRoot}'.`,
-                  }),
+                  text: encode(
+                    withVerdict(
+                      {
+                        ...fbResult,
+                        _hint: `Resolved path to registered project '${resolved.projectRoot}'. Empty index for session root '${projectRoot}' (0 files). Use call_project_tool or connect directly to '${resolved.projectRoot}'.`,
+                      },
+                      baseSignals(zeroCoverage, {
+                        matchCount: fbResult.symbols.length,
+                        fallbackScan: true,
+                        stale: null,
+                      }),
+                    ),
+                  ),
                 },
               ],
             };
@@ -447,6 +506,10 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                   : {
                       help: 'Empty index for this project. Run reindex, or verify that the file exists relative to the project root.',
                     }),
+                _meta: mergeVerdictMeta(
+                  undefined,
+                  baseSignals(zeroCoverage, { matchCount: 0, stale: null }),
+                ),
               }),
             },
           ],
@@ -500,10 +563,20 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                 content: [
                   {
                     type: 'text',
-                    text: encode({
-                      ...fbResult,
-                      _hint: `File belongs to registered descendant project '${descendant.root}'. Use call_project_tool(project="${descendant.root}", tool="get_outline", args={ path: "${descendantRelPath}" }) for indexed symbols.`,
-                    }),
+                    text: encode(
+                      withVerdict(
+                        {
+                          ...fbResult,
+                          _hint: `File belongs to registered descendant project '${descendant.root}'. Use call_project_tool(project="${descendant.root}", tool="get_outline", args={ path: "${descendantRelPath}" }) for indexed symbols.`,
+                        },
+                        baseSignals(readStoreCoverage(store), {
+                          matchCount: fbResult.symbols.length,
+                          notIndexed: true,
+                          fallbackScan: true,
+                          stale: null,
+                        }),
+                      ),
+                    ),
                   },
                 ],
               };
@@ -524,6 +597,14 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                     path: descendantRelPath,
                     help: `Use call_project_tool(project="${descendant.root}", tool="get_outline", args={ path: "${descendantRelPath}" })`,
                   },
+                  _meta: mergeVerdictMeta(
+                    undefined,
+                    baseSignals(readStoreCoverage(store), {
+                      matchCount: 0,
+                      notIndexed: true,
+                      stale: null,
+                    }),
+                  ),
                 }),
               },
             ],
@@ -553,10 +634,20 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                   content: [
                     {
                       type: 'text',
-                      text: encode({
-                        ...fbResult,
-                        _hint: `File '${normalizedPath}' is not indexed in project '${projectRoot}'. Extracted outline on-the-fly. Run reindex or adjust include/exclude to index it permanently.`,
-                      }),
+                      text: encode(
+                        withVerdict(
+                          {
+                            ...fbResult,
+                            _hint: `File '${normalizedPath}' is not indexed in project '${projectRoot}'. Extracted outline on-the-fly. Run reindex or adjust include/exclude to index it permanently.`,
+                          },
+                          baseSignals(readStoreCoverage(store), {
+                            matchCount: fbResult.symbols.length,
+                            notIndexed: true,
+                            fallbackScan: true,
+                            stale: null,
+                          }),
+                        ),
+                      ),
                     },
                   ],
                 };
@@ -575,11 +666,22 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                 existsOnDisk ? 'not_indexed' : 'not_found',
               )
             : result.error;
+        const errorPayload = {
+          ...(formatToolError(error, { projectRoot, totalFiles: stats.totalFiles }) as Record<
+            string,
+            unknown
+          >),
+        };
+        errorPayload._meta = mergeVerdictMeta(
+          errorPayload._meta,
+          lookupErrorSignals(store, projectRoot, { rawFile: normalizedPath }),
+          { minimal: isMinimal(detail_level) },
+        );
         return {
           content: [
             {
               type: 'text',
-              text: j(formatToolError(error, { projectRoot, totalFiles: stats.totalFiles })),
+              text: j(errorPayload),
             },
           ],
           isError: true,
@@ -598,15 +700,31 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       const projectedSymbols = isMinimal(detail_level)
         ? compactOutlineSymbols(result.value.symbols)
         : result.value.symbols;
-      const outlineWithFreshness = {
-        path: result.value.path,
-        language: result.value.language,
-        symbols: projectedSymbols,
-        ...(autoIndexed ? { _auto_indexed: true } : {}),
-        ...(isMinimal(detail_level)
-          ? { detail_level: 'minimal' as const }
-          : { _freshness: freshness }),
-      };
+      let unsupportedLanguage = false;
+      if (result.value.symbols.length === 0) {
+        if (!result.value.language) {
+          unsupportedLanguage = true;
+        } else if (ctx.registry && !ctx.registry.getLanguagePluginForFile(result.value.path)) {
+          unsupportedLanguage = true;
+        }
+      }
+      const outlineSignals = baseSignals(readStoreCoverage(store), {
+        matchCount: result.value.symbols.length,
+        stale: fileRow ? freshness !== 'fresh' : null,
+        unsupportedLanguage,
+      });
+      const outlineWithFreshness = withVerdict(
+        {
+          path: result.value.path,
+          language: result.value.language,
+          symbols: projectedSymbols,
+          ...(autoIndexed ? { _auto_indexed: true } : {}),
+          ...(isMinimal(detail_level)
+            ? { detail_level: 'minimal' as const }
+            : { _freshness: freshness }),
+        },
+        outlineSignals,
+      );
       return { content: [{ type: 'text', text: encode(outlineWithFreshness) }] };
     },
   );

@@ -155,7 +155,7 @@
           ],
           "notes": ["unsupported_tools_count=2"],
           "schema_diff_count": 11,
-          "value_diff_count": 3,
+          "value_diff_count": 7,
           "diff_paths": [
             "added:/tools/get_component_tree",
             "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -168,11 +168,15 @@
             "added:/tools/get_task_context/tool/inputSchema/properties/files",
             "added:/tools/get_task_context/tool/inputSchema/properties/mode",
             "added:/tools/verify_patch",
+            "changed:/tools/find_usages/tool/description",
+            "changed:/tools/get_outline/tool/description",
+            "changed:/tools/get_symbol/tool/description",
             "changed:/tools/get_task_context/tool/description",
             "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
-            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+            "changed:/tools/search/tool/description"
           ],
-          "rust_sha256": "a34421420dfdaa8daecaab9148bea4f309d33fb7921a220a8c45b8ea1e9b082e"
+          "rust_sha256": "9bbbfedf1f3ed069de74ef54b31a123c29be56665e584a4dfefe51289d77be6b"
         },
         {
           "seq": 4,
@@ -343,9 +347,11 @@
             "value_divergence"
           ],
           "notes": [],
-          "schema_diff_count": 11,
+          "schema_diff_count": 13,
           "value_diff_count": 3,
           "diff_paths": [
+            "added:/empty_result_note",
+            "added:/evidence",
             "added:/target/fqn",
             "changed:/resolution_tiers/ast_resolved",
             "changed:/total",
@@ -361,7 +367,7 @@
             "removed:/references/8",
             "removed:/references/9"
           ],
-          "rust_sha256": "366cb2ace43b2381ba97e4f650d339ff0cda4215011476ec0ad22431a4e1cb60"
+          "rust_sha256": "253a2952787f0af8bff632b629dc9372d6a98a4063e4090bb63c9590b7d6b46c"
         },
         {
           "seq": 10,
@@ -911,16 +917,20 @@
           ],
           "notes": ["unsupported_tools_count=1"],
           "schema_diff_count": 3,
-          "value_diff_count": 3,
+          "value_diff_count": 7,
           "diff_paths": [
             "added:/tools/get_task_context/tool/inputSchema/properties/files",
             "added:/tools/get_task_context/tool/inputSchema/properties/mode",
             "added:/tools/verify_patch",
+            "changed:/tools/find_usages/tool/description",
+            "changed:/tools/get_outline/tool/description",
+            "changed:/tools/get_symbol/tool/description",
             "changed:/tools/get_task_context/tool/description",
             "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
-            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+            "changed:/tools/search/tool/description"
           ],
-          "rust_sha256": "b6fc2b4d116774d4c98670a7534df1c53a4552d6f8d90c1c9f3fce40aed2fd15"
+          "rust_sha256": "a2ce13f28a3812e29a9c413f879473435c981df79a5238efbe36a80ddfd90aab"
         },
         {
           "seq": 4,
@@ -1299,7 +1309,7 @@
           ],
           "notes": ["unsupported_tools_count=2"],
           "schema_diff_count": 11,
-          "value_diff_count": 3,
+          "value_diff_count": 7,
           "diff_paths": [
             "added:/tools/get_component_tree",
             "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -1312,11 +1322,15 @@
             "added:/tools/get_task_context/tool/inputSchema/properties/files",
             "added:/tools/get_task_context/tool/inputSchema/properties/mode",
             "added:/tools/verify_patch",
+            "changed:/tools/find_usages/tool/description",
+            "changed:/tools/get_outline/tool/description",
+            "changed:/tools/get_symbol/tool/description",
             "changed:/tools/get_task_context/tool/description",
             "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
-            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+            "changed:/tools/search/tool/description"
           ],
-          "rust_sha256": "a34421420dfdaa8daecaab9148bea4f309d33fb7921a220a8c45b8ea1e9b082e"
+          "rust_sha256": "9bbbfedf1f3ed069de74ef54b31a123c29be56665e584a4dfefe51289d77be6b"
         },
         {
           "seq": 4,
@@ -1487,9 +1501,11 @@
             "value_divergence"
           ],
           "notes": [],
-          "schema_diff_count": 11,
+          "schema_diff_count": 13,
           "value_diff_count": 3,
           "diff_paths": [
+            "added:/empty_result_note",
+            "added:/evidence",
             "added:/target/fqn",
             "changed:/resolution_tiers/ast_resolved",
             "changed:/total",
@@ -1505,7 +1521,7 @@
             "removed:/references/8",
             "removed:/references/9"
           ],
-          "rust_sha256": "366cb2ace43b2381ba97e4f650d339ff0cda4215011476ec0ad22431a4e1cb60"
+          "rust_sha256": "253a2952787f0af8bff632b629dc9372d6a98a4063e4090bb63c9590b7d6b46c"
         },
         {
           "seq": 10,
@@ -2006,16 +2022,20 @@
           ],
           "notes": ["unsupported_tools_count=1"],
           "schema_diff_count": 3,
-          "value_diff_count": 3,
+          "value_diff_count": 7,
           "diff_paths": [
             "added:/tools/get_task_context/tool/inputSchema/properties/files",
             "added:/tools/get_task_context/tool/inputSchema/properties/mode",
             "added:/tools/verify_patch",
+            "changed:/tools/find_usages/tool/description",
+            "changed:/tools/get_outline/tool/description",
+            "changed:/tools/get_symbol/tool/description",
             "changed:/tools/get_task_context/tool/description",
             "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
-            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+            "changed:/tools/search/tool/description"
           ],
-          "rust_sha256": "b6fc2b4d116774d4c98670a7534df1c53a4552d6f8d90c1c9f3fce40aed2fd15"
+          "rust_sha256": "a2ce13f28a3812e29a9c413f879473435c981df79a5238efbe36a80ddfd90aab"
         },
         {
           "seq": 4,
@@ -2101,16 +2121,20 @@
           ],
           "notes": ["unsupported_tools_count=1"],
           "schema_diff_count": 3,
-          "value_diff_count": 3,
+          "value_diff_count": 7,
           "diff_paths": [
             "added:/tools/get_task_context/tool/inputSchema/properties/files",
             "added:/tools/get_task_context/tool/inputSchema/properties/mode",
             "added:/tools/verify_patch",
+            "changed:/tools/find_usages/tool/description",
+            "changed:/tools/get_outline/tool/description",
+            "changed:/tools/get_symbol/tool/description",
             "changed:/tools/get_task_context/tool/description",
             "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
-            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+            "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+            "changed:/tools/search/tool/description"
           ],
-          "rust_sha256": "4a269af745cb4d5cba31481bfa251545c4345881b43bddf0aedc9f51ec716d6c"
+          "rust_sha256": "b3dcbd157d1dfe6807524bc773d6af9dec9aa2112ac55029caf51dd2bbdba76e"
         }
       ]
     },

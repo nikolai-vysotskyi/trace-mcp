@@ -1,4 +1,12 @@
 {
+  "_meta": {
+    "coverage": {
+      "indexed_files": 4,
+      "indexed_symbols": 20
+    },
+    "reasons": ["no_match"],
+    "verdict": "absent"
+  },
   "_near_misses": [
     {
       "distance": 1,

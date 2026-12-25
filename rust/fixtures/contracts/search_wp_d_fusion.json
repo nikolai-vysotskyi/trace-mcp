@@ -23,6 +23,11 @@
       "top1_strength": 1.0,
       "top_gap": 1.0
     },
+    "coverage": {
+      "indexed_files": 4,
+      "indexed_symbols": 20,
+      "stale": false
+    },
     "freshness": {
       "edited_uncommitted": 0,
       "fresh": 1,
@@ -38,7 +43,9 @@
       },
       "reason": "no AI provider — configure ollama/openai and run `embed_repo` to enable the similarity channel",
       "semantic_channel": "skipped"
-    }
+    },
+    "reasons": [],
+    "verdict": "found"
   },
   "items": [
     {

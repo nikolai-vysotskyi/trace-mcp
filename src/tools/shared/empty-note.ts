@@ -88,6 +88,79 @@ function cap(text: string): string {
     : `${text.slice(0, EMPTY_RESULT_NOTE_MAX_LEN - 1)}…`;
 }
 
+export type EmptyResultCaveatReason =
+  | 'not_indexed'
+  | 'index_stale'
+  | 'no_call_edges'
+  | 'sparse_call_edges'
+  | 'low_edge_resolution';
+
+export interface EmptyResultCaveat {
+  note: string;
+  reason: EmptyResultCaveatReason;
+}
+
+/**
+ * Build the note AND its machine-readable reason for a zero-result
+ * usage/caller/impact response. The reason feeds `_meta.reasons` so the
+ * retrieval verdict cannot contradict the note. Returns `undefined` when the
+ * index has no reason to be unsure.
+ */
+export function buildEmptyResultCaveat(
+  store: Store,
+  projectRoot: string,
+  filePath: string | undefined,
+): EmptyResultCaveat | undefined {
+  if (!filePath) return undefined;
+  const file = store.getFile(filePath);
+  // Not indexed at all — the zero says nothing about the code.
+  if (!file)
+    return {
+      reason: 'not_indexed',
+      note: cap(`${filePath} is not in the index; this zero reflects coverage, not the code.`),
+    };
+
+  if (computeFileFreshness(projectRoot, file) !== 'fresh') {
+    return {
+      reason: 'index_stale',
+      note: cap(
+        `Index is behind ${file.path} on disk — reindex before reading this zero as "no callers".`,
+      ),
+    };
+  }
+
+  const language = file.language;
+  if (!language) return undefined;
+
+  const { total, share } = callEdgeResolution(store, language);
+  if (total === 0) {
+    return {
+      reason: 'no_call_edges',
+      note: cap(
+        `No ${language} call edges in this index at all — this zero reflects coverage, not the code.`,
+      ),
+    };
+  }
+  if (total < MIN_SAMPLE) {
+    return {
+      reason: 'sparse_call_edges',
+      note: cap(
+        `Only ${total} ${language} call edges indexed — too few to read this zero as proof of no callers.`,
+      ),
+    };
+  }
+  if (share < LOW_RESOLUTION_SHARE) {
+    const pct = Math.round(share * 100);
+    return {
+      reason: 'low_edge_resolution',
+      note: cap(
+        `Only ${pct}% of ${language} call edges here resolve — this zero may be a resolver gap, not absence.`,
+      ),
+    };
+  }
+  return undefined;
+}
+
 /**
  * Build the note for a zero-result usage/caller/impact response, or `undefined`
  * when the index has no reason to be unsure. `filePath` is the indexed path of
@@ -104,37 +177,5 @@ export function buildEmptyResultNote(
   projectRoot: string,
   filePath: string | undefined,
 ): string | undefined {
-  if (!filePath) return undefined;
-  const file = store.getFile(filePath);
-  // Not indexed at all — the zero says nothing about the code.
-  if (!file)
-    return cap(`${filePath} is not in the index; this zero reflects coverage, not the code.`);
-
-  if (computeFileFreshness(projectRoot, file) !== 'fresh') {
-    return cap(
-      `Index is behind ${file.path} on disk — reindex before reading this zero as "no callers".`,
-    );
-  }
-
-  const language = file.language;
-  if (!language) return undefined;
-
-  const { total, share } = callEdgeResolution(store, language);
-  if (total === 0) {
-    return cap(
-      `No ${language} call edges in this index at all — this zero reflects coverage, not the code.`,
-    );
-  }
-  if (total < MIN_SAMPLE) {
-    return cap(
-      `Only ${total} ${language} call edges indexed — too few to read this zero as proof of no callers.`,
-    );
-  }
-  if (share < LOW_RESOLUTION_SHARE) {
-    const pct = Math.round(share * 100);
-    return cap(
-      `Only ${pct}% of ${language} call edges here resolve — this zero may be a resolver gap, not absence.`,
-    );
-  }
-  return undefined;
+  return buildEmptyResultCaveat(store, projectRoot, filePath)?.note;
 }

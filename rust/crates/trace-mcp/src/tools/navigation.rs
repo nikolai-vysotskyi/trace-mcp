@@ -11,13 +11,13 @@
 //! `src/tools/register/analysis.ts`.
 
 mod changed_symbols;
-mod common;
+pub(crate) mod common;
 mod context_bundle;
 mod hierarchy;
 mod impact;
 mod outline;
 mod related;
-mod resolve;
+pub(crate) mod resolve;
 mod store;
 mod symbol;
 mod task_context;

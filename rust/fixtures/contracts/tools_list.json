@@ -10,7 +10,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported.",
+      "description": "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported. `_meta.verdict` says found|absent|partial|degraded.",
       "inputSchema": {
         "properties": {
           "detail_level": {
@@ -54,7 +54,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.",
+      "description": "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output. `_meta.verdict` says found|absent|partial|degraded.",
       "inputSchema": {
         "properties": {
           "fqn": {
@@ -92,7 +92,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported.",
+      "description": "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported. `_meta.verdict` says found|absent|partial|degraded.",
       "inputSchema": {
         "properties": {
           "decorator": {
@@ -591,7 +591,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only.",
+      "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only. `_meta.verdict` says found|absent|partial|degraded.",
       "inputSchema": {
         "properties": {
           "detail_level": {

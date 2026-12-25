@@ -7,12 +7,19 @@
       "top1_strength": 1.0,
       "top_gap": 0.0
     },
+    "coverage": {
+      "indexed_files": 7,
+      "indexed_symbols": 16,
+      "stale": false
+    },
     "freshness": {
       "edited_uncommitted": 0,
       "fresh": 2,
       "repo_is_stale": false,
       "stale_index": 0
-    }
+    },
+    "reasons": [],
+    "verdict": "found"
   },
   "references": [
     {
