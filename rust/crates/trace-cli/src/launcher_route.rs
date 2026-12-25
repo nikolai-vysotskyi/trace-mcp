@@ -146,7 +146,11 @@ pub fn decide_route(
                 fallback: true,
                 reason: Some(format!(
                     "{}: no usable Rust binary — falling back to ts",
-                    if requested == Engine::Auto { "auto" } else { "rust requested" }
+                    if requested == Engine::Auto {
+                        "auto"
+                    } else {
+                        "rust requested"
+                    }
                 )),
             },
         },

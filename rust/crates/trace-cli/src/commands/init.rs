@@ -304,8 +304,7 @@ fn launcher_install_step(paths: &Paths, dry_run: bool) -> Value {
     // `rust`, mirroring the npm postinstall selection (`auto` is accepted as
     // a compatibility alias but not written).
     let engine = existing.parsed_engine().or_else(|| {
-        (native_available && rust_cli.as_ref().is_some_and(|p| p.is_file()))
-            .then_some(Engine::Rust)
+        (native_available && rust_cli.as_ref().is_some_and(|p| p.is_file())).then_some(Engine::Rust)
     });
     let active = engine.is_some();
     let rust_version = existing
