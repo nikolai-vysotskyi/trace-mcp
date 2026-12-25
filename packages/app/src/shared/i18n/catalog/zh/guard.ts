@@ -7,7 +7,7 @@ export const guard = {
     '你安装的是 <code>{{current}}</code>；本应用需要 <code>{{required}}</code> 或更高版本。请在终端执行下面这条命令，然后重新打开应用。',
   'onboarding.installPrompt.title': '设置 trace-mcp guard',
   'onboarding.installPrompt.body':
-    'guard 会把 Claude Code 的 Read、Grep、Glob 和 Bash 调用改走 trace-mcp，而不是直接读取文件，一次会话大约能省下 30–50% 的 token。新项目从指导模式开始——只提示、从不拦截——七天后转为严格模式。',
+    'guard 会把 Claude Code 的 Read、Grep、Glob 和 Bash 调用改走 trace-mcp，而不是直接读取文件。新项目从指导模式开始——只提示、从不拦截——七天后转为严格模式。',
   'onboarding.installPrompt.note':
     '写入任何内容之前，<code>~/.claude/settings.json</code> 会先备份为 <code>settings.json.bak</code>。',
   'onboarding.installing.title': '正在安装 guard',
@@ -16,7 +16,7 @@ export const guard = {
   'onboarding.installed.body': '请重启 Claude Code，让它读取新的 hook 配置。',
   'onboarding.installed.script': 'hook 脚本',
   'onboarding.skipped.title': '未安装 guard',
-  'onboarding.skipped.body': '你可以稍后在「设置 → AI 与嵌入」里安装。',
+  'onboarding.skipped.body': '你可以稍后在项目的「概览 → Guard」中开启 guard。',
   'onboarding.done': '完成',
   'onboarding.close': '关闭',
   'onboarding.install': '安装 guard',

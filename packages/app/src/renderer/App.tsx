@@ -77,14 +77,39 @@ type GlobalTab = 'workspace' | 'savings' | 'clients' | 'benchmarklab' | 'setting
 // nav. Keep it in the type union so existing routing/state code keeps working.
 // Built per render, not frozen at module scope: switching the language has to
 // relabel the sidebar, quick open AND the native menu these are published to.
-const globalTabs = (): { id: GlobalTab; label: string; icon: string }[] => [
-  { id: 'workspace', label: t('shell:navWorkspace'), icon: 'grid_view' },
+const globalTabs = (): {
+  id: GlobalTab;
+  label: string;
+  icon: string;
+  description: string;
+}[] => [
+  {
+    id: 'workspace',
+    label: t('shell:navWorkspace'),
+    icon: 'grid_view',
+    description: t('shell:navWorkspaceDesc'),
+  },
   /* What trace-mcp gave back, not what the agent spent (TRA-1091). */
-  { id: 'savings', label: t('shell:navSavings'), icon: 'savings' },
-  { id: 'clients', label: t('shell:navClients'), icon: 'cable' },
+  {
+    id: 'savings',
+    label: t('shell:navSavings'),
+    icon: 'savings',
+    description: t('shell:navSavingsDesc'),
+  },
+  {
+    id: 'clients',
+    label: t('shell:navClients'),
+    icon: 'cable',
+    description: t('shell:navClientsDesc'),
+  },
   /* Measured comparisons, run in the app (TRA-1951). Last on purpose: the
      first three keep their ⌘1…⌘3 accelerators. */
-  { id: 'benchmarklab', label: t('shell:navBenchmarkLab'), icon: 'monitoring' },
+  {
+    id: 'benchmarklab',
+    label: t('shell:navBenchmarkLab'),
+    icon: 'monitoring',
+    description: t('shell:navBenchmarkLabDesc'),
+  },
 ];
 
 /**
@@ -113,21 +138,66 @@ type ProjectTab =
   | 'notebook'
   | 'insights'
   | 'quality';
-const projectTabs = (): { id: ProjectTab; label: string; icon: string }[] => [
-  { id: 'overview', label: t('shell:navOverview'), icon: 'grid_view' },
+const projectTabs = (): {
+  id: ProjectTab;
+  label: string;
+  icon: string;
+  description: string;
+}[] => [
+  {
+    id: 'overview',
+    label: t('shell:navOverview'),
+    icon: 'grid_view',
+    description: t('shell:navOverviewDesc'),
+  },
   /* Not a speech bubble (DESIGN.md §5): Ask queries the indexed graph and hands
      back an answer — a search phrased in words, not a conversation with a
      person. `manage_search` was the first choice and lost on the render: its
      two answer lines sit 3 units apart on the 24 grid, which is 2.2px at the
      18px sidebar size, and they smudge into the magnifier's handle. */
-  { id: 'ask', label: t('shell:navAsk'), icon: 'search' },
-  { id: 'graph', label: t('shell:navGraph'), icon: 'hub' },
-  { id: 'activity', label: t('shell:navActivity'), icon: 'timeline' },
-  { id: 'memory', label: t('shell:navMemory'), icon: 'neurology' },
-  { id: 'notebook', label: t('shell:navNotebook'), icon: 'add_note' },
-  { id: 'insights', label: t('shell:navInsights'), icon: 'monitoring' },
+  {
+    id: 'ask',
+    label: t('shell:navAsk'),
+    icon: 'search',
+    description: t('shell:navAskDesc'),
+  },
+  {
+    id: 'graph',
+    label: t('shell:navGraph'),
+    icon: 'hub',
+    description: t('shell:navGraphDesc'),
+  },
+  {
+    id: 'activity',
+    label: t('shell:navActivity'),
+    icon: 'timeline',
+    description: t('shell:navActivityDesc'),
+  },
+  {
+    id: 'memory',
+    label: t('shell:navMemory'),
+    icon: 'neurology',
+    description: t('shell:navMemoryDesc'),
+  },
+  {
+    id: 'notebook',
+    label: t('shell:navNotebook'),
+    icon: 'add_note',
+    description: t('shell:navNotebookDesc'),
+  },
+  {
+    id: 'insights',
+    label: t('shell:navInsights'),
+    icon: 'monitoring',
+    description: t('shell:navInsightsDesc'),
+  },
   /* Quality & context visibility for this project: runs, routing, evidence, freshness. */
-  { id: 'quality', label: t('shell:navQuality'), icon: 'done_all' },
+  {
+    id: 'quality',
+    label: t('shell:navQuality'),
+    icon: 'done_all',
+    description: t('shell:navQualityDesc'),
+  },
 ];
 
 /** Does this window have inset traffic lights to leave room for?
@@ -1099,7 +1169,7 @@ function AppTabView({
   /* Identity-stable across renders while the language holds still: the memoised
      callbacks below take it as a dependency, and a fresh array each render
      would re-publish the window's section list to the main process forever. */
-  const sectionKey = sections.map((s) => `${s.id}:${s.label}`).join('|');
+  const sectionKey = sections.map((s) => `${s.id}:${s.label}:${s.description}`).join('|');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const sectionList = useMemo(() => sections, [sectionKey]);
 
@@ -1238,6 +1308,7 @@ function AppTabView({
       id: `section:${section.id}`,
       label: section.label,
       detail: `⌘${i + 1}`,
+      description: section.description,
       group: t('quickOpenGroupGoTo'),
       icon: section.icon,
       run: () => selectSection(i + 1),
@@ -1342,12 +1413,13 @@ function AppTabView({
             <nav className="ws-sidebar-scroll" aria-label={t('sections')}>
               {isProject ? (
                 <>
-                  {(sectionList as { id: ProjectTab; label: string; icon: string }[]).map((s) => (
+                  {(sectionList as { id: ProjectTab; label: string; icon: string; description: string }[]).map((s) => (
                     <SidebarRow
                       key={s.id}
                       navId={s.id}
                       icon={s.icon}
                       label={s.label}
+                      title={`${s.label} — ${s.description}`}
                       selected={projectTab === s.id}
                       aria-current={projectTab === s.id ? 'page' : undefined}
                       onClick={() => setProjectTab(s.id)}
@@ -1361,12 +1433,13 @@ function AppTabView({
                 </>
               ) : (
                 <>
-                  {(sectionList as { id: GlobalTab; label: string; icon: string }[]).map((s) => (
+                  {(sectionList as { id: GlobalTab; label: string; icon: string; description: string }[]).map((s) => (
                     <SidebarRow
                       key={s.id}
                       navId={s.id}
                       icon={s.icon}
                       label={s.label}
+                      title={`${s.label} — ${s.description}`}
                       selected={globalTab === s.id}
                       aria-current={globalTab === s.id ? 'page' : undefined}
                       onClick={() => setGlobalTab(s.id)}

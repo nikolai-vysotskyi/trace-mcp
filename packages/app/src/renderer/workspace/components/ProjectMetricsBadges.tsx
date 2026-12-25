@@ -52,6 +52,7 @@ export function ProjectMetricsBadges({ project, dense = false }: ProjectMetricsB
         <Badge
           tone="neutral"
           title={t('badgeUntestedTitle', { count: untested, n: formatNumber(untested) })}
+          aria-label={t('badgeUntestedTitle', { count: untested, n: formatNumber(untested) })}
         >
           {t('badgeUntested', { n: formatNumber(untested) })}
         </Badge>

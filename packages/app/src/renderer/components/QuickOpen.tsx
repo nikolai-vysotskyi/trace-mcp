@@ -18,6 +18,8 @@ export interface QuickOpenItem {
   label: string;
   /** Secondary line: a path, a group name. Also searched. */
   detail?: string;
+  /** What this destination is for — shown as a tooltip and searched. */
+  description?: string;
   /** Group header this item sits under. */
   group: string;
   icon: string;
@@ -44,7 +46,9 @@ export function matchesQuery(haystack: string, query: string): boolean {
 export function filterItems(items: QuickOpenItem[], query: string): QuickOpenItem[] {
   const trimmed = query.trim();
   if (trimmed === '') return items;
-  return items.filter((item) => matchesQuery(`${item.label} ${item.detail ?? ''}`, trimmed));
+  return items.filter((item) =>
+    matchesQuery(`${item.label} ${item.detail ?? ''} ${item.description ?? ''}`, trimmed),
+  );
 }
 
 export function QuickOpen({
@@ -166,6 +170,7 @@ export function QuickOpen({
                     id={`${listId}-${i}`}
                     role="option"
                     aria-selected={i === index}
+                    title={item.description}
                     className={`lx-qo-item${i === index ? ' is-active' : ''}`}
                     onMouseMove={() => setActive(i)}
                     onClick={() => {

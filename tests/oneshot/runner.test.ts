@@ -73,18 +73,18 @@ function requestUser(server: MockChatServer, index: number): string {
   return messages.find((m) => m.role === 'user')?.content ?? '';
 }
 
-function sentPack(server: MockChatServer, index = 0): Record<string, unknown> {
+function sentPackText(server: MockChatServer, index = 0): string {
   const user = requestUser(server, index);
-  const marker = 'Task pack (JSON):\n';
+  const marker = 'Task:\n';
   const start = user.indexOf(marker);
   expect(start).toBeGreaterThanOrEqual(0);
   const rest = user.slice(start + marker.length);
   const cuts = [
-    rest.indexOf('\n\nPrevious attempt failed:'),
+    rest.indexOf('\n\nPrevious attempt failed'),
     rest.indexOf('\n\nYour previous response was not a valid patch JSON:'),
-  ].filter((index) => index >= 0);
+  ].filter((cut) => cut >= 0);
   const end = cuts.length > 0 ? Math.min(...cuts) : -1;
-  return JSON.parse(end === -1 ? rest : rest.slice(0, end)) as Record<string, unknown>;
+  return end === -1 ? rest : rest.slice(0, end);
 }
 
 describe('oneshot runner — create mode', () => {
@@ -159,29 +159,39 @@ describe('oneshot runner — create mode', () => {
     expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
     expect(messages[0]!.content).toContain('ONLY one JSON object');
 
-    // User message carries the task + the complete pack JSON (all fields).
-    expect(messages[1]!.content).toContain('create a landing page for a todo app');
-    const pack = sentPack(server);
-    for (const field of [
-      'packId',
-      'task',
-      'mode',
-      'root',
-      'base',
-      'files',
-      'checks',
-      'maxAttempts',
-      'patchContract',
-      'tokenBudget',
-      'estimatedTokens',
-      'allowedPaths',
-      'attempts',
+    // User message carries the task once + the raw-text pack view (no JSON escaping or verifier fields).
+    expect(messages[1]!.content).toContain('Task:\ncreate a landing page for a todo app');
+    expect(messages[1]!.content.split('create a landing page for a todo app')).toHaveLength(2);
+    const packText = sentPackText(server);
+    expect(packText).toContain('Allowed paths (only these):');
+    expect(packText).toContain('- app.js');
+    expect(packText).toContain('- index.html');
+    expect(packText).toContain('- style.css');
+    expect(packText).toContain('File: app.js | status: new | truncated: false | lines: 0');
+    expect(packText).toContain('File: index.html | status: new | truncated: false | lines: 0');
+    expect(packText).toContain('File: style.css | status: new | truncated: false | lines: 0');
+    for (const omitted of [
+      '"packId"',
+      '"task"',
+      '"root"',
+      '"base"',
+      '"sha256"',
+      '"checks"',
+      '"maxAttempts"',
+      '"patchContract"',
+      '"tokenBudget"',
+      '"estimatedTokens"',
+      '"allowedPaths"',
+      '"attempts"',
     ]) {
-      expect(pack).toHaveProperty(field);
+      expect(messages[1]!.content).not.toContain(omitted);
     }
-    expect(pack.mode).toBe('create');
-    expect(pack.tokenBudget).toBe(5000);
-    expect(pack.files).toEqual(
+
+    // Stored pack JSON is unchanged by the model-facing text view.
+    const stored = readPack(result.packId as string);
+    expect(stored?.mode).toBe('create');
+    expect(stored?.tokenBudget).toBe(5000);
+    expect(stored?.files).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ path: 'app.js', status: 'new' }),
         expect.objectContaining({ path: 'index.html', status: 'new' }),
@@ -244,14 +254,14 @@ describe('oneshot runner — create mode', () => {
     expect(secondMessages).toHaveLength(2);
     expect(secondMessages.map((m) => m.role)).toEqual(['system', 'user']);
     const secondUser = secondMessages[1]!.content;
-    expect(secondUser).toContain('Previous attempt failed:');
+    expect(secondUser).toContain('Previous attempt failed (attempt 1/3):');
     expect(secondUser).toContain('node-check-app.js');
     expect(secondUser).toContain('SyntaxError');
     expect(secondUser).not.toContain(brokenMarker);
     expect(secondUser.length).toBeLessThanOrEqual(requestUser(server, 0).length + 1700);
     // Pack is repeated unchanged; only compact feedback is appended.
     expect(secondUser).toContain('create a landing page for a todo app');
-    expect(sentPack(server, 1).packId).toBe(result.packId);
+    expect(sentPackText(server, 1)).toBe(sentPackText(server, 0));
 
     expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(true);
     expect(fs.existsSync(verifyLogPath(result.packId as string, 2))).toBe(true);
@@ -293,6 +303,7 @@ describe('oneshot runner — create mode', () => {
     expect(result.verify?.checks?.some((c) => !c.ok)).toBe(true);
     expect(result.tokens).toEqual({ prompt: 10, completion: 10, reasoning: 0, total: 20 });
     expect(server.requests).toHaveLength(2);
+    expect(requestUser(server, 1)).toContain('Previous attempt failed (attempt 1/2):');
 
     // Project untouched: none of the new files were applied.
     for (const rel of Object.keys(VALID_CREATE_PATCH.files)) {
@@ -399,7 +410,29 @@ describe('oneshot runner — invalid JSON repair', () => {
     expect(repairUser).toContain('no JSON object found');
     expect(repairUser).not.toContain('not json at all');
     expect(repairUser).toContain('create a landing page for a todo app');
-    expect(sentPack(server, 1).packId).toBe(result.packId);
+    expect(sentPackText(server, 1)).toBe(sentPackText(server, 0));
+  });
+
+  it('uses a later valid patch object in the same response without a repair call', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: `metadata {"note":"not a patch"} then ${chatContent(VALID_CREATE_PATCH)}`,
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok, result.error).toBe(true);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(1);
+    expect(server.requests).toHaveLength(1);
   });
 
   it('fails after one invalid repair when the response is still not a valid patch', async () => {
@@ -473,7 +506,10 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(pack?.mode).toBe('edit');
     const packed = pack?.files?.find((f) => f.path === 'app.js');
     expect(packed).toMatchObject({ path: 'app.js', status: 'existing', content: source });
-    expect(sentPack(server).mode).toBe('edit');
+    const user = requestUser(server, 0);
+    expect(user).toContain('File: app.js | status: existing | truncated: false | lines: 1-2');
+    expect(user).toContain('const answer = 41;\nconsole.log(answer);\n');
+    expect(user).not.toContain('const answer = 41;\\n');
   });
 
   it('fails cleanly before any model call when no API key env var is set', async () => {
@@ -574,6 +610,91 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  it('reports finish_reason length as truncation without a JSON repair call', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: '{"files":{"app.js":"console.log(1);',
+      finishReason: 'length',
+      usage: {
+        prompt_tokens: 11,
+        completion_tokens: 7,
+        total_tokens: 18,
+        completion_tokens_details: { reasoning_tokens: 2 },
+      },
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(result.tokens).toEqual({ prompt: 11, completion: 7, reasoning: 2, total: 18 });
+    expect(result.error).toContain('truncated');
+    expect(result.error).toContain('finish_reason');
+    expect(result.error).toContain('length');
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('returns truncated metadata and usage for a capped completion at the client layer', async () => {
+    const server = await mockServer({
+      content: '{"files":{"app.js":"console.log(1);',
+      finishReason: 'length',
+      usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
+    });
+    const response = await requestChatCompletion({
+      baseUrl: server.url,
+      apiKey: 'test-secret-key',
+      model: 'mock-model',
+      messages: [
+        { role: 'system', content: 's' },
+        { role: 'user', content: 'u' },
+      ],
+      timeoutMs: 5000,
+    });
+    expect(response).toEqual({
+      content: '{"files":{"app.js":"console.log(1);',
+      usage: { prompt_tokens: 9, completion_tokens: 4, total_tokens: 13 },
+      finishReason: 'length',
+      truncated: true,
+    });
+  });
+
+  it('reports finish_reason length in answer mode', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: 'partial answer',
+      finishReason: 'length',
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      mode: 'answer',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(result.tokens).toEqual({ prompt: 5, completion: 3, reasoning: 0, total: 8 });
+    expect(result.error).toContain('truncated');
+    expect(result.error).toContain('finish_reason');
+    expect(server.requests).toHaveLength(1);
+  });
+
   it('returns an error for an unindexed root without auto-indexing or calling the model', async () => {
     const root = repo({ 'app.js': 'console.log(1);\n' });
     const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
@@ -622,7 +743,7 @@ describe('oneshot runner — edit mode and errors', () => {
 });
 
 describe('oneshot runner — outbound consent gate', () => {
-  it('treats loopback/private endpoints as local and gates remote base URLs before any pack or HTTP call', async () => {
+  it('treats loopback/private endpoints as local and keeps the shared consent gate for remote URLs', () => {
     expect(checkOneshotOutboundConsent('http://127.0.0.1:4321/v1', {})).toEqual({
       ok: true,
       local: true,
@@ -649,23 +770,6 @@ describe('oneshot runner — outbound consent gate', () => {
     for (const host of ['constructor', '__proto__', 'toString']) {
       expect(checkOneshotOutboundConsent(`https://${host}/v1`, {}).ok).toBe(false);
     }
-
-    const root = repo();
-    seedIndex(root, []);
-    const result = await runOneshot({
-      task: 'create a landing page for a todo app',
-      root,
-      model: 'mock-model',
-      baseUrl: 'https://api.openai.com/v1',
-      timeoutMs: 1000,
-      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
-    });
-    expect(result.ok).toBe(false);
-    expect(result.modelCalls).toBe(0);
-    expect(result.attempts).toBe(0);
-    expect(result.packId).toBeUndefined();
-    expect(result.error).toContain('requires consent');
-    expect(result.error).toContain('trace-mcp consent grant openai');
   });
 
   it('blocks the client before fetch and honors a persisted grant for custom hostnames', async () => {

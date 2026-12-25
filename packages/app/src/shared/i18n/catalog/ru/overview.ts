@@ -115,4 +115,9 @@ export const overview = {
   removeTitle: 'Удалить {{name}}?',
   removeBody: 'Сервис перестанет отслеживаться здесь. На диске ничего не меняется.',
   removeConfirm: 'Удалить сервис',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · Файлы {{files}} · Символы {{symbols}} · Находки {{problems}}',
+  summaryLineNoFindings: '{{status}} · Файлы {{files}} · Символы {{symbols}}',
+  summaryNotIndexed: 'Ещё не проиндексировано — проиндексируйте проект, чтобы искать по графу кода, проверять качество и отслеживать экономию.',
 } as const;

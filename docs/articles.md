@@ -592,7 +592,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-10-19</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/toon-savings.html">TOON Output Format — Measured Token Savings on Real Tool Calls</a></h3>
 <p class="article-card-desc">Real-world token measurements for trace-mcp&#39;s TOON (Token-Oriented Object Notation) output format across tabular MCP tool responses.</p>
@@ -632,7 +632,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>
@@ -824,7 +824,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-12-20</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/privacy.html">Privacy — what trace-mcp sends, and how to turn it off</a></h3>
 <p class="article-card-desc">Everything trace-mcp sends off your machine: one anonymous daily ping, its complete field list, both opt-outs, and how to delete the local state it keeps.</p>

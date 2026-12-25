@@ -56,4 +56,8 @@ export const benchmarklab = {
   sectionMethod: '방법',
   methodBody:
     '모든 수치는 실측입니다. 고정 배터리 위의 정확한 토큰 수(o200k_base). 기준선 = trace-mcp와 인덱스 없이 파일 읽기, 프리셋은 제공되는 trace-mcp 도구를 측정합니다. v1은 외부 서버를 측정하지 않습니다.',
+
+  /* ── First-run clarity (UX audit) ── */
+  scopeNote: '이 배터리는 trace-mcp 자체 코드베이스를 측정합니다. 질문은 trace-mcp의 파일과 심볼에 관한 것이며 내 프로젝트에 관한 것이 아닙니다.',
+  publishedResults: '공개된 결과 보기',
 };

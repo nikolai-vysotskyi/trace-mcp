@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_RESPONSE_CHARS,
   accumulateUsage,
+  buildUserMessage,
   compactVerifyFeedback,
   createOneshotTokens,
   extractJsonObject,
   findTruncatedFileRewrites,
+  formatPackForModel,
   parsePatchResponse,
   validatePatchShape,
 } from '../../src/oneshot/index.js';
+import type { TaskPackOutput } from '../../src/tools/navigation/task-pack.js';
 import { ONESHOT_SYSTEM_PROMPT, MAX_FEEDBACK_CHARS } from '../../src/oneshot/prompt.js';
 import { estimateTokens } from '../../src/utils/token-counter.js';
 
@@ -79,6 +82,15 @@ describe('oneshot tolerant JSON parsing', () => {
     expect(malformed.ok).toBe(false);
     if (!malformed.ok) expect(malformed.error).toContain('JSON');
   });
+
+  it('tries later balanced objects when an earlier one parses but fails patch shape validation', () => {
+    const patch = { files: { 'app.js': 'console.log(1);\n' } };
+    const shapeInvalidFirst = `{"note":"metadata"} prose ${JSON.stringify(patch)}`;
+    expect(parsePatchResponse(shapeInvalidFirst)).toEqual({ ok: true, patch });
+
+    const invalidShapeThenValid = `{"files":{"app.js":42}} then ${JSON.stringify(patch)}`;
+    expect(parsePatchResponse(invalidShapeThenValid)).toEqual({ ok: true, patch });
+  });
 });
 
 describe('oneshot patch shape validation', () => {
@@ -141,10 +153,16 @@ describe('oneshot patch shape validation', () => {
 });
 
 describe('oneshot prompt + feedback limits', () => {
-  it('keeps the system prompt under ~500 tokens', () => {
+  it('keeps the system prompt under ~500 tokens and states the completeness/edit rules', () => {
     expect(estimateTokens(ONESHOT_SYSTEM_PROMPT)).toBeLessThanOrEqual(500);
     expect(ONESHOT_SYSTEM_PROMPT).toContain('"truncated": true');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('"edits"');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('status:"new"');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('complete content');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('missing new file fails verification');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('smallest unique');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('1-5 lines');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('do not touch unrelated lines');
   });
 
   it('builds compact failure feedback with only error + failing checks', () => {
@@ -164,9 +182,10 @@ describe('oneshot prompt + feedback limits', () => {
     });
     expect(feedback).toContain('error: stale');
     expect(feedback).toContain('node-check-app.js');
-    expect(feedback).toContain('SyntaxError: Unexpected token');
+    expect(feedback).toContain('(exit 1)');
+    expect(feedback).toContain('SyntaxError: Unexpected token\nsecond line');
     expect(feedback).not.toContain('ok-check');
-    expect(feedback.split('\n')).toHaveLength(3);
+    expect(feedback.split('\n')).toHaveLength(4);
 
     const long = compactVerifyFeedback({
       ok: false,
@@ -179,6 +198,104 @@ describe('oneshot prompt + feedback limits', () => {
       })),
     });
     expect(long.length).toBeLessThanOrEqual(MAX_FEEDBACK_CHARS);
+  });
+
+  it('includes attempt k/max and preserves diagnostic line numbers/newlines', () => {
+    const feedback = compactVerifyFeedback(
+      {
+        ok: false,
+        next: 'fix',
+        checks: [
+          {
+            name: 'tsc',
+            ok: false,
+            exitCode: 2,
+            failure: 'app.ts:12:5  error TS2322: bad type\n  const x: number = "a";',
+          },
+        ],
+      },
+      { attempt: 2, maxAttempts: 5 },
+    );
+    expect(feedback).toContain('Previous attempt failed (attempt 2/5):');
+    expect(feedback).toContain('check failed: tsc (exit 2): app.ts:12:5 error TS2322: bad type');
+    expect(feedback).toContain('\nconst x: number = "a";');
+  });
+
+  it('formats packs as raw text without JSON escaping or verifier-only fields', () => {
+    const pack = {
+      packId: 'abc123',
+      task: 'fix the quoted string',
+      mode: 'edit',
+      root: '/repo',
+      base: 'deadbeef',
+      files: [
+        {
+          path: 'app.js',
+          status: 'existing',
+          sha256: 'sha-should-not-leak',
+          content: 'const s = "quoted";\nconst fence = ```;\n',
+          truncated: false,
+        },
+        {
+          path: 'secret-field.js',
+          status: 'existing',
+          sha256: 'another-sha',
+          content: 'const truncated = true;',
+          truncated: true,
+        },
+        { path: 'new.js', status: 'new', content: '' },
+      ],
+      checks: [{ name: 'node-check', command: 'node --check app.js', timeoutMs: 1000 }],
+      maxAttempts: 3,
+      patchContract: { files: 'files contract', edits: 'edits contract' },
+      tokenBudget: 5000,
+      estimatedTokens: 123,
+      allowedPaths: ['app.js', 'secret-field.js', 'new.js'],
+      attempts: 1,
+    } as unknown as TaskPackOutput;
+
+    const view = formatPackForModel(pack);
+    expect(view).toContain('Allowed paths (only these):\n- app.js\n- secret-field.js\n- new.js');
+    expect(view).toContain('File: app.js | status: existing | truncated: false | lines: 1-2');
+    expect(view).toContain('const s = "quoted";\nconst fence = ```;\n');
+    expect(view).toContain('````\nconst s = "quoted";');
+    expect(view).not.toContain('\\n');
+    expect(view).toContain(
+      'File: secret-field.js | status: existing | truncated: true | lines: 1-1',
+    );
+    expect(view).toContain('File: new.js | status: new | truncated: false | lines: 0');
+    for (const omitted of [
+      'sha-should-not-leak',
+      'another-sha',
+      'node-check',
+      'files contract',
+      'edits contract',
+      'tokenBudget',
+      'estimatedTokens',
+      'packId',
+      'abc123',
+      '/repo',
+      'deadbeef',
+      'allowedPaths',
+    ]) {
+      expect(view).not.toContain(omitted);
+    }
+
+    const user = buildUserMessage({ task: 'fix the quoted string', pack });
+    expect(user).toContain('Task:\nfix the quoted string');
+    expect(user.split('fix the quoted string')).toHaveLength(2);
+    expect(user).toContain('Allowed paths (only these):');
+
+    const answerUser = buildUserMessage({ task: 'what does app.js do?', pack, answer: true });
+    expect(answerUser).not.toContain('Allowed paths');
+    expect(answerUser).not.toContain('status:');
+    expect(answerUser).not.toContain('node-check');
+    expect(answerUser).not.toContain('sha-should-not-leak');
+    expect(answerUser).not.toContain('files contract');
+    expect(answerUser).toContain('File: app.js | truncated: false | lines: 1-2');
+    expect(answerUser).toContain('File: secret-field.js | truncated: true | lines: 1-1');
+    expect(answerUser).toContain('File: new.js | truncated: false | lines: 0');
+    expect(answerUser).toContain('const s = "quoted";');
   });
 });
 

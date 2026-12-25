@@ -70,4 +70,18 @@ export const shell = {
   crashed: '{{label}} ist abgestürzt',
   somethingWentWrong: 'Etwas ist schiefgelaufen',
   tryAgain: 'Erneut versuchen',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: 'Deine Projekte auf einen Blick — Zustand, Indexstatus und was Aufmerksamkeit braucht.',
+  navSavingsDesc: 'Tokens und Aufrufe, die trace-mcp für deine Agenten gespart hat, gezählt aus echten MCP-Tool-Aufrufen.',
+  navClientsDesc: 'Verbinde trace-mcp mit deinen Coding-Assistenten und prüfe deren Hook-Status.',
+  navBenchmarkLabDesc: 'Führe den festgelegten Recall-Benchmark gegen den trace-mcp-Code aus.',
+  navOverviewDesc: 'Indexstatus, Guard, Abhängigkeitsabdeckung, Qualität und Dienste dieses Projekts.',
+  navAskDesc: 'Stelle Fragen zu diesem Code mit deinem eigenen KI-Anbieter.',
+  navGraphDesc: 'Vollständiger Abhängigkeitsgraph auf der GPU — schwenken, zoomen, Aufrufer und Aufgerufene verfolgen.',
+  navActivityDesc: 'Live-Feed von Tool-Aufrufen und KI-Aktivität in diesem Projekt.',
+  navMemoryDesc: 'Entscheidungen, Abwägungen und Sitzungswissen für dieses Projekt.',
+  navNotebookDesc: 'Führe trace-mcp-Tools spontan aus und lies ihre Ausgabe.',
+  navInsightsDesc: 'Architektur- und Verbesserungssignale — Drift, Hotspots und Zentralität.',
+  navQualityDesc: 'Kontextqualität: Läufe, Routing, Belege und Aktualität für dieses Projekt.',
 } as const;

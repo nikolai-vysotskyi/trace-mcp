@@ -115,6 +115,15 @@ it('offers the three modes as one segmented control and writes the chosen one', 
   await waitFor(() => expect(guard.setMode).toHaveBeenCalledWith(ROOT, 'off'));
 });
 
+it('shows the meaning of the active mode inline, not only in a tooltip', async () => {
+  stubGuard({ health: 'ok', mode: 'coach' });
+  render(<GuardSection root={ROOT} />);
+
+  expect(
+    await screen.findByText('Never block — suggest the trace-mcp tool instead'),
+  ).toBeTruthy();
+});
+
 it('shows when coach auto-promotes instead of announcing it in a toast', async () => {
   const in6Days = Math.floor(Date.now() / 1000) + 6 * 86_400;
   stubGuard({ health: 'ok', mode: 'coach', coachExpiresAt: in6Days });

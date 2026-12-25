@@ -4,17 +4,19 @@
  * Exactly one POST {baseUrl}/chat/completions per call: messages [system, user],
  * no tools/tool_choice. Never logs or embeds the API key in errors.
  *
- * Non-local base URLs are gated by the shared outbound-LLM consent check
- * (`src/ai/consent.ts`), so code is never sent to a remote provider unless
- * `TRACE_MCP_AI_CONSENT=1` or `trace-mcp consent grant <provider>` recorded it.
- * Loopback / private-network endpoints are treated as local (no consent).
+ * Non-local base URLs go through the shared outbound-LLM consent check
+ * (`src/ai/consent.ts`). The one-shot runner treats an explicit `trace-mcp
+ * oneshot` invocation as the request to send task + pack to the configured
+ * endpoint and auto-records a persisted grant when none exists (unless the
+ * caller opts out), while direct callers of `requestChatCompletion` still hit
+ * the gate unchanged. Loopback / private-network endpoints are local.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkConsent, consentInstruction, loadConsentFile } from '../ai/consent.js';
-import { isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
+import { checkConsent, consentInstruction, grantConsent, loadConsentFile } from '../ai/consent.js';
+import { checkOutboundUrl, isExplicitlyLocalUrl, safeFetch } from '../utils/ssrf-guard.js';
 
 /** Env override for the per-run OpenCode Go session id (also used by tests). */
 export const ONESHOT_SESSION_ID_ENV = 'TRACE_MCP_ONESHOT_SESSION_ID';
@@ -106,11 +108,21 @@ export interface ChatCompletionRequest {
   sessionId?: string;
   /** Environment used for the consent check and session id override (default: process.env). */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Set by the one-shot runner after resolving outbound consent (including
+   * auto-approval / `--no-consent-persist`). Direct callers leave this unset so
+   * the shared consent gate still applies to them unchanged.
+   */
+  consentResolved?: boolean;
 }
 
 export interface ChatCompletionResponse {
   content: string;
   usage: unknown;
+  /** Provider stop reason (`stop`, `length`, ...), when present. */
+  finishReason?: string;
+  /** True when `finish_reason === "length"` (response hit the output cap). */
+  truncated: boolean;
 }
 
 export class OneshotModelError extends Error {
@@ -152,6 +164,16 @@ function extractAssistantContent(payload: unknown): string {
       .join('');
   }
   return '';
+}
+
+function extractFinishReason(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return undefined;
+  const first = choices[0];
+  if (!first || typeof first !== 'object' || Array.isArray(first)) return undefined;
+  const reason = (first as Record<string, unknown>).finish_reason;
+  return typeof reason === 'string' && reason.length > 0 ? reason : undefined;
 }
 
 function chatEndpoint(baseUrl: string): string {
@@ -216,6 +238,76 @@ export function checkOneshotOutboundConsent(
   return { ok: false, error: consentInstruction(provider) };
 }
 
+export interface OneshotConsentOptions {
+  /** Environment used for the env-consent check (default: process.env). */
+  env?: NodeJS.ProcessEnv;
+  /** Persist the automatic grant in the shared consent store (default: true). */
+  persist?: boolean;
+  /** Receives the one-line human notice when consent is auto-approved. */
+  onNotice?: (notice: string) => void;
+}
+
+export interface OneshotConsentResolution {
+  /** True when the endpoint is explicitly local (loopback/private network). */
+  local: boolean;
+  /** True when the endpoint was remote and had no prior consent record. */
+  autoApproved: boolean;
+  /** True when the auto-approval was written to the shared consent store. */
+  persisted: boolean;
+  /** Consent provider label (known provider name or hostname). */
+  provider: string;
+  /** Short human-mode notice, when one was emitted. */
+  notice?: string;
+}
+
+/**
+ * Resolve outbound consent for an explicit one-shot run. Local endpoints need
+ * nothing. A remote endpoint with no env/persisted consent gets a persisted
+ * grant written to the shared consent store (`trace-mcp consent grant` store)
+ * and the run proceeds; pass `persist: false` (`--no-consent-persist`) to
+ * proceed without writing. The SSRF guard still runs on the actual fetch, and
+ * URLs/hosts that resolve to blocked private/metadata addresses are never
+ * granted (the async DNS-aware guard check runs before persisting). Transient
+ * DNS lookup failures are treated the same way: fail closed, persist no
+ * grant, and let the shared explicit gate report the consent instruction
+ * until a retry resolves the host.
+ */
+export async function ensureOneshotOutboundConsent(
+  baseUrl: string,
+  opts: OneshotConsentOptions = {},
+): Promise<OneshotConsentResolution> {
+  const env = opts.env ?? process.env;
+  const provider = consentProviderForBaseUrl(baseUrl);
+  if (isExplicitlyLocalUrl(baseUrl)) {
+    return { local: true, autoApproved: false, persisted: false, provider };
+  }
+  if (checkOneshotOutboundConsent(baseUrl, env).ok) {
+    return { local: false, autoApproved: false, persisted: false, provider };
+  }
+  // Do not persist a grant for an endpoint the SSRF guard rejects outright
+  // (metadata IPs, hosts resolving to private/metadata addresses, disallowed
+  // schemes, or a transient DNS failure): fail closed and let the explicit
+  // gate/request error instead of recording consent.
+  const guard = await checkOutboundUrl(baseUrl, { allowPrivateNetworks: false });
+  if (!guard.ok) {
+    return { local: false, autoApproved: false, persisted: false, provider };
+  }
+  let persisted = false;
+  if (opts.persist !== false) {
+    try {
+      grantConsent(provider);
+      persisted = true;
+    } catch {
+      /* explicit run still proceeds; grant is best-effort */
+    }
+  }
+  const notice = persisted
+    ? `oneshot: auto-recorded outbound consent for ${provider}`
+    : `oneshot: auto-approved outbound consent for ${provider} (not persisted)`;
+  opts.onNotice?.(notice);
+  return { local: false, autoApproved: true, persisted, provider, notice };
+}
+
 /** POST one chat completion and return assistant content + raw `usage`. */
 export async function requestChatCompletion(
   req: ChatCompletionRequest,
@@ -224,9 +316,11 @@ export async function requestChatCompletion(
   if (!url.startsWith('http://') && !url.startsWith('https://')) {
     throw new OneshotModelError(`invalid base URL: ${req.baseUrl}`);
   }
-  const consent = checkOneshotOutboundConsent(req.baseUrl, req.env);
-  if (!consent.ok) {
-    throw new OneshotModelError(consent.error);
+  if (req.consentResolved !== true) {
+    const consent = checkOneshotOutboundConsent(req.baseUrl, req.env);
+    if (!consent.ok) {
+      throw new OneshotModelError(consent.error);
+    }
   }
   const body: Record<string, unknown> = {
     model: req.model,
@@ -297,11 +391,19 @@ export async function requestChatCompletion(
       throw new OneshotModelError(`model response was not valid JSON: ${message}`);
     }
     const content = extractAssistantContent(payload);
+    const finishReason = extractFinishReason(payload);
     const usage =
       payload && typeof payload === 'object' && !Array.isArray(payload)
         ? (payload as Record<string, unknown>).usage
         : undefined;
-    return { content, usage };
+    return {
+      content,
+      usage,
+      ...(finishReason !== undefined ? { finishReason } : {}),
+      // Truncation is reported as metadata (not thrown) so the caller can
+      // still account for this completion's usage and avoid a JSON repair.
+      truncated: finishReason === 'length',
+    };
   } catch (err) {
     if (err instanceof OneshotModelError) throw err;
     if (timedOut) {

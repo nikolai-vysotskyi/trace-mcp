@@ -134,4 +134,9 @@ export const overview = {
   removeTitle: 'Remove {{name}}?',
   removeBody: 'The service stops being tracked here. Nothing on disk changes.',
   removeConfirm: 'Remove service',
+
+  /* ── First-run clarity (UX audit) ── */
+  summaryLine: '{{status}} · Files {{files}} · Symbols {{symbols}} · Findings {{problems}}',
+  summaryLineNoFindings: '{{status}} · Files {{files}} · Symbols {{symbols}}',
+  summaryNotIndexed: 'Not indexed yet — index this project to search its code graph, check quality and track savings.',
 } as const;
