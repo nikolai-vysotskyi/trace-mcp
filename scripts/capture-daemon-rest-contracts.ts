@@ -168,6 +168,7 @@ const NORM = {
   pid: '<PID>',
   uptime: '<UPTIME>',
   number: '<NUMBER>',
+  version: '<VERSION>',
 };
 
 interface CliArgs {
@@ -373,6 +374,11 @@ function normalizeValue(
   parentKey?: string,
 ): unknown {
   if (keyHint !== undefined) {
+    // `/health` reports the running binary's version; goldens record it as a
+    // token so a capture at any release stays version-independent.
+    if (parentKey === undefined && keyHint === 'version' && typeof value === 'string') {
+      return NORM.version;
+    }
     if (TIMESTAMP_KEYS.has(keyHint) && (typeof value === 'string' || typeof value === 'number')) {
       if (value === null || value === '') return value;
       // `0` is the never-started sentinel in pipeline progress; keep it so the
@@ -1932,6 +1938,7 @@ function normalizationDoc(): Record<string, unknown> {
       'Absolute temp paths are replaced with the path tokens above (raw and URI-encoded, relative to the longest temp prefix).',
       'ISO-8601 timestamp strings (with or without timezone) are replaced with <TIMESTAMP>.',
       'UUID strings are replaced with <UUID>.',
+      'Top-level string values under the `version` key (/health binary version) become <VERSION>.',
       'Values under timestamp keys (connectedAt, lastSeen, createdAt, updatedAt, created_at, updated_at, mined_at, valid_from, valid_until, indexed_at, lastIndexed, mtime, mtimeMs, session_mtime_ms, recording_since, computedAt, generated_at, window_end, last_msg_at, as_of, startedAt, completedAt, finishedAt, lastSynced, ts, timestamp, ...) become <TIMESTAMP>; 0 and null stay verbatim (idle progress sentinels).',
       'Values under volatile numeric keys (pid, uptime, uptime_seconds, port, duration_ms, elapsed_ms, freedBytes, age_ms, indexer_throughput_files_per_sec, rss/heap/external/arrayBuffers memory metrics, tree_cache_* and db/file size bytes) become <NUMBER>.',
       'Every numeric value directly under the `heap` object (V8 heap statistics in /debug/memory) becomes <NUMBER>.',
