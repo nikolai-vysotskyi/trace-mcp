@@ -91,6 +91,8 @@ export const workspace = {
   colSecurity: '보안',
   colSecurityTip: 'OWASP 심각·높음 발견 항목',
   colActions: '작업',
+  colSelect: '선택',
+  resizeColumn: '{{column}} 열 너비 조정',
 
   openProject: '{{name}} 열기',
   reindexProject: '{{name}} 다시 인덱싱',

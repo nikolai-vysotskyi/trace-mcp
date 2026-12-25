@@ -97,6 +97,8 @@ export const workspace = {
   colSecurity: 'सिक्योरिटी',
   colSecurityTip: 'क्रिटिकल + हाई OWASP निष्कर्ष',
   colActions: 'क्रियाएँ',
+  colSelect: 'चयन',
+  resizeColumn: '{{column}} कॉलम का आकार बदलें',
 
   openProject: '{{name}} खोलें',
   reindexProject: '{{name}} फिर इंडेक्स करें',

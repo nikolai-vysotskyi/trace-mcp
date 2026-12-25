@@ -90,6 +90,8 @@ export const workspace = {
   colSecurity: '安全',
   colSecurityTip: '严重和高危的 OWASP 问题',
   colActions: '操作',
+  colSelect: '选择',
+  resizeColumn: '调整“{{column}}”列宽',
 
   openProject: '打开 {{name}}',
   reindexProject: '重新索引 {{name}}',

@@ -11,7 +11,7 @@
  *             put + Add's chevron and the overflow menu out of reach entirely.
  *  KPI grid — six content cards, each in card anatomy (label → value →
  *             comparison). Opaque, hairline, no shadow, no glass. `dense`
- *             collapses each to a 36px line when the pane cannot afford 112px.
+ *             collapses each to a 36px line when the pane cannot afford 92px.
  *
  * Receives all data + state via props; does not call useWorkspaceProjects.
  */

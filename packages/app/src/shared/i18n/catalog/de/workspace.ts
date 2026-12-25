@@ -102,6 +102,8 @@ export const workspace = {
   colSecurity: 'Sicherheit',
   colSecurityTip: 'OWASP-Funde der Stufen kritisch und hoch',
   colActions: 'Aktionen',
+  colSelect: 'Auswahl',
+  resizeColumn: 'Spalte {{column}} anpassen',
 
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: '{{name}} öffnen',

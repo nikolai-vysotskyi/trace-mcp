@@ -85,18 +85,18 @@ function loadFilter(): WorkspaceFilter {
 // Pane and strip geometry, all read off the rendered surface rather than guessed.
 const TILE_MIN_W = 132; // narrowest a KpiTile may be before the column count drops
 const TILE_GAP = 16; // gap-4
-// A full-height tile: 16 + 13 + 4 + 32 + 4 + 26 + 16 + hairlines. The comparison
+// A full-height tile: 10 + 13 + 2 + 28 + 2 + 26 + 10 + hairlines. The comparison
 // line reserves two 13px lines rather than one, because at 132–214px of tile a
 // criterion or a long translation wraps and a one-line constant would then
 // under-report the strip by 13px a row (TRA-459).
-const TILE_H = 112;
+const TILE_H = 92;
 const STRIP_PAD = 28; // pt-4 + pb-3
 const TOOLBAR_H = 52;
 const PANE_PAD = 32; // px-4, both sides
 const KPI_COUNT = 6;
 
 /** Table columns that are pinned and never scroll: checkbox, Project, Actions. */
-const FROZEN_COLS_W = 32 + 240 + 100;
+const FROZEN_COLS_W = 32 + 240 + 112;
 /** Narrower than this and the scroll window shows less than one whole column. */
 const MIN_SCROLL_WINDOW = 160;
 
@@ -135,8 +135,8 @@ export function kpiColumns(paneW: number): number {
 
 /**
  * How tall the full-height KPI strip would be in a pane this wide. Width decides
- * the column count and so how many rows of 112px there are — at the app's 640px
- * minimum window that is three rows, 396px.
+ * the column count and so how many rows of 92px there are — at the app's 640px
+ * minimum window that is three rows, 336px.
  *
  * This reads `kpiColumns()` rather than repeating the packing rule: a layout
  * number written twice is how the top band ended up 3px out of true (DESIGN.md,
