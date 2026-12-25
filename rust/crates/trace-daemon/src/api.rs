@@ -1084,6 +1084,17 @@ fn handle_raise_limit(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
             &json!({"error": format!("\"{}\" isn't registered with this daemon.", basename(&root))}),
         );
     }
+    // Refuse before any persistent mutation (local/global config, quarantine
+    // clear, registry registration): a DELETE that tombstoned this root may be
+    // waiting on the reindex gate or cleanup, and raised limits must not leak
+    // past an abandoned deletion.
+    if state.is_project_deleting(&root) {
+        return retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+    }
     let paths = trace_config::paths::Paths::with_home(state.config.data_dir.clone());
     let config = match trace_config::config::load_config(&paths, Some(Path::new(&root))) {
         Ok(config) => config,
@@ -1173,14 +1184,17 @@ fn handle_raise_limit(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
         "max_files": next_files,
         "max_total_bytes": next_bytes,
     });
+    // Re-check after the config/quarantine/registry mutations and before
+    // spawning: the tombstone may have been set concurrently, and this covers
+    // the non-resident branch too (which loads/registers the project).
+    if state.is_project_deleting(&root) {
+        return retry_response(
+            503,
+            json!({"error": "project is stopping", "retryAfterSec": 5}),
+            5,
+        );
+    }
     if let Some(runtime) = state.runtime_by_root(&root) {
-        if state.is_project_deleting(&runtime.root) {
-            return retry_response(
-                503,
-                json!({"error": "project is stopping", "retryAfterSec": 5}),
-                5,
-            );
-        }
         state.poke_activity(Some(&runtime.root));
         state.events.broadcast(&json!({
             "type": "reindex_started",

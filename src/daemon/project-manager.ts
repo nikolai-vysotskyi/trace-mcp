@@ -512,7 +512,18 @@ export class ProjectManager {
   /** Set up and start indexing for a single project. */
   async addProject(
     projectRoot: string,
-    opts?: { watch?: boolean; persist?: boolean; dbPath?: string },
+    opts?: {
+      watch?: boolean;
+      persist?: boolean;
+      dbPath?: string;
+      /**
+       * Skip the background initial indexAll. Callers that own a full forced
+       * reindex pass (e.g. /api/projects/raise-limit scheduling one right
+       * after adding) use this to avoid walking and indexing the root twice.
+       * Status stays 'indexing' until that caller's pass settles.
+       */
+      skipInitialIndex?: boolean;
+    },
   ): Promise<ManagedProject> {
     projectRoot = managerKey(projectRoot);
     const pending = this.pendingAdds.get(projectRoot);
@@ -530,7 +541,12 @@ export class ProjectManager {
 
   private async addProjectOnce(
     projectRoot: string,
-    opts?: { watch?: boolean; persist?: boolean; dbPath?: string },
+    opts?: {
+      watch?: boolean;
+      persist?: boolean;
+      dbPath?: string;
+      skipInitialIndex?: boolean;
+    },
   ): Promise<ManagedProject> {
     if (!fs.existsSync(projectRoot)) {
       throw new Error(`Project directory does not exist: ${projectRoot}`);
@@ -927,6 +943,12 @@ export class ProjectManager {
     // registration; stamping it here would claim a write that never ran.
     if (sharedGuard.readOnly) {
       managed.status = 'ready';
+      managed.initialIndexPromise = Promise.resolve();
+    } else if (opts?.skipInitialIndex) {
+      // The caller is about to schedule its own forced full index pass; an
+      // initial index here would run back to back behind it on pipeline._lock.
+      // Keep status 'indexing' and an already-settled drain promise; the
+      // caller's pass registers via beginReindex(), which stopProject() drains.
       managed.initialIndexPromise = Promise.resolve();
     } else {
       managed.initialIndexPromise = this.indexAllLimit!(() => {

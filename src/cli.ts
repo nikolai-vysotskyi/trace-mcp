@@ -682,6 +682,7 @@ program
       getProject,
       getQuarantineStore,
       getTreeCacheStats,
+      IndexAbortedError,
       getWorktreeDelta,
       handleAskSessionsRequest,
       handleDashboardRequest,
@@ -718,6 +719,7 @@ program
       quarantineHeapPressureRoots,
       resetHeapPressureQuarantine,
       readDaemonReliabilityCounters,
+      updateLastIndexed,
       readIndexTruncation,
       readRecentOomCrashesWithDiagnostics,
       readRecentStallAlerts,
@@ -3015,6 +3017,10 @@ program
             return;
           }
           const result = await managed.pipeline.indexAll(true);
+          managed.status = 'ready';
+          managed.error = undefined;
+          updateLastIndexed(projectRoot);
+          broadcastEvent({ type: 'project_status', project: projectRoot, status: 'ready' });
           broadcastEvent({
             type: 'reindex_completed',
             project: projectRoot,
@@ -3024,12 +3030,18 @@ program
           });
         })()
           .catch((err) => {
+            const message = err instanceof Error ? err.message : String(err);
             logger.error({ error: err, projectRoot }, 'Reindex failed');
+            if (!(err instanceof IndexAbortedError)) {
+              managed.status = 'error';
+              managed.error = message;
+              broadcastEvent({ type: 'project_status', project: projectRoot, status: 'error' });
+            }
             broadcastEvent({
               type: 'reindex_errored',
               project: projectRoot,
               pipeline: 'index',
-              message: err instanceof Error ? err.message : String(err),
+              message,
             });
           })
           .finally(endReindex);
@@ -3195,7 +3207,9 @@ program
           managed.pipeline.updateConfig(fresh.value);
         } else {
           try {
-            managed = await projectManager.addProject(clearRoot);
+            // Skip addProject's background initial index: the forced reindex
+            // scheduled below is the single pass for this freshly loaded root.
+            managed = await projectManager.addProject(clearRoot, { skipInitialIndex: true });
             subscribeToProjectProgress(clearRoot);
           } catch (e) {
             if (e instanceof ProjectLimitExceededError || e instanceof ProjectQuarantinedError) {
