@@ -27,7 +27,7 @@ describe('oneshot quality bar gating', () => {
     expect(prompt.indexOf(ONESHOT_RESEARCH_FIRST)).toBeLessThan(
       prompt.indexOf(ONESHOT_QUALITY_BAR),
     );
-    expect(prompt.endsWith('Keep the JSON reply format unchanged.')).toBe(true);
+    expect(prompt.endsWith('the patch parser ignores unknown fields.')).toBe(true);
   });
 
   it('keeps edit, understand, and non-HTML packs on the unchanged base prompt', () => {
@@ -42,6 +42,7 @@ describe('oneshot quality bar gating', () => {
       expect(buildOneshotSystemPrompt(p)).toBe(ONESHOT_SYSTEM_PROMPT);
       expect(buildOneshotSystemPrompt(p)).not.toContain('Quality bar');
       expect(buildOneshotSystemPrompt(p)).not.toContain('Research-first');
+      expect(buildOneshotSystemPrompt(p)).not.toContain('selfScore');
     }
   });
 
@@ -76,13 +77,31 @@ describe('oneshot quality bar gating', () => {
     const addedWords = `${ONESHOT_QUALITY_BAR} ${ONESHOT_RESEARCH_FIRST}`
       .trim()
       .split(/\s+/).length;
-    expect(addedWords).toBeLessThanOrEqual(420);
+    expect(addedWords).toBeLessThanOrEqual(480);
+  });
+
+  it('appends the self-critique scoring clause after the measured quality bar', () => {
+    expect(ONESHOT_QUALITY_BAR).toContain(
+      'Self-check: before finishing, score the page honestly 1-10 on each area — ' +
+        'composition, hierarchy, legend as separate cards, reference fidelity including the default ' +
+        'home/menu screen, craft, and fit at 1280/1440 and 390 wide — fix anything below 9, then ' +
+        'finish.',
+    );
+    expect(ONESHOT_QUALITY_BAR).toContain('top-level "selfScore" field');
+    expect(ONESHOT_QUALITY_BAR).toContain('the patch parser ignores unknown fields');
+    expect(ONESHOT_QUALITY_BAR.indexOf('Self-check: before finishing')).toBeGreaterThan(
+      ONESHOT_QUALITY_BAR.indexOf('Keep the JSON reply format unchanged.'),
+    );
+
+    const gated = buildOneshotSystemPrompt(pack('create', ['index.html']));
+    expect(gated).toContain('score the page honestly 1-10');
+    expect(gated).toContain('fix anything below 9');
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
     const words = ONESHOT_QUALITY_BAR.trim().split(/\s+/).length;
-    expect(words).toBeGreaterThanOrEqual(280);
-    expect(words).toBeLessThanOrEqual(330);
+    expect(words).toBeGreaterThanOrEqual(350);
+    expect(words).toBeLessThanOrEqual(400);
     expect(ONESHOT_QUALITY_BAR).not.toMatch(/nokia|sms|ringtone|snake|game/i);
     for (const phrase of [
       'Quality bar (definition of done)',

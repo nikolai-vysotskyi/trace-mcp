@@ -99,6 +99,7 @@ describe('oneshot patch shape validation', () => {
       files: { 'new.js': 'export const x = 1;\n' },
       edits: [{ file: 'app.js', old: 'one', new: 'two', extra: 'ignored' }],
       note: 'ignored',
+      selfScore: { composition: 9, hierarchy: 10 },
     };
     const result = validatePatchShape(valid);
     expect(result).toEqual({
