@@ -51,13 +51,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: '生み出した価値',
-  valueCaption: 'このインストールの累計 — 実測値と推定値は分けて表示しています。',
+  valueCaption: 'このインストールで記録された合計値です。計測済みトークンはその一部で、推定トークンは追加分ではなく合計です。',
   metricMeasuredLabel: '実測で節約したトークン',
   metricMeasuredHelp: '応答が実測された呼び出しの実際の応答バイト数から集計しています。',
   metricEstimatedLabel: '推定で節約したトークン',
-  metricEstimatedHelp: '応答の計測が始まる前に記録された呼び出しを含む累計推定です。',
-  metricCallsLabel: '節約した呼び出し',
-  metricCallsHelp: 'ファイルを直接読む代わりにコードグラフから応答した実測呼び出し数です。',
+  metricEstimatedHelp: '記録済みの全呼び出しの合計です。上の計測済み呼び出しを含み、追加分ではありません。',
+  metricCallsLabel: '計測済み呼び出し',
+  metricCallsHelp: '節約量に含まれる計測済みのツール呼び出し数です。失敗した呼び出しやファイル読み取り基準のないツールも含みます。',
   metricPacksLabel: '使用したタスクパック',
   metricPacksHelp: '委任タスク用に get_task_context で作成したコンテキストパックです。',
   metricVerifyLabel: 'verify_patch 合格',

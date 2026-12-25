@@ -6,7 +6,7 @@
  * counters, no second accounting path:
  *
  *   measured / estimated tokens  PersistentSavings.measured and .total_tokens_saved
- *   calls saved                  measured calls behind the figure
+ *   measured calls               measured.calls — the calls behind the figure
  *   per-tool breakdown           PersistentSavings.per_tool
  *   packs used                   task_packs/<packId>.json written by get_task_context
  *   verify_patch results         pack.attempts + pack.lastResult written by verify_patch
@@ -32,8 +32,13 @@ export interface ValueMetrics {
   measured_tokens_saved: number;
   /** All-time estimate including calls recorded before measurement existed. */
   estimated_tokens_saved: number;
-  /** Measured calls answered from the code graph instead of raw file reads. */
-  calls_saved: number;
+  /**
+   * Measured tool calls in the measured sample. This is `measured.calls` from
+   * the savings store as-is: it can include failed calls and tools with no
+   * file-reading baseline (such as mutation or session tools) whose saved
+   * tokens are zero. It is labelled "Measured calls", not "calls saved".
+   */
+  measured_calls: number;
   /** Task packs built by get_task_context(mode: "pack"). */
   packs_used: number;
   /** Packs verify_patch has run against at least once. */
@@ -64,6 +69,58 @@ interface PackSummary {
   failed: boolean;
 }
 
+interface CachedPackSummary {
+  mtimeMs: number;
+  size: number;
+  summary: PackSummary;
+}
+
+/** A pack file only changes when get_task_context or verify_patch writes it;
+    keying by path + mtime + size keeps unchanged packs from being re-read and
+    re-parsed on every GET /api/savings. */
+const packSummaryCache = new Map<string, CachedPackSummary>();
+
+function readPackSummary(filePath: string): PackSummary | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    packSummaryCache.delete(filePath);
+    return null;
+  }
+  const cached = packSummaryCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.summary;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    packSummaryCache.delete(filePath);
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    packSummaryCache.delete(filePath);
+    return null;
+  }
+  const pack = parsed as {
+    attempts?: unknown;
+    attempt?: unknown;
+    lastResult?: { ok?: unknown } | null;
+  };
+  const attempts = toNonNegInt(pack.attempts ?? pack.attempt ?? 0);
+  const hasResult = !!pack.lastResult && typeof pack.lastResult === 'object';
+  const ok = hasResult ? (pack.lastResult as { ok?: unknown }).ok === true : false;
+  const summary: PackSummary = {
+    attempts,
+    passed: hasResult && ok,
+    failed: hasResult && !ok && attempts > 0,
+  };
+  packSummaryCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+  return summary;
+}
+
 function readPackSummaries(dir: string): PackSummary[] {
   let names: string[];
   try {
@@ -72,27 +129,16 @@ function readPackSummaries(dir: string): PackSummary[] {
     return [];
   }
   const out: PackSummary[] = [];
+  const present = new Set<string>();
   for (const name of names) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-    const pack = parsed as {
-      attempts?: unknown;
-      attempt?: unknown;
-      lastResult?: { ok?: unknown } | null;
-    };
-    const attempts = toNonNegInt(pack.attempts ?? pack.attempt ?? 0);
-    const hasResult = !!pack.lastResult && typeof pack.lastResult === 'object';
-    const ok = hasResult ? (pack.lastResult as { ok?: unknown }).ok === true : false;
-    out.push({
-      attempts,
-      passed: hasResult && ok,
-      failed: hasResult && !ok && attempts > 0,
-    });
+    const filePath = path.join(dir, name);
+    present.add(filePath);
+    const summary = readPackSummary(filePath);
+    if (summary) out.push(summary);
+  }
+  /* Drop cache entries for packs deleted since the last scan. */
+  for (const key of packSummaryCache.keys()) {
+    if (path.dirname(key) === dir && !present.has(key)) packSummaryCache.delete(key);
   }
   return out;
 }
@@ -105,7 +151,7 @@ export function buildValueMetrics(
   const measured = store?.measured;
   const measuredTokens = Math.max(0, Math.round(measured?.tokens_saved ?? 0));
   const estimatedTokens = Math.max(0, Math.round(store?.total_tokens_saved ?? 0));
-  const callsSaved = Math.max(0, Math.round(measured?.calls ?? 0));
+  const measuredCalls = Math.max(0, Math.round(measured?.calls ?? 0));
 
   let perToolTotal = 0;
   const rows: Array<{ tool: string; calls: number; tokens_saved: number }> = [];
@@ -129,7 +175,7 @@ export function buildValueMetrics(
   return {
     measured_tokens_saved: measuredTokens,
     estimated_tokens_saved: estimatedTokens,
-    calls_saved: callsSaved,
+    measured_calls: measuredCalls,
     packs_used: packs.length,
     packs_verified: packs.filter((p) => p.attempts > 0 || p.passed || p.failed).length,
     verify_passed: packs.filter((p) => p.passed).length,

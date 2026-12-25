@@ -224,6 +224,21 @@ describe('ProjectOverview surface', () => {
     ).toBeTruthy();
   });
 
+  it('does not tell an indexing project to index itself', async () => {
+    daemon.projects = [{ root: ROOT, status: 'indexing' }];
+    mockApi({
+      '/stats': { files: 0, symbols: 0, edges: 0, lastIndexed: null },
+      '/coverage': COVERAGE,
+      '/subprojects': {},
+      '/smells': NO_SMELLS,
+      '/security': NO_SECURITY,
+    });
+    render(<ProjectOverview root={ROOT} />);
+
+    expect(await screen.findByText(/^Indexing · Files 0 · Symbols 0/)).toBeTruthy();
+    expect(screen.queryByText(/Not indexed yet — index this project/)).toBeNull();
+  });
+
   it('lists security findings with severity, rule and location', async () => {
     mockApi({
       '/stats': STATS,

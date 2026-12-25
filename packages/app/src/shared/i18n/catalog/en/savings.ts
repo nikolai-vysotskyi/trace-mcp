@@ -59,13 +59,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: 'Value delivered',
-  valueCaption: 'All-time value this install has recorded — measured figures are kept separate from estimates.',
+  valueCaption: 'All-time value this install has recorded. Measured tokens are the measured subset; estimated tokens are the all-time total, not additional.',
   metricMeasuredLabel: 'Measured tokens saved',
   metricMeasuredHelp: 'Counted from the actual response bytes of calls whose responses were measured.',
   metricEstimatedLabel: 'Estimated tokens saved',
-  metricEstimatedHelp: 'All-time estimate that still includes calls recorded before responses were measured.',
-  metricCallsLabel: 'Calls saved',
-  metricCallsHelp: 'Measured calls answered from the code graph instead of reading files directly.',
+  metricEstimatedHelp: 'All-time total across every recorded call — includes the measured calls above, not an additional amount.',
+  metricCallsLabel: 'Measured calls',
+  metricCallsHelp: 'Measured tool calls counted in the savings figure — includes failed calls and tools with no file-reading baseline.',
   metricPacksLabel: 'Task packs used',
   metricPacksHelp: 'Context packs built with get_task_context for a delegated task.',
   metricVerifyLabel: 'verify_patch passed',

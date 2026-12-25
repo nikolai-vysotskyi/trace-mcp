@@ -56,7 +56,7 @@ const REPORT = {
   value: {
     measured_tokens_saved: 2_100_000,
     estimated_tokens_saved: 3_400_000,
-    calls_saved: 42,
+    measured_calls: 42,
     packs_used: 3,
     packs_verified: 2,
     verify_passed: 2,
@@ -100,8 +100,14 @@ describe('Savings value metrics', () => {
     expect(measured.textContent).toContain('2.1M');
     const estimated = screen.getByRole('group', { name: /Estimated tokens saved/ });
     expect(estimated.textContent).toContain('3.4M');
-    const calls = screen.getByRole('group', { name: /Calls saved/ });
+    const calls = screen.getByRole('group', { name: /Measured calls/ });
     expect(calls.textContent).toContain('42');
+    expect(estimated.getAttribute('aria-label')).toContain(
+      'includes the measured calls above, not an additional amount.',
+    );
+    expect(
+      screen.getByText(/estimated tokens are the all-time total, not additional/),
+    ).toBeTruthy();
     const packs = screen.getByRole('group', { name: /Task packs used/ });
     expect(packs.textContent).toContain('3');
     const verify = screen.getByRole('group', { name: /verify_patch passed/ });
@@ -123,7 +129,7 @@ describe('Savings value metrics', () => {
       value: {
         measured_tokens_saved: 0,
         estimated_tokens_saved: 0,
-        calls_saved: 0,
+        measured_calls: 0,
         packs_used: 0,
         packs_verified: 0,
         verify_passed: 0,
@@ -173,7 +179,7 @@ describe('Savings value metrics', () => {
     expect(await screen.findByText('Value delivered')).toBeTruthy();
     const measured = screen.getByRole('group', { name: /Measured tokens saved/ });
     expect(measured.textContent).toContain('2.1M');
-    const calls = screen.getByRole('group', { name: /Calls saved/ });
+    const calls = screen.getByRole('group', { name: /Measured calls/ });
     expect(calls.textContent).toContain('42');
     await waitFor(() => expect(screen.getAllByText('None yet').length).toBeGreaterThanOrEqual(3));
   });

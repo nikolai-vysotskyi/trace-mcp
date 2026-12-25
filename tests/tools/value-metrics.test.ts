@@ -38,7 +38,7 @@ describe('buildValueMetrics', () => {
     expect(value).toEqual({
       measured_tokens_saved: 0,
       estimated_tokens_saved: 0,
-      calls_saved: 0,
+      measured_calls: 0,
       packs_used: 0,
       packs_verified: 0,
       verify_passed: 0,
@@ -64,7 +64,7 @@ describe('buildValueMetrics', () => {
     );
     expect(value.measured_tokens_saved).toBe(400_000);
     expect(value.estimated_tokens_saved).toBe(900_000);
-    expect(value.calls_saved).toBe(80);
+    expect(value.measured_calls).toBe(80);
   });
 
   it('ranks per-tool savings and shares them against the tracked total', () => {
@@ -129,8 +129,23 @@ describe('buildValueMetrics', () => {
     expect(withValue.value).toMatchObject({
       measured_tokens_saved: 20_000,
       estimated_tokens_saved: 50_000,
-      calls_saved: 30,
+      measured_calls: 30,
       per_tool: [{ tool: 'search', calls: 30, tokens_saved: 20_000, share_pct: 100 }],
     });
+  });
+
+  it('memoizes unchanged packs and rereads one that was rewritten', () => {
+    const dir = tmpDir();
+    const file = path.join(dir, 'pack.json');
+    fs.writeFileSync(file, JSON.stringify({ attempts: 1, lastResult: { ok: true } }));
+    expect(buildValueMetrics(store(), { packsDir: dir }).verify_attempts).toBe(1);
+
+    fs.writeFileSync(file, JSON.stringify({ attempts: 2, lastResult: { ok: false } }));
+    const later = new Date(Date.now() + 2000);
+    fs.utimesSync(file, later, later);
+    const updated = buildValueMetrics(store(), { packsDir: dir });
+    expect(updated.verify_attempts).toBe(2);
+    expect(updated.verify_passed).toBe(0);
+    expect(updated.verify_failed).toBe(1);
   });
 });

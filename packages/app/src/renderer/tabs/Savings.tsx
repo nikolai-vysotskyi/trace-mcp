@@ -83,7 +83,7 @@ export interface ValueToolRow {
 export interface ValueMetrics {
   measured_tokens_saved: number;
   estimated_tokens_saved: number;
-  calls_saved: number;
+  measured_calls: number;
   packs_used: number;
   packs_verified: number;
   verify_passed: number;
@@ -578,7 +578,7 @@ export function valueForDisplay(
   return {
     measured_tokens_saved: report.tokens_saved,
     estimated_tokens_saved: 0,
-    calls_saved: report.calls,
+    measured_calls: report.calls,
     packs_used: 0,
     packs_verified: 0,
     verify_passed: 0,
@@ -593,7 +593,7 @@ function ValueSection({ report: r }: { report: SavingsReport }) {
   const value = valueForDisplay(r);
   const measuredEmpty = value.measured_tokens_saved === 0;
   const estimatedEmpty = value.estimated_tokens_saved === 0;
-  const callsEmpty = value.calls_saved === 0;
+  const measuredCallsEmpty = value.measured_calls === 0;
   const packsEmpty = value.packs_used === 0;
   const hasVerify =
     value.verify_attempts > 0 || value.verify_passed > 0 || value.verify_failed > 0;
@@ -622,10 +622,10 @@ function ValueSection({ report: r }: { report: SavingsReport }) {
           />
           <ValueMetricTile
             label={t('metricCallsLabel')}
-            value={callsEmpty ? t('metricNone') : formatNumber(value.calls_saved)}
+            value={measuredCallsEmpty ? t('metricNone') : formatNumber(value.measured_calls)}
             unit={t('metricUnitCalls')}
             help={t('metricCallsHelp')}
-            empty={callsEmpty}
+            empty={measuredCallsEmpty}
           />
           <ValueMetricTile
             label={t('metricPacksLabel')}

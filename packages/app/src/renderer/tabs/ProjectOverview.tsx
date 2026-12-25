@@ -630,8 +630,14 @@ export function ProjectOverview({
      have answered — a zero during loading would claim a clean scan. */
   const findingsLoaded = smellsLoad === 'ready' && securityLoad === 'ready';
   const findingsTotal = (smells?.total ?? 0) + (security?.findings.length ?? 0);
+  /* Pending, indexing and embedding are all "already being indexed" — the
+     stats endpoint can answer 0 files with no lastIndexed while the progress
+     bar runs, so telling the reader to index this project would contradict
+     the bar above. */
+  const indexingInProgress =
+    status === 'indexing' || status === 'pending' || status === 'embedding';
   const summaryText =
-    stats && stats.files === 0 && !stats.lastIndexed
+    stats && !indexingInProgress && stats.files === 0 && !stats.lastIndexed
       ? t('summaryNotIndexed')
       : stats
         ? findingsLoaded

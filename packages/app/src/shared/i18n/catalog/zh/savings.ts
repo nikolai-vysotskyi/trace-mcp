@@ -51,13 +51,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: '已交付价值',
-  valueCaption: '此安装累计记录的价值 — 实测数据与估算分开显示。',
+  valueCaption: '本安装记录的总价值。已测量 token 是其中已测量的部分；估算 token 是总计，不是额外数量。',
   metricMeasuredLabel: '实测节省 Token',
   metricMeasuredHelp: '根据已测量响应的调用实际响应字节数统计。',
   metricEstimatedLabel: '估算节省 Token',
-  metricEstimatedHelp: '累计估算，仍包含在响应测量上线前记录的调用。',
-  metricCallsLabel: '节省的调用',
-  metricCallsHelp: '由代码图直接回答、而非读取文件的实测调用数。',
+  metricEstimatedHelp: '所有已记录调用的总计——包含上方的已测量调用，不是额外增加的数量。',
+  metricCallsLabel: '已测量调用',
+  metricCallsHelp: '计入节省量的已测量工具调用——包含失败的调用以及没有文件读取基线的工具。',
   metricPacksLabel: '已用任务包',
   metricPacksHelp: '为委派任务通过 get_task_context 构建的上下文包。',
   metricVerifyLabel: 'verify_patch 通过',

@@ -52,13 +52,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: 'दिया गया मूल्य',
-  valueCaption: 'इस इंस्टॉल का कुल मूल्य — मापे गए आँकड़े अनुमानों से अलग रखे गए हैं।',
+  valueCaption: 'इस इंस्टॉल द्वारा दर्ज कुल मूल्य। मापे गए टोकन मापा गया उपसमुच्चय हैं; अनुमानित टोकन कुल योग हैं, अतिरिक्त नहीं।',
   metricMeasuredLabel: 'मापे गए बचाए टोकन',
   metricMeasuredHelp: 'जिन कॉल का रिस्पॉन्स मापा गया, उनके असली रिस्पॉन्स बाइट्स से गिना गया।',
   metricEstimatedLabel: 'अनुमानित बचाए टोकन',
-  metricEstimatedHelp: 'कुल अनुमान जिसमें रिस्पॉन्स माप से पहले दर्ज कॉल भी शामिल हैं।',
-  metricCallsLabel: 'बचाए गए कॉल',
-  metricCallsHelp: 'फ़ाइलें सीधे पढ़ने के बजाय कोड ग्राफ़ से जवाब दिए गए मापे कॉल।',
+  metricEstimatedHelp: 'सभी दर्ज कॉलों का कुल योग — इसमें ऊपर दिए मापे गए कॉल शामिल हैं, यह अतिरिक्त राशि नहीं है।',
+  metricCallsLabel: 'मापे गए कॉल',
+  metricCallsHelp: 'बचत में गिने गए मापे टूल कॉल — असफल कॉल और बिना फ़ाइल-पठन आधार वाले टूल भी शामिल हैं।',
   metricPacksLabel: 'इस्तेमाल किए टास्क पैक',
   metricPacksHelp: 'प्रत्यायोजित कार्य के लिए get_task_context से बनाए गए कॉन्टेक्स्ट पैक।',
   metricVerifyLabel: 'verify_patch पास',

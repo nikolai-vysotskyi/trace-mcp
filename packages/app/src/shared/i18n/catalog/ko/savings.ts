@@ -51,13 +51,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: '제공한 가치',
-  valueCaption: '이 설치의 누적 가치 — 실측 수치와 추정치는 분리해 표시합니다.',
+  valueCaption: '이 설치에서 기록된 전체 값입니다. 측정된 토큰은 그중 측정된 부분집합이고, 추정 토큰은 추가분이 아닌 전체 합계입니다.',
   metricMeasuredLabel: '실측 절약 토큰',
   metricMeasuredHelp: '응답이 실측된 호출의 실제 응답 바이트에서 계산합니다.',
   metricEstimatedLabel: '추정 절약 토큰',
-  metricEstimatedHelp: '응답 측정 전에 기록된 호출까지 포함한 누적 추정치입니다.',
-  metricCallsLabel: '절약한 호출',
-  metricCallsHelp: '파일을 직접 읽는 대신 코드 그래프에서 응답한 실측 호출 수입니다.',
+  metricEstimatedHelp: '기록된 모든 호출의 전체 합계입니다. 위의 측정된 호출을 포함하며 추가분이 아닙니다.',
+  metricCallsLabel: '측정된 호출',
+  metricCallsHelp: '절감량에 포함된 측정된 도구 호출 수입니다. 실패한 호출과 파일 읽기 기준이 없는 도구도 포함됩니다.',
   metricPacksLabel: '사용한 작업 팩',
   metricPacksHelp: '위임 작업을 위해 get_task_context로 만든 컨텍스트 팩입니다.',
   metricVerifyLabel: 'verify_patch 통과',

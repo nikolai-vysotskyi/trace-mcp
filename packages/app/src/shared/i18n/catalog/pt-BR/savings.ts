@@ -52,13 +52,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: 'Valor entregue',
-  valueCaption: 'Valor acumulado desta instalação — números medidos ficam separados das estimativas.',
+  valueCaption: 'Valor total registrado por esta instalação. Os tokens medidos são o subconjunto medido; os estimados são o total, não um valor adicional.',
   metricMeasuredLabel: 'Tokens economizados medidos',
   metricMeasuredHelp: 'Contados a partir dos bytes reais de resposta de chamadas com resposta medida.',
   metricEstimatedLabel: 'Tokens economizados estimados',
-  metricEstimatedHelp: 'Estimativa acumulada que ainda inclui chamadas registradas antes da medição das respostas.',
-  metricCallsLabel: 'Chamadas economizadas',
-  metricCallsHelp: 'Chamadas medidas respondidas pelo grafo de código em vez de ler arquivos diretamente.',
+  metricEstimatedHelp: 'Total de todas as chamadas registradas — inclui as chamadas medidas acima, não é um valor adicional.',
+  metricCallsLabel: 'Chamadas medidas',
+  metricCallsHelp: 'Chamadas de ferramentas medidas contadas na economia — inclui chamadas com falha e ferramentas sem base de leitura de arquivos.',
   metricPacksLabel: 'Pacotes de tarefa usados',
   metricPacksHelp: 'Pacotes de contexto criados com get_task_context para uma tarefa delegada.',
   metricVerifyLabel: 'verify_patch aprovados',

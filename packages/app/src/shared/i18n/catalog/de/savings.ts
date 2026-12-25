@@ -52,13 +52,13 @@ export const savings = {
 
   /* ── Value metrics + clearer settings (added) ── */
   sectionValue: 'Gelieferter Nutzen',
-  valueCaption: 'Gesamter Nutzen dieser Installation — gemessene Werte stehen getrennt von Schätzungen.',
+  valueCaption: 'Gesamtwert, den diese Installation aufgezeichnet hat. Gemessene Tokens sind die gemessene Teilmenge; geschätzte Tokens sind der Gesamtwert und kommen nicht obendrauf.',
   metricMeasuredLabel: 'Gemessene gesparte Tokens',
   metricMeasuredHelp: 'Gezählt aus den tatsächlichen Antwortbytes von Aufrufen mit gemessener Antwort.',
   metricEstimatedLabel: 'Geschätzte gesparte Tokens',
-  metricEstimatedHelp: 'Gesamtschätzung inklusive Aufrufen, die vor der Antwortmessung aufgezeichnet wurden.',
-  metricCallsLabel: 'Gesparte Aufrufe',
-  metricCallsHelp: 'Gemessene Aufrufe, die aus dem Codegraphen statt durch direktes Dateilesen beantwortet wurden.',
+  metricEstimatedHelp: 'Gesamtwert über alle aufgezeichneten Aufrufe — enthält die oben gemessenen Aufrufe, keine zusätzliche Menge.',
+  metricCallsLabel: 'Gemessene Aufrufe',
+  metricCallsHelp: 'Gemessene Tool-Aufrufe, die in die Ersparnis einfließen — einschließlich fehlgeschlagener Aufrufe und Tools ohne Vergleichsbasis (Dateilesen).',
   metricPacksLabel: 'Genutzte Task-Packs',
   metricPacksHelp: 'Kontext-Packs, die mit get_task_context für eine delegierte Aufgabe erstellt wurden.',
   metricVerifyLabel: 'verify_patch bestanden',
