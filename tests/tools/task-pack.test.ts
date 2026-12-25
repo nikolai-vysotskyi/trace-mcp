@@ -88,9 +88,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.estimatedTokens).toBeGreaterThan(0);
     expect(pack.attempts).toBe(0);
 
-    // Files sorted ascending by path.
+    // Files are emitted in rank order (task-named file first), not alphabetically.
     const paths = pack.files.map((f) => f.path);
-    expect(paths).toEqual([...paths].sort());
+    expect(paths[0]).toBe('app.js');
     expect(pack.allowedPaths).toEqual(paths);
 
     const app = pack.files.find((f) => f.path === 'app.js')!;
@@ -143,8 +143,10 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(big.truncated).toBe(true);
     expect(big.content.length).toBeGreaterThan(0);
     expect(big.content.length).toBeLessThan(bigSource.length);
-    // Line-aligned prefix.
-    expect(bigSource.startsWith(big.content)).toBe(true);
+    // Truncated content is a structural summary, not a raw file prefix:
+    // outline metadata plus comment-stripped code that keeps source lines.
+    expect(big.content.startsWith('[file 500 lines,')).toBe(true);
+    expect(big.content).toContain('const value0 = 0;');
 
     // Out-of-range budgets are clamped to [100, 30000].
     const clampedHigh = await getTaskPack(store, root, {
@@ -500,6 +502,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(schemaKeys).toContain('mode');
     expect(schemaKeys).toContain('files');
     expect(description).toContain('mode:"pack"');
+    expect(description).toContain('display-only');
 
     writeFixtureFile(root, 'keep.txt', 'x');
     const response = await handler!({
@@ -631,5 +634,34 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     for (const file of truncated) {
       expect(file.content.length).toBeGreaterThan(0);
     }
+
+    // Dynamic summary reserve + structural summaries keep the key files full
+    // even at an 8k budget (the previous flat 65% full reserve clipped them).
+    const p1Tight = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p1Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p1TightController = p1Tight.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p1TightController?.content).toBe(controllerSource);
+    expect(p1TightController?.truncated).toBeUndefined();
+
+    const p2Tight = await getTaskPack(store, fixtureRoot, {
+      task: p2,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p2Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p2TightController = p2Tight.files.find(
+      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+    );
+    expect(p2TightController?.content).toBe(controllerSource);
+    expect(p2TightController?.truncated).toBeUndefined();
+    const p2TightTest = p2Tight.files.find((f) => f.path === gateTestRel);
+    expect(p2TightTest?.content).toBe(gateTestSource);
+    expect(p2TightTest?.truncated).toBeUndefined();
   });
 });
