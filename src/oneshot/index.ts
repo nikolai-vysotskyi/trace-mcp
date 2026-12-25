@@ -24,6 +24,9 @@ export {
   MAX_FEEDBACK_CHARS,
   buildUserMessage,
   compactVerifyFeedback,
+  formatPackForModel,
+  type FormatPackForModelOptions,
+  type VerifyFeedbackOptions,
 } from './prompt.js';
 export { accumulateUsage, createOneshotTokens } from './usage.js';
 export {

@@ -381,10 +381,14 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
     const sessionId = resolveOneshotSessionId(opts.sessionId, env);
 
+    const TRUNCATED_RESPONSE_ERROR =
+      'model response was truncated (finish_reason: length); ' +
+      'increase the output limit or shorten the task';
+
     const callModel = async (
       systemContent: string,
       userContent: string,
-    ): Promise<{ content: string }> => {
+    ): Promise<{ content: string; finishReason?: string; truncated?: boolean }> => {
       state.modelCalls += 1;
       const messages: [OneshotChatMessage, OneshotChatMessage] = [
         { role: 'system', content: systemContent },
@@ -402,7 +406,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         consentResolved: true,
       });
       accumulateUsage(state.tokens, response.usage);
-      return { content: response.content };
+      return {
+        content: response.content,
+        finishReason: response.finishReason,
+        truncated: response.truncated,
+      };
     };
 
     // Existing pack entries whose content was clipped: the model never saw the
@@ -433,8 +441,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       try {
         const response = await callModel(
           ONESHOT_ANSWER_SYSTEM_PROMPT,
-          buildUserMessage({ task, pack }),
+          buildUserMessage({ task, pack, answer: true }),
         );
+        if (response.truncated || response.finishReason === 'length') {
+          return buildResult(startedAt, state, false, TRUNCATED_RESPONSE_ERROR);
+        }
         if (response.content.trim().length === 0) {
           return buildResult(startedAt, state, false, 'model returned an empty answer', '');
         }
@@ -457,6 +468,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const deadline = Date.now() + modelConfig.config.timeoutMs;
       const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
       if (Date.now() > deadline) throw timeoutError();
+      if (reply.truncated || reply.finishReason === 'length') {
+        // Truncated output is not malformed JSON: report it clearly instead of
+        // spending a repair call that would be truncated the same way.
+        throw new OneshotModelError(TRUNCATED_RESPONSE_ERROR);
+      }
       const parsed = validateResponse(reply.content);
       if (Date.now() > deadline) throw timeoutError();
       return parsed;
@@ -523,7 +539,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
       if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
       if (state.attempts >= maxAttempts) break;
-      feedback = compactVerifyFeedback(verifyResult);
+      feedback = compactVerifyFeedback(verifyResult, {
+        attempt: state.attempts,
+        maxAttempts,
+      });
     }
 
     return buildResult(startedAt, state, false, finalError);

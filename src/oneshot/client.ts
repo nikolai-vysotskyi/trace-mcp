@@ -119,6 +119,10 @@ export interface ChatCompletionRequest {
 export interface ChatCompletionResponse {
   content: string;
   usage: unknown;
+  /** Provider stop reason (`stop`, `length`, ...), when present. */
+  finishReason?: string;
+  /** True when `finish_reason === "length"` (response hit the output cap). */
+  truncated?: boolean;
 }
 
 export class OneshotModelError extends Error {
@@ -160,6 +164,16 @@ function extractAssistantContent(payload: unknown): string {
       .join('');
   }
   return '';
+}
+
+function extractFinishReason(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return undefined;
+  const first = choices[0];
+  if (!first || typeof first !== 'object' || Array.isArray(first)) return undefined;
+  const reason = (first as Record<string, unknown>).finish_reason;
+  return typeof reason === 'string' && reason.length > 0 ? reason : undefined;
 }
 
 function chatEndpoint(baseUrl: string): string {
@@ -370,11 +384,21 @@ export async function requestChatCompletion(
       throw new OneshotModelError(`model response was not valid JSON: ${message}`);
     }
     const content = extractAssistantContent(payload);
+    const finishReason = extractFinishReason(payload);
+    if (finishReason === 'length') {
+      // Truncated output is not malformed JSON: report it clearly instead of
+      // leaving the runner to spend a repair call on a cut-off response.
+      throw new OneshotModelError('model response was truncated (finish_reason: length)');
+    }
     const usage =
       payload && typeof payload === 'object' && !Array.isArray(payload)
         ? (payload as Record<string, unknown>).usage
         : undefined;
-    return { content, usage };
+    return {
+      content,
+      usage,
+      ...(finishReason !== undefined ? { finishReason } : {}),
+    };
   } catch (err) {
     if (err instanceof OneshotModelError) throw err;
     if (timedOut) {

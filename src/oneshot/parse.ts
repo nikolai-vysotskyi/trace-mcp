@@ -205,11 +205,62 @@ export function validatePatchShape(value: unknown): ParsePatchResult {
   return { ok: true, patch };
 }
 
+/**
+ * Find the first balanced object that parses into a structurally valid patch.
+ * An earlier balanced object may parse as JSON but fail patch-shape validation
+ * (e.g. a note/metadata object in prose); later objects are still tried before
+ * asking the model for a repair.
+ */
+function extractPatchFromText(text: string): ParsePatchResult {
+  const spans = findBalancedObjects(text);
+  if (spans.length === 0) {
+    return { ok: false, error: 'no JSON object found in response' };
+  }
+  let firstParseError: string | undefined;
+  let firstShapeError: string | undefined;
+  for (const span of spans) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(span.text);
+    } catch (err) {
+      firstParseError ??= err instanceof Error ? err.message : String(err);
+      continue;
+    }
+    if (!isPlainObject(parsed)) {
+      firstParseError ??= 'top-level JSON value is not an object';
+      continue;
+    }
+    const shape = validatePatchShape(parsed);
+    if (shape.ok) return shape;
+    firstShapeError ??= shape.error;
+  }
+  if (firstShapeError) return { ok: false, error: firstShapeError };
+  return {
+    ok: false,
+    error: `invalid JSON object: ${firstParseError ?? 'could not parse patch shape'}`,
+  };
+}
+
 /** Extract + validate one assistant response into a patch. */
 export function parsePatchResponse(content: string): ParsePatchResult {
-  const extracted = extractJsonObject(content);
-  if (!extracted.ok) return extracted;
-  return validatePatchShape(extracted.value);
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    return { ok: false, error: 'response was empty (expected a JSON object)' };
+  }
+  if (content.length > MAX_RESPONSE_CHARS) {
+    return {
+      ok: false,
+      error: `response too large to parse (${content.length} chars; limit ${MAX_RESPONSE_CHARS})`,
+    };
+  }
+  const text = content.replace(/^\uFEFF/, '');
+  const direct = extractPatchFromText(text);
+  if (direct.ok) return direct;
+  const stripped = stripCodeFences(text);
+  if (stripped !== text) {
+    const viaFences = extractPatchFromText(stripped);
+    if (viaFences.ok) return viaFences;
+  }
+  return direct;
 }
 
 /**
