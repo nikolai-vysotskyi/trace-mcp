@@ -67,7 +67,7 @@ describe('detectPhpTestChecks', () => {
 
     const generated = detectPhpTestChecks(liveRoot, 5000, undefined, { probe: false });
     expect(generated).toEqual([
-      { name: 'php-phpunit', command: ['bin/php', 'vendor/bin/phpunit'], timeoutMs: 5000 },
+      { name: 'php-phpunit', command: ['php', 'vendor/bin/phpunit'], timeoutMs: 5000 },
     ]);
     expect(fs.existsSync(path.join(liveRoot, 'bin', 'probed'))).toBe(false);
 
@@ -112,7 +112,9 @@ describe('detectPhpTestChecks', () => {
 
     const copyRoot = tmp('trace-php-copy-');
     writeFile(copyRoot, 'app/Foo.php', '<?php\n');
-    writeFile(copyRoot, 'bin/php', '#!/bin/sh\n');
+    writeFile(copyRoot, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(copyRoot, 'bin/php', '#!/bin/sh\necho 99.0.0\n');
+    fs.chmodSync(path.join(copyRoot, 'bin', 'php'), 0o755);
     writeFile(copyRoot, 'tests/Unit/FooTest.php', '<?php\n');
     writeFile(copyRoot, 'vendor/bin/phpunit', '');
     const pack: TaskPack = {
@@ -131,6 +133,37 @@ describe('detectPhpTestChecks', () => {
     const resolved = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], copyRoot);
     const phpunit = resolved.find((c) => c.name === 'php-phpunit');
     expect(phpunit?.command).toEqual([path.resolve(copyRoot, 'bin', 'php'), 'vendor/bin/phpunit']);
+  });
+
+  it('falls back to host php when a repo-local wrapper is stale or exits non-zero', () => {
+    if (process.platform === 'win32') return;
+    for (const script of ['#!/bin/sh\necho 7.4.0\n', '#!/bin/sh\nexit 1\n']) {
+      const copyRoot = tmp('trace-php-copy-fallback-');
+      writeFile(copyRoot, 'app/Foo.php', '<?php\n');
+      writeFile(copyRoot, 'composer.json', JSON.stringify({ require: { php: '^8.2' } }));
+      writeFile(copyRoot, 'tests/Unit/FooTest.php', '<?php\n');
+      writeFile(copyRoot, 'vendor/bin/phpunit', '');
+      writeFile(copyRoot, 'bin/php', script);
+      fs.chmodSync(path.join(copyRoot, 'bin', 'php'), 0o755);
+      const pack: TaskPack = {
+        packId: 'test-php-pack-fallback',
+        mode: 'edit',
+        files: [{ path: 'app/Foo.php', status: 'existing' }],
+        checks: [
+          {
+            name: 'php-phpunit',
+            command: ['bin/php', 'vendor/bin/phpunit'],
+            timeoutMs: 5000,
+          },
+        ],
+        maxAttempts: 3,
+      };
+      const resolved = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], copyRoot);
+      expect(resolved.find((c) => c.name === 'php-phpunit')?.command).toEqual([
+        'php',
+        'vendor/bin/phpunit',
+      ]);
+    }
   });
 
   it('is auto-detected by resolveChecks when a pack carries no checks', () => {

@@ -292,14 +292,12 @@ const PHP_TEST_RUNNER_ARGS: ReadonlyArray<readonly string[]> = [
 ];
 
 /**
- * Pick a repo-local PHP interpreter path during pack generation without
- * executing anything from the workspace. Verification later resolves it
- * inside the isolated copy (and may probe there).
+ * During pack generation do not execute repository-controlled binaries and do
+ * not blindly prefer an executable wrapper over a compatible host runtime.
+ * Store plain `php`; `verify_patch` runs `resolvePhpInterpreter` inside the
+ * isolated copy (suitability + fallback) at verification time.
  */
-function selectPhpInterpreterWithoutProbe(treeDir: string): string {
-  for (const rel of ['bin/php', '.hermit/bin/php']) {
-    if (isExecutableFile(path.join(treeDir, rel))) return rel;
-  }
+function selectPhpInterpreterWithoutProbe(): string {
   return 'php';
 }
 
@@ -316,20 +314,13 @@ function resolvePhpTestInterpreter(
   if (!shapeMatches) return command;
   const bin = command[0];
   if (typeof bin !== 'string' || bin.length === 0 || path.isAbsolute(bin)) return command;
-  if (bin === 'php') {
-    const resolved = resolvePhpInterpreter(treeDir);
-    return resolved === 'php' ? command : [resolved, ...rest];
-  }
-  if (!/[\\/]/.test(bin)) return command;
-  const rel = normalizeRelPath(bin);
-  if (!rel) return command;
-  const root = path.resolve(treeDir);
-  const abs = path.resolve(root, rel);
-  const contained = path.relative(root, abs);
-  if (contained.length === 0 || contained.startsWith('..') || path.isAbsolute(contained)) {
-    return command;
-  }
-  return [abs, ...rest];
+  // Only bare `php` and repo-relative candidates are eligible for the
+  // isolated-copy selection; resolvePhpInterpreter validates suitability and
+  // falls back to PATH/Herd when a wrapper is stale or exits non-zero.
+  if (bin !== 'php' && !/[\\/]/.test(bin)) return command;
+  const resolved = resolvePhpInterpreter(treeDir);
+  if (bin === 'php' && resolved === 'php') return command;
+  return [resolved, ...rest];
 }
 
 export interface DetectPhpTestChecksOptions {
@@ -376,9 +367,7 @@ export function detectPhpTestChecks(
   if (!hasArtisan && !hasPest && !hasPhpunit) return [];
   const selected =
     phpBin ??
-    (opts?.probe === false
-      ? selectPhpInterpreterWithoutProbe(treeDir)
-      : resolvePhpInterpreter(treeDir));
+    (opts?.probe === false ? selectPhpInterpreterWithoutProbe() : resolvePhpInterpreter(treeDir));
   const php = phpInterpreterForPack(treeDir, selected);
   if (hasArtisan) {
     return [

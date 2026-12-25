@@ -294,7 +294,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(disabled.checks).toEqual([]);
   });
 
-  it('stores repo-local PHP interpreters relative for isolated verification', async () => {
+  it('defers repo-local PHP interpreter selection to isolated verification without executing it', async () => {
     if (process.platform === 'win32') return;
     const phpSource = '<?php\n\nfunction hello() { return 1; }\n';
     const root = tmpFixture({
@@ -311,7 +311,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
 
     const pack = await getTaskPack(store, root, { task: 'fix the bug in app/foo.php' });
     expect(pack.checks).toEqual([
-      { name: 'php-artisan-test', command: ['bin/php', 'artisan', 'test'], timeoutMs: 60_000 },
+      { name: 'php-artisan-test', command: ['php', 'artisan', 'test'], timeoutMs: 60_000 },
     ]);
     expect(pack.checks[0]?.command).not.toContain(path.join(root, 'bin', 'php'));
     // Building the pack must not execute repository-controlled PHP.
