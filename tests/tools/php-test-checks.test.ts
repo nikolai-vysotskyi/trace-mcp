@@ -1,0 +1,84 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createTmpDir, removeTmpDir } from '../test-utils.js';
+import { detectPhpTestChecks, resolveChecks } from '../../src/tools/verification/checks.js';
+import type { TaskPack } from '../../src/tools/verification/types.js';
+
+const dirs: string[] = [];
+
+function tmp(prefix = 'trace-php-checks-'): string {
+  const dir = createTmpDir(prefix);
+  dirs.push(dir);
+  return dir;
+}
+
+function writeFile(root: string, rel: string, content = ''): void {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) removeTmpDir(dir);
+});
+
+describe('detectPhpTestChecks', () => {
+  it('returns nothing without vendor, tests or a real runner', () => {
+    const root = tmp();
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([]);
+
+    writeFile(root, 'vendor/autoload.php', '<?php\n');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([]);
+
+    writeFile(root, 'tests/Unit/FooTest.php', '<?php\n');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([]);
+
+    writeFile(root, 'vendor/bin/editors', '');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([]);
+  });
+
+  it('prefers artisan, then Pest, then PHPUnit', () => {
+    const root = tmp();
+    writeFile(root, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(root, 'vendor/bin/phpunit', '');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([
+      { name: 'php-phpunit', command: ['php', 'vendor/bin/phpunit'], timeoutMs: 5000 },
+    ]);
+
+    writeFile(root, 'vendor/bin/pest', '');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([
+      { name: 'php-pest', command: ['php', 'vendor/bin/pest'], timeoutMs: 5000 },
+    ]);
+
+    writeFile(root, 'artisan', '');
+    expect(detectPhpTestChecks(root, 5000, 'php')).toEqual([
+      { name: 'php-artisan-test', command: ['php', 'artisan', 'test'], timeoutMs: 5000 },
+    ]);
+  });
+
+  it('is auto-detected by resolveChecks when a pack carries no checks', () => {
+    const root = tmp();
+    writeFile(root, 'app/Foo.php', '<?php\n');
+    writeFile(root, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(root, 'vendor/bin/phpunit', '');
+
+    const pack: TaskPack = {
+      packId: 'test-php-pack',
+      mode: 'edit',
+      files: [{ path: 'app/Foo.php', status: 'existing' }],
+      checks: [],
+      maxAttempts: 3,
+    };
+    const names = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], root).map((c) => c.name);
+    expect(names).toContain('php-phpunit');
+
+    const disabled = resolveChecks(
+      pack,
+      { run_detected: false, checks: [] },
+      ['app/Foo.php'],
+      root,
+    ).map((c) => c.name);
+    expect(disabled).not.toContain('php-phpunit');
+  });
+});

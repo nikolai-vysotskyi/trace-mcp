@@ -61,13 +61,30 @@ export function shouldIncludeQualityBar(pack: Pick<TaskPackOutput, 'mode' | 'fil
 }
 
 /**
+ * Research-first discipline for greenfield UI/page creation: gather context
+ * and real-world references autonomously instead of inventing them, apply
+ * established UI/UX, accessibility, responsive and SEO practice, and
+ * self-check every requirement before replying. Task-agnostic and cheap
+ * (~78 words); gated with the quality bar below.
+ */
+export const ONESHOT_RESEARCH_FIRST =
+  'Research-first: before coding, inspect the pack, existing patterns and gather context. ' +
+  'When a real-world object, product or well-known UI is requested and you are unsure how it ' +
+  'looks or works, do not invent it — use any lookup or search tool available, otherwise follow ' +
+  'established conventions. Apply UI/UX, accessibility (keyboard control, aria-labels), ' +
+  'responsive and SEO best practices, and never ask the user questions you can answer yourself. ' +
+  'Before replying, re-read every requirement, self-check your work and fix any gap.';
+
+/**
  * Patch-mode system prompt for a pack: the base JSON contract, plus the
- * generic quality bar only for greenfield HTML page packs.
+ * research-first discipline and generic quality bar (definition of done) only
+ * for greenfield HTML page packs. Edit packs, non-UI scaffolding and answer
+ * mode keep the short base prompt. The quality bar stays last so its
+ * "Keep the JSON reply format unchanged" reminder ends the instructions.
  */
 export function buildOneshotSystemPrompt(pack: Pick<TaskPackOutput, 'mode' | 'files'>): string {
-  return shouldIncludeQualityBar(pack)
-    ? `${ONESHOT_SYSTEM_PROMPT} ${ONESHOT_QUALITY_BAR}`
-    : ONESHOT_SYSTEM_PROMPT;
+  if (!shouldIncludeQualityBar(pack)) return ONESHOT_SYSTEM_PROMPT;
+  return `${ONESHOT_SYSTEM_PROMPT} ${ONESHOT_RESEARCH_FIRST} ${ONESHOT_QUALITY_BAR}`;
 }
 
 export interface FormatPackForModelOptions {

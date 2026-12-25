@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeRelPath } from './patch-plan.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
+import { detectWebQualityChecks } from './web-checks.js';
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
 export const MAX_CHECK_TIMEOUT_MS = 180_000;
@@ -269,6 +270,66 @@ export function detectPackageScriptChecks(
   return out;
 }
 
+/**
+ * Conservative PHP test-runner checks: only when dependencies are installed
+ * (`vendor/`), a `tests/` directory exists and a runner is present — Laravel
+ * `artisan` (preferred), Pest or PHPUnit. Never installs dependencies and
+ * never runs when `verify.run_detected` is off.
+ */
+export function detectPhpTestChecks(
+  treeDir: string,
+  defaultTimeout: number,
+  phpBin?: string,
+): ResolvedCheck[] {
+  const hasDir = (p: string): boolean => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const hasFile = (p: string): boolean => {
+    try {
+      const stat = fs.statSync(p);
+      return stat.isFile() || stat.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  };
+  const vendor = path.join(treeDir, 'vendor');
+  if (!hasDir(vendor) || !hasDir(path.join(treeDir, 'tests'))) return [];
+  const hasArtisan = hasFile(path.join(treeDir, 'artisan'));
+  const hasPest = hasFile(path.join(vendor, 'bin', 'pest'));
+  const hasPhpunit = hasFile(path.join(vendor, 'bin', 'phpunit'));
+  if (!hasArtisan && !hasPest && !hasPhpunit) return [];
+  const php = phpBin ?? resolvePhpInterpreter(treeDir);
+  if (hasArtisan) {
+    return [
+      {
+        name: 'php-artisan-test',
+        command: [php, 'artisan', 'test'],
+        timeoutMs: defaultTimeout,
+      },
+    ];
+  }
+  if (hasPest) {
+    return [
+      {
+        name: 'php-pest',
+        command: [php, 'vendor/bin/pest'],
+        timeoutMs: defaultTimeout,
+      },
+    ];
+  }
+  return [
+    {
+      name: 'php-phpunit',
+      command: [php, 'vendor/bin/phpunit'],
+      timeoutMs: defaultTimeout,
+    },
+  ];
+}
+
 function normalizeCommand(command: unknown): string | string[] | null {
   if (typeof command === 'string') {
     const trimmed = command.trim();
@@ -414,6 +475,16 @@ export function resolveChecks(
         seen.add(detected.name);
         out.push({ ...detected, timeoutMs: defaultTimeout });
       }
+      // Greenfield web quality gate: static/structural HTML checks (inline
+      // script syntax, heading/title/text, labelled controls, no external
+      // assets/placeholders). Not a browser or behaviour test.
+      if (String(pack.mode ?? '').toLowerCase() === 'create') {
+        for (const detected of detectWebQualityChecks(changedFiles, defaultTimeout)) {
+          if (seen.has(detected.name)) continue;
+          seen.add(detected.name);
+          out.push(detected);
+        }
+      }
     }
     return out;
   }
@@ -445,6 +516,10 @@ export function resolveChecks(
         timeoutMs: defaultTimeout,
       })),
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
+      ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout) : []),
+      ...(String(pack.mode ?? '').toLowerCase() === 'create'
+        ? detectWebQualityChecks(changedFiles, defaultTimeout)
+        : []),
     ];
     for (const c of detected) {
       if (seen.has(c.name)) continue;
@@ -456,7 +531,7 @@ export function resolveChecks(
 }
 
 const FAILURE_HINT =
-  /error|fail|exception|cannot|could not|not found|syntax|unexpected|expected|assert|refused|invalid|timed out/i;
+  /error|fail|exception|cannot|could not|not found|missing|syntax|unexpected|expected|assert|refused|invalid|timed out|label|external|placeholder|inline|heading|title|too little|stale|drift/i;
 
 /** First <=240 chars of the failing output. */
 export function compactFailure(exec: {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ONESHOT_TIMEOUT_MS,
   ONESHOT_QUALITY_BAR,
+  ONESHOT_RESEARCH_FIRST,
   ONESHOT_SYSTEM_PROMPT,
   buildOneshotSystemPrompt,
   resolveOneshotTimeoutMs,
@@ -22,7 +23,11 @@ describe('oneshot quality bar gating', () => {
     const prompt = buildOneshotSystemPrompt(pack('create', ['index.html']));
     expect(prompt.startsWith(ONESHOT_SYSTEM_PROMPT)).toBe(true);
     expect(prompt).toContain(ONESHOT_QUALITY_BAR);
-    expect(prompt).toContain('Keep the JSON reply format unchanged.');
+    expect(prompt).toContain(ONESHOT_RESEARCH_FIRST);
+    expect(prompt.indexOf(ONESHOT_RESEARCH_FIRST)).toBeLessThan(
+      prompt.indexOf(ONESHOT_QUALITY_BAR),
+    );
+    expect(prompt.endsWith('Keep the JSON reply format unchanged.')).toBe(true);
   });
 
   it('keeps edit, understand, and non-HTML packs on the unchanged base prompt', () => {
@@ -36,7 +41,40 @@ describe('oneshot quality bar gating', () => {
       expect(shouldIncludeQualityBar(p)).toBe(false);
       expect(buildOneshotSystemPrompt(p)).toBe(ONESHOT_SYSTEM_PROMPT);
       expect(buildOneshotSystemPrompt(p)).not.toContain('Quality bar');
+      expect(buildOneshotSystemPrompt(p)).not.toContain('Research-first');
     }
+  });
+
+  it('keeps the research-first discipline compact, generic, and complete', () => {
+    const words = ONESHOT_RESEARCH_FIRST.trim().split(/\s+/).length;
+    expect(words).toBeGreaterThanOrEqual(60);
+    expect(words).toBeLessThanOrEqual(110);
+    expect(ONESHOT_RESEARCH_FIRST).not.toMatch(/nokia|sms|ringtone|snake|game/i);
+    for (const phrase of [
+      'Research-first',
+      'before coding',
+      'gather context',
+      'real-world object',
+      'do not invent it',
+      'lookup or search tool',
+      'established conventions',
+      'UI/UX',
+      'accessibility',
+      'keyboard control',
+      'aria-labels',
+      'responsive',
+      'SEO',
+      'never ask the user questions you can answer yourself',
+      're-read every requirement',
+      'self-check',
+      'fix any gap',
+    ]) {
+      expect(ONESHOT_RESEARCH_FIRST).toContain(phrase);
+    }
+    const addedWords = `${ONESHOT_QUALITY_BAR} ${ONESHOT_RESEARCH_FIRST}`
+      .trim()
+      .split(/\s+/).length;
+    expect(addedWords).toBeLessThanOrEqual(200);
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
