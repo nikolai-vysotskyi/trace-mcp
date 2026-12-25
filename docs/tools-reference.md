@@ -3,35 +3,11 @@ title: "MCP Tools Reference — code-intelligence tools by task and framework"
 description: "The trace-mcp MCP tools you reach for most, grouped by task: navigation, refactoring, impact analysis, security and framework-aware queries."
 category: reference
 updated: 2026-12-25
+schema: tools-reference
 ---
 
 # Tools reference
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/tools-reference.html",
-  "datePublished": "2026-04-05",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/tools-reference.html"
-  }
-}
-</script>
 trace-mcp exposes {{ site.data.counts.tools }} MCP tools and {{ site.data.counts.resources }} resources.
 
 This page groups the ones you reach for by hand. For how a persistent

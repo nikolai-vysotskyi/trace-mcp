@@ -3,35 +3,11 @@ title: "Architecture — indexing pipeline, storage, and MCP server internals"
 description: "How trace-mcp indexes a codebase into a queryable graph: tree-sitter parsing, SQLite + FTS5 storage, optional LSP enrichment, and the MCP server on top."
 category: concepts
 updated: 2026-12-25
+schema: architecture
 ---
 
 # Architecture
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/architecture.html",
-  "datePublished": "2026-04-05",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/architecture.html"
-  }
-}
-</script>
 ## Indexing pipeline
 
 This page describes how the index is built. What it exposes once built is the

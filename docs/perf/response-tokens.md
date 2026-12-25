@@ -5,25 +5,10 @@ permalink: /perf/response-tokens/
 description: What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace.
 category: benchmarks
 updated: 2026-12-25
+schema: perf/response-tokens
 ---
 
 # Tool response token cost
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/perf/response-tokens/",
-  "datePublished": "2026-09-05",
-  "dateModified": "2026-09-05",
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi"
-  }
-}
-</script>
 
 Measured 2026-09-05 on darwin 25.5.0 / arm64, trace-mcp
 {{ site.data.response_tokens.measured_build.version }}

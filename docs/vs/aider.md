@@ -2,85 +2,11 @@
 title: "Aider Alternative: trace-mcp vs Aider for AI pair programming"
 description: "Aider pair-programs in your terminal with a repo map; trace-mcp serves a persistent code graph over MCP. Map vs graph, git loop, memory compared."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/aider
 ---
 
 # Aider alternative: trace-mcp vs Aider
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/aider.html",
-      "datePublished": "2026-09-26",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/aider.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between Aider and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Aider is a terminal pair programmer: it builds a repo map of your codebase, sends scoped context to the LLM of your choice, edits files, lints and tests the result, and auto-commits to git. trace-mcp is a persistent code graph served over MCP: symbols, call edges and framework edges in SQLite that any agent queries. Aider is the loop; trace-mcp is the index the loop could query."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is Aider's repo map the same as a code graph?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. A repo map is a ranked summary of files and symbols assembled into the prompt so the model has context. A code graph is a stored structure of resolved edges — imports, calls, framework relations — that answers who-calls-this and what-breaks without re-reading files. The map scales with what fits in context; the graph scales with the answer."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does Aider have an MCP server?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "None is advertised in its README as read on September 26, 2026. Aider works with cloud and local LLMs, in the IDE via watch mode, with voice, images and web pages as context — but the integration surface described there is the terminal and git, not MCP tools."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which supports more languages?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Aider's README claims 100+ code languages; trace-mcp parses {{ site.data.counts.languages }} languages via tree-sitter. Both cover the mainstream; count the number only after checking your specific stack parses, not from the headline figures."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can I use both?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes, and the composition is natural: Aider drives the edit-test-commit loop in the terminal while trace-mcp answers the structural questions inside that loop — impact before the edit, callers after it — without loading whole files into the model."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Aider (`Aider-AI/aider`, {{ site.data.competitors.aider.stars }} stars, Apache-2.0, Python) is the terminal pair programmer everything else gets measured against: `cd` into your project, pick a model (Claude, DeepSeek, OpenAI, or a local one), and it maps your repo, edits, lints, tests and commits with sensible messages — the tightest git-native AI loop in this field. trace-mcp is not a loop at all: it is a persistent graph of the same repo (symbols, imports, call edges, {{ site.data.counts.frameworks }} framework integrations) served over MCP, so an agent resolves structure with one tool call instead of assembling context by hand.
 

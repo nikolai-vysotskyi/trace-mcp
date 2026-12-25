@@ -1,70 +1,12 @@
 ---
 title: "Vue MCP Server: Code Graph & Component Context for AI"
 description: "Code graph MCP server for Vue.js. Indexes Single File Components, script setup symbols, props, emits, and composables for AI coding assistants."
-updated: 2026-10-25
+updated: 2026-12-25
 category: frameworks
+schema: vue-mcp
 ---
 
 # Vue MCP server: code graph for AI agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vue-mcp.html",
-      "datePublished": "2026-10-20",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vue-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp support script setup and TypeScript in Vue SFCs?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. trace-mcp uses full AST parsing for Vue Single File Components, extracting defineProps, defineEmits, composables, and TypeScript types directly from script setup blocks."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp resolve PascalCase vs kebab-case component tags?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "The Vue resolver handles component naming bidirectional resolution, mapping template tags like <user-avatar /> to UserAvatar.vue and building parent-child component render tree edges."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can trace-mcp track shared composables across components?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. trace-mcp traces composables (such as useAuth or useCart) from definition to usage, connecting state management and utility imports across components."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Which parent views render a specific Vue component, and what props or emits link them? trace-mcp indexes your existing Vue.js repository into a local static code graph. AI coding agents navigate Single File Component (SFC) render trees, `<script setup>` bindings, and composables through MCP without loading unrelated components into context.
 

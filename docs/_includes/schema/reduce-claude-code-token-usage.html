@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/reduce-claude-code-token-usage.html",
+      "datePublished": "2026-08-29",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/reduce-claude-code-token-usage.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What actually uses the most tokens in Claude Code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Three things, in this order: repeated full-file reads during exploration, the MCP tool schemas advertised at session start, and long transcripts that carry every earlier tool result forward. Exploration dominates on large repositories, because finding the right file costs many reads before any useful one happens."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do MCP servers increase or decrease token usage?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Both. Every MCP server pays a fixed up-front cost — its tool schemas are injected into the context at session start — and then saves tokens per query if its answers are narrower than the file reads they replace. A server with a large advertised surface and few calls per session is a net loss. Check the cost: run tools/list and count the tokens before deciding."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does asking for an outline instead of reading the file really help?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Substantially, when you only need structure. An outline returns signatures and line ranges without bodies, so a 500-line file becomes a short list. The pattern that pays is outline first, then read only the specific symbol or line range you need — rather than reading the whole file to edit five lines of it."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does output format affect token cost?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Measurably, but only for the right payload shape. On trace-mcp's own measurements with the cl100k_base tokenizer, TOON encoding beat JSON by 31.4% on query_decisions and 28.8% on get_outline, where every row has the same scalar fields. On payloads with nested objects or inner arrays it lost — minus 17.5% on find_usages and minus 25.5% on search_text. Format is a per-tool decision, not a global switch."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is clearing context the same as saving tokens?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No, and it is often worse. Clearing throws away work the agent has to redo, and re-derivation usually costs more than the transcript did. Compacting or handing off a short written summary keeps the conclusions while dropping the raw tool output that made them."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

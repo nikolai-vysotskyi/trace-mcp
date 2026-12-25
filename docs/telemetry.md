@@ -2,69 +2,12 @@
 title: "MCP Tracing — OpenTelemetry spans for every MCP tool call"
 description: "How to trace MCP tool calls: trace-mcp emits OpenTelemetry spans for every MCP tool invocation and AI provider call, exported to Jaeger or Langfuse."
 category: concepts
-updated: 2026-10-19
+updated: 2026-12-25
+schema: telemetry
 ---
 
 # MCP Tracing & Telemetry
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/telemetry.html",
-      "datePublished": "2026-05-13",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/telemetry.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is MCP tracing?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "MCP tracing is the instrumentation of Model Context Protocol server invocations and tool calls with distributed tracing telemetry (such as OpenTelemetry spans). It captures tool names, execution latency, error exceptions, and AI provider token usage, forwarding them to collectors like Jaeger, Honeycomb, or Langfuse."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do I trace MCP tool calls with trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Enable the observability bridge in .trace.json under telemetry.observability.enabled: true with sink set to otlp or langfuse. Every tool execution (tool.<name>) and AI model interaction (ai.embed, ai.generate) will emit standard OpenTelemetry spans to your local or hosted collector."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does MCP tracing export private codebase contents or secrets?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. Telemetry spans export operational performance metadata only (tool names, duration in milliseconds, error types, and payload sizes). Repository source code, file contents, and API credentials are never transmitted, and sinks default to noop unless explicitly configured."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 Tracing an MCP server means seeing which tool the agent called, how long it
 took and what it threw. trace-mcp ships a pluggable observability bridge (P13)
 that emits OpenTelemetry-compatible spans for every AI provider call and every

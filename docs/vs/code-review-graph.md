@@ -3,84 +3,10 @@ title: "code-review-graph Alternative: trace-mcp vs code-review-graph"
 description: "code-review-graph builds an incremental SQLite graph; trace-mcp adds framework awareness, refactoring, security and memory. Head-to-head comparison."
 category: vs-comparisons
 updated: 2026-12-25
+schema: vs/code-review-graph
 ---
 
 # code-review-graph alternative: trace-mcp vs code-review-graph
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/code-review-graph.html",
-      "datePublished": "2026-09-06",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/code-review-graph.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between code-review-graph and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Both projects parse code with tree-sitter into an incremental SQLite knowledge graph so agents can query dependencies instead of re-reading raw files. code-review-graph focuses on code review navigation and blast-radius reporting in CI, pairing it with an uncertainty contract that explains why empty results occur. trace-mcp builds a deeper graph with framework semantics across {{ site.data.counts.frameworks }} integrations, active refactoring, security scanning, and code-linked session memory."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What is code-review-graph's empty-result uncertainty mechanism?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Its uncertainty module treats an empty result as an answer that owes the caller a reason. Under a hard 140-character cap, it explains whether a zero result is genuine or the result of a known parser gap or unindexed dependency. This prevents agents from drawing false conclusions or falling back to costly whole-repository file scans."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do their advertised tool surfaces compare in token cost?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "code-review-graph registers 30 MCP tools and advertises all 30 by default (29 at our September source read), costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~164 additional tools reachable dynamically via load_tools without requiring an allowlist restart."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can code-review-graph refactor code or run security scans?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. Reading code-review-graph's source at commit b58668751ab0 confirmed it is read-only navigation and blast-radius analysis. It provides no rename, move, signature update, or AST codemods, and no OWASP taint analysis or SARIF reporting. trace-mcp ships full refactoring tools and OASIS SARIF 2.1.0 security scanning."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which languages and frameworks do they support?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "code-review-graph supports 23 languages plus Jupyter notebooks via tree-sitter-language-pack, but has no framework awareness beyond Python entry points. trace-mcp parses {{ site.data.counts.languages }} languages and understands {{ site.data.counts.frameworks }} framework integrations, resolving route-to-handler, controller-to-template, and model-to-table edges."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** [code-review-graph](https://github.com/tirth8205/code-review-graph) (tirth8205/code-review-graph, {{ site.data.competitors.code_review_graph.stars }} stars, Python, MIT) and trace-mcp share the same core architectural premise: parse code with tree-sitter into an incremental, persistent SQLite knowledge graph and serve it to AI coding agents over MCP, instead of letting agents burn context on raw file reads. Both provide cross-file symbol lookup, bidirectional call graphs, reverse-dependency impact analysis, and multi-repo support.
 

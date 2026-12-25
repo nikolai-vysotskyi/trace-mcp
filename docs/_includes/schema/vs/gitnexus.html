@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/gitnexus.html",
+      "datePublished": "2026-09-11",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/gitnexus.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the core difference between GitNexus and trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "GitNexus is a code intelligence platform combining native C++ tree-sitter grammars across 10 languages with an embedded LadybugDB graph database and in-memory Leiden community detection under a PolyForm Noncommercial license. trace-mcp is a 100% permissive MIT code intelligence engine providing deep semantic graph edges across {{ site.data.counts.frameworks }} frameworks, typed MCP tools, compiler-calibrated call resolution, AST refactoring write tools, and OWASP taint analysis."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do their licenses and commercial usage terms compare?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "GitNexus is licensed under PolyForm Noncommercial 1.0.0, which strictly prohibits commercial use, enterprise deployment, and paid developer workflows without purchasing a separate commercial license. trace-mcp is distributed under the MIT license, allowing unrestricted commercial use, closed-source integration, and enterprise deployment."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do their query interfaces and prompt overhead compare?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "GitNexus exposes a raw Cypher query tool (cypher) alongside typed tools, shifting query syntax formulation onto the LLM, which frequently causes syntax hallucinations and token bloat. trace-mcp uses typed, schema-validated MCP tools (get_callers, get_change_impact, get_symbol) that return deterministic structured context at minimal token overhead."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does GitNexus model web framework semantics?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "GitNexus extracts syntactic entities and basic route mappings (route_map), but does not model comprehensive framework semantics. trace-mcp models typed semantic relationships across {{ site.data.counts.frameworks }} frameworks, connecting HTTP routes to controllers, UI components to backend endpoints, and ORM models to database tables."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do refactoring and code modification compare?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "GitNexus provides basic symbol renaming (rename). trace-mcp provides verified AST-native refactoring tools (refactor_rename, refactor_extract, refactor_move, refactor_codemod) that update call sites, resolve import graphs across files, and verify syntax integrity before writing."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

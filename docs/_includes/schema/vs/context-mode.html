@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/context-mode.html",
+      "datePublished": "2026-08-30",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/context-mode.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is Context Mode a competitor to trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Mostly no. Context Mode keeps the output of tool calls out of the context window: it runs agent-written scripts in a subprocess and returns only what the script printed, and it indexes long output into SQLite FTS5 for BM25 retrieval. It does not parse source code. trace-mcp parses source code into a symbol graph so that structural questions are cheap to ask in the first place. The two reduce different halves of the same bill and compose in one client."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Context Mode build a code graph or symbol index?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Reading its source on August 30, 2026 at commit 8a35367 (v1.0.169), its runtime dependency list is eight packages — the MCP SDK, better-sqlite3, zod, two HTML-to-Markdown converters, a prompt library and a colour library — with no tree-sitter and no other parser. Its current README lists nine MCP tools (eleven at the August 30 source read), covering execution, indexing, search, fetch, stats, doctor, upgrade, purge and insight. None of them resolves a symbol, an import edge or a call edge."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What does Context Mode's 99.4% reduction number actually measure?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The byte size of tool output kept out of the context window, over 36 rows of at least 10 KB of raw output (median of 5 runs; benchmark build 2.0.0-next.23, 2026-11-01) — Context7 docs, Playwright snapshots, GitHub issue lists, vitest and tsc output, an nginx access log, a 500-row CSV. It measures output bytes, not tokens and not task success, and the set deliberately includes only large outputs where the fixed overhead pays; the fixtures and harness are committed to the repository. The earlier 98% figure came from an older build."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is Context Mode open source?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It is source-available, not OSI open source. Its LICENSE file is the Elastic License 2.0 and package.json declares Elastic-2.0; GitHub reports the licence as NOASSERTION. ELv2 forbids providing the software to third parties as a managed service and forbids circumventing licence-key functionality. trace-mcp is MIT. If your employer's policy filters dependencies by licence class, that difference is decided before any feature comparison."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is Context Mode's sandbox an OS-level sandbox?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No, and the project states this plainly in its own README: the execution tools run arbitrary code and inherit the process's filesystem access, so the boundary guard is defence in depth rather than a full OS sandbox, and approving an execution tool should be read as approving arbitrary code. Its own MCP annotations mark ctx_execute destructiveHint true and openWorldHint true. What it does provide is a scratch working directory, a timeout, and a roughly seventy-entry denylist of environment variables that enable code injection."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

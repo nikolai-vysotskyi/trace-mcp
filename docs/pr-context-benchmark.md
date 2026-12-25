@@ -2,36 +2,11 @@
 title: "PR Review Context Benchmark — Measured Input-Token Cost on Real Pull Requests"
 description: "Reproducible measurement of the input tokens trace-mcp context saves over naive file loading when reviewing real merged pull requests in open-source repos."
 category: benchmarks
-updated: 2026-12-22
+updated: 2026-12-25
+schema: pr-context-benchmark
 ---
 
 # PR Review Context Benchmark
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/pr-context-benchmark.html",
-  "datePublished": "2026-08-30",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/pr-context-benchmark.html"
-  }
-}
-</script>
 
 Every claim about token reduction on this site used to rest on trace-mcp's own
 internal estimators — the [session analytics](analytics.md) numbers, measured by

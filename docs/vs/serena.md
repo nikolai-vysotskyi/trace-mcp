@@ -2,85 +2,11 @@
 title: "Serena MCP Alternative: trace-mcp vs Serena for agent code navigation"
 description: "Serena drives a live language server; trace-mcp precomputes a framework-aware code graph. Head-to-head on precision, startup cost, refactoring, memory."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/serena
 ---
 
 # Serena MCP alternative: trace-mcp vs Serena
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/serena.html",
-      "datePublished": "2026-08-29",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/serena.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between Serena and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Serena proxies a live language server (LSP) per request, so its answers are compiler-grade but only as broad as the language server exposes. trace-mcp precomputes a persistent graph from tree-sitter parsing, then optionally upgrades edges with LSP or offline SCIP indexes. Serena is precision-first and stateless; trace-mcp is breadth-first and persistent."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is Serena more accurate than trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "For plain symbol references and renames in a language with a good language server, yes by default — LSP resolution is compiler-grade and trace-mcp's AST resolution is not. trace-mcp closes that gap only when you enable its opt-in LSP enrichment or ingest a SCIP index, which raises those edges to the lsp_resolved or scip_resolved tier. For cross-language and framework edges, no language server has the answer at all, and trace-mcp is ahead."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp need a language server installed?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. trace-mcp works with tree-sitter alone across {{ site.data.counts.languages }} languages and needs no toolchain, no compile step and no language server. LSP enrichment is opt-in via lsp.enabled in config, and SCIP ingestion is fully offline. Serena's core premise is the opposite: no language server for your stack means no answers."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can Serena do impact analysis or framework-aware navigation?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Not as a graph. A language server answers 'references to this symbol'; it has no notion that a controller renders a specific template via Inertia, that a route maps to a handler, or that an ORM model backs a table. trace-mcp models those as first-class edges across {{ site.data.counts.frameworks }} framework integrations and traverses them for reverse-dependency impact analysis."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which has a lower startup cost?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Serena, on a cold repository: there is no index to build, though the language server itself still has to warm up, which on a large TypeScript or Java project is not free. Serena does persist per-file document-symbol caches, so a second start is cheaper than the first. trace-mcp pays a one-time index build and then serves queries from SQLite, so it is faster once warm; both survive restarts, but only trace-mcp's stored state contains edges."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Serena and trace-mcp both give an agent structured code navigation instead of raw file reads, and they get there from opposite directions. Serena is a **live LSP proxy**: it asks a real language server your question, so its references and renames are compiler-grade, but its world is exactly what the language server knows. trace-mcp is a **precomputed graph**: tree-sitter parsing across {{ site.data.counts.languages }} languages into SQLite, with framework-aware edges, refactoring, security scanning and code-linked memory on top — and LSP or offline SCIP as an *optional* precision upgrade rather than a hard dependency.
 

@@ -3,68 +3,10 @@ title: "Code Graph MCP Server for AI Coding Agents"
 description: "How a code graph MCP server gives AI coding agents persistent symbol, call, and framework relationships without re-reading whole repositories."
 category: concepts
 updated: 2026-12-25
+schema: code-graph-mcp
 ---
 
 # Code graph MCP server for AI coding agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/code-graph-mcp.html",
-      "datePublished": "2026-09-07",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/code-graph-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is a code graph MCP server?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "A code graph MCP server parses a repository into a persistent graph of symbols, imports, call hierarchies, and framework routes, then exposes that graph to AI coding agents over the Model Context Protocol. Instead of scanning raw files with grep or find, the agent queries specific symbol definitions, caller chains, or blast radius in a single request."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does a code graph MCP server reduce agent token costs?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Agents spend tokens every turn re-reading files they opened previously. A code graph server computes relationships once and returns targeted subgraphs. On trace-mcp, this assembles pull-request review context with a median {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens across {{ site.data.pr_context_bench.pr_count }} open-source pull requests, while maintaining review comprehension at parity ({{ site.data.pr_context_quality.trace_understood }} vs {{ site.data.pr_context_quality.baseline_understood }} blind-scored comprehension, {{ site.data.pr_context_quality.trace_false_positives }} vs {{ site.data.pr_context_quality.baseline_false_positives }} false positives per PR)."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp differ from other code graph MCP servers?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Many code graph servers stop at language-agnostic AST parsing or single-file packing. trace-mcp models framework semantics across {{ site.data.counts.frameworks }} frameworks (linking routes to controllers, templates, and database models), includes AST refactoring and code-linked decision memory, and runs locally on embedded SQLite with zero external dependencies."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 A **code graph MCP server** indexes a codebase into a structured knowledge graph — symbols, definitions, call hierarchies, imports, and framework routes — and serves targeted slices to AI coding agents over the [Model Context Protocol](https://modelcontextprotocol.io/).
 

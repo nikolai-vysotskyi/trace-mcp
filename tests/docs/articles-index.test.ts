@@ -6,12 +6,14 @@ import {
   CATEGORY_ORDER,
   buildArticles,
   renderArticles,
+  renderArticlesSchema,
   withoutStamp,
 } from '../../scripts/articles-index.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DOCS = join(ROOT, 'docs');
 const ARTICLES_MD = join(DOCS, 'articles.md');
+const ARTICLES_SCHEMA = join(DOCS, '_includes/schema/articles.html');
 const SITEMAP = join(DOCS, 'sitemap.xml');
 const LAYOUT = join(DOCS, '_layouts/default.html');
 
@@ -27,6 +29,7 @@ describe('docs/articles.md catalogue (TRA-1952)', () => {
     const current = readFileSync(ARTICLES_MD, 'utf-8');
     const generated = renderArticles();
     expect(withoutStamp(current)).toBe(withoutStamp(generated));
+    expect(readFileSync(ARTICLES_SCHEMA, 'utf-8')).toBe(renderArticlesSchema());
   });
 
   it('covers every indexed doc page from sitemap.xml', () => {
@@ -74,7 +77,8 @@ describe('docs/articles.md catalogue (TRA-1952)', () => {
   });
 
   it('carries valid CollectionPage + ItemList Schema.org metadata', () => {
-    const content = readFileSync(ARTICLES_MD, 'utf-8');
+    const content = readFileSync(ARTICLES_SCHEMA, 'utf-8');
+    expect(content).toBe(renderArticlesSchema());
     const schemaMatch = content.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
     expect(schemaMatch, 'Missing application/ld+json script').toBeTruthy();
 
@@ -91,6 +95,12 @@ describe('docs/articles.md catalogue (TRA-1952)', () => {
     const articles = buildArticles();
     expect(schema.mainEntity.numberOfItems).toBe(articles.length);
     expect(schema.mainEntity.itemListElement.length).toBe(articles.length);
+  });
+
+  it('keeps the JSON-LD out of the Markdown body and selects it from front matter', () => {
+    const content = readFileSync(ARTICLES_MD, 'utf-8');
+    expect(content).not.toContain('application/ld+json');
+    expect(content).toMatch(/^schema:\s*articles\s*$/m);
   });
 
   it('every markdown source with category belongs to CATEGORY_ORDER', () => {

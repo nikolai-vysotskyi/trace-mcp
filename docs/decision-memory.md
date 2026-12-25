@@ -2,36 +2,12 @@
 title: "Decision Memory — a persistent knowledge graph for architectural decisions"
 description: "trace-mcp's decision graph captures architectural decisions, tech choices, bug root causes and conventions — each linked to the code it is about."
 category: concepts
-updated: 2026-10-19
+updated: 2026-12-25
+schema: decision-memory
 ---
 
 # Decision memory
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/decision-memory.html",
-  "datePublished": "2026-04-13",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/decision-memory.html"
-  }
-}
-</script>
 trace-mcp includes a persistent decision knowledge graph that captures architectural decisions, tech choices, bug root causes, preferences, and conventions — linked to the code they're about, on the same symbol and file nodes the indexer builds ([architecture](architecture.md)).
 
 ## Why

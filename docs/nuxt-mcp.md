@@ -1,70 +1,12 @@
 ---
 title: "Nuxt MCP Server: Code Graph & Context for AI Agents"
 description: "Code graph MCP server for Nuxt 3 and 4. Indexes file-based routes, Nitro API endpoints, auto-imports, and composables for AI coding agents."
-updated: 2026-10-25
+updated: 2026-12-25
 category: frameworks
+schema: nuxt-mcp
 ---
 
 # Nuxt MCP server: code graph for AI agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/nuxt-mcp.html",
-      "datePublished": "2026-10-20",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/nuxt-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp handle Nuxt auto-imports without import statements?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "trace-mcp indexes symbols in composables/, utils/, and server/utils/, automatically linking un-imported functions in Vue components and pages to their definitions."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp connect useFetch calls to Nitro server API routes?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. The Nuxt plugin extracts string literal URL paths from useFetch and useAsyncData calls, connecting frontend data fetching to matching server/api/ endpoint handlers in the graph."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp support Nuxt 4 app/ directory structures?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. trace-mcp recognizes Nuxt 4 compatibility mode, indexing pages, layouts, and components located under app/pages/ as well as classic root pages/."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Which Nitro server API routes and shared composables does a Nuxt page depend on? trace-mcp indexes your existing Nuxt 3/4 repository into a local static code graph. AI coding agents resolve un-imported composables, file-based `pages/` routes, and string-literal `useFetch` targets through MCP instead of manually reconstructing framework conventions.
 

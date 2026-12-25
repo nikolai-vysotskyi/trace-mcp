@@ -2,85 +2,11 @@
 title: "ripwire Alternative: trace-mcp vs ripwire for agent code maps"
 description: "ripwire is the zero-dependency CLI map for agents with published evals; trace-mcp is the persistent MCP graph. Map vs graph, honesty, memory compared."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/ripwire
 ---
 
 # ripwire alternative: trace-mcp vs ripwire
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/ripwire.html",
-      "datePublished": "2026-09-26",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/ripwire.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between ripwire and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "ripwire is a zero-dependency C++ CLI that renders a ranked map of the repo per invocation — signatures over bodies, callers, blast radius, tests to run — with the MCP server as an explicitly optional, costlier second interface. trace-mcp is a persistent graph in SQLite served over MCP as the core product, queried turn after turn. Per-call map versus stored index."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does ripwire have a call graph and impact analysis?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. Its README describes a ranked, deterministic call graph with per-edge uncertainty labels (dashed shafts where the resolver splits a call), plus blast radius, tests-to-run and quality deltas on the edit. That is the closest overlap with trace-mcp on this site — the difference is persistence and framework semantics, not the existence of edges."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What does ripwire do that trace-mcp does not?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Four things worth naming: a single zero-dependency binary with no daemon or index server; published evals that include the losses (a LocBench slice and a 48-question duel against a graph-database MCP server, with the seven defeats named); per-edge honesty labels on every uncertain call; and verdict-style outputs (quality delta, test gate, edit check) built for orchestrator loops."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What does trace-mcp do that ripwire does not?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Persistence and framework depth: an incremental SQLite index shared across sessions and agents, semantic edges across {{ site.data.counts.frameworks }} framework integrations (route to handler, controller to template, model to table), AST refactoring with import rewriting, and code-linked decision memory verified non-stale at recall. ripwire's README states no framework mapping on the reading date."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can I use both?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. Reach for the ripwire CLI for cheap per-call orientation over a pipe, and query the trace-mcp graph for cross-session structure, framework edges and verified refactoring inside the agent loop. Map per call, graph across calls."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** ripwire (`redhat-et/ripwire`, {{ site.data.competitors.ripwire.stars }} stars, Apache-2.0, C++) calls itself the ripgrep of AI context and earns the name: one self-contained offline binary, no API key, no embeddings, no index server, no daemon — a ranked map (signatures at a claimed 74.7% fewer bytes than bodies, callers, blast radius, tests-to-run, quality deltas) rendered per invocation, with the MCP server deliberately demoted to an optional second interface because "its verb schemas sit in your agent's context every session". trace-mcp is the mirror image: a persistent graph in SQLite + FTS5 served over MCP as the core product, with {{ site.data.counts.frameworks }} framework integrations, AST refactoring and code-linked memory across sessions.
 

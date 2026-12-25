@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -75,6 +83,7 @@ describe('docs footer nav and catalogue cover every indexed page', () => {
       (p) =>
         !navPaths().includes(p) &&
         !articlesMd.includes(`(${p})`) &&
+        !articlesMd.includes(`href="${p}"`) &&
         !articlesMd.includes(`https://trace-mcp.com${p}`),
     );
     expect(
@@ -398,18 +407,24 @@ describe('docs footer nav and catalogue cover every indexed page', () => {
   });
 
   /**
-   * The TechArticle JSON-LD is hand-written into each page's body rather than
-   * emitted by the layout, so it drifts the same way the footer nav did: 19 of
-   * the 22 doc pages carried it and daemon-memory, language-matrix and
-   * tools-index shipped with only the layout's WebPage (TRA-677). The layout
-   * cannot emit it — headline and datePublished are per-page and are not in
-   * front matter — so a guard is what keeps a new page from skipping it.
+   * The TechArticle JSON-LD used to be hand-written into each page's body, so
+   * it drifted: 19 of the 22 doc pages carried it and daemon-memory,
+   * language-matrix and tools-index shipped without it (TRA-677). It now lives
+   * in `_includes/schema/`, selected by each page's `schema:` front-matter key
+   * and emitted by the layout in `<head>`; this guard keeps a new page from
+   * skipping it.
    */
   it('every indexed docs page carries TechArticle or CollectionPage schema', async () => {
     const { sourceFor } = await import('../../scripts/gen-sitemap.mjs');
     const missing = sitemapPaths().filter((path) => {
-      const content = readFileSync(join(DOCS, sourceFor(path)), 'utf-8');
-      return !content.includes('"TechArticle"') && !content.includes('"CollectionPage"');
+      const source = sourceFor(path);
+      const content = readFileSync(join(DOCS, source), 'utf-8');
+      const schema = content.match(/^schema:\s*(\S+)\s*$/m)?.[1];
+      if (!schema) return true;
+      const include = join(DOCS, '_includes', 'schema', `${schema}.html`);
+      if (!existsSync(include)) return true;
+      const ld = readFileSync(include, 'utf-8');
+      return !ld.includes('"TechArticle"') && !ld.includes('"CollectionPage"');
     });
     expect(
       missing,

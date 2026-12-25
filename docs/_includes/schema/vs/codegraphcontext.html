@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/codegraphcontext.html",
+      "datePublished": "2026-09-06",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/codegraphcontext.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the core difference between CodeGraphContext and trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "CodeGraphContext goes further than anyone on compiler-grade references: an opt-in path shells out to eleven Sourcegraph SCIP indexer families and folds their symbol data into a property graph held in a graph database you choose from six backends. trace-mcp ships one embedded SQLite+FTS5 store with no backend decision, resolves framework edges across {{ site.data.counts.frameworks }} integrations, and writes code as well as reading it."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does CodeGraphContext need a graph database installed?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It needs one of six backends: FalkorDB Lite (the default on Unix with Python 3.12+), FalkorDB Remote, KuzuDB, LadybugDB, Nornic DB or Neo4j. The embedded ones are a pip install rather than a server, but they are still a decision, and KuzuDB and LadybugDB default to a 4 GiB buffer pool. trace-mcp has no backend question: the index is an embedded SQLite file."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which one has the larger MCP tool surface?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "CodeGraphContext defines 29 tools and advertises all 29, roughly 3.7K tokens of schema, trimmable only through a disabledTools denylist. trace-mcp advertises 19 on its default preset — about 4.8K tokens once the server-instructions block is counted — and keeps the rest one load_tools call away. Their default surface is cheaper than ours."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can CodeGraphContext refactor code or scan for vulnerabilities?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Reading its source at repository head on September 6, 2026 turned up no rename, move or codemod tooling, no taint analysis or security rules, no SARIF output and no cross-session decision memory. It detects dead code and computes cyclomatic complexity, but it reports rather than writes. trace-mcp ships all of those."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What are CodeGraphContext bundles?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Portable pre-indexed graph snapshots, published to a public registry hosted as a Hugging Face dataset and pulled with load_bundle or search_registry_bundles, so you can skip indexing a dependency by fetching someone else's graph of it. No other server in this field ships that, trace-mcp included."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

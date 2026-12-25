@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/ast-grep.html",
+      "datePublished": "2026-09-26",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/ast-grep.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the core difference between ast-grep and trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "ast-grep is a CLI for structural search, lint and rewriting: you write a code pattern with $METAVAR wildcards and it finds or rewrites every AST node with that shape. trace-mcp is a persistent code graph served over MCP: it precomputes symbols, imports, call edges and framework edges into SQLite, and an agent queries them turn after turn. Pattern matching versus a queryable index."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can ast-grep do impact analysis or find callers?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not as a graph traversal. ast-grep matches structural patterns per file, so 'every place shaped like this call' is a search. 'Everything transitively affected by changing this function' needs resolved call edges across files, which is what trace-mcp stores. You can approximate callers with a pattern for the callee name, but overloads, re-exports and dynamic dispatch defeat a pattern."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does ast-grep have an MCP server?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not in its README as read on September 26, 2026. ast-grep ships as a CLI (npm, pip, cargo, brew, scoop, MacPorts) with YAML rule configuration and an online playground. An agent uses it by shelling out, not by calling MCP tools."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which is better for large-scale codemods?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "ast-grep, for pattern-shaped rewrites: its pattern syntax is isomorphic to the code it matches, its YAML rules double as lint, and the Rust core uses multiple cores. trace-mcp's codemod path is graph-driven (rename, move, signature change with import rewriting and syntax verification) — stronger when the rewrite follows edges rather than shapes."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use both?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Use ast-grep for structural search and pattern rewrites in CI and scripts, and trace-mcp as the agent's live index for navigation, impact analysis and framework-aware questions. They share tree-sitter as a foundation and solve different halves of the workflow."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

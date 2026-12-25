@@ -1,0 +1,57 @@
+{%- comment -%}
+    Per-page JSON-LD, selected by the `schema:` front-matter key. The blocks live
+    here rather than in the Markdown body so GitHub renders the page without
+    dumping raw JSON, while the published HTML keeps its structured data in
+    <head> where crawlers expect it.
+{%- endcomment -%}
+{%- case page.schema -%}
+{%- when 'analytics' -%}{% include schema/analytics.html %}
+{%- when 'architecture' -%}{% include schema/architecture.html %}
+{%- when 'articles' -%}{% include schema/articles.html %}
+{%- when 'benchmarks' -%}{% include schema/benchmarks.html %}
+{%- when 'code-graph-mcp' -%}{% include schema/code-graph-mcp.html %}
+{%- when 'comparisons' -%}{% include schema/comparisons.html %}
+{%- when 'config-index' -%}{% include schema/config-index.html %}
+{%- when 'configuration' -%}{% include schema/configuration.html %}
+{%- when 'daemon-memory' -%}{% include schema/daemon-memory.html %}
+{%- when 'decision-memory' -%}{% include schema/decision-memory.html %}
+{%- when 'development' -%}{% include schema/development.html %}
+{%- when 'django-mcp' -%}{% include schema/django-mcp.html %}
+{%- when 'language-matrix' -%}{% include schema/language-matrix.html %}
+{%- when 'laravel-mcp' -%}{% include schema/laravel-mcp.html %}
+{%- when 'nuxt-mcp' -%}{% include schema/nuxt-mcp.html %}
+{%- when 'perf/response-tokens' -%}{% include schema/perf/response-tokens.html %}
+{%- when 'pr-context-benchmark' -%}{% include schema/pr-context-benchmark.html %}
+{%- when 'privacy' -%}{% include schema/privacy.html %}
+{%- when 'quality-gates' -%}{% include schema/quality-gates.html %}
+{%- when 'reduce-claude-code-token-usage' -%}{% include schema/reduce-claude-code-token-usage.html %}
+{%- when 'spring-mcp' -%}{% include schema/spring-mcp.html %}
+{%- when 'supported-frameworks' -%}{% include schema/supported-frameworks.html %}
+{%- when 'telemetry' -%}{% include schema/telemetry.html %}
+{%- when 'tools-index' -%}{% include schema/tools-index.html %}
+{%- when 'tools-reference' -%}{% include schema/tools-reference.html %}
+{%- when 'toon-savings' -%}{% include schema/toon-savings.html %}
+{%- when 'tweakcc' -%}{% include schema/tweakcc.html %}
+{%- when 'vs/aider' -%}{% include schema/vs/aider.html %}
+{%- when 'vs/ast-grep' -%}{% include schema/vs/ast-grep.html %}
+{%- when 'vs/code-review-graph' -%}{% include schema/vs/code-review-graph.html %}
+{%- when 'vs/codebase-memory-mcp' -%}{% include schema/vs/codebase-memory-mcp.html %}
+{%- when 'vs/codegraph' -%}{% include schema/vs/codegraph.html %}
+{%- when 'vs/codegraphcontext' -%}{% include schema/vs/codegraphcontext.html %}
+{%- when 'vs/cody' -%}{% include schema/vs/cody.html %}
+{%- when 'vs/context-mode' -%}{% include schema/vs/context-mode.html %}
+{%- when 'vs/continue' -%}{% include schema/vs/continue.html %}
+{%- when 'vs/gitnexus' -%}{% include schema/vs/gitnexus.html %}
+{%- when 'vs/graft' -%}{% include schema/vs/graft.html %}
+{%- when 'vs/ide-context' -%}{% include schema/vs/ide-context.html %}
+{%- when 'vs/jcodemunch' -%}{% include schema/vs/jcodemunch.html %}
+{%- when 'vs/narsil-mcp' -%}{% include schema/vs/narsil-mcp.html %}
+{%- when 'vs/repomix' -%}{% include schema/vs/repomix.html %}
+{%- when 'vs/repomix-vs-codegraph' -%}{% include schema/vs/repomix-vs-codegraph.html %}
+{%- when 'vs/ripwire' -%}{% include schema/vs/ripwire.html %}
+{%- when 'vs/serena' -%}{% include schema/vs/serena.html %}
+{%- when 'vs/socraticode' -%}{% include schema/vs/socraticode.html %}
+{%- when 'vs/tokensave' -%}{% include schema/vs/tokensave.html %}
+{%- when 'vue-mcp' -%}{% include schema/vue-mcp.html %}
+{%- when 'what-trace-init-installs' -%}{% include schema/what-trace-init-installs.html %}
+{%- endcase -%}

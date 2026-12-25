@@ -2,36 +2,12 @@
 title: "Quality Gates — configure trace-mcp's thresholds"
 description: "The eight quality_gates.rules keys trace-mcp checks, which three run by default, and how this project calibrated its own thresholds as a worked example."
 category: reference
-updated: 2026-10-19
+updated: 2026-12-25
+schema: quality-gates
 ---
 
 # Quality gates — configuring thresholds
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/quality-gates.html",
-  "datePublished": "2026-07-02",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/quality-gates.html"
-  }
-}
-</script>
 `check_quality_gates` reads the `quality_gates` section of
 [`.trace-mcp.json`](configuration.md) (or `.trace.json`). By default, with no gates
 configured, the MCP tool returns `NO_GATES_CONFIGURED` with an advisory warning

@@ -1,0 +1,66 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/cody.html",
+      "datePublished": "2026-09-26",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/cody.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is Sourcegraph Cody still available?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Only as Cody Enterprise for existing enterprise customers. Cody Free, Pro and Enterprise Starter were discontinued on July 23, 2025, the sourcegraph/cody repository returns 404, and only an archived public snapshot remains. Sourcegraph's individual-developer effort moved to Amp, spun off as a separate company in December 2025. Verify against Sourcegraph's current pricing before adopting."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What is the core difference between Cody and trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Cody is a cloud assistant on top of Sourcegraph's code search: chat, completions and edits with context pulled from local and remote codebases through their Search API. trace-mcp is a local-first code graph in SQLite on your own machine: no account, no key, no code leaving the workstation, with framework edges and a refactoring write path. Hosted search-plus-assistant versus a persistent local index."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "When is Cody the better pick?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "When the codebase lives across an organisation and you want one vendor to index all of it: remote search over every repo, enterprise access controls, IDE extensions, and batch changes for large migrations — with someone else operating the infrastructure. That is a genuine zero-setup story at enterprise scale, and a local tool cannot offer it."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Cody work offline?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Cody's context comes from Sourcegraph's search infrastructure, cloud or self-hosted, which is the point of the product — and the cost of it. trace-mcp parses with tree-sitter across {{ site.data.counts.languages }} languages entirely offline; the index never leaves the machine."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

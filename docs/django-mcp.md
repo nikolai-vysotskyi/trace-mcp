@@ -1,70 +1,12 @@
 ---
 title: "Django MCP Server: Code Graph & Context for AI Agents"
 description: "Code graph MCP server for Django. Indexes models, URL patterns, views, admin registrations, and signals for fast, token-efficient AI context."
-updated: 2026-10-25
+updated: 2026-12-25
 category: frameworks
+schema: django-mcp
 ---
 
 # Django MCP server: code graph for AI agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/django-mcp.html",
-      "datePublished": "2026-10-20",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/django-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp index Django signals across apps?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "trace-mcp parses @receiver decorators and signal.connect() calls, creating explicit graph edges that connect signal senders to receiver functions even when defined in separate apps."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp support Django REST Framework (DRF)?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. It indexes DRF DefaultRouter and SimpleRouter registrations, linking registered routes to ViewSet classes, and connects views to explicit model or queryset definitions."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp connect Django admin registrations to models?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. It indexes @admin.register() decorators and admin.site.register() calls, building django_admin_registers edges between ModelAdmin classes and models."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Which views, admin registrations, and signal receivers depend on a modified Django model? trace-mcp indexes your existing Django repository into a local static code graph. AI coding agents query URL patterns, CBV/FBV definitions, model relationships, and `@receiver` signal bindings directly through MCP instead of running broad text searches across apps.
 
