@@ -165,9 +165,10 @@ describe.skipIf(!BUILD_CURRENT)('TRA-2531: daemon restart and health recovery un
     expect(readRegistration()).toEqual({ pid: daemon1.pid, alive: true });
 
     // 2. Register project on daemon 1
+    const token = fs.readFileSync(path.join(TMP_HOME, 'daemon-token'), 'utf-8').trim();
     const addRes = await fetch(`http://127.0.0.1:${PORT}/api/projects`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Trace-Token': token },
       body: JSON.stringify({ root: TEST_PROJECT }),
     });
     expect(addRes.status).toBe(201);
@@ -202,7 +203,7 @@ describe.skipIf(!BUILD_CURRENT)('TRA-2531: daemon restart and health recovery un
     // 7. Cleanup: DELETE registered project and verify clean state
     const deleteRes = await fetch(
       `http://127.0.0.1:${PORT}/api/projects?project=${encodeURIComponent(TEST_PROJECT)}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: { 'X-Trace-Token': token } },
     );
     expect(deleteRes.status).toBe(200);
 

@@ -15,6 +15,7 @@ import { Command } from 'commander';
 import { loadLazyCommands } from './cli/lazy-commands.js';
 import { guideCommand } from './cli/guide.js';
 import { DEFAULT_DAEMON_PORT, TRACE_MCP_HOME } from './global.js';
+import { daemonAuthHeaders } from './daemon/daemon-token.js';
 import type { TraceMcpConfig } from './config.js';
 import type { ManagedProject } from './daemon/project-manager.js';
 import type { GuardEnforceTier } from './init/hooks.js';
@@ -602,7 +603,7 @@ program
   .option('--host <host>', 'Host to bind to', '127.0.0.1')
   .option(
     '--allow-remote',
-    'Permit a non-loopback --host. The daemon is unauthenticated — only use behind your own auth.',
+    'Permit a non-loopback --host. This disables the loopback Host/Origin checks — only use behind your own auth.',
   )
   .option(
     '--preset <name>',
@@ -611,6 +612,7 @@ program
   .action(async (opts: { port: string; host: string; allowRemote?: boolean; preset?: string }) => {
     const {
       ActivityStore,
+      APP_RENDERER_ORIGIN,
       DAEMON_LOG_PATH,
       DAEMON_SHUTDOWN_DEADLINE_MS,
       DaemonIdleMonitor,
@@ -641,6 +643,7 @@ program
       buildHealthPayload,
       buildJournalEvent,
       buildJournalSnapshot,
+      buildMcpAllowedHosts,
       buildMemoryReport,
       buildProjectFilesQuery,
       buildProjectNotFoundError,
@@ -658,10 +661,14 @@ program
       describeStopContext,
       detectCoverageRecursive,
       dropSessionBookkeeping,
+      ensureDaemonToken,
       ensureGlobalDirs,
       ensureInitialized,
       ephemeralServeHttpRefusal,
+      evaluateHttpBoundary,
+      evaluatePreflight,
       extractRpcId,
+      findForbiddenSettingsChanges,
       findProjectRoot,
       generateHtml,
       handleGraphSmellsRequest,
@@ -715,6 +722,7 @@ program
       recordDaemonCleanStop,
       recordDaemonStart,
       recordUnresolvableResolution,
+      redactSettingsSecrets,
       resolveDeepestKnownRoot,
       resolveProjectForMcpRequest,
       resolveRegisteredAncestor,
@@ -732,6 +740,7 @@ program
       startDaemonLogRotation,
       startHeapGuard,
       startVitalsLog,
+      stripRedactedSettingsSecrets,
       stripRedundantSchemaKeyword,
       summarizeStallAlerts,
       summarizeWorktreeDelta,
@@ -1268,9 +1277,26 @@ program
       // Pre-allocate the session id so the journal callback below can stamp
       // each emitted event with the same id the MCP transport will use.
       const sessionId = randomUUID();
+      // Mirror the listener-level Host/Origin boundary in the MCP SDK
+      // transport too: DNS rebinding protection requires exact Host strings,
+      // so derive the allowed forms from the actual bind host and bound port.
+      // Remote binds (--allow-remote) are deliberately opt-out of the loopback
+      // list; the outer boundary still gates origins and mutations.
+      const addr = httpServer.address();
+      const transportPort =
+        addr && typeof addr === 'object' && 'port' in addr ? addr.port : parseInt(opts.port, 10);
+      const dnsProtectionOptions =
+        opts.allowRemote === true || !isLoopbackHost(opts.host)
+          ? {}
+          : {
+              enableDnsRebindingProtection: true,
+              allowedHosts: buildMcpAllowedHosts(opts.host, transportPort),
+              allowedOrigins: [APP_RENDERER_ORIGIN],
+            };
       const transport = stripRedundantSchemaKeyword(
         new StreamableHTTPServerTransport({
           sessionIdGenerator: () => sessionId,
+          ...dnsProtectionOptions,
         }),
       );
 
@@ -1420,8 +1446,8 @@ program
     const port = parseInt(opts.port, 10);
     const host = opts.host;
 
-    // TRA-301: the daemon has no authentication, so loopback IS the trust
-    // boundary. Widening it must be deliberate.
+    // TRA-301: loopback is the network boundary; the HTTP boundary module
+    // additionally enforces Host/Origin and a per-install token for mutations.
     const bindRefusal = checkBindHost(host, opts.allowRemote === true);
     if (bindRefusal) {
       logger.error({ host, port }, bindRefusal);
@@ -1431,11 +1457,17 @@ program
       noteDaemonShutdownReason('bind-host-refusal');
       process.exit(1);
     }
+    ensureGlobalDirs();
+    // Generate/read the per-install bearer token before accepting requests.
+    // It gates every state-changing /api route for the desktop app, CLI and
+    // stdio proxy; no prompt is shown on upgrade.
+    const daemonToken = ensureDaemonToken();
     if (!isLoopbackHost(host)) {
       logger.warn(
         { host, port },
-        'Daemon bound to a non-loopback host with --allow-remote. There is NO authentication ' +
-          'on /mcp or /api: any reachable client can index and read arbitrary directories.',
+        'Daemon bound to a non-loopback host with --allow-remote. Loopback Host/Origin ' +
+          'checks are disabled for this bind; only state-changing /api routes require the ' +
+          'app token, and /mcp is unauthenticated. Put your own authentication in front.',
       );
     }
 
@@ -1572,6 +1604,53 @@ program
     let startupComplete = false;
 
     const httpServer = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+
+      // Enforce the daemon HTTP boundary before any route, including OPTIONS:
+      // loopback Host (unless --allow-remote), app-only Origin, and the
+      // per-install token on state-changing /api routes.
+      const appOrigin = req.headers.origin === APP_RENDERER_ORIGIN;
+      if (appOrigin) {
+        // Only the desktop app's own origin gets CORS headers; no wildcard
+        // and no Access-Control-Allow-Origin for foreign origins.
+        res.setHeader('Access-Control-Allow-Origin', APP_RENDERER_ORIGIN);
+        res.setHeader(
+          'Access-Control-Expose-Headers',
+          'X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities',
+        );
+        res.setHeader('Vary', 'Origin');
+      }
+      const boundary = evaluateHttpBoundary(
+        { method: req.method ?? 'GET', path: url.pathname, headers: req.headers },
+        { allowRemote: opts.allowRemote === true, token: daemonToken },
+      );
+      if (!boundary.ok) {
+        res.writeHead(boundary.status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: boundary.error }));
+        return;
+      }
+
+      if (req.method === 'OPTIONS') {
+        // Preflight is only answered for the allowed app origin, echoing the
+        // exact method/headers it asked for instead of a blanket allow-list.
+        const preflight = evaluatePreflight(req.headers, boundary.appOrigin);
+        for (const [name, value] of Object.entries(preflight.headers)) {
+          res.setHeader(name, value);
+        }
+        if (preflight.status === 204) {
+          // A 204 carries no body, so don't advertise content type or the
+          // response-body expose list set above for app-origin routes.
+          res.removeHeader('Content-Type');
+          res.removeHeader('Access-Control-Expose-Headers');
+          res.writeHead(204);
+          res.end();
+        } else {
+          res.writeHead(preflight.status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Preflight not allowed' }));
+        }
+        return;
+      }
+
       if (daemonShuttingDown) {
         res.setHeader('Connection', 'close');
         res.writeHead(503, { 'Content-Type': 'application/json' });
@@ -1581,27 +1660,11 @@ program
 
       const clientIp = req.socket.remoteAddress ?? 'unknown';
 
-      // CORS: allow Electron renderer (and local dev) to read custom headers
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader(
-        'Access-Control-Expose-Headers',
-        'X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities',
-      );
-      if (req.method === 'OPTIONS') {
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-
       if (isRateLimited(clientIp)) {
         res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
         res.end(JSON.stringify({ error: 'Too many requests' }));
         return;
       }
-
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
 
       // Daemon-owned graph/smells routes (bounded cache, ETag, pagination) —
       // returns false for every other path.
@@ -1868,6 +1931,24 @@ program
             return;
           }
 
+          // The SDK requires exact Host strings, but hostnames are
+          // case-insensitive and the outer boundary accepts any casing.
+          // Lowercase it in both the parsed map and the raw header array the
+          // SDK's Node-to-Web Request conversion reads before the allow-list
+          // matches.
+          if (typeof req.headers.host === 'string') {
+            req.headers.host = req.headers.host.toLowerCase();
+          }
+          if (Array.isArray(req.rawHeaders)) {
+            for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+              if (
+                req.rawHeaders[i].toLowerCase() === 'host' &&
+                typeof req.rawHeaders[i + 1] === 'string'
+              ) {
+                req.rawHeaders[i + 1] = req.rawHeaders[i + 1].toLowerCase();
+              }
+            }
+          }
           await transport.handleRequest(req, res, parsedBody);
 
           // After handling initialize, store the transport by its new session ID
@@ -3655,7 +3736,8 @@ program
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            settings: raw,
+            // Mask ai.api_key: the API only reports that a key is configured.
+            settings: redactSettingsSecrets(raw),
             path: GLOBAL_CONFIG_PATH,
             staleProjectPaths,
             daemon: {
@@ -3675,6 +3757,11 @@ program
         try {
           const body = await collectBody(req);
           const incoming = JSON.parse(body.toString()) as Record<string, unknown>;
+          if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Invalid JSON body: config must be an object' }));
+            return;
+          }
 
           // Validate known section types
           const errors = validateConfigUpdate(incoming);
@@ -3684,11 +3771,35 @@ program
             return;
           }
 
+          // Command-bearing settings (lsp servers, scip indexers, verify checks)
+          // execute as the user; reject HTTP changes to them. Unchanged values
+          // round-tripped from GET stay allowed so the Settings UI can save
+          // unrelated fields.
+          const existing = loadGlobalConfigRaw();
+          const forbidden = findForbiddenSettingsChanges(incoming, existing);
+          if (forbidden.length > 0) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error:
+                  'Command-bearing settings cannot be changed over HTTP; edit the config file directly',
+                details: forbidden,
+              }),
+            );
+            return;
+          }
+
           // Deep-merge onto the existing JSONC config so sibling nested keys
-          // survive and comments/formatting aren't destroyed (#221).
-          const merged = saveGlobalSettingsJsonc(incoming);
+          // survive and comments/formatting aren't destroyed (#221). A
+          // redacted api_key placeholder means "keep the stored key".
+          const merged = saveGlobalSettingsJsonc(stripRedactedSettingsSecrets(incoming));
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ status: 'updated', settings: merged }));
+          res.end(
+            JSON.stringify({
+              status: 'updated',
+              settings: redactSettingsSecrets(merged),
+            }),
+          );
         } catch (e) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(
@@ -5022,7 +5133,7 @@ program
           `http://127.0.0.1:${DEFAULT_DAEMON_PORT}/api/projects/reindex-file${opts.wait ? '?wait=1' : ''}`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders() },
             body: JSON.stringify({ project: projectRoot, path: resolvedFile }),
             // A queued request is answered in milliseconds; --wait covers the
             // whole reindex, which takes seconds on a large project.

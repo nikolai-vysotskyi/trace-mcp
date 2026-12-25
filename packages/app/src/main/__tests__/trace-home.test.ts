@@ -15,7 +15,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Every resolver reads os.homedir() and the environment per call, so a spy and
 // stubbed env are enough — no module reset, and a plain static import.
-import { getLauncherDir, getLauncherShimPath } from '../trace-home';
+import {
+  daemonTokenPath,
+  ensureDaemonToken,
+  getLauncherDir,
+  getLauncherShimPath,
+  readDaemonToken,
+} from '../trace-home';
 
 let home: string;
 
@@ -87,5 +93,30 @@ describe('getLauncherShimPath', () => {
     expect(getLauncherShimPath()).toBe(
       path.join(home, '.trace-mcp', 'bin', legacyShimName),
     );
+  });
+});
+
+describe('daemon token', () => {
+  it('creates a 0600 token once and reads it back', () => {
+    const dir = path.join(home, 'data');
+    expect(readDaemonToken(dir)).toBeNull();
+    const token = ensureDaemonToken(dir);
+    expect(token.length).toBeGreaterThanOrEqual(32);
+    expect(daemonTokenPath(dir)).toBe(path.join(dir, 'daemon-token'));
+    expect(readDaemonToken(dir)).toBe(token);
+    expect(ensureDaemonToken(dir)).toBe(token);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(daemonTokenPath(dir)).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('ignores a truncated token file and recreates a real one', () => {
+    const dir = path.join(home, 'data');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(daemonTokenPath(dir), 'short\n', { mode: 0o600 });
+    expect(readDaemonToken(dir)).toBeNull();
+    const token = ensureDaemonToken(dir);
+    expect(token.length).toBeGreaterThanOrEqual(32);
+    expect(readDaemonToken(dir)).toBe(token);
   });
 });

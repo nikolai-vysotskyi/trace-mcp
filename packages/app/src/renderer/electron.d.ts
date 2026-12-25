@@ -35,6 +35,8 @@ declare global {
       detectIdeApps: () => Promise<{ id: string; name: string; bundlePath: string }[]>;
       openInIde: (bundlePath: string, filePath: string) => Promise<{ ok: boolean; error?: string }>;
       restartDaemon: () => Promise<{ ok: boolean }>;
+      /** Per-install bearer token for state-changing daemon `/api/*` requests. */
+      getDaemonToken?: () => Promise<string>;
       /** Settings → Engine: effective engine, source and Rust binary usability. */
       getEngineStatus?: () => Promise<EngineStatus>;
       /** Persist TRACE_MCP_ENGINE to launcher.env; the renderer calls restartDaemon() after. */

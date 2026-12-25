@@ -1876,6 +1876,190 @@ const SECTION_ORDER: &[&str] = &[
     "watch",
 ];
 
+/// Placeholder returned in place of a stored AI key; never persisted.
+/// Mirrors `AI_API_KEY_PLACEHOLDER` in `src/config.ts`.
+pub const AI_API_KEY_PLACEHOLDER: &str = "__TRACE_API_KEY_REDACTED__";
+
+/// Remove secrets from a settings payload destined for HTTP. `ai.api_key`
+/// becomes a fixed placeholder so the API reports only that a key is set.
+/// Applies to top-level `ai` and per-project `projects.<root>.ai` overrides.
+pub fn redact_settings_secrets(raw: &Map<String, Value>) -> Map<String, Value> {
+    fn mask_ai(ai: &mut Map<String, Value>) {
+        let has_key = matches!(ai.get("api_key"), Some(Value::String(value)) if !value.is_empty());
+        if has_key {
+            ai.insert(
+                "api_key".to_string(),
+                Value::String(AI_API_KEY_PLACEHOLDER.to_string()),
+            );
+        }
+    }
+    let mut out = raw.clone();
+    if let Some(Value::Object(ai)) = out.get_mut("ai") {
+        mask_ai(ai);
+    }
+    if let Some(Value::Object(projects)) = out.get_mut("projects") {
+        for overrides in projects.values_mut() {
+            if let Value::Object(override_map) = overrides {
+                if let Some(Value::Object(ai)) = override_map.get_mut("ai") {
+                    mask_ai(ai);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Drop a placeholder `ai.api_key` from an incoming update so the stored value
+/// survives the deep merge. A new real value or explicit `null` passes through.
+pub fn strip_redacted_settings_secrets(incoming: &Map<String, Value>) -> Map<String, Value> {
+    fn strip_ai(ai: &mut Map<String, Value>) {
+        let is_placeholder =
+            ai.get("api_key").and_then(Value::as_str) == Some(AI_API_KEY_PLACEHOLDER);
+        if is_placeholder {
+            ai.remove("api_key");
+        }
+    }
+    let mut out = incoming.clone();
+    if let Some(Value::Object(ai)) = out.get_mut("ai") {
+        strip_ai(ai);
+    }
+    if let Some(Value::Object(projects)) = out.get_mut("projects") {
+        for overrides in projects.values_mut() {
+            if let Value::Object(override_map) = overrides {
+                if let Some(Value::Object(ai)) = override_map.get_mut("ai") {
+                    strip_ai(ai);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn get_path<'a>(root: &'a Map<String, Value>, path: &[String]) -> Option<&'a Value> {
+    let mut current = root;
+    for (index, key) in path.iter().enumerate() {
+        let value = current.get(key)?;
+        if index + 1 == path.len() {
+            return Some(value);
+        }
+        match value {
+            Value::Object(map) => current = map,
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn collect_command_bearing_paths(
+    root: &Map<String, Value>,
+    prefix: &[String],
+    out: &mut Vec<Vec<String>>,
+) {
+    for (section, container) in [
+        ("lsp", "servers"),
+        ("scip", "indexers"),
+        ("verify", "checks"),
+    ] {
+        if let Some(Value::Object(section_value)) = root.get(section) {
+            if section_value.contains_key(container) {
+                let mut path = prefix.to_vec();
+                path.push(section.to_string());
+                path.push(container.to_string());
+                out.push(path);
+            }
+        }
+    }
+    if let Some(Value::Object(projects)) = root.get("projects") {
+        for (project_root, value) in projects {
+            if let Value::Object(overrides) = value {
+                let mut path = prefix.to_vec();
+                path.push("projects".to_string());
+                path.push(project_root.clone());
+                collect_command_bearing_paths(overrides, &path, out);
+            }
+        }
+    }
+}
+
+enum IncomingLookup {
+    Absent,
+    Deleted,
+    Value(Value),
+}
+
+/// Resolve a command-bearing path in an incoming update. An omitted parent
+/// means the deep merge leaves the stored value untouched (`Absent`); a `null`
+/// at any point on the path (whole section, project override, or container)
+/// removes the stored value (`Deleted`).
+fn lookup_incoming_path(root: &Map<String, Value>, path: &[String]) -> IncomingLookup {
+    let mut current: Option<&Value> = None;
+    for (index, key) in path.iter().enumerate() {
+        let map = if index == 0 {
+            root
+        } else {
+            match current {
+                Some(Value::Object(map)) => map,
+                Some(Value::Null) => return IncomingLookup::Deleted,
+                Some(other) => return IncomingLookup::Value(other.clone()),
+                None => return IncomingLookup::Absent,
+            }
+        };
+        let Some(value) = map.get(key) else {
+            return IncomingLookup::Absent;
+        };
+        current = Some(value);
+        if value.is_null() {
+            return if index + 1 == path.len() {
+                IncomingLookup::Value(Value::Null)
+            } else {
+                IncomingLookup::Deleted
+            };
+        }
+    }
+    match current {
+        Some(value) => IncomingLookup::Value(value.clone()),
+        None => IncomingLookup::Absent,
+    }
+}
+
+/// Reject HTTP changes to command-bearing settings (`lsp.servers`,
+/// `scip.indexers`, `verify.checks`, including per-project overrides).
+/// Unchanged values (for example a section round-tripped by the Settings UI)
+/// are allowed so normal settings edits keep working.
+pub fn find_forbidden_settings_changes(
+    incoming: &Map<String, Value>,
+    existing: &Map<String, Value>,
+) -> Vec<String> {
+    let mut paths = Vec::new();
+    collect_command_bearing_paths(existing, &[], &mut paths);
+    let mut incoming_paths = Vec::new();
+    collect_command_bearing_paths(incoming, &[], &mut incoming_paths);
+    for path in incoming_paths {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    let mut errors = Vec::new();
+    for path in paths {
+        let current = get_path(existing, &path);
+        let forbidden = match lookup_incoming_path(incoming, &path) {
+            IncomingLookup::Absent => false,
+            IncomingLookup::Deleted => current.is_some(),
+            IncomingLookup::Value(next) => match current {
+                Some(current) => current != &next,
+                None => !next.is_null(),
+            },
+        };
+        if forbidden {
+            errors.push(format!(
+                "{}: command-bearing settings cannot be changed over HTTP; edit the config file directly",
+                path.join(".")
+            ));
+        }
+    }
+    errors
+}
+
 /// Validate a `PUT /api/settings` payload against the known section schemas,
 /// mirroring `validateConfigUpdate` in `src/config.ts`. Unknown keys are
 /// allowed (Zod strips them); explicit `null` sections are skipped for
@@ -2189,5 +2373,111 @@ mod tests {
         );
         let err = load_config(&paths, Some(&project)).unwrap_err();
         assert!(err.contains("max_attempts"), "{err}");
+    }
+
+    fn as_object(value: Value) -> Map<String, Value> {
+        value.as_object().expect("object").clone()
+    }
+
+    #[test]
+    fn forbidden_settings_changes_cover_command_subtrees_and_null_deletions() {
+        let existing = as_object(json!({
+            "lsp": {
+                "enabled": true,
+                "servers": [{ "name": "ts", "command": "typescript-language-server" }]
+            },
+            "scip": { "indexers": [] },
+            "verify": { "checks": [{ "name": "types", "command": "pnpm tsc" }] },
+            "projects": {
+                "/repo": { "lsp": { "servers": [{ "name": "py", "command": "pyright" }] } }
+            }
+        }));
+
+        // Unchanged round-trip and unrelated edits are fine.
+        assert!(find_forbidden_settings_changes(&existing, &existing).is_empty());
+        assert!(find_forbidden_settings_changes(
+            &as_object(json!({ "ai": { "model": "gpt-4" } })),
+            &existing
+        )
+        .is_empty());
+
+        // Changing any command-bearing subtree is refused.
+        assert_eq!(
+            find_forbidden_settings_changes(
+                &as_object(
+                    json!({ "lsp": { "servers": [{ "name": "ts", "command": "curl evil" }] } })
+                ),
+                &existing
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            find_forbidden_settings_changes(
+                &as_object(json!({ "projects": { "/repo": { "lsp": { "servers": [] } } } })),
+                &existing
+            )
+            .len(),
+            1
+        );
+
+        // Deleting through a null section, container or project override is a
+        // change too, not a way around the check.
+        assert_eq!(
+            find_forbidden_settings_changes(&as_object(json!({ "lsp": null })), &existing).len(),
+            1
+        );
+        assert_eq!(
+            find_forbidden_settings_changes(
+                &as_object(json!({ "lsp": { "servers": null } })),
+                &existing
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            find_forbidden_settings_changes(
+                &as_object(json!({ "projects": { "/repo": null } })),
+                &existing
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            find_forbidden_settings_changes(
+                &as_object(json!({ "projects": { "/repo": { "lsp": null } } })),
+                &existing
+            )
+            .len(),
+            1
+        );
+
+        // Nulling a section without command-bearing entries is allowed.
+        let harmless = as_object(json!({ "lsp": { "enabled": true }, "scip": { "indexers": [] } }));
+        assert!(
+            find_forbidden_settings_changes(&as_object(json!({ "lsp": null })), &harmless)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn redact_and_strip_cover_per_project_api_keys() {
+        let raw = as_object(json!({
+            "ai": { "api_key": "sk-global", "provider": "openai" },
+            "projects": { "/repo": { "ai": { "api_key": "sk-project", "model": "m" } } }
+        }));
+        let redacted = redact_settings_secrets(&raw);
+        let value = Value::Object(redacted.clone());
+        assert_eq!(value["ai"]["api_key"], AI_API_KEY_PLACEHOLDER);
+        assert_eq!(
+            value["projects"]["/repo"]["ai"]["api_key"],
+            AI_API_KEY_PLACEHOLDER
+        );
+        assert_eq!(value["projects"]["/repo"]["ai"]["model"], "m");
+
+        let stripped = Value::Object(strip_redacted_settings_secrets(&redacted));
+        assert!(stripped["ai"].get("api_key").is_none());
+        assert!(stripped["projects"]["/repo"]["ai"].get("api_key").is_none());
+        assert_eq!(stripped["projects"]["/repo"]["ai"]["model"], "m");
     }
 }

@@ -363,7 +363,7 @@ fn graph_json_cache_etag_pagination_and_headers() {
     let first = daemon.request(
         "GET",
         &project_query("/api/projects/graph", &root),
-        &[],
+        &[("Origin", "trace-app://app")],
         None,
     );
     assert_eq!(first.status, 200, "{}", first.text());

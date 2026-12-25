@@ -218,10 +218,16 @@ pub fn run_index_file(paths: &Paths, file: PathBuf, wait: bool) -> Result<i32> {
         };
         let body = json!({ "project": project_root, "path": file_str }).to_string();
         let timeout = Duration::from_millis(if wait { 120_000 } else { 2_000 });
-        match http::request(
+        let token = trace_config::paths::read_daemon_token(paths);
+        let auth_headers: Vec<(&str, &str)> = token
+            .as_deref()
+            .map(|token| vec![("X-Trace-Token", token)])
+            .unwrap_or_default();
+        match http::request_with_headers(
             paths.default_daemon_port,
             "POST",
             path,
+            &auth_headers,
             Some(&body),
             timeout,
         ) {

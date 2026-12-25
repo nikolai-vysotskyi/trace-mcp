@@ -186,11 +186,12 @@ impl ProxyBackend {
             );
         }
         let path = format!("/api/clients?id={}", client::url_encode(&self.client_id));
+        let auth = self.auth_headers();
         let _ = client::request(
             self.port,
             "DELETE",
             &path,
-            &[],
+            &auth,
             None,
             Duration::from_millis(REGISTER_TIMEOUT_MS),
         );
@@ -627,6 +628,14 @@ impl ProxyBackend {
         path
     }
 
+    /// Bearer token headers for state-changing `/api/*` calls. Empty when the
+    /// daemon has not written its token file yet (older daemon).
+    fn auth_headers(&self) -> Vec<(String, String)> {
+        trace_config::paths::read_daemon_token(&self.paths)
+            .map(|token| vec![("X-Trace-Token".to_string(), token)])
+            .unwrap_or_default()
+    }
+
     fn mcp_headers(&self, session_id: Option<&str>) -> Vec<(String, String)> {
         let mut headers = vec![
             ("Content-Type".to_string(), "application/json".to_string()),
@@ -708,7 +717,8 @@ impl ProxyBackend {
 
     /// Best-effort project + client registration with the daemon.
     fn register_with_daemon(&self) {
-        let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        headers.extend(self.auth_headers());
         let project_body = json!({ "root": self.project_root }).to_string();
         let _ = client::request(
             self.port,

@@ -9,6 +9,7 @@ import { resolveDeepestKnownRoot } from '../../subproject/resolve.js';
 import { isTransientError, withRetry } from '../../utils/retry.js';
 import { LOAD_TOOLS_HINT, expandLoadRequest, planToolLoad } from '../../server/tool-surface.js';
 import { listPresets } from '../../tools/project/presets.js';
+import { daemonAuthHeaders } from '../daemon-token.js';
 import type { Backend } from './types.js';
 
 /** An independent nested checkout must not inherit its container's index. */
@@ -264,7 +265,10 @@ export class ProxyBackend implements Backend {
     this.stopping = true;
     const { daemonUrl, clientId } = this.opts;
     // Best-effort client unregister (don't block on this).
-    fetch(`${daemonUrl}/api/clients?id=${clientId}`, { method: 'DELETE' }).catch(() => {});
+    fetch(`${daemonUrl}/api/clients?id=${clientId}`, {
+      method: 'DELETE',
+      headers: daemonAuthHeaders(),
+    }).catch(() => {});
     try {
       await this.httpTransport?.close();
     } catch (err) {
@@ -778,7 +782,7 @@ export class ProxyBackend implements Backend {
     // handshake open indefinitely (TRA-704).
     await fetch(`${daemonUrl}/api/projects`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders() },
       body: JSON.stringify({ root: projectRoot }),
       signal: AbortSignal.timeout(REGISTER_TIMEOUT_MS),
     }).catch(() => {
@@ -787,7 +791,7 @@ export class ProxyBackend implements Backend {
     // Client registration for the menu bar UI.
     fetch(`${daemonUrl}/api/clients`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders() },
       body: JSON.stringify({
         id: clientId,
         project: projectRoot,

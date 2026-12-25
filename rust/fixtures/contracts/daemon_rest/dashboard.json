@@ -13,10 +13,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "projects": [
             {
@@ -43,15 +39,14 @@
       "route": "POST /api/dashboard/refresh",
       "request": {
         "method": "POST",
-        "path": "/api/dashboard/refresh"
+        "path": "/api/dashboard/refresh",
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
+        }
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }

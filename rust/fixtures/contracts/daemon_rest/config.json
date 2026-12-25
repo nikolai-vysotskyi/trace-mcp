@@ -13,10 +13,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "settings": {
             "ai": {
@@ -83,8 +79,14 @@
                 "prune_interval": 100
               },
               "mapping": {
-                "fqn_attributes": ["code.function", "code.namespace", "code.filepath"],
-                "route_patterns": ["^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"]
+                "fqn_attributes": [
+                  "code.function",
+                  "code.namespace",
+                  "code.filepath"
+                ],
+                "route_patterns": [
+                  "^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"
+                ]
               }
             },
             "topology": {
@@ -96,6 +98,12 @@
               "enabled": true,
               "fail_on": "error",
               "rules": {}
+            },
+            "verify": {
+              "enabled": true,
+              "max_attempts": 3,
+              "run_detected": true,
+              "timeout_ms": 60000
             },
             "tools": {
               "preset": "minimal",
@@ -228,17 +236,14 @@
         "method": "PUT",
         "path": "/api/settings",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {}
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "updated",
           "settings": {
@@ -306,8 +311,14 @@
                 "prune_interval": 100
               },
               "mapping": {
-                "fqn_attributes": ["code.function", "code.namespace", "code.filepath"],
-                "route_patterns": ["^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"]
+                "fqn_attributes": [
+                  "code.function",
+                  "code.namespace",
+                  "code.filepath"
+                ],
+                "route_patterns": [
+                  "^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\s+(.+)$"
+                ]
               }
             },
             "topology": {
@@ -319,6 +330,12 @@
               "enabled": true,
               "fail_on": "error",
               "rules": {}
+            },
+            "verify": {
+              "enabled": true,
+              "max_attempts": 3,
+              "run_detected": true,
+              "timeout_ms": 60000
             },
             "tools": {
               "preset": "minimal",

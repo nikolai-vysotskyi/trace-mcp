@@ -9,6 +9,23 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${TRACE_MCP_DAEMON_PORT:-3741}"
+
+# State home precedence matches src/global.ts; state-changing /api routes
+# require the per-install token.
+trace_state_home() {
+  local raw="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+  case "$raw" in
+    "~") printf '%s' "$HOME" ;;
+    "~"/*) printf '%s' "$HOME/${raw#\~/}" ;;
+    "") printf '%s' "$HOME/.trace" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+DAEMON_TOKEN=""
+if [[ -f "$(trace_state_home)/daemon-token" ]]; then
+  DAEMON_TOKEN=$(tr -d '\r\n' < "$(trace_state_home)/daemon-token" 2>/dev/null || true)
+fi
+export TRACE_DAEMON_TOKEN="$DAEMON_TOKEN"
 TARGET="src/cli.ts"   # ~2400 lines, real-world
 
 # Use a sandboxed copy of the file we're allowed to touch.
@@ -16,10 +33,11 @@ SANDBOX_TARGET="src/util/debounce.ts"
 
 reindex() {
   python3 -c "
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 body = json.dumps({'project': '$ROOT', 'path': '$1'})
 t0 = time.perf_counter()
 r = subprocess.run(['curl','-sS','-X','POST','-H','Content-Type: application/json','-d',body,
+                    '-H','X-Trace-Token: ' + os.environ.get('TRACE_DAEMON_TOKEN',''),
                     'http://127.0.0.1:${PORT}/api/projects/reindex-file?wait=1', '-w', '%{http_code}'],
                    capture_output=True, text=True)
 t1 = time.perf_counter()

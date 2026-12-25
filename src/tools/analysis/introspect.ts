@@ -888,15 +888,18 @@ export function getUntestedSymbols(
   level: TestReachFilter = 'unreached',
 ): GetUntestedSymbolsResult {
   // ── 1. Query all symbols with file paths ──────────────────────────────────
-  const likeClause = filePattern
-    ? `AND f.path LIKE '${filePattern.replace(/\*/g, '%').replace(/\?/g, '_')}'`
-    : '';
+  // Bind the pattern: interpolating it into the LIKE literal let a quote in
+  // `file_pattern` break out of the string and inject SQL.
+  const likeClause = filePattern ? 'AND f.path LIKE ?' : '';
 
   // Filter at the SQL layer so counts AND top-N are both clean. We use a
   // parameterised IN-list bound to CODE_LANGUAGES (no string interpolation of
   // language names — keeps the query injection-safe even if the set grows).
   let languageClause = '';
   const params: string[] = [];
+  if (filePattern) {
+    params.push(filePattern.replace(/\*/g, '%').replace(/\?/g, '_'));
+  }
   if (!includeNonCode) {
     const placeholders = Array.from(CODE_LANGUAGES, () => '?').join(',');
     languageClause = `AND f.language IN (${placeholders})`;

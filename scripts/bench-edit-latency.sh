@@ -29,6 +29,28 @@ TARGET_FILE="$ROOT/src/util/debounce.ts"
 PORT="${TRACE_MCP_DAEMON_PORT:-3741}"
 ITERS="${BENCH_ITERS:-10}"
 
+# State home precedence matches src/global.ts; state-changing /api routes
+# require the per-install token.
+trace_state_home() {
+  local raw="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+  case "$raw" in
+    "~") printf '%s' "$HOME" ;;
+    "~"/*) printf '%s' "$HOME/${raw#\~/}" ;;
+    "") printf '%s' "$HOME/.trace" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+DAEMON_TOKEN=""
+read_daemon_token() {
+  local file
+  file="$(trace_state_home)/daemon-token"
+  DAEMON_TOKEN=""
+  if [[ -f "$file" ]]; then
+    DAEMON_TOKEN=$(tr -d '\r\n' < "$file" 2>/dev/null || true)
+  fi
+}
+read_daemon_token
+
 if [[ ! -f "$CLI" ]]; then
   echo "ERROR: $CLI not found. Run 'pnpm run build' first." >&2
   exit 1
@@ -135,6 +157,9 @@ echo
 # --- C) Curl direct --------------------------------------------------------
 
 echo "=== C) Curl direct — lower bound HTTP RTT to /api/projects/reindex-file ==="
+# The daemon for scenario C was started in B; read its token now (A may have
+# run before any daemon created the file).
+read_daemon_token
 if ! daemon_up; then
   echo "Daemon not up, skipping."
   CURL_SAMPLES=""
@@ -143,6 +168,7 @@ else
   CURL_SAMPLES=""
   for i in $(seq 1 "$ITERS"); do
     ms=$(time_ms curl -fsS -X POST -H 'Content-Type: application/json' \
+      -H "X-Trace-Token: ${DAEMON_TOKEN}" \
       -d "$BODY" "http://127.0.0.1:${PORT}/api/projects/reindex-file?wait=1")
     CURL_SAMPLES+="$ms "
     printf "  iter %2d: %4d ms\n" "$i" "$ms"

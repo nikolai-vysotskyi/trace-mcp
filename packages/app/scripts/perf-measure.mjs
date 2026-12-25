@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { daemonAuthHeaders } from '../../../scripts/daemon-token.mjs';
 import {
   cpuOverWindow,
   fitGrowth,
@@ -533,7 +534,10 @@ async function daemon(method, pathname, body, attempt = 0) {
   try {
     const res = await fetch(DAEMON + pathname, {
       method,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...daemonAuthHeaders(DATA_DIR),
+      },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });
@@ -601,7 +605,7 @@ async function runWorkload({ minutes, opens, settleMinutes }) {
   const indexStart = Date.now();
   const fixture = ensureFixture(pin);
   const index_s = round((Date.now() - indexStart) / 1000, 1);
-  const rendererUrl = `file://${path.join(appDir, 'dist', 'renderer', 'index.html')}?view=project&root=${encodeURIComponent(fixture)}`;
+  const rendererUrl = `trace-app://app/index.html?view=project&root=${encodeURIComponent(fixture)}`;
   const durations = { open_project: [], search: [], switch_view: [] };
   // The workload window is never focused, and Chromium throttles timers and
   // rAF in an occluded renderer — which would stall the driver, not just slow
@@ -634,7 +638,7 @@ async function runWorkload({ minutes, opens, settleMinutes }) {
     await cdp.send('HeapProfiler.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: DRIVER });
     // Point the renderer's hardcoded :3741 at the daemon under test. Only daemon
-    // requests match the pattern; assets and the file:// document are untouched.
+    // requests match the pattern; assets and the trace-app:// document are untouched.
     cdp.onFetchPaused = ({ requestId, request }) => {
       cdp
         .send('Fetch.continueRequest', {

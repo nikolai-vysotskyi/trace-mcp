@@ -45,7 +45,7 @@ use crate::analysis_graph::{
 use crate::analysis_security::scan_security;
 use crate::api::{resolve_project_for_rest, RestResolutionError};
 use crate::daemon::{ProjectRuntime, State};
-use crate::http::{HttpRequest, HttpResponse};
+use crate::http::{self, HttpRequest, HttpResponse};
 use crate::time::{iso8601_from_ms, now_ms, parse_iso8601_ms};
 
 // ── Entry point ──────────────────────────────────────────────────────────
@@ -585,7 +585,9 @@ fn send_cached_entry(request: &HttpRequest, entry: &CacheEntry, hit: bool) -> Ht
     for (key, value) in &entry.headers {
         response.set_header(key, value);
     }
-    response.set_header("Access-Control-Expose-Headers", EXPOSE_CACHED_HEADERS);
+    if http::response_origin().is_some() {
+        response.set_header("Access-Control-Expose-Headers", EXPOSE_CACHED_HEADERS);
+    }
     response
 }
 

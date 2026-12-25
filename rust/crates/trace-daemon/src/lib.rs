@@ -20,6 +20,7 @@
 
 pub mod api_core;
 pub mod api_projects_extra;
+pub mod boundary;
 pub mod config;
 pub mod events;
 pub mod http;

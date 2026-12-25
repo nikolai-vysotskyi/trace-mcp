@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { daemonAuthHeaders } from '../../../scripts/daemon-token.mjs';
 import { median, p95, pidOnPort, procStats, round } from './perf-lib.mjs';
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -279,7 +280,7 @@ async function registerFixture(root) {
   execFileSync(process.execPath, [cliPath(), 'index', root], { stdio: 'ignore', env: ENV });
   await fetch(`${DAEMON}/api/projects`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...daemonAuthHeaders(DATA_DIR) },
     body: JSON.stringify({ root }),
   }).catch(() => {});
 }

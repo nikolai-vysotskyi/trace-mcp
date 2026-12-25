@@ -414,6 +414,13 @@ impl Workspace {
     fn path_string(path: &Path) -> String {
         path.to_string_lossy().into_owned()
     }
+
+    /// Per-install daemon token written by the Rust daemon at boot.
+    fn daemon_token(&self) -> String {
+        fs::read_to_string(self.data_dir.join("daemon-token"))
+            .map(|raw| raw.trim().to_string())
+            .unwrap_or_default()
+    }
 }
 
 fn now_ms() -> i64 {
@@ -1234,6 +1241,7 @@ fn substitute_tokens(text: &str, ws: &Workspace) -> String {
         .replace("{{TRACE_MCP_HOME}}", &Workspace::path_string(&ws.data_dir))
         .replace("{{CAPTURE_HOME}}", &Workspace::path_string(&ws.home_dir))
         .replace("{{TEMP_ROOT}}", &Workspace::path_string(&ws.temp_root))
+        .replace("{{TRACE_MCP_TOKEN}}", &ws.daemon_token())
 }
 
 fn substitute_value(value: &Value, ws: &Workspace) -> Value {

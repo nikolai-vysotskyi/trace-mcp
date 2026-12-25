@@ -51,8 +51,27 @@ export {
   resolveRegisteredAncestor,
   sweepEphemeralDbs,
 } from '../registry.js';
-export { loadConfig, loadGlobalConfigRaw, validateConfigUpdate } from '../config.js';
+export {
+  findForbiddenSettingsChanges,
+  loadConfig,
+  loadGlobalConfigRaw,
+  redactSettingsSecrets,
+  stripRedactedSettingsSecrets,
+  validateConfigUpdate,
+} from '../config.js';
 export { saveGlobalSettingsJsonc } from '../config-jsonc.js';
+export {
+  daemonTokenPath,
+  ensureDaemonToken,
+  readDaemonToken,
+} from '../daemon/daemon-token.js';
+export {
+  APP_RENDERER_ORIGIN,
+  buildMcpAllowedHosts,
+  evaluateHttpBoundary,
+  evaluatePreflight,
+  isAllowedOrigin,
+} from '../daemon/http-boundary.js';
 export { buildHealthPayload, withMissingRoots } from '../daemon/health-payload.js';
 export { buildApiProjectsList } from '../daemon/api-projects-payload.js';
 export { DaemonIdleMonitor } from '../daemon/idle-monitor.js';

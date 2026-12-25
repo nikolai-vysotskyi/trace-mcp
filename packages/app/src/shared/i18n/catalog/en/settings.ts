@@ -112,6 +112,7 @@ export const settings = {
   'models.failed': 'Failed to fetch models',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (check API key)',
+  'models.storedKey': 'Stored API key is hidden — re-enter it to load models',
 
   /* ── Per-project overrides ─────────────────────────────────────────── */
   'projects.title': 'Per-project overrides',

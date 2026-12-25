@@ -193,6 +193,29 @@ it('aborts the in-flight model fetch when the settings tab unmounts', async () =
   expect(signal?.aborted).toBe(true);
 });
 
+/* GET /api/settings masks a stored ai.api_key with a placeholder. Sending that
+   placeholder to a provider's /models endpoint always fails with 401, so the
+   model picker must wait for a newly entered key instead of discovering with
+   the redacted value. */
+it('does not call provider discovery with the redacted placeholder key', async () => {
+  const ai = SETTINGS.settings.ai as Record<string, unknown>;
+  const previousProvider = ai.provider;
+  ai.provider = 'openai';
+  ai.api_key = '__TRACE_API_KEY_REDACTED__'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key -- fixed redaction marker, not a credential.
+  const fetchMock = vi.fn(() => Promise.resolve(new Response('{}')));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: /^AI and embeddings/ }));
+    expect(await screen.findByRole('heading', { name: 'AI and embeddings', level: 2 })).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    ai.provider = previousProvider;
+    delete ai.api_key;
+  }
+});
+
 /* An absent key IS the default — the daemon applies the default when the key
    is missing. Counting it as "modified" marked almost every section, which was
    survivable while the signal was an unexplained dot and is not once the row

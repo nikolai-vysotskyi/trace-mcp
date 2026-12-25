@@ -99,6 +99,7 @@ export const settings = {
   'models.failed': 'Modelle konnten nicht abgerufen werden',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (API-Schlüssel prüfen)',
+  'models.storedKey': 'API-Schlüssel ist gespeichert und verborgen — erneut eingeben, um Modelle zu laden',
 
   /* ── Per-project overrides ─────────────────────────────────────────── */
   'projects.title': 'Projektspezifische Überschreibungen',
