@@ -1,17 +1,20 @@
 /**
  * @vitest-environment jsdom
  */
-import { fireEvent, render, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COLUMN_SPECS,
   COLUMN_WIDTHS_STORAGE_KEY,
   DEFAULT_COLUMN_WIDTHS,
   KEYBOARD_RESIZE_STEP,
+  MIN_SCROLL_WINDOW,
+  PINNED_COLUMN_KEYS,
   ROW_H,
   WINDOW_THRESHOLD,
   WorkspaceTableView,
   clampColumnWidth,
+  clampColumnWidths,
   loadColumnWidths,
   maxColumnWidth,
   saveColumnWidths,
@@ -228,7 +231,10 @@ describe('visibleRange', () => {
 
 // ── Resizable columns ────────────────────────────────────────────────────
 
-function renderResizableTable(onSort: (key: SortKey) => void = () => {}) {
+function renderResizableTable(
+  onSort: (key: SortKey) => void = () => {},
+  onOpen: (root: string) => void = () => {},
+) {
   const { container } = render(
     <WorkspaceTableView
       projects={[PROJECT]}
@@ -239,7 +245,7 @@ function renderResizableTable(onSort: (key: SortKey) => void = () => {}) {
       selected={new Set()}
       onSelectChange={() => {}}
       onSelectAll={() => {}}
-      onOpen={() => {}}
+      onOpen={onOpen}
       onReindex={() => {}}
       onRemove={() => {}}
       canMutate
@@ -262,6 +268,10 @@ function resizeHandle(container: HTMLElement, key: string): HTMLElement {
 
 describe('WorkspaceTableView column resizing', () => {
   beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('starts from fixed-layout default widths and a colgroup for every column', () => {
     const container = renderResizableTable();
@@ -411,6 +421,143 @@ describe('WorkspaceTableView column resizing', () => {
     expect(colWidth(container, 'project')).toBe(maxColumnWidth('project', 0));
     fireEvent.keyDown(handle, { key: 'Home' });
     expect(colWidth(container, 'project')).toBe(160);
+  });
+
+  it('re-clamps persisted widths against the measured pane and on later resizes', () => {
+    localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify({ project: 900 }));
+    const widthSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(700);
+    let resizeCallback: (() => void) | null = null;
+    class FakeResizeObserver {
+      constructor(cb: () => void) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    const container = renderResizableTable();
+    // 700 pane - 160 scroll window - 32 select - 112 actions = 396.
+    expect(colWidth(container, 'project')).toBeLessThanOrEqual(396);
+    expect(
+      (JSON.parse(localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY)!) as Record<string, number>)
+        .project,
+    ).toBeLessThanOrEqual(396);
+
+    // Shrink the pane: the stored width must be re-clamped again, not kept at
+    // a viewport-spanning sticky column.
+    widthSpy.mockReturnValue(600);
+    act(() => resizeCallback?.());
+    // 600 - 160 - 32 - 112 = 296.
+    expect(colWidth(container, 'project')).toBeLessThanOrEqual(296);
+    expect(
+      (JSON.parse(localStorage.getItem(COLUMN_WIDTHS_STORAGE_KEY)!) as Record<string, number>)
+        .project,
+    ).toBeLessThanOrEqual(296);
+  });
+
+  it('caps pinned columns collectively so the scroll window stays available', () => {
+    // With the other pinned defaults (select 32 + actions 112), a 700px pane
+    // leaves Project at most 700 - 160 - 32 - 112 = 396px.
+    expect(maxColumnWidth('project', 700)).toBe(396);
+    expect(maxColumnWidth('project', 700, { select: 32, actions: 112 })).toBe(396);
+
+    const clamped = clampColumnWidths(
+      { ...DEFAULT_COLUMN_WIDTHS, project: 900, actions: 300 },
+      700,
+    );
+    const pinnedSum = PINNED_COLUMN_KEYS.reduce((sum, key) => sum + clamped[key], 0);
+    expect(pinnedSum).toBeLessThanOrEqual(700 - MIN_SCROLL_WINDOW);
+    expect(clamped.project).toBeGreaterThanOrEqual(160);
+    expect(clamped.actions).toBeGreaterThanOrEqual(104);
+  });
+
+  it('caps a dragged Project column against the other pinned columns at a 700px pane', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(700);
+    const container = renderResizableTable();
+    const handle = resizeHandle(container, 'project');
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 10_000 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10_000 });
+    expect(colWidth(container, 'project')).toBe(396);
+    const pinnedSum = PINNED_COLUMN_KEYS.reduce(
+      (sum, key) => sum + colWidth(container, key),
+      0,
+    );
+    expect(pinnedSum).toBeLessThanOrEqual(700 - MIN_SCROLL_WINDOW);
+  });
+
+  it('places the Actions handle on its leading edge and inverts the drag delta', () => {
+    const container = renderResizableTable();
+    const handle = resizeHandle(container, 'actions');
+    expect(handle.getAttribute('data-resize-edge')).toBe('leading');
+    expect(handle.style.left).toBe('0px');
+    expect(handle.style.right).toBe('auto');
+
+    // Moving the left boundary left widens the right-pinned column.
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 280 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 280 });
+    expect(colWidth(container, 'actions')).toBe(DEFAULT_COLUMN_WIDTHS.actions + 20);
+
+    // Moving it right shrinks it, clamped to the Actions minimum.
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 400 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 400 });
+    expect(colWidth(container, 'actions')).toBe(104);
+
+    // Keyboard follows the same boundary: Left widens, Right narrows.
+    fireEvent.doubleClick(handle);
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(colWidth(container, 'actions')).toBe(DEFAULT_COLUMN_WIDTHS.actions + KEYBOARD_RESIZE_STEP);
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(colWidth(container, 'actions')).toBe(DEFAULT_COLUMN_WIDTHS.actions);
+  });
+
+  it('keeps navigation keys on a separator from moving the cursor or opening a project', () => {
+    const onOpen = vi.fn();
+    const container = renderResizableTable(() => {}, onOpen);
+    const handle = resizeHandle(container, 'project');
+
+    // Unhandled keys are not preventDefault'd, but they must not bubble.
+    expect(fireEvent.keyDown(handle, { key: 'ArrowDown', cancelable: true })).toBe(true);
+    expect(fireEvent.keyDown(handle, { key: 'ArrowUp', cancelable: true })).toBe(true);
+    expect(fireEvent.keyDown(handle, { key: 'Enter', cancelable: true })).toBe(true);
+
+    // If ArrowDown had bubbled, the cursor would be 0 and this Enter on the
+    // scroll wrapper would open the first project.
+    const wrapper = container.firstElementChild as HTMLElement;
+    fireEvent.keyDown(wrapper, { key: 'Enter' });
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('recomputes scroll-edge shades when a column resize changes table overflow', () => {
+    let scrollWidth = 700;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(700);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => scrollWidth);
+    const container = renderResizableTable();
+    const wrapper = container.firstElementChild as HTMLElement;
+    expect(wrapper.style.getPropertyValue('--edge-shade-right')).toBe('transparent');
+
+    scrollWidth = 900;
+    const handle = resizeHandle(container, 'project');
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 340 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 340 });
+    expect(colWidth(container, 'project')).toBe(DEFAULT_COLUMN_WIDTHS.project + 40);
+    expect(wrapper.style.getPropertyValue('--edge-shade-right')).toBe(
+      'var(--scroll-edge-shade)',
+    );
+
+    scrollWidth = 700;
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 300 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 260 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 260 });
+    expect(colWidth(container, 'project')).toBe(DEFAULT_COLUMN_WIDTHS.project);
+    expect(wrapper.style.getPropertyValue('--edge-shade-right')).toBe('transparent');
   });
 
   it('clamps relative to the container and falls back safely without storage', () => {

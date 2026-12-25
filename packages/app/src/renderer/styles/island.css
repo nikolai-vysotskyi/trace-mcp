@@ -1041,6 +1041,10 @@ body.ws-resizing [data-lattice-claude] { pointer-events: none !important; }
 .ws-col-resize:focus-visible::after {
   background: var(--accent);
 }
+.ws-col-resize.is-leading {
+  right: auto;
+  left: 0;
+}
 .ws-col-resize:focus-visible {
   border-radius: 3px;
   box-shadow: var(--focus-ring);

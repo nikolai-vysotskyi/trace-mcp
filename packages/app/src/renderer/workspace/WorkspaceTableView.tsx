@@ -21,6 +21,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type UIEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -133,23 +134,108 @@ const COLUMN_SPEC_BY_KEY = Object.fromEntries(
 
 export const COLUMN_WIDTHS_STORAGE_KEY = 'trace.workspace.columnWidths.v1';
 export const KEYBOARD_RESIZE_STEP = 16;
+/** Minimum scrolling window that must stay visible between the pinned groups. */
+export const MIN_SCROLL_WINDOW = 160;
 
-/** Maximum drag width for a column: a share of the pane, or a generous cap before measurement. */
-export function maxColumnWidth(key: ColumnKey, containerWidth: number): number {
-  const spec = COLUMN_SPEC_BY_KEY[key];
+/** The checkbox, Project and Actions columns are pinned and never scroll. */
+export const PINNED_COLUMN_KEYS = ['select', 'project', 'actions'] as const;
+const PINNED = new Set<ColumnKey>(PINNED_COLUMN_KEYS);
+
+function baseMaxWidth(spec: ColumnSpec, containerWidth: number): number {
   if (containerWidth > 0) {
     return Math.max(spec.minWidth, Math.round(containerWidth * spec.maxRatio));
   }
   return Math.max(spec.minWidth, spec.defaultWidth * 4);
 }
 
-export function clampColumnWidth(key: ColumnKey, width: number, containerWidth: number): number {
+/**
+ * Maximum width for a column: its own ratio cap, and for a pinned column the
+ * remaining pane budget after the other pinned columns and the scroll window.
+ * Pinned columns overlap each other when their sum passes the pane, so they
+ * have to be capped collectively rather than one ratio at a time.
+ */
+export function maxColumnWidth(
+  key: ColumnKey,
+  containerWidth: number,
+  widths?: Partial<ColumnWidths>,
+): number {
+  const spec = COLUMN_SPEC_BY_KEY[key];
+  const ratioMax = baseMaxWidth(spec, containerWidth);
+  if (containerWidth <= 0 || !PINNED.has(key)) return ratioMax;
+
+  const pinnedSpecs = PINNED_COLUMN_KEYS.map((k) => COLUMN_SPEC_BY_KEY[k]);
+  const pinnedMinSum = pinnedSpecs.reduce((sum, s) => sum + s.minWidth, 0);
+  const budget = Math.max(pinnedMinSum, containerWidth - MIN_SCROLL_WINDOW);
+  const otherPinned = pinnedSpecs.reduce((sum, s) => {
+    if (s.key === key) return sum;
+    const value = widths?.[s.key];
+    return (
+      sum +
+      (typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(s.minWidth, value)
+        : s.defaultWidth)
+    );
+  }, 0);
+  const pinnedMax = Math.max(spec.minWidth, budget - otherPinned);
+  return Math.min(ratioMax, pinnedMax);
+}
+
+function clampToBaseMax(key: ColumnKey, width: number, containerWidth: number): number {
   const spec = COLUMN_SPEC_BY_KEY[key];
   if (!Number.isFinite(width)) return spec.defaultWidth;
-  return Math.min(
-    maxColumnWidth(key, containerWidth),
-    Math.max(spec.minWidth, Math.round(width)),
-  );
+  const max = baseMaxWidth(spec, containerWidth);
+  return Math.min(max, Math.max(spec.minWidth, Math.round(width)));
+}
+
+export function clampColumnWidth(
+  key: ColumnKey,
+  width: number,
+  containerWidth: number,
+  widths?: Partial<ColumnWidths>,
+): number {
+  const spec = COLUMN_SPEC_BY_KEY[key];
+  if (!Number.isFinite(width)) return spec.defaultWidth;
+  const max = maxColumnWidth(key, containerWidth, widths);
+  return Math.min(max, Math.max(spec.minWidth, Math.round(width)));
+}
+
+/**
+ * Re-clamp every column for a measured pane width. Pinned columns are reduced
+ * collectively (largest excess above minimum first) until their sum leaves at
+ * least {@link MIN_SCROLL_WINDOW} for the scrolling middle columns.
+ */
+export function clampColumnWidths(widths: ColumnWidths, containerWidth: number): ColumnWidths {
+  const next: ColumnWidths = { ...widths };
+  for (const spec of COLUMN_SPECS) {
+    next[spec.key] = clampToBaseMax(spec.key, widths[spec.key], containerWidth);
+  }
+  if (containerWidth <= 0) return next;
+
+  const pinnedSpecs = PINNED_COLUMN_KEYS.map((k) => COLUMN_SPEC_BY_KEY[k]);
+  const pinnedMinSum = pinnedSpecs.reduce((sum, s) => sum + s.minWidth, 0);
+  const budget = Math.max(pinnedMinSum, containerWidth - MIN_SCROLL_WINDOW);
+  const pinnedSum = pinnedSpecs.reduce((sum, s) => sum + next[s.key], 0);
+  let excess = pinnedSum - budget;
+  while (excess > 0) {
+    let candidate: ColumnSpec | null = null;
+    let largestAboveMin = 0;
+    for (const spec of pinnedSpecs) {
+      const aboveMin = next[spec.key] - spec.minWidth;
+      if (aboveMin > largestAboveMin) {
+        largestAboveMin = aboveMin;
+        candidate = spec;
+      }
+    }
+    if (!candidate || largestAboveMin <= 0) break;
+    const cut = Math.min(excess, largestAboveMin);
+    next[candidate.key] -= cut;
+    excess -= cut;
+  }
+  return next;
+}
+
+function sameWidths(a: ColumnWidths, b: ColumnWidths): boolean {
+  return COLUMN_SPECS.every((spec) => a[spec.key] === b[spec.key]);
 }
 
 function defaultStorage(): Storage | null {
@@ -173,7 +259,7 @@ export function loadColumnWidths(storage?: Storage | null): ColumnWidths {
     for (const spec of COLUMN_SPECS) {
       const value = record[spec.key];
       if (typeof value === 'number' && Number.isFinite(value)) {
-        widths[spec.key] = clampColumnWidth(spec.key, value, 0);
+        widths[spec.key] = clampToBaseMax(spec.key, value, 0);
       }
     }
   } catch {
@@ -247,17 +333,23 @@ interface ColumnResizeHandleProps {
   width: number;
   minWidth: number;
   maxWidth: number;
+  /**
+   * Which edge of the column carries the handle. Trailing (right) for ordinary
+   * columns; leading (left) for the right-pinned Actions column, whose right
+   * edge is glued to the viewport. The leading edge also inverts the drag delta.
+   */
+  resizeEdge?: 'trailing' | 'leading';
   onResize: (next: number) => void;
   onReset: () => void;
 }
 
 /**
- * Drag handle on a column header's trailing edge. Pointer capture keeps the
- * drag alive outside the 7px target; double-click restores the default; the
- * arrow keys resize from the keyboard (Shift for a larger step).
+ * Drag handle on a column header's moving edge. Pointer capture keeps the drag
+ * alive outside the 7px target; double-click restores the default; the arrow
+ * keys resize from the keyboard (Shift for a larger step).
  *
  * Every pointer/key/click path stops propagation so grabbing a header edge
- * never also toggles the column's sort.
+ * never also toggles the column's sort or bubbles navigation keys to the list.
  */
 function ColumnResizeHandle({
   columnKey,
@@ -265,11 +357,16 @@ function ColumnResizeHandle({
   width,
   minWidth,
   maxWidth,
+  resizeEdge = 'trailing',
   onResize,
   onReset,
 }: ColumnResizeHandleProps) {
   const { t } = useTranslation('workspace');
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const leading = resizeEdge === 'leading';
+  // Positive delta means "grow" for a trailing handle, "shrink" for a leading
+  // one (the left edge moving left widens the right-pinned column).
+  const deltaDirection = leading ? -1 : 1;
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
     if (e.button !== 0) return;
@@ -289,7 +386,7 @@ function ColumnResizeHandle({
     if (!d || !Number.isFinite(e.clientX)) return;
     e.preventDefault();
     e.stopPropagation();
-    onResize(d.startWidth + (e.clientX - d.startX));
+    onResize(d.startWidth + deltaDirection * (e.clientX - d.startX));
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLSpanElement>) => {
@@ -305,14 +402,16 @@ function ColumnResizeHandle({
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
+    // Every key stays on the separator: unhandled keys (ArrowDown/Up, Enter,
+    // Tab, …) must not fall through to the scroll wrapper's row-cursor handler.
+    e.stopPropagation();
     const step = e.shiftKey ? KEYBOARD_RESIZE_STEP * 2 : KEYBOARD_RESIZE_STEP;
-    if (e.key === 'ArrowLeft') onResize(width - step);
-    else if (e.key === 'ArrowRight') onResize(width + step);
+    if (e.key === 'ArrowLeft') onResize(width - deltaDirection * step);
+    else if (e.key === 'ArrowRight') onResize(width + deltaDirection * step);
     else if (e.key === 'Home') onResize(minWidth);
     else if (e.key === 'End') onResize(maxWidth);
     else return;
     e.preventDefault();
-    e.stopPropagation();
   };
 
   return (
@@ -325,7 +424,9 @@ function ColumnResizeHandle({
       aria-valuemax={Math.round(maxWidth)}
       tabIndex={0}
       data-column-resize={columnKey}
-      className="ws-col-resize"
+      data-resize-edge={resizeEdge}
+      className={`ws-col-resize${leading ? ' is-leading' : ''}`}
+      style={leading ? { left: 0, right: 'auto' } : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
@@ -667,7 +768,12 @@ export function WorkspaceTableView({
 
   const setColumnWidth = (key: ColumnKey, next: number) => {
     setWidths((prev) => {
-      const width = clampColumnWidth(key, next, scrollRef.current?.clientWidth ?? containerW);
+      const width = clampColumnWidth(
+        key,
+        next,
+        scrollRef.current?.clientWidth ?? containerW,
+        prev,
+      );
       return prev[key] === width ? prev : { ...prev, [key]: width };
     });
   };
@@ -684,10 +790,21 @@ export function WorkspaceTableView({
     columnKey: key,
     width: widths[key],
     minWidth: COLUMN_SPEC_BY_KEY[key].minWidth,
-    maxWidth: maxColumnWidth(key, containerW),
+    maxWidth: maxColumnWidth(key, containerW, widths),
     onResize: (next: number) => setColumnWidth(key, next),
     onReset: () => resetColumnWidth(key),
   });
+
+  /* Re-clamp persisted/dragged widths whenever the pane is measured or
+     resized. A wide Project width is sticky-left: left alone at a narrow pane
+     it would span the viewport and push its own handle off screen. */
+  useLayoutEffect(() => {
+    if (containerW <= 0) return;
+    setWidths((prev) => {
+      const clamped = clampColumnWidths(prev, containerW);
+      return sameWidths(prev, clamped) ? prev : clamped;
+    });
+  }, [containerW]);
 
   /* Measured on mount and on every resize, not only on scroll: whether the
      table overflows is a function of the pane's width, and narrowing the window
@@ -696,22 +813,48 @@ export function WorkspaceTableView({
     const el = scrollRef.current;
     if (!el) return;
     const measure = () => {
-      setContainerW(el.clientWidth);
+      const width = el.clientWidth;
+      setContainerW(width);
+      if (width > 0) {
+        setWidths((prev) => {
+          const clamped = clampColumnWidths(prev, width);
+          return sameWidths(prev, clamped) ? prev : clamped;
+        });
+      }
       setViewportH(el.clientHeight);
-      setEdges(scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth));
+      const next = scrollEdges(el.scrollLeft, el.scrollWidth, width);
+      setEdges((prev) =>
+        prev.left === next.left && prev.right === next.right ? prev : next,
+      );
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener('resize', measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
   }, []);
+
+  /* Column resizing changes scrollWidth without resizing the pane or firing a
+     scroll event, so the pinned-edge shades recompute on every width change. */
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const next = scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  }, [widths, totalWidth]);
 
   const handleScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     setScrollTop(el.scrollTop);
     setViewportH(el.clientHeight);
-    setEdges(scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth));
+    const next = scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
     onScroll?.(el.scrollTop);
   };
 
@@ -756,6 +899,9 @@ export function WorkspaceTableView({
       }
       onScroll={handleScroll}
       onKeyDown={(e) => {
+        // A focused column resize separator owns its keys; none of them are
+        // list navigation (the separator also stops propagation itself).
+        if ((e.target as HTMLElement | null)?.closest?.('[data-column-resize]')) return;
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           moveCursor(1);
@@ -881,7 +1027,11 @@ export function WorkspaceTableView({
               title={t('colActions')}
             >
               <span className="block truncate">{t('colActions')}</span>
-              <ColumnResizeHandle columnLabel={t('colActions')} {...columnProps('actions')} />
+              <ColumnResizeHandle
+                columnLabel={t('colActions')}
+                resizeEdge="leading"
+                {...columnProps('actions')}
+              />
             </th>
           </tr>
         </thead>

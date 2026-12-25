@@ -32,7 +32,7 @@ import { AddProjectControl } from './AddProjectControl';
 import { BulkActionsBar } from './BulkActionsBar';
 import { WorkspaceCompactView } from './WorkspaceCompactView';
 import { WorkspaceHeader } from './WorkspaceHeader';
-import { ROW_H, WorkspaceTableView } from './WorkspaceTableView';
+import { MIN_SCROLL_WINDOW, ROW_H, WorkspaceTableView } from './WorkspaceTableView';
 import { SkeletonTableRows } from './components/Skeleton';
 import {
   EMPTY_FILTER,
@@ -97,8 +97,6 @@ const KPI_COUNT = 6;
 
 /** Table columns that are pinned and never scroll: checkbox, Project, Actions. */
 const FROZEN_COLS_W = 32 + 240 + 112;
-/** Narrower than this and the scroll window shows less than one whole column. */
-const MIN_SCROLL_WINDOW = 160;
 
 /**
  * Below this pane width the table has nowhere to live. Its frozen columns never
