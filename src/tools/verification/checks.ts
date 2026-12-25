@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeRelPath } from './patch-plan.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
+import { detectWebQualityChecks } from './web-checks.js';
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
 export const MAX_CHECK_TIMEOUT_MS = 180_000;
@@ -108,12 +109,14 @@ interface PhpProbe {
   version: PhpVersion | null;
 }
 
-function probePhp(bin: string): PhpProbe {
+function probePhp(bin: string, cwd?: string): PhpProbe {
+  const cwdOpt = cwd ? { cwd } : {};
   try {
     const result = spawnSync(bin, ['-r', 'echo PHP_VERSION;'], {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...cwdOpt,
     });
     if (result.error) {
       const code = (result.error as NodeJS.ErrnoException).code;
@@ -125,6 +128,7 @@ function probePhp(bin: string): PhpProbe {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...cwdOpt,
     });
     if (fallback.error) return { exists: true, version };
     return { exists: true, version: version ?? parsePhpVersion(String(fallback.stdout ?? '')) };
@@ -161,7 +165,7 @@ function isPhpProject(treeDir: string | undefined): boolean {
  */
 export function resolvePhpInterpreter(treeDir?: string): string {
   if (!isPhpProject(treeDir)) return 'php';
-  const pathProbe = probePhp('php');
+  const pathProbe = probePhp('php', treeDir);
   if (pathProbe.exists && pathProbe.version === null) return 'php';
 
   const requirement = composerPhpMinimum(treeDir);
@@ -180,7 +184,8 @@ export function resolvePhpInterpreter(treeDir?: string): string {
 
   for (const candidate of candidates) {
     if (!isExecutableFile(candidate)) continue;
-    const probe = probePhp(candidate);
+    // Probe repo-local wrappers inside the target tree, never the server cwd.
+    const probe = probePhp(candidate, treeDir);
     if (!probe.exists || !probe.version) continue;
     if (!satisfies(probe.version)) continue;
     if (!pathProbe.exists) return candidate;
@@ -267,6 +272,132 @@ export function detectPackageScriptChecks(
     });
   }
   return out;
+}
+
+/**
+ * Keep a PHP interpreter path portable for pack persistence: repo-local
+ * interpreters (`bin/php`, `.hermit/bin/php`, ...) are stored relative to the
+ * project so `verify_patch` resolves them inside the isolated copy; host
+ * interpreters such as Herd and bare `php` stay as-is.
+ */
+function phpInterpreterForPack(treeDir: string, interpreter: string): string {
+  if (!path.isAbsolute(interpreter)) return interpreter;
+  const root = path.resolve(treeDir);
+  const abs = path.resolve(interpreter);
+  const rel = path.relative(root, abs);
+  if (rel.length === 0 || rel.startsWith('..') || path.isAbsolute(rel)) return interpreter;
+  return rel.split(path.sep).join('/');
+}
+
+const PHP_TEST_RUNNER_ARGS: ReadonlyArray<readonly string[]> = [
+  ['artisan', 'test'],
+  ['vendor/bin/pest'],
+  ['vendor/bin/phpunit'],
+];
+
+/**
+ * During pack generation do not execute repository-controlled binaries and do
+ * not blindly prefer an executable wrapper over a compatible host runtime.
+ * Store plain `php`; `verify_patch` runs `resolvePhpInterpreter` inside the
+ * isolated copy (suitability + fallback) at verification time.
+ */
+function selectPhpInterpreterWithoutProbe(): string {
+  return 'php';
+}
+
+/** Resolve a pack-persisted interpreter against the isolated verify tree. */
+function resolvePhpTestInterpreter(
+  command: string | string[],
+  treeDir: string | undefined,
+): string | string[] {
+  if (!treeDir || !Array.isArray(command) || command.length < 2) return command;
+  const rest = command.slice(1);
+  const shapeMatches = PHP_TEST_RUNNER_ARGS.some(
+    (shape) => shape.length === rest.length && shape.every((arg, i) => rest[i] === arg),
+  );
+  if (!shapeMatches) return command;
+  const bin = command[0];
+  if (typeof bin !== 'string' || bin.length === 0 || path.isAbsolute(bin)) return command;
+  // Only bare `php` and repo-relative candidates are eligible for the
+  // isolated-copy selection; resolvePhpInterpreter validates suitability and
+  // falls back to PATH/Herd when a wrapper is stale or exits non-zero.
+  if (bin !== 'php' && !/[\\/]/.test(bin)) return command;
+  const resolved = resolvePhpInterpreter(treeDir);
+  if (bin === 'php' && resolved === 'php') return command;
+  return [resolved, ...rest];
+}
+
+export interface DetectPhpTestChecksOptions {
+  /** Allow probing the project interpreter with spawnSync (verify-time only). */
+  probe?: boolean;
+}
+
+/**
+ * Conservative PHP test-runner checks: only when dependencies are installed
+ * (`vendor/`), a `tests/` directory exists and a runner is present — Laravel
+ * `artisan` (preferred), Pest or PHPUnit. Never installs dependencies and
+ * never runs when `verify.run_detected` is off.
+ *
+ * Pack generation passes `{ probe: false }` so selecting the interpreter never
+ * executes repository-controlled binaries from the live workspace; the
+ * interpreter is probed/resolved inside the isolated copy by `resolveChecks`.
+ */
+export function detectPhpTestChecks(
+  treeDir: string,
+  defaultTimeout: number,
+  phpBin?: string,
+  opts?: DetectPhpTestChecksOptions,
+): ResolvedCheck[] {
+  const hasDir = (p: string): boolean => {
+    try {
+      return fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const hasFile = (p: string): boolean => {
+    try {
+      const stat = fs.statSync(p);
+      return stat.isFile() || stat.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  };
+  const vendor = path.join(treeDir, 'vendor');
+  if (!hasDir(vendor) || !hasDir(path.join(treeDir, 'tests'))) return [];
+  const hasArtisan = hasFile(path.join(treeDir, 'artisan'));
+  const hasPest = hasFile(path.join(vendor, 'bin', 'pest'));
+  const hasPhpunit = hasFile(path.join(vendor, 'bin', 'phpunit'));
+  if (!hasArtisan && !hasPest && !hasPhpunit) return [];
+  const selected =
+    phpBin ??
+    (opts?.probe === false ? selectPhpInterpreterWithoutProbe() : resolvePhpInterpreter(treeDir));
+  const php = phpInterpreterForPack(treeDir, selected);
+  if (hasArtisan) {
+    return [
+      {
+        name: 'php-artisan-test',
+        command: [php, 'artisan', 'test'],
+        timeoutMs: defaultTimeout,
+      },
+    ];
+  }
+  if (hasPest) {
+    return [
+      {
+        name: 'php-pest',
+        command: [php, 'vendor/bin/pest'],
+        timeoutMs: defaultTimeout,
+      },
+    ];
+  }
+  return [
+    {
+      name: 'php-phpunit',
+      command: [php, 'vendor/bin/phpunit'],
+      timeoutMs: defaultTimeout,
+    },
+  ];
 }
 
 function normalizeCommand(command: unknown): string | string[] | null {
@@ -384,15 +515,21 @@ export function resolveChecks(
     const coveredTargets = new Set<string>();
     let phpBin: string | undefined;
     for (const check of resolvedPack) {
-      const auto = autoSyntaxInfo(check);
+      let resolved = check;
+      if (Array.isArray(resolved.command)) {
+        const resolvedCommand = resolvePhpTestInterpreter(resolved.command, treeDir);
+        if (resolvedCommand !== resolved.command) {
+          resolved = { ...resolved, command: resolvedCommand };
+        }
+      }
+      const auto = autoSyntaxInfo(resolved);
       if (auto) {
         // Checks must only apply to files changed by the current patch.
         if (!changedSet.has(auto.target)) continue;
-        let resolved = check;
         if (auto.kind === 'php') {
           phpBin ??= resolvePhpInterpreter(treeDir);
           resolved = {
-            ...check,
+            ...resolved,
             command: [phpBin, '-l', auto.target],
           };
         }
@@ -402,9 +539,9 @@ export function resolveChecks(
         out.push(resolved);
         continue;
       }
-      if (seen.has(check.name)) continue;
-      seen.add(check.name);
-      out.push(check);
+      if (seen.has(resolved.name)) continue;
+      seen.add(resolved.name);
+      out.push(resolved);
     }
     if (cfg.run_detected !== false) {
       for (const detected of detectSyntaxChecks(changedFiles, treeDir, phpBin)) {
@@ -413,6 +550,16 @@ export function resolveChecks(
         if (info && coveredTargets.has(`${info.kind}:${info.target}`)) continue;
         seen.add(detected.name);
         out.push({ ...detected, timeoutMs: defaultTimeout });
+      }
+      // Greenfield web quality gate: static/structural HTML checks (inline
+      // script syntax, heading/title/text, labelled controls, no external
+      // assets/placeholders). Not a browser or behaviour test.
+      if (String(pack.mode ?? '').toLowerCase() === 'create') {
+        for (const detected of detectWebQualityChecks(changedFiles, defaultTimeout)) {
+          if (seen.has(detected.name)) continue;
+          seen.add(detected.name);
+          out.push(detected);
+        }
       }
     }
     return out;
@@ -439,24 +586,34 @@ export function resolveChecks(
   }
 
   if (cfg.run_detected !== false) {
-    const detected = [
+    const detectedRaw = [
       ...detectSyntaxChecks(changedFiles, treeDir).map((c) => ({
         ...c,
         timeoutMs: defaultTimeout,
       })),
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
+      ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout, undefined, { probe: false }) : []),
+      ...(String(pack.mode ?? '').toLowerCase() === 'create'
+        ? detectWebQualityChecks(changedFiles, defaultTimeout)
+        : []),
     ];
-    for (const c of detected) {
-      if (seen.has(c.name)) continue;
-      seen.add(c.name);
-      out.push(c);
+    for (const detected of detectedRaw) {
+      const resolved: ResolvedCheck = Array.isArray(detected.command)
+        ? (() => {
+            const command = resolvePhpTestInterpreter(detected.command, treeDir);
+            return command === detected.command ? detected : { ...detected, command };
+          })()
+        : detected;
+      if (seen.has(resolved.name)) continue;
+      seen.add(resolved.name);
+      out.push(resolved);
     }
   }
   return out;
 }
 
 const FAILURE_HINT =
-  /error|fail|exception|cannot|could not|not found|syntax|unexpected|expected|assert|refused|invalid|timed out/i;
+  /error|fail|exception|cannot|could not|not found|missing|syntax|unexpected|expected|assert|refused|invalid|timed out|label|external|placeholder|inline|heading|title|too little|stale|drift/i;
 
 /** First <=240 chars of the failing output. */
 export function compactFailure(exec: {

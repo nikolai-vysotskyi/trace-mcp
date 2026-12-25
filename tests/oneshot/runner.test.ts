@@ -56,7 +56,8 @@ async function mockServer(...replies: MockReply[]): Promise<MockChatServer> {
 
 const VALID_CREATE_PATCH = {
   files: {
-    'index.html': '<!doctype html>\n<html><body><h1>Todos</h1></body></html>\n',
+    'index.html':
+      '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Todos</title></head><body><main><h1>Todos</h1><p>Keep track of the tasks you need to get done today.</p><button type="button" aria-label="Add a task">Add</button></main><script src="app.js"></script></body></html>\n',
     'style.css': 'body { margin: 0; font-family: sans-serif; }\n',
     'app.js': "console.log('todo app');\n",
   },
@@ -270,6 +271,49 @@ describe('oneshot runner — create mode', () => {
     expect(fs.existsSync(verifyLogPath(result.packId as string, 2))).toBe(true);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(
       VALID_CREATE_PATCH.files['app.js'],
+    );
+  });
+
+  it('repairs a failed greenfield web-quality check with concrete failure output', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const badHtml = '<!doctype html>\n<html><body><p>Hi</p></body></html>\n';
+    const firstPatch = {
+      files: { ...VALID_CREATE_PATCH.files, 'index.html': badHtml },
+    };
+    const server = await mockServer(
+      {
+        content: chatContent(firstPatch),
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      },
+      {
+        content: chatContent(VALID_CREATE_PATCH),
+        usage: { prompt_tokens: 15, completion_tokens: 25, total_tokens: 40 },
+      },
+    );
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(result.modelCalls).toBe(2);
+    expect(result.attempts).toBe(2);
+    expect(result.verify).toMatchObject({ ok: true, applied: true, next: 'done' });
+    const secondUser = requestUser(server, 1);
+    expect(secondUser).toContain('Previous attempt failed (attempt 1/3):');
+    expect(secondUser).toContain('check failed: web-quality');
+    expect(secondUser).toContain('missing non-empty <title>');
+    expect(secondUser).toContain('missing page heading');
+    expect(secondUser).not.toContain(badHtml);
+    expect(sentPackText(server, 1)).toBe(sentPackText(server, 0));
+    expect(fs.readFileSync(path.join(root, 'index.html'), 'utf8')).toBe(
+      VALID_CREATE_PATCH.files['index.html'],
     );
   });
 
