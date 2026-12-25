@@ -99,6 +99,7 @@ export const settings = {
   'models.failed': 'Не удалось получить список моделей',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (проверьте ключ API)',
+  'models.storedKey': 'Сохранённый API-ключ скрыт — введите его снова, чтобы загрузить модели',
 
   'projects.title': 'Настройки для отдельных проектов',
   'projects.intro':

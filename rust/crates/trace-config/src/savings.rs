@@ -131,6 +131,178 @@ fn measured_from(value: Option<&Value>) -> Measured {
     }
 }
 
+fn to_non_neg_int(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .map(|v| {
+                if v.is_finite() && v > 0.0 {
+                    v.trunc() as i64
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0),
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| {
+                if v.is_finite() && v > 0.0 {
+                    v.trunc() as i64
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn round_non_neg(value: Option<&Value>) -> i64 {
+    match value {
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .map(|v| {
+                if v.is_finite() && v > 0.0 {
+                    v.round() as i64
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0),
+        Some(Value::String(s)) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|v| {
+                if v.is_finite() && v > 0.0 {
+                    v.round() as i64
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+struct PackSummary {
+    attempts: i64,
+    passed: bool,
+    failed: bool,
+}
+
+fn read_pack_summary(path: &Path) -> Option<PackSummary> {
+    let text = fs::read_to_string(path).ok()?;
+    let parsed: Value = serde_json::from_str(&text).ok()?;
+    let obj = parsed.as_object()?;
+    let attempts = to_non_neg_int(obj.get("attempts").or_else(|| obj.get("attempt")));
+    let last = obj.get("lastResult").and_then(Value::as_object);
+    let has_result = last.is_some();
+    let ok = last
+        .and_then(|o| o.get("ok"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(PackSummary {
+        attempts,
+        passed: has_result && ok,
+        failed: has_result && !ok && attempts > 0,
+    })
+}
+
+fn read_pack_summaries(dir: &Path) -> Vec<PackSummary> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(summary) = read_pack_summary(&path) {
+            out.push(summary);
+        }
+    }
+    out
+}
+
+/// App-only value block mirrored from `src/value-metrics.ts`. Numbers come
+/// from the persistent savings store and `task_packs/*.json`.
+fn build_value_metrics(store: Option<&Value>, packs_dir: &Path) -> Value {
+    let measured_tokens = round_non_neg(
+        store
+            .and_then(|s| s.get("measured"))
+            .and_then(|m| m.get("tokens_saved")),
+    );
+    let estimated_tokens = round_non_neg(store.and_then(|s| s.get("total_tokens_saved")));
+    let measured_calls = round_non_neg(
+        store
+            .and_then(|s| s.get("measured"))
+            .and_then(|m| m.get("calls")),
+    );
+
+    let mut rows: Vec<(String, i64, i64)> = Vec::new();
+    let mut per_tool_total: i64 = 0;
+    if let Some(per_tool) = store
+        .and_then(|s| s.get("per_tool"))
+        .and_then(Value::as_object)
+    {
+        for (tool, rec) in per_tool {
+            let calls = to_non_neg_int(rec.get("calls"));
+            let tokens_saved = round_non_neg(rec.get("tokens_saved"));
+            if calls == 0 && tokens_saved == 0 {
+                continue;
+            }
+            per_tool_total += tokens_saved;
+            rows.push((tool.clone(), calls, tokens_saved));
+        }
+    }
+    rows.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let per_tool_rows: Vec<Value> = rows
+        .iter()
+        .map(|(tool, calls, tokens_saved)| {
+            let share_pct = if per_tool_total > 0 {
+                ((*tokens_saved as f64 / per_tool_total as f64) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+            json!({
+                "tool": tool,
+                "calls": calls,
+                "tokens_saved": tokens_saved,
+                "share_pct": json_number(share_pct),
+            })
+        })
+        .collect();
+
+    let packs = read_pack_summaries(packs_dir);
+    let packs_verified = packs
+        .iter()
+        .filter(|p| p.attempts > 0 || p.passed || p.failed)
+        .count();
+    let verify_passed = packs.iter().filter(|p| p.passed).count();
+    let verify_failed = packs.iter().filter(|p| p.failed).count();
+    let verify_attempts: i64 = packs.iter().map(|p| p.attempts).sum();
+
+    json!({
+        "measured_tokens_saved": measured_tokens,
+        "estimated_tokens_saved": estimated_tokens,
+        "measured_calls": measured_calls,
+        "packs_used": packs.len(),
+        "packs_verified": packs_verified,
+        "verify_passed": verify_passed,
+        "verify_failed": verify_failed,
+        "verify_attempts": verify_attempts,
+        "per_tool": per_tool_rows,
+    })
+}
+
 fn detect_redirect_active() -> bool {
     let home = raw_home_dir();
     for dir in [".claude", ".claw"] {
@@ -175,7 +347,7 @@ fn period_json(
 }
 
 /// Build the JSON report from `<data_dir>/savings.json`.
-pub fn build_savings_report(paths: &Paths, include_daily: bool) -> Value {
+pub fn build_savings_report(paths: &Paths, include_daily: bool, include_value: bool) -> Value {
     let store: Option<Value> = fs::read_to_string(&paths.savings_path)
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
@@ -311,6 +483,12 @@ pub fn build_savings_report(paths: &Paths, include_daily: bool) -> Value {
 
     let mut out = base;
     if let Value::Object(map) = &mut out {
+        if include_value {
+            map.insert(
+                "value".into(),
+                build_value_metrics(store.as_ref(), &paths.home.join("task_packs")),
+            );
+        }
         if measured.calls < MIN_MEASURED_CALLS {
             map.insert("enough_data".into(), Value::Bool(false));
             let unmeasured = (total_calls - measured.calls).max(0);
@@ -351,6 +529,7 @@ pub fn build_savings_report(paths: &Paths, include_daily: bool) -> Value {
             "daily_since",
             "as_of",
             "min_measured_calls",
+            "value",
             "reason",
         ];
         let mut ordered = Map::new();
@@ -494,7 +673,7 @@ pub fn format_savings_report(r: &Value) -> String {
 }
 
 pub fn run(paths: &Paths, json_output: bool) -> i32 {
-    let report = build_savings_report(paths, false);
+    let report = build_savings_report(paths, false, false);
     if json_output {
         println!(
             "{}",

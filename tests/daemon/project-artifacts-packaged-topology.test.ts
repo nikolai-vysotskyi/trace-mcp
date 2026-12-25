@@ -181,7 +181,12 @@ describe('packaged daemon topology cleanup on project delete (TRA-2778)', () => 
 
   it('deletes project via DELETE /api/projects and removes topology rows without MODULE_NOT_FOUND', async () => {
     const deleteUrl = `http://127.0.0.1:${port}/api/projects?project=${encodeURIComponent(testRoot)}`;
-    const res = await fetch(deleteUrl, { method: 'DELETE' });
+    const res = await fetch(deleteUrl, {
+      method: 'DELETE',
+      headers: {
+        'X-Trace-Token': fs.readFileSync(path.join(tmpHome, 'daemon-token'), 'utf-8').trim(),
+      },
+    });
     expect(res.status).toBe(200);
 
     const body = (await res.json()) as {
@@ -284,7 +289,12 @@ describe('packaged daemon topology cleanup on project delete (TRA-2778)', () => 
     try {
       // DELETE via symlink spelling (/tmp/...)
       const deleteUrl = `http://127.0.0.1:${port}/api/projects?project=${encodeURIComponent(tmpProj)}`;
-      const res = await fetch(deleteUrl, { method: 'DELETE' });
+      const res = await fetch(deleteUrl, {
+        method: 'DELETE',
+        headers: {
+          'X-Trace-Token': fs.readFileSync(path.join(tmpHome, 'daemon-token'), 'utf-8').trim(),
+        },
+      });
       expect(res.status).toBe(200);
 
       const body = (await res.json()) as {

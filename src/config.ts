@@ -1329,6 +1329,216 @@ export function validateConfigUpdate(incoming: Record<string, unknown>): string[
   return errors;
 }
 
+/** Placeholder returned in place of a stored AI key; never persisted. */
+export const AI_API_KEY_PLACEHOLDER = '__TRACE_API_KEY_REDACTED__';
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Remove secrets from a settings payload destined for HTTP.
+ *
+ * `GET /api/settings` used to return the raw config, including `ai.api_key`.
+ * The API now reports only that a key is configured: the value is replaced by
+ * a fixed placeholder whenever it is a non-empty string. The placeholder is
+ * recognised by {@link stripRedactedSettingsSecrets} on write, so the Settings
+ * UI can read a section, edit an unrelated field and save it back without
+ * clobbering the stored key.
+ */
+export function redactSettingsSecrets(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw };
+  const maskAi = (ai: Record<string, unknown>): Record<string, unknown> =>
+    typeof ai.api_key === 'string' && ai.api_key.length > 0
+      ? { ...ai, api_key: AI_API_KEY_PLACEHOLDER }
+      : ai;
+  if (isPlainRecord(raw.ai)) out.ai = maskAi(raw.ai);
+  // Project overrides can carry their own `ai.api_key`; mask those too.
+  if (isPlainRecord(raw.projects)) {
+    const nextProjects: Record<string, unknown> = { ...raw.projects };
+    let changed = false;
+    for (const [root, overrides] of Object.entries(raw.projects)) {
+      if (!isPlainRecord(overrides) || !isPlainRecord(overrides.ai)) continue;
+      const masked = maskAi(overrides.ai);
+      if (masked !== overrides.ai) {
+        nextProjects[root] = { ...overrides, ai: masked };
+        changed = true;
+      }
+    }
+    if (changed) out.projects = nextProjects;
+  }
+  return out;
+}
+
+/**
+ * Drop a placeholder `ai.api_key` from an incoming update so the stored value
+ * is preserved by the deep merge. A new real value or explicit `null` (clear)
+ * passes through.
+ */
+export function stripRedactedSettingsSecrets(
+  incoming: Record<string, unknown>,
+): Record<string, unknown> {
+  const stripAi = (ai: Record<string, unknown>): Record<string, unknown> | null => {
+    if (ai.api_key !== AI_API_KEY_PLACEHOLDER) return null;
+    const nextAi = { ...ai };
+    delete nextAi.api_key;
+    return nextAi;
+  };
+  let out = incoming;
+  if (isPlainRecord(incoming.ai)) {
+    const stripped = stripAi(incoming.ai);
+    if (stripped) out = { ...out, ai: stripped };
+  }
+  if (isPlainRecord(incoming.projects)) {
+    const nextProjects: Record<string, unknown> = { ...incoming.projects };
+    let changed = false;
+    for (const [root, overrides] of Object.entries(incoming.projects)) {
+      if (!isPlainRecord(overrides) || !isPlainRecord(overrides.ai)) continue;
+      const stripped = stripAi(overrides.ai);
+      if (stripped) {
+        nextProjects[root] = { ...overrides, ai: stripped };
+        changed = true;
+      }
+    }
+    if (changed) out = { ...out, projects: nextProjects };
+  }
+  return out;
+}
+
+/** Settings subtrees whose values are executable commands. */
+const COMMAND_BEARING_SETTING_SUBTREES: readonly (readonly [string, string])[] = [
+  ['lsp', 'servers'],
+  ['scip', 'indexers'],
+  ['verify', 'checks'],
+];
+
+function collectCommandBearingPaths(
+  root: Record<string, unknown>,
+  prefix: readonly string[],
+  out: string[][],
+): void {
+  for (const [section, container] of COMMAND_BEARING_SETTING_SUBTREES) {
+    const sectionValue = root[section];
+    if (isPlainRecord(sectionValue) && container in sectionValue) {
+      out.push([...prefix, section, container]);
+    }
+  }
+  const projects = root.projects;
+  if (isPlainRecord(projects)) {
+    for (const [projectRoot, overrides] of Object.entries(projects)) {
+      if (isPlainRecord(overrides)) {
+        collectCommandBearingPaths(overrides, [...prefix, 'projects', projectRoot], out);
+      }
+    }
+  }
+}
+
+function getPath(
+  root: Record<string, unknown>,
+  path: readonly string[],
+): {
+  present: boolean;
+  value: unknown;
+} {
+  let current: unknown = root;
+  for (const key of path) {
+    if (!isPlainRecord(current) || !(key in current)) return { present: false, value: undefined };
+    current = current[key];
+  }
+  return { present: true, value: current };
+}
+
+type IncomingLookup = { kind: 'absent' } | { kind: 'deleted' } | { kind: 'value'; value: unknown };
+
+/**
+ * Resolve a command-bearing path in an incoming update. An omitted parent
+ * means the deep merge leaves the stored value untouched (`absent`); a `null`
+ * at any point on the path (whole section, project override, or container)
+ * removes the stored value (`deleted`).
+ */
+function lookupIncomingPath(
+  root: Record<string, unknown>,
+  path: readonly string[],
+): IncomingLookup {
+  let current: unknown = root;
+  for (let index = 0; index < path.length; index++) {
+    const key = path[index];
+    if (current === null) return { kind: 'deleted' };
+    if (!isPlainRecord(current)) return { kind: 'value', value: current };
+    if (!(key in current)) return { kind: 'absent' };
+    current = current[key];
+    if (current === null) {
+      return index === path.length - 1 ? { kind: 'value', value: null } : { kind: 'deleted' };
+    }
+  }
+  return { kind: 'value', value: current };
+}
+
+function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => deepEqualJson(item, b[index]));
+  }
+  if (typeof a === 'object' && typeof b === 'object') {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    const aKeys = Object.keys(aObj);
+    const bKeys = Object.keys(bObj);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((key) => key in bObj && deepEqualJson(aObj[key], bObj[key]));
+  }
+  return false;
+}
+
+/**
+ * Reject HTTP changes to command-bearing settings (`lsp.servers`,
+ * `scip.indexers`, `verify.checks`). Those values execute as the user when
+ * the daemon next runs them, so they belong to the local config file, not a
+ * web-reachable API. Unchanged values (for example a section round-tripped by
+ * the Settings UI) are allowed so normal settings edits keep working.
+ */
+export function findForbiddenSettingsChanges(
+  incoming: Record<string, unknown>,
+  existing: Record<string, unknown>,
+): string[] {
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  const paths: string[][] = [];
+  const addPaths = (root: Record<string, unknown>) => {
+    const found: string[][] = [];
+    collectCommandBearingPaths(root, [], found);
+    for (const path of found) {
+      const key = path.join('\u0000');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      paths.push(path);
+    }
+  };
+  addPaths(existing);
+  addPaths(incoming);
+  for (const path of paths) {
+    const current = getPath(existing, path);
+    const next = lookupIncomingPath(incoming, path);
+    if (next.kind === 'absent') continue; // omission leaves the stored value untouched
+    if (next.kind === 'deleted') {
+      if (current.present) {
+        errors.push(
+          `${path.join('.')}: command-bearing settings cannot be changed over HTTP; edit the config file directly`,
+        );
+      }
+      continue;
+    }
+    if (!deepEqualJson(next.value, current.present ? current.value : null)) {
+      errors.push(
+        `${path.join('.')}: command-bearing settings cannot be changed over HTTP; edit the config file directly`,
+      );
+    }
+  }
+  return errors;
+}
+
 /** Load global config from ~/.trace/.config.json */
 export function loadGlobalConfigRaw(): Record<string, unknown> {
   try {

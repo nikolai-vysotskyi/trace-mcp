@@ -17,10 +17,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "decisions": [
             {
@@ -68,10 +64,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "decisions": [
             {
@@ -117,10 +109,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "entries": [
             {
@@ -157,10 +145,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "total": 2,
           "active": 2,
@@ -189,10 +173,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "corpora": [
             {
@@ -237,10 +217,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "sessions": []
         }
@@ -260,10 +236,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "backgroundEnabled": false
         }
@@ -277,14 +249,18 @@
         "method": "POST",
         "path": "/api/projects/decisions",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "project_root": "{{PROJECT_ROOT}}",
           "title": "Capture-created decision",
           "content": "Created by the REST contract capture to pin the POST /decisions response shape.",
           "type": "preference",
-          "tags": ["capture", "contract"],
+          "tags": [
+            "capture",
+            "contract"
+          ],
           "source": "manual",
           "git_branch": null
         }
@@ -292,10 +268,6 @@
       "expect": {
         "status": 201,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "id": 3
         }
@@ -309,7 +281,8 @@
         "method": "PATCH",
         "path": "/api/projects/decisions/1",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "title": "Use SQLite WAL for daemon state (updated)",
@@ -319,10 +292,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }
@@ -336,7 +305,8 @@
         "method": "POST",
         "path": "/api/projects/decisions/1/review",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "status": "approved"
@@ -345,10 +315,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true,
           "id": 1,
@@ -364,7 +330,8 @@
         "method": "POST",
         "path": "/api/projects/decisions/2/invalidate",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "valid_until": 1767398400000
@@ -373,10 +340,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }
@@ -399,10 +362,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "decisions": [
             {
@@ -486,7 +445,8 @@
         "method": "POST",
         "path": "/api/projects/corpora/demo/query",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "project_root": "{{PROJECT_ROOT}}",
@@ -497,10 +457,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "excerpt": "# Project\n\nGreeter formats greetings in src/app.ts.\n\n\nFunctions\n\nformatGreeting accepts a name and returns a greeting.\n\n\nRuntime\n\nrun creates Greeter and calls greet.\n",
           "tokens_used": 42,
@@ -517,15 +473,14 @@
         "path": "/api/projects/corpora/scratch",
         "query": {
           "project_root": "{{PROJECT_ROOT}}"
+        },
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         }
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }
@@ -545,10 +500,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "corpora": [
             {
@@ -575,7 +526,8 @@
         "method": "POST",
         "path": "/api/projects/memory/mine",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "project_root": "{{PROJECT_ROOT}}"
@@ -584,10 +536,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "scanned": 0,
           "mined": 0,

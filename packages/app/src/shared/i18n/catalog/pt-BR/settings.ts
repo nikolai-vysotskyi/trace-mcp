@@ -92,6 +92,7 @@ export const settings = {
   'models.failed': 'Falha ao buscar os modelos',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (confira a chave de API)',
+  'models.storedKey': 'A chave de API está salva e oculta — digite-a novamente para carregar os modelos',
 
   'projects.title': 'Ajustes por projeto',
   'projects.intro':

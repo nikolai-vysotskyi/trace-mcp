@@ -387,6 +387,8 @@ export interface TestDaemonInstance {
   port: number;
   baseUrl: string;
   dataDir: string;
+  /** Per-install bearer token written by the test daemon. */
+  token: string;
   pid: number;
   child: ChildProcess;
   stop(): Promise<void>;
@@ -395,6 +397,12 @@ export interface TestDaemonInstance {
     projectRoot: string,
     opts?: { verifyRegistry?: boolean; stopDaemon?: boolean; timeoutMs?: number },
   ): Promise<void>;
+}
+
+/** Read the daemon token from a spawned test daemon's data dir. */
+export function readTestDaemonToken(dataDir: string): string {
+  const file = path.join(dataDir, 'daemon-token');
+  return fs.readFileSync(file, 'utf-8').trim();
 }
 
 /**
@@ -450,11 +458,13 @@ export async function spawnTestDaemon(
     expectedPid: childPid,
     timeoutMs: options.timeoutMs ?? 15_000,
   });
+  const token = readTestDaemonToken(dataDir);
 
   const instance: TestDaemonInstance = {
     port,
     baseUrl,
     dataDir,
+    token,
     pid: childPid,
     child,
     async stop() {
@@ -470,6 +480,7 @@ export async function spawnTestDaemon(
         port,
         expectedPid: childPid,
         livePid,
+        token,
       });
     },
     async teardownProject(projectRoot: string, opts = {}) {
@@ -477,6 +488,7 @@ export async function spawnTestDaemon(
         dataDir: opts.verifyRegistry !== false ? dataDir : undefined,
         child: opts.stopDaemon ? child : undefined,
         timeoutMs: opts.timeoutMs,
+        token,
       });
     },
   };
@@ -491,7 +503,13 @@ export async function spawnTestDaemon(
 export async function registerTestProject(
   baseUrl: string,
   projectRoot: string,
-  opts?: { port?: number; expectedPid?: number; livePid?: number | null; timeoutMs?: number },
+  opts?: {
+    port?: number;
+    expectedPid?: number;
+    livePid?: number | null;
+    token?: string;
+    timeoutMs?: number;
+  },
 ): Promise<{ status: string; project: string }> {
   // Always probe /health immediately before POST; verifies PID against livePid and expectedPid
   await verifyDaemonTarget({
@@ -504,7 +522,10 @@ export async function registerTestProject(
   const safeProjectsUrl = sanitizeLoopbackUrl(baseUrl, '/api/projects');
   const res = await fetch(safeProjectsUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(opts?.token ? { 'X-Trace-Token': opts.token } : {}),
+    },
     body: JSON.stringify({ root: projectRoot }),
   });
 
@@ -522,6 +543,7 @@ export interface TeardownProjectOptions {
   dataDir?: string;
   timeoutMs?: number;
   child?: ChildProcess;
+  token?: string;
   expectRegistryFile?: boolean;
 }
 
@@ -551,7 +573,10 @@ export async function teardownTestProject(
     baseUrl,
     `/api/projects?project=${encodeURIComponent(projectRoot)}`,
   );
-  const delRes = await fetch(safeDelUrl, { method: 'DELETE' });
+  const delRes = await fetch(safeDelUrl, {
+    method: 'DELETE',
+    ...(opts.token ? { headers: { 'X-Trace-Token': opts.token } } : {}),
+  });
   if (!delRes.ok && delRes.status !== 404) {
     const text = await delRes.text();
     throw new Error(`DELETE /api/projects failed: HTTP ${delRes.status}: ${text}`);

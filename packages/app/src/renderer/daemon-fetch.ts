@@ -19,6 +19,25 @@
 
 export const BASE = 'http://127.0.0.1:3741';
 
+let cachedDaemonToken: string | null | undefined;
+
+async function daemonToken(): Promise<string | null> {
+  if (cachedDaemonToken !== undefined) return cachedDaemonToken;
+  try {
+    const api = typeof window !== 'undefined' ? window.electronAPI : undefined;
+    const token = await api?.getDaemonToken?.();
+    cachedDaemonToken = typeof token === 'string' && token.length > 0 ? token : null;
+  } catch {
+    cachedDaemonToken = null;
+  }
+  return cachedDaemonToken;
+}
+
+function isStateChanging(method: string | undefined): boolean {
+  const upper = (method ?? 'GET').toUpperCase();
+  return upper !== 'GET' && upper !== 'HEAD' && upper !== 'OPTIONS';
+}
+
 /**
  * Cap on a daemon read. Deliberately generous: this machine's daemon has been
  * measured answering `/health` in 5.8 s while indexing, so a tighter ceiling
@@ -43,13 +62,22 @@ export const DAEMON_TOOL_TIMEOUT_MS = 120_000;
  * (a debounced search, an unmounting effect) has a better idea of when to stop
  * than a fixed timer does.
  */
-export function daemonFetch(
+export async function daemonFetch(
   url: string,
   init: RequestInit = {},
   timeoutMs: number = DAEMON_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (isStateChanging(init.method) && !headers.has('X-Trace-Token')) {
+    const token = await daemonToken();
+    if (token) headers.set('X-Trace-Token', token);
+  }
   // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request -- BASE is the app's own local daemon (127.0.0.1), not a remote endpoint.
-  return fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });
+  return fetch(url, {
+    ...init,
+    headers,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+  });
 }
 
 /**

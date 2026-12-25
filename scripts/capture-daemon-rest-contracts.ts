@@ -973,7 +973,7 @@ function buildRequests(firstSymbolId: number | null, activityAnchorMs: number): 
       route: 'OPTIONS *',
       method: 'OPTIONS',
       path: '/api/projects',
-      headers: { Origin: 'http://localhost:4180', 'Access-Control-Request-Method': 'GET' },
+      headers: { Origin: 'trace-app://app', 'Access-Control-Request-Method': 'GET' },
       mode: 'none',
     },
     { id: 'core.health', family: 'core', route: 'GET /health', method: 'GET', path: '/health' },
@@ -1702,6 +1702,26 @@ const CORS_HEADERS = [
 
 const EXTRA_HEADERS = ['cache-control', 'retry-after', 'x-total-count'] as const;
 
+/** Placeholder for the per-install daemon token in recorded requests. */
+const AUTH_TOKEN_HEADER = 'X-Trace-Token';
+const AUTH_TOKEN_PLACEHOLDER = '{{TRACE_MCP_TOKEN}}';
+
+/** Attach the auth placeholder to state-changing requests before capture. */
+function withAuthToken(spec: RequestSpec): RequestSpec {
+  const upper = spec.method.toUpperCase();
+  if (upper === 'GET' || upper === 'HEAD' || upper === 'OPTIONS') return spec;
+  const headers = { ...(spec.headers ?? {}) };
+  const hasToken = Object.keys(headers).some(
+    (key) => key.toLowerCase() === AUTH_TOKEN_HEADER.toLowerCase(),
+  );
+  if (!hasToken) headers[AUTH_TOKEN_HEADER] = AUTH_TOKEN_PLACEHOLDER;
+  return { ...spec, headers };
+}
+
+function readCaptureToken(ctx: CaptureContext): string {
+  return fs.readFileSync(path.join(ctx.dataDir, 'daemon-token'), 'utf-8').trim();
+}
+
 interface ExpectedResponse {
   status: number;
   contentType?: string;
@@ -1792,10 +1812,16 @@ async function captureResponse(
 ): Promise<ExpectedResponse> {
   const url = buildUrl(spec, ctx, baseUrl);
   const mode: CaptureMode = spec.mode ?? (spec.body !== undefined ? 'json' : 'json');
-  const headers: Record<string, string> = {
-    Connection: 'close',
-    ...(spec.headers ?? {}),
-  };
+  let token: string | undefined;
+  const headers: Record<string, string> = { Connection: 'close' };
+  for (const [key, value] of Object.entries(spec.headers ?? {})) {
+    if (value === AUTH_TOKEN_PLACEHOLDER) {
+      token ??= readCaptureToken(ctx);
+      headers[key] = token;
+    } else {
+      headers[key] = value;
+    }
+  }
   let body: string | undefined;
   if (spec.body !== undefined) {
     body = JSON.stringify(substituteDeep(spec.body, ctx));
@@ -1910,7 +1936,7 @@ function normalizationDoc(): Record<string, unknown> {
       'Values under volatile numeric keys (pid, uptime, uptime_seconds, port, duration_ms, elapsed_ms, freedBytes, age_ms, indexer_throughput_files_per_sec, rss/heap/external/arrayBuffers memory metrics, tree_cache_* and db/file size bytes) become <NUMBER>.',
       'Every numeric value directly under the `heap` object (V8 heap statistics in /debug/memory) becomes <NUMBER>.',
       'Non-integer floats are quantized to 4 decimal places.',
-      'Requests use {{PROJECT_ROOT}}, {{SECOND_PROJECT_ROOT}}, {{TRACE_MCP_HOME}} tokens; the differential harness substitutes its own temp paths.',
+      "Requests use {{PROJECT_ROOT}}, {{SECOND_PROJECT_ROOT}}, {{TRACE_MCP_HOME}} and {{TRACE_MCP_TOKEN}} tokens; the differential harness substitutes its own temp paths and the running daemon's token.",
     ],
     timestampKeys: [...TIMESTAMP_KEYS].sort(),
     volatileNumberKeys: [...VOLATILE_NUMBER_KEYS].sort(),
@@ -2031,7 +2057,7 @@ async function main(): Promise<void> {
       note?: string;
     }> = [];
 
-    for (const spec of specs) {
+    for (const spec of specs.map(withAuthToken)) {
       const expect = await captureResponse(spec, ctx, daemon.baseUrl);
       if (spec.waitProjectReady) {
         await waitForProjectReady(daemon.baseUrl, substituteTokens(spec.waitProjectReady, ctx));

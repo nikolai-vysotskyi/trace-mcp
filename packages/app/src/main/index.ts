@@ -6,7 +6,8 @@ import fs from 'fs';
 import { resolveAutoUpdaterExport } from './autoupdater-interop';
 import { t } from './i18n';
 import { currentHelpUrl, registerAppMenu } from './menu';
-import { getLauncherDir, getLauncherShimPath } from './trace-home';
+import { ensureDaemonToken, getLauncherDir, getLauncherShimPath } from './trace-home';
+import { registerAppScheme, serveAppProtocol } from './app-protocol';
 import { appendUpdateLog, updateLogPath } from './update-log';
 import {
   BACKGROUND_UPDATE_CHECK_TICK_MS,
@@ -1686,7 +1687,13 @@ ipcMain.handle('restart-app', async () => {
 // covers them: a download the user already paid for is applied by whichever
 // exit happens first, with no before-quit hook of ours in the way.
 
+// Register the renderer scheme before `ready` so first load is already
+// privileged; serve it once the app is ready.
+registerAppScheme();
+ipcMain.handle('daemon:token', () => ensureDaemonToken());
+
 app.whenReady().then(() => {
+  serveAppProtocol(path.join(__dirname, '..', 'renderer'));
   // TRA-2104: without lifecycle markers a silent update.log is ambiguous
   // between "tray was closed" and "bundle died". This pairs with `tray:stop`
   // on before-quit below.

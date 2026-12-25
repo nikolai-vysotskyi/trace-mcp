@@ -170,6 +170,13 @@ run_dispatch() {
   STATS_FILE="$STATS_HOME/hook-stats.jsonl"
   STATS_MAX_BYTES=$((10 * 1024 * 1024))
 
+  # Per-install daemon token. State-changing /api routes require it; a missing
+  # file means an old daemon that did not gate them, so the request still works.
+  local DAEMON_TOKEN=""
+  if [[ -f "$STATS_HOME/daemon-token" ]]; then
+    DAEMON_TOKEN=$(tr -d '\r\n' < "$STATS_HOME/daemon-token" 2>/dev/null || true)
+  fi
+
   # Portable millisecond clock. Prefer EPOCHREALTIME (bash 5) — strip the
   # decimal point to get ms. Fall back to GNU date, then python.
   #
@@ -280,6 +287,7 @@ run_dispatch() {
   local CURL_OUT CURL_RC CONNECTS
   CURL_OUT=$(curl -sS --max-time 2 -o /dev/null -w '%{http_code} %{num_connects}' -X POST \
       -H 'Content-Type: application/json' \
+      -H "X-Trace-Token: ${DAEMON_TOKEN}" \
       -d "$(jq -n --arg p "$PROJECT_ROOT" --arg f "$FILE_PATH" '{project:$p,path:$f}')" \
       "http://127.0.0.1:${PORT}/api/projects/reindex-file" 2>/dev/null) && CURL_RC=0 || CURL_RC=$?
   HTTP_CODE="${CURL_OUT%% *}"

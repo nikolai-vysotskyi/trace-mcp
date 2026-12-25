@@ -167,8 +167,14 @@ case "$EVENT" in
     if command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
       PORT="${TRACE_MCP_DAEMON_PORT:-3741}"
       ENC=$(jq -rn --arg p "$WORKTREE_PATH" '$p|@uri' 2>/dev/null || true)
+      # State-changing /api route: attach the per-install token when present.
+      TOKEN=""
+      if [[ -f "$STATE_HOME/daemon-token" ]]; then
+        TOKEN=$(tr -d '\r\n' < "$STATE_HOME/daemon-token" 2>/dev/null || true)
+      fi
       if [[ -n "$ENC" ]]; then
         curl -sS --max-time 2 -o /dev/null -X DELETE \
+          -H "X-Trace-Token: ${TOKEN}" \
           "http://127.0.0.1:${PORT}/api/projects/worktree?project=${ENC}" 2>/dev/null || true
       fi
     fi

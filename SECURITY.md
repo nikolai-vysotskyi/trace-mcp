@@ -374,11 +374,91 @@ the bundle, which — given the above — adds no exposure.
 
 ---
 
+## Daemon HTTP Boundary
+
+The `serve-http` daemon listens on loopback by default, but loopback is a
+network location, not an authentication boundary: any web page the user
+visits can ask their browser to send requests to `http://127.0.0.1:<port>`,
+and DNS rebinding lets an attacker page address the listener by its own
+hostname while the browser still connects to loopback. Both the TypeScript and
+the Rust daemon therefore make the listener's trust decisions explicit before
+any route runs, including `OPTIONS` preflight and `/mcp`.
+
+### Host, Origin, and preflight
+
+* **Host allowlist.** Unless the daemon was started with `--allow-remote`, a
+  request whose `Host` header is not a loopback literal (`127.0.0.0/8`,
+  `localhost`, `[::1]`, `[::ffff:127.0.0.1]`, optional port) is rejected with
+  `403 Invalid Host header`. This is the DNS-rebinding guard.
+* **Origin allowlist.** A browser `Origin` header is accepted only when it is
+  exactly the desktop app's renderer origin, `trace-app://app`. Foreign
+  origins and `Origin: null` are rejected with `403 Origin not allowed`.
+  Requests with no `Origin` (CLI, stdio proxy, curl, MCP HTTP clients) remain
+  allowed when `Host` is loopback.
+* **Fetch metadata.** `Sec-Fetch-Site: cross-site` and `same-site` are
+  rejected unless the request carries the app origin, so a browser request
+  that omits or hides `Origin` is still refused.
+* **No wildcard CORS.** Responses carry no `Access-Control-*` headers by
+  default. Only the app origin receives `Access-Control-Allow-Origin:
+  trace-app://app` (plus the expose list for graph/response metadata). An
+  `OPTIONS` preflight is answered only for the app origin, echoes the exact
+  `Access-Control-Request-Method` and allowed request header names instead of
+  a blanket allow-list, and returns `204` with no body or CORS headers when no
+  `Origin` was sent.
+* **MCP transport.** The TypeScript daemon enables the MCP SDK's
+  `enableDnsRebindingProtection` with the exact `Host` forms derived from the
+  actual bind host and bound port (including bracketed IPv6 and lowercase
+  aliases) and `allowedOrigins: ["trace-app://app"]`. The Rust daemon
+  enforces the equivalent `Host`/`Origin` rules in its boundary module.
+
+The desktop app's renderer is served from a registered privileged
+`trace-app://app` scheme (`protocol.handle`, files mapped to
+`dist/renderer/`) rather than `file://`, so its fetches carry a real tuple
+origin the daemon can allow-list instead of `Origin: null`.
+
+### Per-install daemon token
+
+State-changing REST routes under `/api/` (`POST`, `PUT`, `PATCH`, `DELETE` —
+projects, settings, clients, reindex, etc.) require a random per-install
+bearer token:
+
+* **Location:** `<data-dir>/daemon-token` (mode `0600` on Unix), beside
+  `.config.json`.
+* **Generation:** created automatically on the first daemon start with 32
+  random bytes (`base64url`, 43 chars); concurrent starters race safely via
+  create-new (`wx`) and reuse the existing file. There is no prompt.
+* **Use:** callers send `X-Trace-Token: <token>` (or `Authorization: Bearer
+  <token>`), compared in constant time. The Electron renderer receives the
+  token through preload (`getDaemonToken` IPC); the Node CLI, stdio proxy,
+  shell hooks and local harness scripts read the same file.
+* **Scope:** only state-changing `/api/*` requests are gated. `GET`/`HEAD`
+  requests and `/mcp` are not token-gated; `/mcp` relies on the
+  Host/Origin/DNS-rebinding boundary above. With `--allow-remote`, loopback
+  `Host`/`Origin` checks are disabled for the non-loopback bind, so put your
+  own authentication in front of the port.
+
+### Settings over HTTP
+
+* `GET /api/settings` never returns the stored `ai.api_key`. A configured key
+  is replaced by the fixed placeholder `__TRACE_API_KEY_REDACTED__`; an empty
+  or unset key stays as-is.
+* `PUT /api/settings` strips a placeholder `ai.api_key` before merging, so a
+  Settings UI round-trip cannot overwrite the stored key with the placeholder.
+  A real new value or an explicit `null` (clear) still applies.
+* Command-bearing subtrees — `lsp.servers`, `scip.indexers`, `verify.checks`,
+  including per-project overrides under `projects.<root>` — cannot be added,
+  changed, or removed over HTTP. A changed value is rejected with `409` and a
+  `details` list; an unchanged section round-tripped from `GET` is allowed so
+  ordinary settings edits keep working. Edit these values in the local config
+  file.
+
+---
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability, please report it responsibly:
 
-* **Email:** [vysotskiy@outlook.com](mailto:vysotskiy@outlook.com)
+* **Email:** [nikolai@assetfeed.com](mailto:nikolai@assetfeed.com)
 * **Do not** open a public issue for security vulnerabilities.
 * We aim to acknowledge reports within 48 hours and provide a fix or mitigation plan within 7 days.
 
@@ -411,3 +491,7 @@ If you discover a security vulnerability, please report it responsibly:
 | Release SBOM | SPDX, from GitHub's dependency graph | No |
 | Apple signing secret scope | `apple-signing` environment, protected branches only | No |
 | GA4 telemetry credentials | Public by design, ship in `dist/`, write-only | Yes (`TRACE_MCP_TELEMETRY=off`) |
+| Daemon Host/Origin boundary | Loopback Host + app origin only; no wildcard CORS | `--allow-remote` disables the loopback Host check |
+| Daemon mutation token | Random per-install `<data-dir>/daemon-token` (0600), required on state-changing `/api/*` | No |
+| Settings secrets over HTTP | `ai.api_key` masked on GET, placeholder stripped on PUT | No |
+| Command-bearing settings over HTTP | `lsp.servers`, `scip.indexers`, `verify.checks` rejected on change (`409`) | Local config file only |

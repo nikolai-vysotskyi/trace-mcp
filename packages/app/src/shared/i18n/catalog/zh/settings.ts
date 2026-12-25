@@ -86,6 +86,7 @@ export const settings = {
   'models.failed': '获取模型列表失败',
   'models.httpError': '{{provider}}：{{status}}',
   'models.authError': '{{provider}}：{{status}}（请检查 API 密钥）',
+  'models.storedKey': '已保存的 API 密钥已隐藏——请重新输入以加载模型',
 
   'projects.title': '按项目覆盖',
   'projects.intro': '为特定项目覆盖全局设置。这些值会叠加在全局配置之上。',

@@ -41,6 +41,19 @@ pub fn request(
     body: Option<&str>,
     timeout: Duration,
 ) -> Result<HttpResponse, HttpError> {
+    request_with_headers(port, method, path, &[], body, timeout)
+}
+
+/// Like [`request`], with extra request headers (e.g. the daemon token for
+/// state-changing `/api/*` routes).
+pub fn request_with_headers(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<HttpResponse, HttpError> {
     let addr: SocketAddr = format!("127.0.0.1:{port}")
         .parse()
         .map_err(|e: std::net::AddrParseError| HttpError::Io(e.to_string()))?;
@@ -60,6 +73,9 @@ pub fn request(
     let mut req = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n"
     );
+    for (name, value) in headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
     if let Some(payload) = body {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", payload.len()));

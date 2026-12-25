@@ -18,7 +18,7 @@ use trace_daemon::{Daemon, DaemonConfig};
 use trace_testkit::TempDir;
 
 mod common;
-use common::{project_query, request, wait_until, write_registry};
+use common::{daemon_token, project_query, request, wait_until, write_registry};
 
 fn http_json(
     addr: SocketAddr,
@@ -32,6 +32,23 @@ fn http_json(
     } else {
         Vec::new()
     };
+    request(addr, method, target, &headers, raw.as_deref())
+}
+
+/// State-changing `/api/*` call carrying the token written in `data_dir`.
+fn http_json_auth(
+    addr: SocketAddr,
+    data_dir: &Path,
+    method: &str,
+    target: &str,
+    body: Option<&Value>,
+) -> common::TestResponse {
+    let raw = body.map(|value| serde_json::to_vec(value).expect("serialize body"));
+    let token = daemon_token(data_dir);
+    let mut headers: Vec<(&str, &str)> = vec![("X-Trace-Token", token.as_str())];
+    if body.is_some() {
+        headers.push(("Content-Type", "application/json"));
+    }
     request(addr, method, target, &headers, raw.as_deref())
 }
 
@@ -105,8 +122,9 @@ fn temp_roots_are_rejected_on_register_and_auto_project_load() {
     wait_health_ok(addr);
 
     // Explicit register via REST is refused.
-    let resp = http_json(
+    let resp = http_json_auth(
         addr,
+        &data_dir,
         "POST",
         "/api/projects",
         Some(&json!({ "root": root_str })),
@@ -186,8 +204,9 @@ fn oversized_root_is_quarantined_without_persisting_registration_or_config() {
     let addr = daemon.local_addr();
     wait_health_ok(addr);
 
-    let added = http_json(
+    let added = http_json_auth(
         addr,
+        &data_dir,
         "POST",
         "/api/projects",
         Some(&json!({ "root": root_str })),
@@ -253,8 +272,9 @@ fn oversized_root_is_quarantined_without_persisting_registration_or_config() {
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(root.join("index.ts"), "export const ok = 1;\n").unwrap();
-    let readded = http_json(
+    let readded = http_json_auth(
         addr2,
+        &data_dir,
         "POST",
         "/api/projects",
         Some(&json!({ "root": root_str })),
@@ -320,8 +340,9 @@ fn remove_while_indexing_clears_registry_config_and_db_across_restart() {
     let daemon = Daemon::start(config_for(&data_dir, true)).expect("start daemon");
     let addr = daemon.local_addr();
     wait_health_ok(addr);
-    let added = http_json(
+    let added = http_json_auth(
         addr,
+        &data_dir,
         "POST",
         "/api/projects",
         Some(&json!({ "root": root_str })),
@@ -337,7 +358,7 @@ fn remove_while_indexing_clears_registry_config_and_db_across_restart() {
 
     // Kick off a background reindex and remove immediately while it runs.
     let reindex_target = project_query("/api/projects/reindex", &root_str);
-    let reindex = http_json(addr, "POST", &reindex_target, None);
+    let reindex = http_json_auth(addr, &data_dir, "POST", &reindex_target, None);
     assert!(
         reindex.status == 202 || reindex.status == 503,
         "unexpected reindex status {}: {}",
@@ -345,7 +366,7 @@ fn remove_while_indexing_clears_registry_config_and_db_across_restart() {
         reindex.text()
     );
     let removed_target = project_query("/api/projects", &root_str);
-    let removed = http_json(addr, "DELETE", &removed_target, None);
+    let removed = http_json_auth(addr, &data_dir, "DELETE", &removed_target, None);
     assert_eq!(
         removed.status,
         200,
@@ -440,8 +461,9 @@ fn heap_pressure_marker_skips_root_until_explicit_reindex_or_normal_restart() {
     let daemon1 = Daemon::start(config_for(&data_dir, true)).expect("start daemon1");
     let addr1 = daemon1.local_addr();
     wait_health_ok(addr1);
-    let added = http_json(
+    let added = http_json_auth(
         addr1,
+        &data_dir,
         "POST",
         "/api/projects",
         Some(&json!({ "root": root_str })),
@@ -507,7 +529,7 @@ fn heap_pressure_marker_skips_root_until_explicit_reindex_or_normal_restart() {
     assert_eq!(entry4["status"], "error", "{entry4}");
 
     let reindex_target = project_query("/api/projects/reindex", &root_str);
-    let response = http_json(addr4, "POST", &reindex_target, None);
+    let response = http_json_auth(addr4, &data_dir, "POST", &reindex_target, None);
     assert!(
         response.status == 202 || response.status == 503,
         "unexpected reindex status {}: {}",

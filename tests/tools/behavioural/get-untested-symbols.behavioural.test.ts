@@ -112,6 +112,32 @@ describe('get_untested_symbols — behavioural contract', () => {
     expect(result.untested.some((u) => u.name === 'helperFn')).toBe(false);
   });
 
+  it('binds file_pattern so quotes cannot break out of the LIKE clause', () => {
+    const aId = store.insertFile('src/lib/widget.ts', 'typescript', 'h1', 100);
+    const bId = store.insertFile('src/secret/keys.ts', 'typescript', 'h2', 100);
+    store.insertSymbol(aId, {
+      symbolId: 'src/lib/widget.ts::widgetFn#function',
+      name: 'widgetFn',
+      kind: 'function',
+      byteStart: 0,
+      byteEnd: 40,
+    });
+    store.insertSymbol(bId, {
+      symbolId: 'src/secret/keys.ts::secretFn#function',
+      name: 'secretFn',
+      kind: 'function',
+      byteStart: 0,
+      byteEnd: 40,
+    });
+
+    // A naive interpolation would turn this into `LIKE '%' OR 1=1 --%'` and
+    // return every symbol, including the unmatched `src/secret/keys.ts`.
+    const injected = getUntestedSymbols(store, "src/lib/%' OR 1=1 --", undefined, false, 'all');
+    expect(injected.total_untested).toBe(0);
+    expect(injected.untested.some((u) => u.name === 'secretFn')).toBe(false);
+    expect(injected.untested.some((u) => u.name === 'widgetFn')).toBe(false);
+  });
+
   it('max_results caps the returned list but preserves total_untested', () => {
     for (let i = 0; i < 5; i++) {
       const fid = store.insertFile(`src/orphan${i}.ts`, 'typescript', `h${i}`, 100);

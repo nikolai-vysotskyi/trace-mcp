@@ -26,6 +26,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { median, procStats, round } from '../../packages/app/scripts/perf-lib.mjs';
+import { daemonAuthHeaders } from '../daemon-token.mjs';
 
 const args = process.argv.slice(2);
 const flag = (name, dflt) => {
@@ -70,7 +71,10 @@ function fixture() {
 async function req(method, pathname, body) {
   const res = await fetch(DAEMON + pathname, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...daemonAuthHeaders(DATA_DIR),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(60_000),
   });

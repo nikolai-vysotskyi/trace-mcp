@@ -27,6 +27,29 @@ ITERS="${BENCH_ITERS:-10}"
 TARGET_P50_MS=50
 BASELINE_P50_MS=223
 
+# State home precedence matches src/global.ts; state-changing /api routes
+# require the per-install token.
+trace_state_home() {
+  local raw="${TRACE_MCP_DATA_DIR:-${TRACE_MCP_HOME:-${TRACE_HOME:-}}}"
+  case "$raw" in
+    "~") printf '%s' "$HOME" ;;
+    "~"/*) printf '%s' "$HOME/${raw#\~/}" ;;
+    "") printf '%s' "$HOME/.trace" ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+DAEMON_TOKEN=""
+read_daemon_token() {
+  local file
+  file="$(trace_state_home)/daemon-token"
+  DAEMON_TOKEN=""
+  if [[ -f "$file" ]]; then
+    DAEMON_TOKEN=$(tr -d '\r\n' < "$file" 2>/dev/null || true)
+  fi
+  export TRACE_DAEMON_TOKEN="$DAEMON_TOKEN"
+}
+read_daemon_token
+
 if [[ ! -f "$CLI" ]]; then
   echo "ERROR: $CLI not found. Run 'pnpm run build' first." >&2
   exit 1
@@ -71,12 +94,13 @@ print(int(vals[len(vals) // 2]))
 time_curl_ms() {
   local body="$1"
   python3 -c '
-import subprocess, sys, time
+import os, subprocess, sys, time
 body = sys.argv[1]
 url = sys.argv[2]
 t0 = time.perf_counter()
 r = subprocess.run(
   ["curl", "-fsS", "-X", "POST", "-H", "Content-Type: application/json",
+   "-H", "X-Trace-Token: " + os.environ.get("TRACE_DAEMON_TOKEN", ""),
    "-d", body, url],
   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
 )
@@ -103,6 +127,7 @@ if ! daemon_up; then
   echo "ERROR: daemon could not be started on port $PORT." >&2
   exit 1
 fi
+read_daemon_token
 
 BODY=$(python3 -c "import json; print(json.dumps({'project':'$ROOT','path':'$TARGET_ABS'}))")
 

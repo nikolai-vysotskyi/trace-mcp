@@ -60,6 +60,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { daemonAuthHeaders } from './daemon-token.mjs';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const MANIFEST_PATH = path.join(REPO_ROOT, 'scripts', 'screenshots.manifest.json');
@@ -384,20 +385,24 @@ function seedDemoProjects(manifest, demoRoot) {
  * developer's checkout in the frame — so this both adds what belongs and
  * removes what doesn't.
  */
-async function registerDemoProjects(projects) {
+async function registerDemoProjects(projects, dataDir) {
   const api = `http://127.0.0.1:${DEMO_DAEMON_PORT}/api/projects`;
+  const auth = daemonAuthHeaders(dataDir);
   const wanted = new Set(projects.map((p) => p.root));
   for (const root of wanted) {
     await fetch(api, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify({ root }),
     });
   }
   const { projects: listed = [] } = await (await fetch(api)).json();
   for (const p of listed) {
     if (!wanted.has(p.root))
-      await fetch(`${api}?project=${encodeURIComponent(p.root)}`, { method: 'DELETE' });
+      await fetch(`${api}?project=${encodeURIComponent(p.root)}`, {
+        method: 'DELETE',
+        headers: auth,
+      });
   }
   await waitFor('the demo projects to finish indexing', async () => {
     const { projects: now = [] } = await (await fetch(api)).json();
@@ -408,7 +413,7 @@ async function registerDemoProjects(projects) {
   // it here: the KPI strip renders skeletons until it lands, and a screenshot of
   // six grey placeholders is exactly the failure this pipeline exists to avoid.
   const dashboard = `http://127.0.0.1:${DEMO_DAEMON_PORT}/api/dashboard`;
-  await fetch(`${dashboard}/refresh`, { method: 'POST' });
+  await fetch(`${dashboard}/refresh`, { method: 'POST', headers: auth });
   await waitFor('the dashboard health metrics', async () => {
     const res = await fetch(`${dashboard}/projects`);
     if (!res.ok) return false;
@@ -888,7 +893,7 @@ async function capture(manifest, only) {
       'the daemon to answer /health',
       async () => !(await portIsFree(DEMO_DAEMON_PORT)),
     );
-    await registerDemoProjects(projects);
+    await registerDemoProjects(projects, home);
     cdp = await attachToRenderer(DEBUG_PORT);
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');

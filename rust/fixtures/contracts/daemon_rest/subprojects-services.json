@@ -16,10 +16,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "repos": [
             {
@@ -52,17 +48,14 @@
         "method": "POST",
         "path": "/api/projects/subprojects",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {}
       },
       "expect": {
         "status": 400,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "repoPath and project are required"
         }
@@ -77,15 +70,14 @@
         "path": "/api/projects/subprojects",
         "query": {
           "name": "missing-subproject"
+        },
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         }
       },
       "expect": {
         "status": 404,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "Subproject 'missing-subproject' not found"
         }
@@ -99,7 +91,8 @@
         "method": "PATCH",
         "path": "/api/projects/services",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "serviceId": 1,
@@ -109,10 +102,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }
@@ -132,10 +121,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "repos": [
             {

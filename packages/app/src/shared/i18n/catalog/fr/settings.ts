@@ -93,6 +93,7 @@ export const settings = {
   'models.failed': 'Échec de la récupération des modèles',
   'models.httpError': '{{provider}} : {{status}}',
   'models.authError': '{{provider}} : {{status}} (vérifiez la clé API)',
+  'models.storedKey': 'La clé API est enregistrée et masquée — saisissez-la à nouveau pour charger les modèles',
 
   'projects.title': 'Réglages par projet',
   'projects.intro':

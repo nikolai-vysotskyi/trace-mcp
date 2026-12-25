@@ -89,6 +89,7 @@ export const settings = {
   'models.failed': '모델 목록을 가져오지 못했습니다',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}} (API 키 확인)',
+  'models.storedKey': '저장된 API 키가 숨겨져 있습니다 — 모델을 불러오려면 다시 입력하세요',
 
   'projects.title': '프로젝트별 재정의',
   'projects.intro':

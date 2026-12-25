@@ -37,6 +37,7 @@ function runHook(opts: {
   port?: number;
   sanitizePath?: boolean;
   captureFile?: string;
+  argsFile?: string;
 }): RunResult {
   // sanitizePath drops node_modules / system bin dirs that might have a real
   // trace-mcp installed, so the hook only sees the stubs we provide.
@@ -57,6 +58,7 @@ function runHook(opts: {
         TRACE_MCP_DAEMON_PORT: String(opts.port ?? 65535),
         HOME: opts.traceHome,
         ...(opts.captureFile ? { TRACE_HOOK_CAPTURE: opts.captureFile } : {}),
+        ...(opts.argsFile ? { TRACE_HOOK_ARGS: opts.argsFile } : {}),
       },
       encoding: 'utf-8',
       // Generous: the hook is a shell script that spawns ~10 subprocesses, and
@@ -133,6 +135,7 @@ for a in "$@"; do
   prev="$a"
 done
 if [[ -n "\${TRACE_HOOK_CAPTURE:-}" ]]; then printf '%s' "$data" > "$TRACE_HOOK_CAPTURE"; fi
+if [[ -n "\${TRACE_HOOK_ARGS:-}" ]]; then printf '%s\n' "$@" > "$TRACE_HOOK_ARGS"; fi
 echo "204"
 exit 0
 `;
@@ -360,6 +363,27 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-reindex.sh stats writer
     const parsed = readLastStat(traceHome);
     expect(parsed.path).toBe('daemon');
     expect(parsed.project).toBe(canonicalRoot);
+  });
+
+  it('attaches the per-install daemon token to the mutating request', () => {
+    const token = 'hook-token-0123456789abcdefghijklmnopqrstuvwxyz';
+    fs.writeFileSync(path.join(traceHome, 'daemon-token'), `${token}\n`);
+    makeCapturingCurlStub(stubDir);
+    const argsFile = path.join(traceHome, 'curl-args.txt');
+    const filePath = path.join(projectDir, 'src', 'foo.ts');
+    const res = runHook({
+      cwd: projectDir,
+      stubDir,
+      traceHome,
+      stdin: JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: filePath } }),
+      argsFile,
+    });
+    expectCleanExit(res);
+
+    const deadline = Date.now() + 10_000;
+    while (!fs.existsSync(argsFile) && Date.now() < deadline) execSync('sleep 0.05');
+    const args = fs.readFileSync(argsFile, 'utf-8').split('\n');
+    expect(args).toContain(`X-Trace-Token: ${token}`);
   });
 
   it('classifies a curl that prints 000 and exits non-zero as no-daemon', () => {

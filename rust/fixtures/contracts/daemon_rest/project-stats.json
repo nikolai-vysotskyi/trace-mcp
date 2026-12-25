@@ -16,10 +16,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "files": 1,
           "symbols": 4,
@@ -43,8 +39,6 @@
         "status": 200,
         "contentType": "application/json",
         "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
           "cache-control": "no-store"
         },
         "json": {
@@ -94,7 +88,9 @@
             "search_latency_p50_ms": 9,
             "search_latency_p95_ms": 9,
             "indexer_throughput_files_per_sec": "<NUMBER>",
-            "notes": ["embedding_cache_hit_rate is not recorded yet (TODO)"]
+            "notes": [
+              "embedding_cache_hit_rate is not recorded yet (TODO)"
+            ]
           },
           "subprojects": {
             "count": 1,

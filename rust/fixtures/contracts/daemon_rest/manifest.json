@@ -26,7 +26,7 @@
       "Values under volatile numeric keys (pid, uptime, uptime_seconds, port, duration_ms, elapsed_ms, freedBytes, age_ms, indexer_throughput_files_per_sec, rss/heap/external/arrayBuffers memory metrics, tree_cache_* and db/file size bytes) become <NUMBER>.",
       "Every numeric value directly under the `heap` object (V8 heap statistics in /debug/memory) becomes <NUMBER>.",
       "Non-integer floats are quantized to 4 decimal places.",
-      "Requests use {{PROJECT_ROOT}}, {{SECOND_PROJECT_ROOT}}, {{TRACE_MCP_HOME}} tokens; the differential harness substitutes its own temp paths."
+      "Requests use {{PROJECT_ROOT}}, {{SECOND_PROJECT_ROOT}}, {{TRACE_MCP_HOME}} and {{TRACE_MCP_TOKEN}} tokens; the differential harness substitutes its own temp paths and the running daemon's token."
     ],
     "timestampKeys": [
       "asOf",
@@ -141,17 +141,25 @@
         "id": 1,
         "title": "Use SQLite WAL for daemon state",
         "type": "architecture_decision",
-        "tags": ["storage", "sqlite"]
+        "tags": [
+          "storage",
+          "sqlite"
+        ]
       },
       {
         "id": 2,
         "title": "Prefer explicit return types",
         "type": "convention",
-        "tags": ["style"],
+        "tags": [
+          "style"
+        ],
         "review_status": "pending"
       }
     ],
-    "corpora": ["demo", "scratch"],
+    "corpora": [
+      "demo",
+      "scratch"
+    ],
     "chatSessionId": "11111111-1111-4111-8111-111111111111",
     "activity": {
       "fixedWindowAnchorMs": 1767225600000,
@@ -229,7 +237,11 @@
         }
       ],
       "liveJournalEntriesSeededRelativeToCaptureTime": true,
-      "relativeNowOffsetsMs": [180000, 120000, 60000]
+      "relativeNowOffsetsMs": [
+        180000,
+        120000,
+        60000
+      ]
     },
     "clientsSeededThroughRoutes": true,
     "tokenRules": {

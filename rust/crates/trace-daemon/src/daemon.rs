@@ -35,6 +35,7 @@ use trace_index::{index_paths, index_repository, IndexOptions};
 use trace_mcp::Server;
 
 use crate::api_core::{AiRequestTracker, DashboardCache, ReindexStats};
+use crate::boundary;
 use crate::events::EventBus;
 use crate::http::{self, HttpRequest, HttpResponse};
 use crate::idle::{self, IdleMonitor, OverCapLatch, ReindexQueue, StallWarnLatch, StatusSentinel};
@@ -86,9 +87,9 @@ pub fn check_bind_host(host: &str, allow_remote: bool) -> Option<String> {
         return None;
     }
     Some(format!(
-        "Refusing to bind --host {host}: the trace-mcp daemon is unauthenticated. \
-         Anyone able to reach a non-loopback address could index and read arbitrary \
-         directories on this machine. Pass --allow-remote if that is what you intend, \
+        "Refusing to bind --host {host}: a non-loopback bind disables the daemon's loopback Host/Origin checks. \
+         Anyone able to reach a non-loopback address could index and read arbitrary directories on this machine, \
+         and /mcp would be reachable without the per-install token. Pass --allow-remote if that is what you intend, \
          and put your own authentication in front of the port."
     ))
 }
@@ -843,6 +844,8 @@ pub(crate) struct State {
     pub(crate) telemetry: crate::telemetry::ResolutionTelemetry,
     /// In-memory reindex telemetry (`GET /api/stats`).
     pub(crate) reindex_stats: Mutex<ReindexStats>,
+    /// Per-install bearer token for state-changing `/api/*` calls.
+    pub(crate) daemon_token: String,
     /// Recent AI requests (`GET /api/ai/activity`).
     pub(crate) ai_tracker: Mutex<AiRequestTracker>,
     /// Dashboard health cache (`GET /api/dashboard/projects`).
@@ -1012,6 +1015,7 @@ impl State {
         registry: RegistryStore,
         local_addr: SocketAddr,
         daemon_pid: Option<DaemonPidFile>,
+        daemon_token: String,
     ) -> Self {
         let (mut thresholds, env_enabled) =
             memory::resolve_heap_thresholds(|key| std::env::var(key).ok(), config.heap_limit_mb);
@@ -1051,6 +1055,7 @@ impl State {
             rate: RateLimiter::new(),
             telemetry: crate::telemetry::ResolutionTelemetry::new(),
             reindex_stats: Mutex::new(ReindexStats::new()),
+            daemon_token,
             ai_tracker: Mutex::new(AiRequestTracker::new()),
             dashboard: Mutex::new(DashboardCache::new()),
             daemon_pid: Mutex::new(daemon_pid),
@@ -2876,13 +2881,16 @@ impl Daemon {
         // any request can read it.
         let state_paths = trace_config::paths::Paths::with_home(config.data_dir.clone());
         trace_config::paths::ensure_global_dirs(&state_paths)?;
+        let daemon_token = trace_config::paths::ensure_daemon_token(&state_paths)?;
         let listener = bind_listener(&config.host, config.port)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
         if !is_loopback_host(&config.host) {
             eprintln!(
                 "trace-daemon: warning: bound to non-loopback host {} with --allow-remote. \
-                 There is NO authentication on /mcp or /api.",
+                 Loopback Host/Origin checks are disabled for this bind; only state-changing \
+                 /api routes require the app token, and /mcp is unauthenticated. Put your own \
+                 authentication in front.",
                 config.host
             );
         }
@@ -2894,7 +2902,13 @@ impl Daemon {
                 None
             }
         };
-        let state = Arc::new(State::new(config, registry, local_addr, daemon_pid));
+        let state = Arc::new(State::new(
+            config,
+            registry,
+            local_addr,
+            daemon_pid,
+            daemon_token,
+        ));
         eprintln!(
             "trace-daemon: listening on http://{} (pid {})",
             local_addr,
@@ -3714,6 +3728,7 @@ fn connection_worker(state: Arc<State>) {
 }
 
 fn handle_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) {
+    http::set_response_origin(None);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_nodelay(true);
@@ -3744,13 +3759,29 @@ fn handle_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) {
         }
         Err(http::ReadRequestError::Io(_)) => return,
     };
+    // Mirror the TS listener: an app-origin request carries the app CORS
+    // headers even on a refusal, so the desktop UI can read the error body.
+    if request.header("origin") == Some(boundary::APP_RENDERER_ORIGIN) {
+        http::set_response_origin(Some(boundary::APP_RENDERER_ORIGIN));
+    }
+    // Enforce Host/Origin and the per-install token before any route runs,
+    // including OPTIONS preflight and /mcp.
+    let allow = match boundary::evaluate(&request, state.config.allow_remote, &state.daemon_token) {
+        Ok(allow) => allow,
+        Err((status, error)) => {
+            let resp = HttpResponse::json(status, &json!({"error": error}));
+            let _ = http::write_response(&mut writer, &resp);
+            return;
+        }
+    };
     if state.shutting_down() {
         let resp = HttpResponse::json(503, &json!({"error": "Daemon is shutting down"}));
         let _ = http::write_response(&mut writer, &resp);
         return;
     }
     if request.method == "OPTIONS" {
-        let _ = http::write_response(&mut writer, &http::preflight_response());
+        let resp = boundary::preflight_response(&request, allow.app_origin);
+        let _ = http::write_response(&mut writer, &resp);
         return;
     }
     if !state.rate.allow_ip(peer.ip(), now_ms()) {
@@ -3760,6 +3791,7 @@ fn handle_connection(state: &Arc<State>, stream: TcpStream, peer: SocketAddr) {
         return;
     }
     route(state, request, &mut writer);
+    http::set_response_origin(None);
 }
 
 fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {

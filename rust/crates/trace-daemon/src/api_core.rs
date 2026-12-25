@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use trace_config::config::{
-    load_global_config_raw, save_global_settings_jsonc, validate_config_update,
+    find_forbidden_settings_changes, load_global_config_raw, redact_settings_secrets,
+    save_global_settings_jsonc, strip_redacted_settings_secrets, validate_config_update,
 };
 use trace_config::paths::{json_number, Paths};
 use trace_config::savings::build_savings_report;
@@ -99,7 +100,7 @@ fn handle_settings_get(state: &Arc<State>) -> HttpResponse {
         .filter(|root| !Path::new(root).exists())
         .collect();
     let payload = json!({
-        "settings": Value::Object(raw),
+        "settings": Value::Object(redact_settings_secrets(&raw)),
         "path": paths.global_config_path.to_string_lossy(),
         "staleProjectPaths": stale,
         "daemon": {
@@ -132,10 +133,25 @@ fn handle_settings_put(state: &Arc<State>, request: &HttpRequest) -> HttpRespons
         );
     }
     let paths = paths_for(state);
+    let existing = load_global_config_raw(&paths);
+    let forbidden = find_forbidden_settings_changes(&incoming, &existing);
+    if !forbidden.is_empty() {
+        return HttpResponse::json(
+            409,
+            &json!({
+                "error": "Command-bearing settings cannot be changed over HTTP; edit the config file directly",
+                "details": forbidden,
+            }),
+        );
+    }
+    let incoming = strip_redacted_settings_secrets(&incoming);
     match save_global_settings_jsonc(&paths, &incoming) {
         Ok(merged) => HttpResponse::json(
             200,
-            &json!({"status": "updated", "settings": Value::Object(merged)}),
+            &json!({
+                "status": "updated",
+                "settings": Value::Object(redact_settings_secrets(&merged)),
+            }),
         ),
         Err(err) => HttpResponse::json(400, &json!({"error": err})),
     }
@@ -401,7 +417,7 @@ fn handle_stats(state: &Arc<State>, request: &HttpRequest) -> HttpResponse {
 
 fn handle_savings(state: &Arc<State>) -> HttpResponse {
     let paths = paths_for(state);
-    let report = build_savings_report(&paths, true);
+    let report = build_savings_report(&paths, true, true);
     HttpResponse::json(200, &report)
 }
 

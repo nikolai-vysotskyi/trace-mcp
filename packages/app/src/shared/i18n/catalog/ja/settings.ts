@@ -89,6 +89,7 @@ export const settings = {
   'models.failed': 'モデル一覧を取得できませんでした',
   'models.httpError': '{{provider}}: {{status}}',
   'models.authError': '{{provider}}: {{status}}（API キーを確認してください）',
+  'models.storedKey': '保存された API キーは非表示です — モデルを読み込むには再入力してください',
 
   'projects.title': 'プロジェクトごとの上書き',
   'projects.intro':

@@ -10,17 +10,16 @@
         "method": "OPTIONS",
         "path": "/api/projects",
         "headers": {
-          "Origin": "http://localhost:4180",
+          "Origin": "trace-app://app",
           "Access-Control-Request-Method": "GET"
         }
       },
       "expect": {
         "status": 204,
         "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
-          "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-          "access-control-allow-headers": "Content-Type"
+          "access-control-allow-origin": "trace-app://app",
+          "access-control-allow-methods": "GET",
+          "access-control-allow-headers": "content-type, x-trace-token"
         }
       }
     },
@@ -35,10 +34,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "ok",
           "transport": "http",
@@ -67,10 +62,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "projects": [
             {
@@ -93,10 +84,6 @@
       "expect": {
         "status": 404,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "jsonrpc": "2.0",
           "error": {
@@ -116,17 +103,14 @@
         "method": "POST",
         "path": "/mcp",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {}
       },
       "expect": {
         "status": 404,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "jsonrpc": "2.0",
           "error": {
@@ -144,15 +128,14 @@
       "route": "DELETE /mcp",
       "request": {
         "method": "DELETE",
-        "path": "/mcp"
+        "path": "/mcp",
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
+        }
       },
       "expect": {
         "status": 404,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "jsonrpc": "2.0",
           "error": {
@@ -176,8 +159,6 @@
         "status": 200,
         "contentType": "text/event-stream",
         "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
           "cache-control": "no-cache"
         },
         "sse": [
@@ -231,10 +212,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "clients": []
         }
@@ -248,7 +225,8 @@
         "method": "POST",
         "path": "/api/clients",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "id": "capture-client-1",
@@ -260,10 +238,6 @@
       "expect": {
         "status": 201,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "registered"
         }
@@ -280,10 +254,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "clients": [
             {
@@ -306,7 +276,8 @@
         "method": "PATCH",
         "path": "/api/clients",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "id": "capture-client-1",
@@ -316,10 +287,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "updated"
         }
@@ -336,10 +303,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "clients": [
             {
@@ -363,15 +326,14 @@
         "path": "/api/clients",
         "query": {
           "id": "capture-client-1"
+        },
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         }
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "removed"
         }
@@ -388,10 +350,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "clients": []
         }
@@ -405,7 +363,8 @@
         "method": "POST",
         "path": "/api/projects",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "root": "{{SECOND_PROJECT_ROOT}}"
@@ -414,10 +373,6 @@
       "expect": {
         "status": 201,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "added",
           "project": "<SECOND_PROJECT_ROOT>"
@@ -435,10 +390,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "projects": [
             {
@@ -464,15 +415,14 @@
         "path": "/api/projects",
         "query": {
           "project": "{{SECOND_PROJECT_ROOT}}"
+        },
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         }
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "removed",
           "project": "<SECOND_PROJECT_ROOT>",
@@ -506,10 +456,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "projects": [
             {
@@ -532,7 +478,8 @@
           "project": "{{PROJECT_ROOT}}"
         },
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "project": "{{PROJECT_ROOT}}",
@@ -542,10 +489,6 @@
       "expect": {
         "status": 202,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "queued",
           "path": "src/app.ts"
@@ -561,15 +504,14 @@
         "path": "/api/projects/reindex",
         "query": {
           "project": "{{PROJECT_ROOT}}"
+        },
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         }
       },
       "expect": {
         "status": 202,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "status": "reindex_started",
           "project": "<PROJECT_ROOT>"

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { daemonAuthHeaders } from './daemon-token.mjs';
 import { measuredBuild } from './measured-build.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -462,10 +463,14 @@ async function startDaemon(dataDir: string, port: number): Promise<DaemonHandle>
   };
 }
 
-async function registerProjectWithDaemon(port: number, projectRoot: string): Promise<void> {
+async function registerProjectWithDaemon(
+  port: number,
+  projectRoot: string,
+  dataDir: string,
+): Promise<void> {
   const regRes = await fetch(`http://127.0.0.1:${port}/api/projects`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders(dataDir) },
     body: JSON.stringify({ root: projectRoot }),
     signal: AbortSignal.timeout(30_000),
   });
@@ -495,10 +500,11 @@ async function triggerDaemonReindex(
   port: number,
   projectRoot: string,
   filePath: string,
+  dataDir: string,
 ): Promise<void> {
   const res = await fetch(`http://127.0.0.1:${port}/api/projects/reindex-file?wait=1`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...daemonAuthHeaders(dataDir) },
     body: JSON.stringify({ project: projectRoot, path: filePath }),
     signal: AbortSignal.timeout(30_000),
   });
@@ -608,7 +614,7 @@ async function main() {
 
       const daemon = await startDaemon(daemonDataDir, DAEMON_PORT);
       live.push(daemon);
-      await registerProjectWithDaemon(DAEMON_PORT, fixture.path);
+      await registerProjectWithDaemon(DAEMON_PORT, fixture.path, daemonDataDir);
 
       const sessionPromises = Array.from({ length: N }, () =>
         startSession({
@@ -655,7 +661,7 @@ async function main() {
       const markerA = `benchMarkerA${N}x${Date.now()}`;
       fs.appendFileSync(targetFile, `\nexport function ${markerA}() {}\n`);
       const editT0 = performance.now();
-      await triggerDaemonReindex(DAEMON_PORT, fixture.path, targetFile);
+      await triggerDaemonReindex(DAEMON_PORT, fixture.path, targetFile, daemonDataDir);
       const visibilityA = await Promise.all(
         sessionsA.map((s) => waitForSymbol(s, markerA, 120_000)),
       );

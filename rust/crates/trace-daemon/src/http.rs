@@ -7,6 +7,7 @@
 //! responses, and chunked `text/event-stream` responses for SSE. No TLS, no
 //! HTTP/2, no request keep-alive, no chunked request bodies.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Read, Write};
@@ -25,14 +26,25 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 /// Maximum total header bytes.
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 
-/// CORS headers attached to every response (mirrors TS `src/cli.ts:1552`).
-pub const CORS_HEADERS: [(&str, &str); 2] = [
-    ("Access-Control-Allow-Origin", "*"),
-    (
-        "Access-Control-Expose-Headers",
-        "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
-    ),
-];
+/// Expose headers returned only to the desktop app's own renderer origin.
+pub const DEFAULT_EXPOSE_HEADERS: &str = "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities";
+
+thread_local! {
+    /// Origin allowed to read cross-origin responses on this connection.
+    /// Set from the request boundary before routing; cleared at connection
+    /// start. `None` means no CORS headers are emitted (the default).
+    static RESPONSE_ORIGIN: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Pin the CORS origin for the request being handled on this thread.
+pub fn set_response_origin(origin: Option<&'static str>) {
+    RESPONSE_ORIGIN.with(|slot| slot.set(origin));
+}
+
+/// Currently allowed origin for response CORS headers, if any.
+pub fn response_origin() -> Option<&'static str> {
+    RESPONSE_ORIGIN.with(|slot| slot.get())
+}
 
 /// Parsed HTTP request.
 #[derive(Debug, Clone)]
@@ -578,6 +590,14 @@ impl HttpResponse {
             .iter()
             .any(|(key, _)| key.eq_ignore_ascii_case(name))
     }
+
+    /// First value for `name` (case-insensitive), or `None`.
+    pub fn get_header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 /// Status reason phrases used by the daemon.
@@ -603,7 +623,8 @@ pub fn reason_phrase(status: u16) -> &'static str {
 }
 
 /// Serialise and write a complete response on `stream` (closes nothing; the
-/// caller drops the socket). CORS headers and `Connection: close` are always
+/// caller drops the socket). CORS headers are emitted only when the request
+/// carried the desktop app's renderer origin; `Connection: close` is always
 /// present unless already supplied.
 pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> io::Result<()> {
     let mut head = Vec::with_capacity(160 + resp.headers.len() * 48);
@@ -631,19 +652,17 @@ pub fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> io::Result
         head.extend_from_slice(value.as_bytes());
         head.extend_from_slice(b"\r\n");
     }
-    let (origin_name, origin_value) = CORS_HEADERS[0];
-    if !has_origin {
-        head.extend_from_slice(origin_name.as_bytes());
-        head.extend_from_slice(b": ");
-        head.extend_from_slice(origin_value.as_bytes());
-        head.extend_from_slice(b"\r\n");
-    }
-    let (expose_name, expose_value) = CORS_HEADERS[1];
-    if !has_expose {
-        head.extend_from_slice(expose_name.as_bytes());
-        head.extend_from_slice(b": ");
-        head.extend_from_slice(expose_value.as_bytes());
-        head.extend_from_slice(b"\r\n");
+    if let Some(origin) = response_origin() {
+        if !has_origin {
+            head.extend_from_slice(b"Access-Control-Allow-Origin: ");
+            head.extend_from_slice(origin.as_bytes());
+            head.extend_from_slice(b"\r\n");
+        }
+        if !has_expose && resp.status != 204 {
+            head.extend_from_slice(b"Access-Control-Expose-Headers: ");
+            head.extend_from_slice(DEFAULT_EXPOSE_HEADERS.as_bytes());
+            head.extend_from_slice(b"\r\n");
+        }
     }
     if !has_connection {
         head.extend_from_slice(b"Connection: close\r\n");
@@ -713,14 +732,6 @@ fn write_all_two(stream: &mut TcpStream, first: &[u8], second: &[u8]) -> io::Res
     Ok(())
 }
 
-/// Response for an HTTP `OPTIONS` preflight (matches TS preflight headers:
-/// PATCH/PUT deliberately absent from allow-methods, exactly like TS).
-pub fn preflight_response() -> HttpResponse {
-    HttpResponse::empty(204)
-        .header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        .header("Access-Control-Allow-Headers", "Content-Type")
-}
-
 /// Chunked `text/event-stream` writer for long-lived SSE responses.
 pub struct SseStream {
     stream: TcpStream,
@@ -759,8 +770,12 @@ impl SseStream {
              Connection: keep-alive\r\n\
              Transfer-Encoding: chunked\r\n",
         );
-        for (name, value) in CORS_HEADERS {
-            let _ = write!(head, "{name}: {value}\r\n");
+        if let Some(origin) = response_origin() {
+            let _ = write!(head, "Access-Control-Allow-Origin: {origin}\r\n");
+            let _ = write!(
+                head,
+                "Access-Control-Expose-Headers: {DEFAULT_EXPOSE_HEADERS}\r\n"
+            );
         }
         for (name, value) in extra_headers {
             let _ = write!(head, "{name}: {value}\r\n");
@@ -1107,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_json_response_with_cors_and_length() {
+    fn writes_json_response_without_cors_by_default() {
         let (listener, mut client) = loopback_pair();
         let handle = thread::spawn(move || {
             let (mut server, _) = listener.accept().unwrap();
@@ -1118,14 +1133,29 @@ mod tests {
         handle.join().unwrap();
         assert!(raw.starts_with("HTTP/1.1 200 OK\r\n"), "{raw}");
         assert!(raw.contains("Content-Type: application/json\r\n"));
-        assert!(raw.contains("Access-Control-Allow-Origin: *\r\n"));
+        assert!(!raw.contains("Access-Control-"), "{raw}");
         assert!(raw.contains("Connection: close\r\n"));
         assert!(raw.contains(&format!("Content-Length: {}\r\n", 11)));
         assert!(raw.ends_with("{\"ok\":true}"));
-        // Preflight shape.
-        let preflight = preflight_response();
-        assert_eq!(preflight.status, 204);
-        assert!(preflight.has_header("Access-Control-Allow-Methods"));
+    }
+
+    #[test]
+    fn writes_cors_headers_only_for_an_allowed_origin() {
+        let (listener, mut client) = loopback_pair();
+        let handle = thread::spawn(move || {
+            let (mut server, _) = listener.accept().unwrap();
+            set_response_origin(Some(crate::boundary::APP_RENDERER_ORIGIN));
+            let resp = HttpResponse::json(200, &serde_json::json!({"ok": true}));
+            write_response(&mut server, &resp).unwrap();
+            set_response_origin(None);
+        });
+        let raw = read_raw_response(&mut client);
+        handle.join().unwrap();
+        assert!(
+            raw.contains("Access-Control-Allow-Origin: trace-app://app\r\n"),
+            "{raw}"
+        );
+        assert!(raw.contains("Access-Control-Expose-Headers: "), "{raw}");
     }
 
     #[test]

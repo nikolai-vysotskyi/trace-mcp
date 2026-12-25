@@ -422,6 +422,7 @@ fn idle_exit_waits_for_clients_then_shuts_down() {
     cfg.maintenance_tick = Duration::from_millis(15);
     let daemon = Daemon::start(cfg).expect("start daemon");
     let addr = daemon.local_addr();
+    let token = daemon_token(&data_dir);
 
     wait_until(Duration::from_secs(3), || {
         request(addr, "GET", "/health", &[], None).status == 200
@@ -437,7 +438,10 @@ fn idle_exit_waits_for_clients_then_shuts_down() {
         addr,
         "POST",
         "/api/clients",
-        &[("Content-Type", "application/json")],
+        &[
+            ("Content-Type", "application/json"),
+            ("X-Trace-Token", token.as_str()),
+        ],
         Some(&body),
     );
     assert_eq!(registered.status, 201);
@@ -445,7 +449,13 @@ fn idle_exit_waits_for_clients_then_shuts_down() {
     assert_eq!(request(addr, "GET", "/health", &[], None).status, 200);
 
     // Unregistering the last client lets the idle timer fire.
-    let removed = request(addr, "DELETE", "/api/clients?id=idle-client", &[], None);
+    let removed = request(
+        addr,
+        "DELETE",
+        "/api/clients?id=idle-client",
+        &[("X-Trace-Token", token.as_str())],
+        None,
+    );
     assert_eq!(removed.status, 200);
     wait_until(Duration::from_secs(3), || listener_closed(addr));
     daemon.shutdown("test-cleanup");

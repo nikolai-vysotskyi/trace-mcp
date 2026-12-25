@@ -20,7 +20,7 @@
  * `--increase-contrast`. Which surface is on screen is React state, so reach a
  * sidebar destination with `--click=<row label>` and a project surface by URL:
  *
- *   --url="file://$PWD/dist/renderer/index.html?view=project&root=<abs path>"
+ *   --url="trace-app://app/index.html?view=project&root=<abs path>"
  *
  * Both query params are required — `getUrlParams` in `App.tsx` defaults `view`
  * to `menu`, so `?root=` alone silently renders the Workspace instead.

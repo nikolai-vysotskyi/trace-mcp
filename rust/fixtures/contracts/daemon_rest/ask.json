@@ -16,10 +16,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "No LLM provider found. Set one of these environment variables:\n  GROQ_API_KEY     — Groq (fast, free tier)\n  ANTHROPIC_API_KEY — Anthropic (Claude)\n  OPENAI_API_KEY   — OpenAI (GPT)\n  GOOGLE_ACCESS_TOKEN + GOOGLE_CLOUD_PROJECT — Google Vertex AI\n\nOr configure ai.provider + ai.api_key in trace-mcp.config.json\nOr use --provider <groq|anthropic|openai|vertex>"
         }
@@ -39,10 +35,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "sessions": [
             {
@@ -68,10 +60,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "id": "<UUID>",
           "title": "Seeded chat session",
@@ -103,7 +91,8 @@
         "method": "POST",
         "path": "/api/ask/sessions",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "project_root": "{{PROJECT_ROOT}}",
@@ -113,10 +102,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "id": "<UUID>"
         }
@@ -133,17 +118,14 @@
           "project": "{{PROJECT_ROOT}}"
         },
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {}
       },
       "expect": {
         "status": 400,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "messages array is required"
         }
@@ -158,17 +140,14 @@
         "method": "POST",
         "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/messages",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {}
       },
       "expect": {
         "status": 400,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "content is required"
         }
@@ -183,7 +162,8 @@
         "method": "POST",
         "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111/slash",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
           "command": "bogus"
@@ -192,10 +172,6 @@
       "expect": {
         "status": 400,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "command must be one of: find, impact, scan"
         }
@@ -208,15 +184,14 @@
       "route": "DELETE /api/ask/sessions/:id",
       "request": {
         "method": "DELETE",
-        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111"
+        "path": "/api/ask/sessions/11111111-1111-4111-8111-111111111111",
+        "headers": {
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
+        }
       },
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "ok": true
         }
@@ -236,10 +211,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "sessions": [
             {

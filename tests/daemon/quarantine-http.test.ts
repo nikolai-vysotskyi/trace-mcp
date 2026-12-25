@@ -87,7 +87,7 @@ describe('daemon HTTP quarantine contract', () => {
 
     const added = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Trace-Token': daemon.token },
       body: JSON.stringify({ root: projectRoot }),
     });
     expect(added.status).toBe(201);
@@ -103,7 +103,7 @@ describe('daemon HTTP quarantine contract', () => {
     fs.writeFileSync(path.join(projectRoot, 'extra.ts'), 'export const extra = 1;\n');
     const reindexRes = await fetch(
       `${baseUrl}/api/projects/reindex?project=${encodeURIComponent(projectRoot)}`,
-      { method: 'POST' },
+      { method: 'POST', headers: { 'X-Trace-Token': daemon.token } },
     );
     expect([202, 503]).toContain(reindexRes.status);
 
@@ -142,7 +142,7 @@ describe('daemon HTTP quarantine contract', () => {
     fs.rmSync(path.join(projectRoot, 'extra.ts'));
     const recoverRes = await fetch(
       `${baseUrl}/api/projects/reindex?project=${encodeURIComponent(projectRoot)}`,
-      { method: 'POST' },
+      { method: 'POST', headers: { 'X-Trace-Token': daemon.token } },
     );
     expect([202, 503]).toContain(recoverRes.status);
     const recovered = await waitForHealthProject(

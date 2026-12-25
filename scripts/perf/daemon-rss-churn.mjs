@@ -2,6 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { daemonAuthHeaders } from '../daemon-token.mjs';
 
 // Scratch-only RSS/footprint attribution for project churn (TRA-3300).
 // Run after `pnpm build`: node scripts/perf/daemon-rss-churn.mjs > profile.jsonl
@@ -67,7 +68,10 @@ const projects = Array.from({ length: projectCount }, (_, i) => join(root, `proj
 async function request(method, path, body) {
   const response = await fetch(base + path, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...daemonAuthHeaders(env.TRACE_MCP_DATA_DIR),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(30_000),
   });

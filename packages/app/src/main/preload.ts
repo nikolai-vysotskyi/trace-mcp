@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openInIde: (bundlePath: string, filePath: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('open-in-ide', bundlePath, filePath),
   restartDaemon: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('restart-daemon'),
+  /** Per-install bearer token for state-changing daemon `/api/*` requests. */
+  getDaemonToken: (): Promise<string> => ipcRenderer.invoke('daemon:token'),
   /** Settings → Engine: effective engine, source and Rust binary usability. */
   getEngineStatus: (): Promise<EngineStatus> => ipcRenderer.invoke('engine:status'),
   /** Persist TRACE_MCP_ENGINE to launcher.env; caller follows with restartDaemon(). */

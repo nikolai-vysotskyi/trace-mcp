@@ -18,6 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isAllowedOrigin } from '../http-boundary.js';
 
 export const REST_CACHE_MAX_BYTES = 24 * 1024 * 1024;
 export const REST_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024;
@@ -315,7 +316,11 @@ export function sendCachedEntry(
   entry: CachedResponseEntry,
   opts: SendCachedEntryOptions,
 ): void {
-  if (opts.exposeHeaders?.length) appendExposedHeaders(res, opts.exposeHeaders);
+  // Only the desktop app origin gets CORS headers; a plain request keeps the
+  // response free of Access-Control-* headers like every other route.
+  if (opts.exposeHeaders?.length && isAllowedOrigin(req.headers.origin)) {
+    appendExposedHeaders(res, opts.exposeHeaders);
+  }
   const commonHeaders: Record<string, string> = {
     'Cache-Control': 'private, max-age=0, must-revalidate',
     ETag: entry.etag,

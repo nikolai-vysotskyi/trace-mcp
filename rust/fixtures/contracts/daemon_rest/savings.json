@@ -13,10 +13,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "calls": 0,
           "unmeasured_calls": 0,
@@ -94,6 +90,17 @@
           "daily_since": null,
           "as_of": "<TIMESTAMP>",
           "min_measured_calls": 25,
+          "value": {
+            "measured_tokens_saved": 0,
+            "estimated_tokens_saved": 0,
+            "measured_calls": 0,
+            "packs_used": 0,
+            "packs_verified": 0,
+            "verify_passed": 0,
+            "verify_failed": 0,
+            "verify_attempts": 0,
+            "per_tool": []
+          },
           "enough_data": false,
           "reason": "Not enough measured calls yet (0 of 25). Use trace-mcp from your agent for a while and check back."
         }

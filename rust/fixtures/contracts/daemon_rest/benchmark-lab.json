@@ -13,10 +13,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "arms": [
             {
@@ -54,6 +50,7 @@
                 "find_usages",
                 "get_change_impact",
                 "get_project_map",
+                "verify_patch",
                 "get_feature_context",
                 "suggest_queries",
                 "get_index_health",
@@ -62,7 +59,6 @@
                 "get_related_symbols",
                 "get_context_bundle",
                 "get_task_context",
-                "verify_patch",
                 "get_call_graph",
                 "get_tests_for",
                 "get_implementations",
@@ -117,10 +113,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "fixtures": [
             {
@@ -186,10 +178,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "runs": []
         }
@@ -209,10 +197,6 @@
       "expect": {
         "status": 404,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "No Benchmark Lab run: missing-run"
         }
@@ -226,19 +210,18 @@
         "method": "POST",
         "path": "/api/benchmark-lab/run",
         "headers": {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Trace-Token": "{{TRACE_MCP_TOKEN}}"
         },
         "body": {
-          "arms": ["bogus-arm"]
+          "arms": [
+            "bogus-arm"
+          ]
         }
       },
       "expect": {
         "status": 400,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": {
           "error": "Unknown arm. See GET /api/benchmark-lab/arms."
         }
