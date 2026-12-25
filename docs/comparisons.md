@@ -109,7 +109,7 @@ The structural difference is edges and durability. Serena is not stateless — `
 
 [jCodeMunch](https://github.com/jgravelle/jcodemunch-mcp) (jgravelle/jcodemunch-mcp, {{ site.data.competitors.jcodemunch.stars }} stars, Python, Dual-Use License v1.1 — free for non-commercial use, commercial use paid) is the peer with the most rigorous **token-cost** benchmark in this field, and its own methodology is candid about the boundary. On 15 queries across 3 pinned repositories it reports **96.3% fewer tokens per lookup than grep-top-3** (40.1× pooled, 11.3×–132.5× per query), counted with tiktoken `cl100k_base` — while stating that it measures neither answer quality, latency, nor end-to-end task completion. Its baseline opens the top three whole files, so the multiple depends on that baseline; an independent `sverklo-bench` (n=120, JS-heavy corpus, read via jCodeMunch's FIELD.md, not primary) puts it first on definition lookup and last on references and file dependencies (F1 0.32). jCodeMunch also ships MUNCH, a compact wire format that reports a median **45.5% bytes** saved across 6 representative tools and is applied by `format=auto` only when savings reach ≥15% (bytes, not tokens), and runs a replay quality gate wired into CI: pinned `(query, expected ids)` fixtures scored on nDCG@k/MRR@k/Recall@k that fail on a >2% relative drop. Its front door is 3–6 meta-tools (`menu`, `order`, `route`, plus guide/announce/tier tools; `tool_surface: "counter"` collapses to 3) over 90+ tools. Its anonymous savings counter is disclosed and opt-out — not, as far as we could substantiate, undisclosed telemetry.
 
-Where trace-mcp differs: **MIT** against a commercial-use-prohibited licence; 91 framework semantic edges against ~13 regex route providers that compute no edges; an AST write path (rename/move/extract/codemod) against text find-and-replace plans; OWASP taint analysis with SARIF output; and a **baseline-vs-tool, answer-level** quality benchmark with a published MISS, which jCodeMunch's methodology explicitly does not attempt. Where jCodeMunch leads: the replay gate is wired to CI (ours is not), compact encoding is automatic at a break-even threshold (ours is opt-in on 5 tools), absence/degraded verdicts are explicit, and its advertised surface defaults smaller. Its per-query spread and "what this does not measure" section are the reporting template our cost pages follow. → [trace-mcp vs jCodeMunch](/vs/jcodemunch.html)
+Where trace-mcp differs: **MIT** against a commercial-use-prohibited licence; 91 framework semantic edges against ~13 regex route providers that compute no edges; an AST write path (rename/move/extract/codemod) against text find-and-replace plans; OWASP taint analysis with SARIF output; and a **baseline-vs-tool, answer-level** quality benchmark with a published MISS, which jCodeMunch's methodology explicitly does not attempt. Where jCodeMunch leads: compact encoding is automatic at a break-even threshold (`format=auto` by default; our `output_format: "auto"` selects TOON at the same 15% byte threshold but is opt-in per call and the default stays `json`), absence/degraded verdicts are explicit, and its advertised surface defaults smaller. Our replay gate is now even — jCodeMunch shipped one first; ours was wired into CI on December 25, 2026 (`pnpm replay:check` in `.github/workflows/replay.yml`: 44 pinned lexical queries, nDCG@10 / MRR / Recall@10, fail on a >2% relative drop). Its per-query spread and "what this does not measure" section are the reporting template our cost pages follow. → [trace-mcp vs jCodeMunch](/vs/jcodemunch.html)
 
 ### trace-mcp vs codebase-memory-mcp — the closest peer, opposite bet
 
@@ -508,11 +508,11 @@ is doing too much work:
   Every modelling choice in its
   realistic baseline is documented as made *against* itself — grep costed at
   `rg -l` paths only, with a note that costing matched lines instead would move
-  its own headline from ~28× to ~49×. It also ships the one retrieval-quality
-  **CI gate** anyone in this field runs: a replay harness of pinned query
-  fixtures scoring aggregate nDCG/MRR/Recall, wired to a workflow that exits
-  non-zero if any metric drops more than 2% relative to a committed golden
-  baseline.
+  its own headline from ~28× to ~49×. It also ships the retrieval-quality **CI gate** this page's audit took as its
+  template: a replay harness of pinned query fixtures scoring aggregate
+  nDCG/MRR/Recall, wired to a workflow that exits non-zero if any metric drops
+  more than 2% relative to a committed golden baseline. Our equivalent joined
+  CI on December 25, 2026 (`.github/workflows/replay.yml`, `pnpm replay:check`).
 - **code-review-graph runs the honest-ground-truth argument in source.** Its
   impact benchmark emits two ground-truth modes side by side and names the first
   one `"graph-derived (circular — upper bound)"` in a string constant, with a
@@ -574,18 +574,22 @@ stayed on [the preregistration page](/perf/prereg-pr-quality/) while the defect
 behind it was found and fixed. A bar you can fail is the only kind worth
 declaring.
 
-**And the one place this audit puts us behind — which is not where we expected.**
-A retrieval-quality regression gate is deterministic and costs no model calls:
+**The retrieval-replay gate we were behind on is now wired.** A
+retrieval-quality regression gate is deterministic and costs no model calls:
 frozen query fixtures, aggregate rank and recall metrics, a committed golden
-baseline, a build that fails on a relative drop. We already have that harness.
+baseline, a build that fails on a relative drop. We had the harness —
 `benchmarks/replay/` holds the fixtures and `scripts/replay-eval.ts` scores
-them against `benchmarks/replay/baseline.json`. What we do not have is the wire:
-no workflow runs it, no contributor doc mentions it, and the committed baseline
-is dated April 30, 2026 at a flat 1.0 on every metric. So between a ranking
-change and a release there is nothing — the harness that would object has not
-run in four months. That is worse than not having one, because the file in the
-tree reads like coverage. Filed internally against the existing context-quality
-gate work.
+them against `benchmarks/replay/baseline.json` — but no workflow ran it, and
+the committed baseline was dated April 30, 2026 at a flat 1.0 on every metric.
+On December 25, 2026 (#2167) `.github/workflows/replay.yml` wired it into CI:
+`pnpm replay:check` runs on pushes to master, pull requests, `merge_group` and
+manual dispatch, indexing the repo in a fresh temporary `TRACE_MCP_HOME` with
+no daemon and `semantic: "off"` (no embeddings, no network). It scores **44**
+pinned lexical queries — TypeScript sources plus 22 fixture languages — on
+nDCG@10, MRR and Recall@10 against a committed baseline (0.9703 / 0.9602 /
+1.0, commit `a24a5ccd`), and fails when any aggregate metric drops more than
+**2% relative**. It is a separate workflow, not part of `ci-gate`. The harness
+sat unwired for four months; that is the part worth remembering.
 
 **What the strongest benchmark programs here do — and where each of us stands.**
 Six practices recur across the credible programs: commit the fixtures and raw
@@ -593,8 +597,9 @@ per-query results (jCodeMunch, TokenSave, Context Mode, and our PR benchmark
 that keeps its losing cases); put the caveat in the same document as the
 headline (jCodeMunch's METHODOLOGY, code-review-graph's limitations, TokenSave's
 losing cell, our MISS); stamp the build, commit and date (ours does); wire a
-deterministic replay gate into CI (jCodeMunch does; our harness exists but is
-not wired); score cost and correctness (our PR review benchmark, GitNexus's
+deterministic replay gate into CI (jCodeMunch does; ours shipped in
+`.github/workflows/replay.yml` on December 25, 2026); score cost and
+correctness (our PR review benchmark, GitNexus's
 DeepSWE, TokenSave's agent pilot); and never quote a percentage without its
 baseline and unit (grep-top-3, full-file, output bytes, whole codebase — each
 answers a different question). jCodeMunch's METHODOLOGY and TokenSave's agent
@@ -607,15 +612,16 @@ keeps its losing case — plus local-first operation with an anonymous, opt-out
 daily usage ping and an MIT licence. We do **not** claim the smallest default tool surface (codegraph ships
 one advertised tool at ~1,900 tokens; codebase-memory-mcp 17 at ~7K; our
 19-tool `minimal` default is ~4.8K, and our 10-tool `router` preset at ~1.3K
-is opt-in), automatic compact wire output (our TOON is opt-in on 5 tools;
-jCodeMunch's MUNCH applies at ≥15% savings by default), a wired retrieval
-replay gate (`benchmarks/replay/` and `scripts/replay-eval.ts` exist; no
-workflow runs them and the baseline is dated April 30, 2026), or uniform
-absence/degraded verdicts (we have fragments in `plan_turn` and empty-result
-notes; jCodeMunch's degraded contract and code-review-graph's `uncertainty.py`
-are further ahead). Those four gaps — default surface, compact-output auto,
-replay gate in CI, absence verdicts — are stated here rather than left to
-inference.
+is opt-in), automatic compact wire output by default (we added per-call
+`output_format: "auto"` on December 25, 2026 — TOON when it is ≤85% of compact
+JSON bytes, the same 15% break-even as MUNCH — but `auto` is opt-in on the 13
+tools that declare `output_format` and the default stays `json`; jCodeMunch's
+`format=auto` applies by default), or uniform absence/degraded verdicts (we
+have fragments in `plan_turn` and empty-result notes; jCodeMunch's degraded
+contract and code-review-graph's `uncertainty.py` are further ahead). Those
+three gaps — default surface, compact-output-by-default, absence verdicts — are
+stated here rather than left to inference. The fourth gap this page used to
+list — a wired retrieval replay gate — closed on December 25, 2026 (#2167).
 
 ## Honest assessment: where competitors lead
 
@@ -752,7 +758,7 @@ Three mechanisms were read at source and each got a decision:
 
 **Quality-measurement audit, and two registry debts closed with it** (September 7, 2026 — read through the GitHub API at each project's default branch, no clones and nothing executed). Files read in full: `benchmarks/METHODOLOGY.md` and `benchmarks/README.md` (jCodeMunch); `code_review_graph/eval/benchmarks/{impact_accuracy,agent_baseline,search_quality}.py` (code-review-graph); `docs/04-evaluation/010_methodology.md` and `030_results/000_evaluation-results.md` (Serena); `docs/BENCHMARK.md` and `docs/EVALUATION_PLAN.md` (codebase-memory-mcp); `benchmark/README.md` (LeanKG); `__tests__/evaluation/scoring.ts` (codegraph); `benchmarks/agent-eval/README.md` and its tree (Roam-Code). Findings are the section above. Three facts worth recording rather than re-deriving:
 
-- **The gate we are missing is the wire, not the harness — and the audit found that by looking for the harness.** jCodeMunch runs a replay benchmark in CI as its `Replay` workflow: pinned `(query, expected ids)` fixtures, aggregate nDCG@k / MRR@k / Recall@k, and a non-zero exit when any metric falls more than 2% relative to a committed golden JSON. Deterministic, no model calls, cheap per push. Checking whether we had an equivalent turned up `scripts/replay-eval.ts` and `benchmarks/replay/` — eight golden queries, the same three metrics, a `--update-baseline` flag and a `replay:check` script — shipped in April 2026 and referenced by no workflow, no contributor doc and no other pass of this page since. Its baseline is dated April 30, 2026 and reads 1.0 on all three metrics. Filed internally against the existing context-quality gate work rather than as a parallel effort: the ask is a workflow and a fixture set worth failing on, not a new harness.
+- **The gate we were missing was the wire, not the harness — and the audit found that by looking for the harness.** jCodeMunch runs a replay benchmark in CI as its `Replay` workflow: pinned `(query, expected ids)` fixtures, aggregate nDCG@k / MRR@k / Recall@k, and a non-zero exit when any metric falls more than 2% relative to a committed golden JSON. Deterministic, no model calls, cheap per push. Checking whether we had an equivalent turned up `scripts/replay-eval.ts` and `benchmarks/replay/` — eight golden queries, the same three metrics, a `--update-baseline` flag and a `replay:check` script — shipped in April 2026 and referenced by no workflow, no contributor doc and no other pass of this page since. Its baseline is dated April 30, 2026 and reads 1.0 on all three metrics. Filed internally against the existing context-quality gate work rather than as a parallel effort: the ask is a workflow and a fixture set worth failing on, not a new harness. *(Wired December 25, 2026: `.github/workflows/replay.yml` runs `pnpm replay:check`; the fixture set is now 44 queries and the baseline is no longer flat 1.0. See above.)*
 - **code-review-graph's third-week debt is closed.** Its architecture was read on September 2 and its evaluation harness on September 7; the ~19K star figure this page once carried is two passes stale and now reads {{ site.data.competitors.code_review_graph.stars }}. Nothing further is owed on this entry — it is fully profiled, and the one mechanism worth taking from it (labelling a graph-derived ground truth as a circular upper bound, and grading against git co-change instead) is a discipline our own temporal-holdout calibration already follows.
 - **Headroom's two registry entries are one project.** `chopratejas/headroom` redirects to `headroomlabs-ai/headroom`: the repository was renamed, not forked, and the entry profiled on August 30 is the same one a directory listed by hand later. Stars 68.1K → **69.2K** (GitHub API, this pass). No second row is owed.
 
