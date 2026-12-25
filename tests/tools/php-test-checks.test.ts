@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTmpDir, removeTmpDir } from '../test-utils.js';
-import { detectPhpTestChecks, resolveChecks } from '../../src/tools/verification/checks.js';
+import {
+  detectPhpTestChecks,
+  resolveChecks,
+  resolvePhpInterpreter,
+} from '../../src/tools/verification/checks.js';
 import type { TaskPack } from '../../src/tools/verification/types.js';
 
 const dirs: string[] = [];
@@ -163,6 +167,24 @@ describe('detectPhpTestChecks', () => {
         'php',
         'vendor/bin/phpunit',
       ]);
+    }
+  });
+
+  it('probes repo-local PHP wrappers inside the target tree, not the server cwd', () => {
+    if (process.platform === 'win32') return;
+    const marker = `trace-php-probe-${process.pid}-${Date.now()}`;
+    const root = tmp('trace-php-probe-cwd-');
+    writeFile(root, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(root, 'bin/php', `#!/bin/sh\n: > "${marker}"\necho 99.0.0\n`);
+    fs.chmodSync(path.join(root, 'bin', 'php'), 0o755);
+    const cwdMarker = path.join(process.cwd(), marker);
+    try {
+      expect(resolvePhpInterpreter(root)).toBe(path.join(root, 'bin', 'php'));
+      expect(fs.existsSync(path.join(root, marker))).toBe(true);
+      expect(fs.existsSync(cwdMarker)).toBe(false);
+    } finally {
+      fs.rmSync(path.join(root, marker), { force: true });
+      fs.rmSync(cwdMarker, { force: true });
     }
   });
 

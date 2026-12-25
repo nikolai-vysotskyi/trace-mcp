@@ -109,12 +109,14 @@ interface PhpProbe {
   version: PhpVersion | null;
 }
 
-function probePhp(bin: string): PhpProbe {
+function probePhp(bin: string, cwd?: string): PhpProbe {
+  const cwdOpt = cwd ? { cwd } : {};
   try {
     const result = spawnSync(bin, ['-r', 'echo PHP_VERSION;'], {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...cwdOpt,
     });
     if (result.error) {
       const code = (result.error as NodeJS.ErrnoException).code;
@@ -126,6 +128,7 @@ function probePhp(bin: string): PhpProbe {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...cwdOpt,
     });
     if (fallback.error) return { exists: true, version };
     return { exists: true, version: version ?? parsePhpVersion(String(fallback.stdout ?? '')) };
@@ -162,7 +165,7 @@ function isPhpProject(treeDir: string | undefined): boolean {
  */
 export function resolvePhpInterpreter(treeDir?: string): string {
   if (!isPhpProject(treeDir)) return 'php';
-  const pathProbe = probePhp('php');
+  const pathProbe = probePhp('php', treeDir);
   if (pathProbe.exists && pathProbe.version === null) return 'php';
 
   const requirement = composerPhpMinimum(treeDir);
@@ -181,7 +184,8 @@ export function resolvePhpInterpreter(treeDir?: string): string {
 
   for (const candidate of candidates) {
     if (!isExecutableFile(candidate)) continue;
-    const probe = probePhp(candidate);
+    // Probe repo-local wrappers inside the target tree, never the server cwd.
+    const probe = probePhp(candidate, treeDir);
     if (!probe.exists || !probe.version) continue;
     if (!satisfies(probe.version)) continue;
     if (!pathProbe.exists) return candidate;
