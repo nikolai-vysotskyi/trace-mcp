@@ -680,7 +680,8 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
         patch: {
           files: {
             'app.js': 'console.log(1);\n',
-            'index.html': '<!doctype html>\n<html></html>\n',
+            'index.html':
+              '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Demo</title></head><body><main><h1>Demo</h1><p>A small page used by the verification test.</p></main></body></html>\n',
             'style.css': 'body { margin: 0; }\n',
           },
         },
@@ -693,7 +694,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(full.next).toBe('done');
     expect(full.attempt).toBe(1);
     expect(full.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
-    expect(full.checks?.map((c) => c.name)).toEqual(['node-check-app.js']);
+    expect(full.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'web-quality']);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
   });

@@ -294,6 +294,59 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(disabled.checks).toEqual([]);
   });
 
+  it('defers repo-local PHP interpreter selection to isolated verification without executing it', async () => {
+    if (process.platform === 'win32') return;
+    const phpSource = '<?php\n\nfunction hello() { return 1; }\n';
+    const root = tmpFixture({
+      'app/foo.php': phpSource,
+      artisan: '#!/usr/bin/env php\n<?php\n',
+      'composer.json': JSON.stringify({ require: { php: '^8.0' } }),
+      'tests/Unit/FooTest.php': '<?php\n',
+      'vendor/bin/phpunit': '#!/usr/bin/env php\n',
+      'bin/php': '#!/bin/sh\n: > "$(dirname "$0")/executed-marker"\necho 99.0.0\n',
+    });
+    fs.chmodSync(path.join(root, 'bin', 'php'), 0o755);
+    const store = createTestStore();
+    indexFile(store, 'app/foo.php', phpSource);
+
+    const pack = await getTaskPack(store, root, { task: 'fix the bug in app/foo.php' });
+    expect(pack.checks).toEqual([
+      { name: 'php-artisan-test', command: ['php', 'artisan', 'test'], timeoutMs: 60_000 },
+    ]);
+    expect(pack.checks[0]?.command).not.toContain(path.join(root, 'bin', 'php'));
+    // Building the pack must not execute repository-controlled PHP.
+    expect(fs.existsSync(path.join(root, 'bin', 'executed-marker'))).toBe(false);
+  });
+
+  it('adds PHPUnit/Pest checks when vendor, tests and a runner exist, respecting config', async () => {
+    const phpSource = '<?php\n\nfunction hello() { return 1; }\n';
+    const root = tmpFixture({
+      'app/foo.php': phpSource,
+      'tests/Unit/FooTest.php': '<?php\n',
+      'vendor/bin/phpunit': '#!/usr/bin/env php\n',
+    });
+    const store = createTestStore();
+    indexFile(store, 'app/foo.php', phpSource);
+
+    const pack = await getTaskPack(store, root, { task: 'fix the bug in app/foo.php' });
+    expect(pack.mode).toBe('edit');
+    expect(pack.checks).toEqual([
+      { name: 'php-phpunit', command: ['php', 'vendor/bin/phpunit'], timeoutMs: 60_000 },
+    ]);
+
+    const noDetected = await getTaskPack(store, root, {
+      task: 'fix the bug in app/foo.php',
+      verifyConfig: { run_detected: false, checks: [] },
+    });
+    expect(noDetected.checks).toEqual([]);
+
+    const disabled = await getTaskPack(store, root, {
+      task: 'fix the bug in app/foo.php',
+      verifyConfig: { enabled: false, checks: [] },
+    });
+    expect(disabled.checks).toEqual([]);
+  });
+
   it('rejects unsafe explicit files entries', async () => {
     const root = tmpFixture({});
     const store = createTestStore();

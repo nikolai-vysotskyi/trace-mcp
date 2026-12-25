@@ -46,6 +46,7 @@ import {
   DEFAULT_CHECK_TIMEOUT_MS,
   clampTimeoutMs,
   detectPackageScriptChecks,
+  detectPhpTestChecks,
 } from '../verification/checks.js';
 import { writePack } from '../verification/pack-store.js';
 import type { TaskPack } from '../verification/types.js';
@@ -1404,11 +1405,11 @@ function rankCandidates(
 }
 
 /**
- * Pack checks: configured `verify.checks` plus conservative package-script
- * checks when `node_modules` exists. Per-file syntax checks are intentionally
- * NOT baked into the pack: `verify_patch` auto-detects them for the files a
- * patch actually changes, so unchanged legacy files never run and the pack
- * envelope stays small.
+ * Pack checks: configured `verify.checks` plus conservative package-script /
+ * PHP test-runner checks when dependencies are installed. Per-file syntax and
+ * greenfield web-quality checks are intentionally NOT baked into the pack:
+ * `verify_patch` auto-detects them for the files a patch actually changes, so
+ * unchanged legacy files never run and the pack envelope stays small.
  */
 function buildPackChecks(
   mode: PackMode,
@@ -1440,6 +1441,13 @@ function buildPackChecks(
 
   if (cfg.run_detected !== false) {
     for (const detected of detectPackageScriptChecks(root, defaultTimeout)) {
+      push({
+        name: detected.name,
+        command: detected.command,
+        timeoutMs: defaultTimeout,
+      });
+    }
+    for (const detected of detectPhpTestChecks(root, defaultTimeout, undefined, { probe: false })) {
       push({
         name: detected.name,
         command: detected.command,

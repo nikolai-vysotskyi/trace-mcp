@@ -44,7 +44,8 @@ afterEach(async () => {
 
 const VALID_CREATE_PATCH = {
   files: {
-    'index.html': '<!doctype html>\n<html><body><h1>Todos</h1></body></html>\n',
+    'index.html':
+      '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Todos</title></head><body><main><h1>Todos</h1><p>Keep track of the tasks you need to get done today.</p><button type="button" aria-label="Add a task">Add</button></main><script src="app.js"></script></body></html>\n',
     'style.css': 'body { margin: 0; }\n',
     'app.js': "console.log('todo app');\n",
   },
