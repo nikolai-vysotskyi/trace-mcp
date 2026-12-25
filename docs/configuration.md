@@ -1269,6 +1269,10 @@ With `enabled: "auto"` the provider is registered at boot; discovery returns an 
 | Variable | Description |
 |---|---|
 | `TRACE_MCP_LOG_LEVEL` | Log level (debug, info, warn, error) |
+| `TRACE_MCP_ENGINE` | Engine selection: `rust` (default), `ts` (legacy Node.js/TypeScript), or `auto` (compatibility alias for `rust`). Invalid values behave as `ts`. Overrides `launcher.env`; see [Engine selection](#engine-selection). |
+| `TRACE_ENGINE` | Shorter alias for `TRACE_MCP_ENGINE`; `TRACE_MCP_ENGINE` wins when both are set. |
+| `TRACE_MCP_NO_RUST` | Set to `1` to force the legacy TypeScript/Node engine (highest precedence). |
+| `TRACE_MCP_RUST_BIN` | Diagnostic/execution override for the Rust binary path; never persisted. |
 | `HERMES_HOME` | Override for Hermes Agent storage root (default `~/.hermes`). Read by `discover_hermes_sessions` and the Hermes session provider. |
 | `TRACE_MCP_COMPUTE_TIMEOUT_MS` | Wall-clock ceiling for one heavy graph traversal (default `15000`). |
 | `TRACE_MCP_COMPUTE_RSS_MB` | Resident-memory ceiling checked during a traversal (default `3000`). |
@@ -1278,6 +1282,42 @@ With `enabled: "auto"` the provider is registered at boot; discovery returns an 
 | `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` | Override `project_idle_unload_minutes` for the Rust daemon (default `30`; `0` disables the TTL rule). |
 | `TRACE_MCP_HEAP_WARN_MB` / `TRACE_MCP_HEAP_RESTART_MB` | Override the heap guard's warn/restart thresholds (default 75 % / 87 % of `heap_limit_mb`). |
 | `TRACE_MCP_HEAP_GUARD` | Set to `0` to disable the daemon heap guard. |
+
+### Engine selection
+
+The Rust engine is the default. The legacy Node.js/TypeScript engine remains
+available as an explicit fallback/opt-in: choose **Node.js** in the desktop
+app's **Settings → Engine**, or set `TRACE_MCP_ENGINE=ts` /
+`TRACE_MCP_NO_RUST=1`. The desktop control writes
+`TRACE_MCP_ENGINE="rust"` or `TRACE_MCP_ENGINE="ts"` to
+`~/.trace/launcher.env` atomically (preserving every other key and comment)
+and restarts the app's daemon; connected MCP sessions pick the change up on
+their next start. Precedence, highest first:
+
+1. `TRACE_MCP_NO_RUST=1` → legacy `ts`
+2. `TRACE_MCP_ENGINE` / `TRACE_ENGINE` in the environment (`rust`, `ts`, or
+   `auto`; invalid → `ts`) — an environment value also overrides the desktop
+   app's control until unset
+3. persisted `TRACE_MCP_ENGINE` / `TRACE_ENGINE` in `~/.trace/launcher.env`
+4. default `rust`
+
+`auto` is a compatibility alias for `rust` and resolves the same way. When
+`rust` (or `auto`) is requested but no usable Rust binary is found, the
+launcher logs the fallback and uses Node.js.
+
+The stable launcher routes only **server invocations** — `serve`,
+`serve-http`, bare `--preset NAME` / `--preset=NAME`, or no arguments — to the
+Rust engine. Every other CLI subcommand still execs Node `dist/cli.js`, even
+when a Rust binary is installed: `init`, `index`, `index-file`, `status`,
+`list`, `add`, `remove`, `prune`, `doctor` (`repair`), `guide`, `clients`,
+`consent`, `savings`, `daemon`, `classify-env`, `outline`, `search`, `symbol`,
+plus the commands the Rust CLI marks unported — `setup-hooks`, `upgrade`,
+`split`, `detect-llm`, `ci-report`, `check`, `scan-security`, `bundles`,
+`subproject`, `memory`, `analytics`, `benchmark`, `eval`, `visualize`,
+`install-app`, `ask`, `blast`, `export-security-context` — and `oneshot`,
+which exists only in the TypeScript CLI. (`launcher status` / `launcher path`
+are answered in-process by the native launcher; command aliases such as
+`sub`, `mem`, `viz` and `impact` follow their primary subcommands.)
 
 ### Compute ceilings
 

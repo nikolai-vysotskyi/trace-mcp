@@ -213,7 +213,7 @@ trace-mcp ships with an optional Electron desktop app (`packages/app`) that give
 
 **In-app updater stuck on an old build?** App versions 3.10.0 and earlier on macOS/Windows can't update themselves — "Check for updates…" shows `Cannot set properties of undefined (setting 'autoDownload')` and does nothing, a bug fixed in 3.11.0 that the affected builds can't fetch their own way out of. Reinstall by hand: [download the .dmg](https://trace-mcp.com/) (macOS) or grab the latest `trace-mcp.Setup.<version>.exe` from [Releases](https://github.com/nikolai-vysotskyi/trace-mcp/releases/latest) (Windows) — or, if you have the CLI installed, run `trace-mcp install-app`.
 
-The app talks to the same `trace-mcp` daemon (`http://127.0.0.1:3741`) that MCP clients use, so anything you index from the app is immediately available to Claude Code / Cursor / etc. If you only want the MCP server and the CLI, you do not need the app at all — [`npm install -g trace-mcp`](#quick-start) is the whole install.
+The app talks to the same `trace-mcp` daemon (`http://127.0.0.1:3741`) that MCP clients use, so anything you index from the app is immediately available to Claude Code / Cursor / etc. Its **Settings → Engine** section shows the effective engine, where the choice came from (environment, `launcher.env`, or the Rust default), and Rust-binary status, and switches between Rust and the legacy Node.js engine. If you only want the MCP server and the CLI, you do not need the app at all — [`npm install -g trace-mcp`](#quick-start) is the whole install.
 
 ---
 
@@ -396,6 +396,8 @@ trace add         # register current project for indexing
 
 - `init` — configures your MCP client (Claude Code, Cursor, Windsurf, Claude Desktop, …), installs the guard hook, adds routing rules to `~/.claude/CLAUDE.md`.
 - `add` — detects frameworks, creates the per-project index, registers the project. Re-run in every project you want trace to understand.
+
+**Engine — Rust by default.** The stable launcher (`~/.trace/bin/trace`) runs the Rust engine for MCP server invocations. The TypeScript/Node engine is still the fallback when no usable Rust binary is present, and remains an explicit opt-in: set `TRACE_MCP_ENGINE=ts` (or `TRACE_MCP_NO_RUST=1`) in the environment, write `TRACE_MCP_ENGINE="ts"` to `~/.trace/launcher.env`, or choose **Node.js** under **Settings → Engine** in the desktop app. Non-server CLI subcommands (`trace init`, `trace index`, `trace upgrade`, `trace oneshot`, …) still run through Node `dist/cli.js`; the launcher's full routing list is in [Configuration — Engine selection](docs/configuration.md#engine-selection).
 
 *(The npm package is still called `trace-mcp` — only the command it installs is shortened. `trace-mcp init`, `trace-mcp add`, and every other `trace-mcp …` invocation keep working.)*
 

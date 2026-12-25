@@ -10,7 +10,17 @@ noindex: true
 Status: **foundation scaffold + vertical slice** (Cargo workspace under
 `rust/`, PR `feat(rust): scaffold Rust rewrite workspace and vertical slice`).
 The TypeScript implementation in `src/` is untouched and remains the reference
-and fallback.
+and legacy fallback.
+
+**Engine default:** the stable launcher now defaults to the Rust engine for
+server invocations (`serve`, `serve-http`, preset forms, no arguments). The
+TypeScript/Node engine remains the fallback when no usable Rust binary exists
+and is an explicit opt-in via `TRACE_MCP_ENGINE=ts` / `TRACE_MCP_NO_RUST=1`,
+`TRACE_MCP_ENGINE="ts"` in `~/.trace/launcher.env`, or the desktop app's
+**Settings → Engine**. Non-server CLI subcommands still exec Node
+`dist/cli.js` through the launcher — see
+[Configuration — Engine selection](configuration.md#engine-selection) for the
+precedence and the full routing list.
 
 Context: the migration research
 (`/Users/nikolai/.ao/data/artifacts/trace-mcp-15/rust-migration-research.html`)
@@ -277,7 +287,10 @@ Not started (unchanged TS). Contracts to preserve when porting (WP-H/I/K):
   diagnostics), shared index across MCP clients.
 - Launcher shim `~/.trace/bin/trace` + `~/.trace/launcher.env`
   (`scripts/postinstall-control-plane.mjs`), `proxy-entry.ts` thin proxy
-  (~73 MB RSS session vs full local session).
+  (~73 MB RSS session vs full local session). The launcher defaults to the
+  Rust engine for server invocations and execs Node `dist/cli.js` for
+  non-server CLI subcommands; see
+  [Configuration — Engine selection](configuration.md#engine-selection).
 - The live MCP client registry (`packages/app/src/shared/mcp-detector-registry.ts`)
   and its writers are the source of truth for client configs; the Rust WP-K
   port covers a 21-client snapshot of it — plus 10 resources; Electron app

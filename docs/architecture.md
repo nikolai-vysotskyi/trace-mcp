@@ -2,7 +2,7 @@
 title: "Architecture — indexing pipeline, storage, and MCP server internals"
 description: "How trace-mcp indexes a codebase into a queryable graph: tree-sitter parsing, SQLite + FTS5 storage, optional LSP enrichment, and the MCP server on top."
 category: concepts
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Architecture
@@ -103,7 +103,7 @@ All state is centralized in `~/.trace/`, and what goes in it is set by
   analytics.db              # session analytics (cross-project)
   activity.db               # tool-call history behind the Activity tab (7-day retention)
   savings.json              # cumulative token savings tracker
-  launcher.env              # control plane pointers (Node runtime + cli.js path)
+  launcher.env              # control plane pointers (Node runtime, cli.js path, engine selection)
   bin/
     trace                   # stable launcher shim invoked by MCP clients
     trace-mcp -> trace      # legacy compatibility symlink
@@ -117,7 +117,7 @@ All state is centralized in `~/.trace/`, and what goes in it is set by
 trace-mcp maintains a deliberate separation between the client control plane and interactive shell execution:
 
 1. **Control plane launcher shim (`~/.trace/bin/trace`)**:
-   MCP clients (Claude Desktop, Cursor, Claude Code) and the desktop application configure their MCP connection to target `~/.trace/bin/trace serve`. This stable shim resolves the active Node interpreter and `dist/cli.js` entrypoint through `~/.trace/launcher.env`, or execs the Rust engine directly when the resolved engine is `auto`/`rust` with a usable binary. When a global update lands (via `npm install -g`, `pnpm dlx`, or desktop app release), `scripts/postinstall-control-plane.mjs` updates `launcher.env` so that all connected MCP clients immediately run the updated release without modifying individual client configuration files.
+   MCP clients (Claude Desktop, Cursor, Claude Code) and the desktop application configure their MCP connection to target `~/.trace/bin/trace serve`. This stable shim resolves the active engine and entrypoint through `~/.trace/launcher.env`: **Rust is the default** — server invocations (`serve`, `serve-http`, preset forms, no arguments) exec the Rust engine when the resolved engine is `rust` (or its `auto` alias) and a usable binary exists, and fall back to Node `dist/cli.js` otherwise. The legacy TypeScript/Node engine remains an explicit opt-in via `TRACE_MCP_ENGINE=ts` / `TRACE_MCP_NO_RUST=1` or the desktop app's **Settings → Engine**; non-server CLI subcommands still exec Node `dist/cli.js`. When a global update lands (via `npm install -g`, `pnpm dlx`, or desktop app release), `scripts/postinstall-control-plane.mjs` updates `launcher.env` so that all connected MCP clients immediately run the updated release without modifying individual client configuration files. See [Configuration — Engine selection](configuration.md#engine-selection) for the precedence and full routing list.
 
 2. **Shell `$PATH` CLI (`trace` / `trace-mcp`)**:
    Developers in interactive shells invoke `trace-mcp` (or `trace`) resolved via `$PATH`. In multi-runtime environments (such as Laravel Herd, nvm, fnm, or Homebrew), global npm binaries reside in specific version prefixes (e.g. `.../Herd/config/nvm/versions/node/v22.22.2/bin/trace-mcp`). If `~/.trace/bin` is not placed early in `$PATH`, shell commands can run an older CLI binary even while the background daemon and MCP clients run a newer release.
