@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from './i18n/index.js';
 import { relativeTime } from './i18n/format.js';
+import { isUpdaterConfigErrorMessage } from '../shared/updater-config-error.js';
 
 export type UpdateState = {
   available: boolean;
@@ -25,10 +26,24 @@ export type UpdateState = {
   latest?: string;
   lastChecked?: number;
   error?: string;
+  /** The electron-updater channel has no usable config; check answered via npm/GitHub fallback. */
+  updateChannelUnavailable?: boolean;
   staleRoots?: { root: string; version: string }[];
   /** Installed `.app` bundles when this machine holds more than one (TRA-692). */
   duplicateApps?: { path: string; version: string; running: boolean }[];
 };
+
+/**
+ * Never let electron-updater's raw config-file error reach the UI. A main
+ * process that already fell back sends `updateChannelUnavailable`, but an
+ * older/raw error is normalised into that same muted-note state here as a
+ * last line of defence.
+ */
+export function normalizeUpdateState(state: UpdateState): UpdateState {
+  if (!isUpdaterConfigErrorMessage(state.error)) return state;
+  const { error: _error, ...rest } = state;
+  return { ...rest, updateChannelUnavailable: true };
+}
 
 /**
  * `npm install -g` only ever writes into the global root its own npm owns. On a
@@ -146,7 +161,7 @@ export function useUpdateCheck(): UpdateCheck {
             }),
       ]);
       if (cancelledRef.current) return;
-      if (upd) setState(upd);
+      if (upd) setState(normalizeUpdateState(upd));
       if (pend?.pending) setPendingVersion(pend.version || (upd?.latest ?? null));
       else setPendingVersion(null);
       /* A download already in flight when this window opened: the main process
@@ -154,7 +169,9 @@ export function useUpdateCheck(): UpdateCheck {
          instead of showing 0 until the next event. */
       if (pend?.percent !== undefined) setProgress(pend.percent);
     } catch (err) {
-      if (!cancelledRef.current) setState((s) => ({ ...s, error: (err as Error).message }));
+      if (!cancelledRef.current) {
+        setState((s) => normalizeUpdateState({ ...s, error: (err as Error).message }));
+      }
     } finally {
       if (!cancelledRef.current) setChecking(false);
     }
@@ -188,7 +205,9 @@ export function useUpdateCheck(): UpdateCheck {
         if (pend?.pending) setPendingVersion(pend.version || stateRef.current.latest || null);
       }
       if (!result?.ok) {
-        setState((s) => ({ ...s, error: result?.error || t('update:updateFailed') }));
+        setState((s) =>
+          normalizeUpdateState({ ...s, error: result?.error || t('update:updateFailed') }),
+        );
       }
     } finally {
       setUpdating(false);

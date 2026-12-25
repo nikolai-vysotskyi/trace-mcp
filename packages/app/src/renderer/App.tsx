@@ -725,6 +725,9 @@ export function UpdateCard({ update }: { update: UpdateCheck }) {
           when: formatAgo(state.lastChecked),
         })}
       </CardSubtitle>
+      {state.updateChannelUnavailable && (
+        <CardSubtitle>{t('channelNotConfigured')}</CardSubtitle>
+      )}
       {state.error && <CardSubtitle error={state.error}>{state.error}</CardSubtitle>}
       {/* `is-status`, not a plain disabled button: the download takes minutes,
           and 0.4 opacity on the one thing that says it is running reads as a

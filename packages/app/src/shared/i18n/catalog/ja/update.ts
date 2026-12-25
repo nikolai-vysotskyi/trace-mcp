@@ -30,6 +30,8 @@ export const update = {
   settingsAppRow: 'アプリ',
   settingsDaemonRow: 'デーモン',
   settingsCheck: 'アップデートを確認',
+  channelNotConfigured: 'アップデートチャンネルが設定されていません',
+  errorChannelNotConfigured: 'アップデートチャンネルが設定されていません — 更新するにはアプリを再インストールしてください。',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: 'アップデートに失敗しました',
   errorRateLimited: 'レート制限中 ({{seconds}} 秒)',

@@ -30,6 +30,8 @@ export const update = {
   settingsAppRow: 'App',
   settingsDaemonRow: 'Daemon',
   settingsCheck: 'Buscar atualizações',
+  channelNotConfigured: 'Canal de atualização não configurado',
+  errorChannelNotConfigured: 'Canal de atualização não configurado — reinstale o app para atualizar.',
   // ── Errors built in the main process ───────────────────────────────
   updateFailed: 'Falha na atualização',
   errorRateLimited: 'limite de taxa atingido ({{seconds}} s)',

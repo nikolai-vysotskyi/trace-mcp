@@ -131,6 +131,8 @@ declare global {
         latest?: string;
         lastChecked?: number;
         error?: string;
+        /** The electron-updater channel has no usable config; answer came from npm/GitHub fallback. */
+        updateChannelUnavailable?: boolean;
         /** Global npm roots holding an older trace-mcp than the newest install on this machine. */
         staleRoots?: { root: string; version: string }[];
         /** Installed `.app` bundles when this machine holds more than one (TRA-692). */
