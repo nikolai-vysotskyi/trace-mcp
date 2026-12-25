@@ -199,9 +199,11 @@ project files are never touched. Explicit removal (`DELETE /api/projects?project
 volume directory is absent, or when the nearest existing ancestor is a mount point
 root (the filesystem device differs from its parent). Other multi-level missing paths
 (`.../worktrees/<gone-container>/<project>`) are pruned like any other deleted folder.
-In the desktop app, any missing row that still reaches the renderer (auto-prune
-disabled, or a list that raced the sweep) is hidden and replaced by a dismissible
-notice reporting how many projects were removed.
+The periodic sweeps honor the same rules: set `prune_missing_projects` to `false` (or
+put the root on an unmounted volume) and both its registry row and its index DB stay
+put until the user removes the project manually. In the desktop app a retained missing
+row stays visible with its **Remove** action; once the daemon prunes a missing row, the
+row leaves the list and a dismissible notice reports how many projects were removed.
 
 Checkouts that share a git remote share one index database only while they sit on the
 same commit. A checkout on a different commit registers onto its own database instead,

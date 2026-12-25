@@ -1,9 +1,10 @@
 /**
  * @vitest-environment jsdom
  *
- * Missing-folder rows are pruned by the daemon; if one still reaches the
- * renderer (auto-prune disabled or the list raced the sweep) the Workspace
- * hides the row and says how many were hidden, dismissibly.
+ * Missing-folder rows are pruned by the daemon (`prune_missing_projects`).
+ * A row the daemon deliberately retained (flag off, or the list raced the
+ * sweep) stays visible with its Remove action, and the Workspace announces
+ * the removal only once the row actually disappears from the project list.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,26 +70,44 @@ beforeEach(() => {
 });
 
 describe('missing-folder projects in the Workspace', () => {
-  it('hides missing rows and shows a dismissible notice with the count', () => {
-    data = { ...OK, projects: [LIVE, MISSING] };
+  it('keeps a retained missing row visible and removable, without a false notice', () => {
+    const removeProject = vi.fn(async () => {});
+    data = { ...OK, projects: [LIVE, MISSING], removeProject };
     render(<Workspace />);
 
-    expect(screen.queryByLabelText('Open gone')).toBeNull();
-    expect(screen.queryByLabelText('Select gone')).toBeNull();
+    // The daemon retained the row (e.g. prune_missing_projects: false), so
+    // it must stay on screen and keep its Remove action (TRA-1054).
     expect(screen.getByLabelText('Open alpha')).toBeTruthy();
+    const remove = screen.getByLabelText('Remove gone from the dashboard');
+    expect((remove as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId('missing-projects-notice')).toBeNull();
+
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove project' }));
+    expect(removeProject).toHaveBeenCalledWith(MISSING.root);
+  });
+
+  it('announces a missing row once it disappears, and can be dismissed', () => {
+    const { rerender } = render(<Workspace />);
+    data = { ...OK, projects: [LIVE, MISSING] };
+    rerender(<Workspace />);
+    expect(screen.queryByTestId('missing-projects-notice')).toBeNull();
+
+    // The daemon pruned it: the next list no longer carries the row.
+    data = { ...OK, projects: [LIVE] };
+    rerender(<Workspace />);
     expect(
       screen.getByText('Removed 1 project whose folder no longer exists'),
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(
-      screen.queryByText('Removed 1 project whose folder no longer exists'),
-    ).toBeNull();
+    expect(screen.queryByTestId('missing-projects-notice')).toBeNull();
     // The live row stays on screen after dismissing.
     expect(screen.getByLabelText('Open alpha')).toBeTruthy();
   });
 
   it('pluralizes the notice count', () => {
+    const { rerender } = render(<Workspace />);
     data = {
       ...OK,
       projects: [
@@ -97,7 +116,10 @@ describe('missing-folder projects in the Workspace', () => {
         { ...MISSING, root: '/Users/nikolai/Projects/gone-2', name: 'gone-2' },
       ],
     };
-    render(<Workspace />);
+    rerender(<Workspace />);
+
+    data = { ...OK, projects: [LIVE] };
+    rerender(<Workspace />);
     expect(
       screen.getByText('Removed 2 projects whose folders no longer exist'),
     ).toBeTruthy();

@@ -244,27 +244,41 @@ export function Workspace() {
   }, [filter]);
 
   // ── Derived ──────────────────────────────────────────────────────────
-  // Missing-folder rows are pruned by the daemon (`prune_missing_projects`).
-  // If one is still present — auto-prune disabled, or the list raced the
-  // sweep — keep it off the list and say how many were hidden instead.
-  const liveProjects = useMemo(
-    () => data.projects.filter((p) => p.displayStatus !== 'missing'),
+  // Missing-folder rows are pruned by the daemon (`prune_missing_projects`),
+  // so they normally never reach this list. A retained row means the switch
+  // is off (or the list raced the sweep): keep it visible with its Remove
+  // action, and announce the count only once a row actually leaves the list.
+  const missingRoots = useMemo(
+    () =>
+      new Set(
+        data.projects.filter((p) => p.displayStatus === 'missing').map((p) => p.root),
+      ),
     [data.projects],
   );
-  const missingCount = data.projects.length - liveProjects.length;
+  const [removedMissingCount, setRemovedMissingCount] = useState(0);
   const [missingNoticeDismissed, setMissingNoticeDismissed] = useState(false);
+  const previousMissingRootsRef = useRef<Set<string> | null>(null);
   useEffect(() => {
+    const previous = previousMissingRootsRef.current;
+    previousMissingRootsRef.current = missingRoots;
+    if (previous === null) return;
+    let removed = 0;
+    for (const root of previous) {
+      if (!missingRoots.has(root)) removed += 1;
+    }
+    if (removed === 0) return;
+    setRemovedMissingCount(removed);
     setMissingNoticeDismissed(false);
-  }, [missingCount]);
-  const showMissingNotice = missingCount > 0 && !missingNoticeDismissed;
-  const filtered = useMemo(() => applyFilter(liveProjects, filter), [liveProjects, filter]);
+  }, [missingRoots]);
+  const showMissingNotice = removedMissingCount > 0 && !missingNoticeDismissed;
+  const filtered = useMemo(() => applyFilter(data.projects, filter), [data.projects, filter]);
   // Sort here, not inside a view: every view then renders the same order, and
   // switching Table ↔ Compact can't silently reshuffle the list.
   const visible = useMemo(
     () => [...filtered].sort((a, b) => compareViewModels(a, b, sortKey, sortDir)),
     [filtered, sortKey, sortDir],
   );
-  const kpis = useMemo(() => deriveKpis(liveProjects), [liveProjects]);
+  const kpis = useMemo(() => deriveKpis(data.projects), [data.projects]);
   // Same fix as the sidebar's Recent list (TRA-1058): `project.name` is a bare
   // basename, and two roots that share a folder name (agent workdirs are the
   // common case) render as identical, unselectable-by-eye rows. Keyed by root
@@ -352,7 +366,7 @@ export function Workspace() {
   // to start; `stale` keeps every number where it is and says once that they
   // are a snapshot. A slow daemon is never allowed to reach the first branch.
   const daemonDown = data.daemonState === 'unreachable';
-  const showEmpty = !data.loading && !daemonDown && liveProjects.length === 0;
+  const showEmpty = !data.loading && !daemonDown && data.projects.length === 0;
   const selectedProjects = visible.filter((p) => selection.selected.has(p.root));
   // One diagnosis at a time. When DaemonDownPane has taken over the pane it
   // already says what happened and offers the fix, so the banner stays out of
@@ -457,7 +471,7 @@ export function Workspace() {
                   border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
                 }}
               >
-                <span>{t('missingProjectsRemoved', { count: missingCount })}</span>
+                <span>{t('missingProjectsRemoved', { count: removedMissingCount })}</span>
                 <Button size="small" onClick={() => setMissingNoticeDismissed(true)}>
                   {t('dismiss')}
                 </Button>
