@@ -569,7 +569,16 @@ export function runCheck(check: ResolvedCheck, cwd: string): Promise<ExecutedChe
       };
       if (typeof command === 'string') {
         if (process.platform === 'win32') {
-          child = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], spawnOpts);
+          // `windowsVerbatimArguments` matters: Node would otherwise wrap the
+          // whole command in quotes and backslash-escape its inner quotes,
+          // which cmd.exe does not understand. A configured check such as
+          // `node -e "process.exit(0)"` then fails on Windows. Passed verbatim,
+          // cmd.exe receives `/d /s /c node -e "process.exit(0)"` and forwards
+          // the quotes to the child intact.
+          child = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
+            ...spawnOpts,
+            windowsVerbatimArguments: true,
+          });
         } else {
           child = spawn('/bin/sh', ['-c', command], spawnOpts);
         }

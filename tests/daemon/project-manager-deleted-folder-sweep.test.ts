@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unmountedVolumeFixture } from '../helpers/unmounted-volume.js';
 import { ProjectManager } from '../../src/daemon/project-manager.js';
 import { getDbPath, INDEX_DIR } from '../../src/global.js';
 import { setupProject } from '../../src/project-setup.js';
@@ -115,10 +116,10 @@ describe('TRA-2313: Deleted folder eviction and orphan DB cleanup', () => {
     expect(fs.existsSync(dbPath)).toBe(false);
   });
 
-  it('preserves registered projects on an unmounted /Volumes volume', async () => {
-    const volumeName = `trace-mcp-unmounted-${process.pid}-${Date.now()}`;
-    const volumeRoot = path.join('/Volumes', volumeName);
-    const projDir = path.join(volumeRoot, 'project-a');
+  it('preserves registered projects on an unmounted volume', async () => {
+    const fixture = unmountedVolumeFixture('sweep');
+    if (!fixture) return; // all candidate drives are mounted on this machine
+    const { volumeRoot, projectRoot: projDir } = fixture;
     // Seeded directly: the volume is not mounted, so setupProject cannot run.
     if (fs.existsSync(volumeRoot)) return; // a real volume by that name — skip
     registerProject(projDir);

@@ -439,7 +439,9 @@ describe('Mistral Vibe (TOML [[mcp_servers]])', () => {
     expect(content).toContain('model = "devstral"');
     expect(content).toContain('name = "other"');
     expect(content).toContain('[[mcp_servers]]\nname = "trace"\ntransport = "stdio"');
-    expect(content).toContain(`command = "${getLauncherPath()}"`);
+    // The TOML writer escapes string values as TOML basic strings (JSON
+    // escaping), so Windows backslashes are doubled in the file.
+    expect(content).toContain(`command = ${JSON.stringify(getLauncherPath())}`);
     expect(content).toContain('args = ["serve"]');
     expect(statusOf('vibe').status).toBe('up_to_date');
     expect(configureMcpClients(['vibe'], projectRoot, { scope: 'global' })[0].action).toBe(

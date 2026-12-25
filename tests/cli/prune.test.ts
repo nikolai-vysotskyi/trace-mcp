@@ -411,8 +411,8 @@ describe('pruneIndexDir', () => {
   });
 
   it('respectMissingRootPolicy skips orphan_missing_root while prune_missing_projects is false', () => {
-    const root = '/Users/x/projects/deleted-app';
-    const hash = projectHash(path.resolve(root));
+    const root = path.resolve('/Users/x/projects/deleted-app');
+    const hash = projectHash(root);
     mockListProjects.mockReturnValue([
       {
         name: 'deleted-app',

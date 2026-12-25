@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { unmountedVolumeFixture } from '../helpers/unmounted-volume.js';
 import { assessMissingRoot, resolvePruneMissingProjects } from '../../src/missing-root.js';
 import { validateConfigUpdate } from '../../src/config.js';
 
@@ -36,11 +37,13 @@ describe('missing-root pruning policy', () => {
     });
   });
 
-  it('preserves a missing root under an unmounted /Volumes volume', () => {
-    const volume = `/Volumes/trace-mcp-policy-test-${process.pid}-${Date.now()}`;
-    const gone = path.join(volume, 'repo');
-    if (fs.existsSync(volume)) return;
-    expect(assessMissingRoot(gone)).toEqual({
+  it('preserves a missing root under an unmounted volume', () => {
+    const fixture = unmountedVolumeFixture('policy');
+    if (!fixture) return; // all candidate drives are mounted on this machine
+    const { volumeRoot, projectRoot } = fixture;
+    if (fs.existsSync(volumeRoot)) return; // a real volume by that name — skip
+    expect(fs.existsSync(projectRoot)).toBe(false);
+    expect(assessMissingRoot(projectRoot)).toEqual({
       missing: true,
       protectedByUnmountedVolume: true,
       prunable: false,
