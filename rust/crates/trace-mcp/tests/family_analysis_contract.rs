@@ -829,6 +829,42 @@ fn review_fixes_pack_context_redacts_env_when_uncompressed() {
 }
 
 #[test]
+fn pack_context_feature_markdown_uses_ts_file_sections() {
+    let (_tmp, server) = setup();
+    let packed = call_ok(
+        &server,
+        "pack_context",
+        json!({
+            "scope": "feature",
+            "query": "createUser",
+            "format": "markdown",
+            "max_tokens": 8000,
+            "include": ["outlines", "source"],
+            "compress": false
+        }),
+    );
+    assert_eq!(packed["sections"], json!(["header", "outlines", "source"]));
+    assert_eq!(packed["files_included"], 1);
+    let content = packed["content"].as_str().unwrap();
+    assert!(
+        content.starts_with(
+            "# Context Pack: feature — \"createUser\"\n\n## Outlines\n### src/domain/user.ts\n"
+        ),
+        "{content}"
+    );
+    assert!(
+        content.contains("  function createUser(email: string): UserEntity"),
+        "{content}"
+    );
+    assert!(
+        content.contains("## Source Code\n### src/domain/user.ts\n```\n"),
+        "{content}"
+    );
+    assert!(content.contains("export function createUser"), "{content}");
+    assert!(!content.contains("\n## src/domain/user.ts"), "{content}");
+}
+
+#[test]
 fn review_fixes_export_security_context_utf8_boundary_is_safe() {
     let tmp = TempDir::new("f3-utf8");
     let repo = tmp.path().join("repo");

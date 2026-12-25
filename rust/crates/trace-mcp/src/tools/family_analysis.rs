@@ -24,6 +24,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use trace_core::{FileRow, Result, SymbolRow, TraceError};
+use trace_store::search::{search_fts, FtsFilters};
 use trace_store::Store;
 
 use super::{Tool, ToolContext, ToolRegistry};
@@ -8371,6 +8372,192 @@ fn redact_env_file(content: &str) -> String {
     result.join("\n")
 }
 
+struct PackSections {
+    parts: Vec<String>,
+    included: Vec<String>,
+    meta: BTreeMap<String, Value>,
+    token_count: usize,
+    max_tokens: usize,
+}
+
+impl PackSections {
+    fn new(max_tokens: usize) -> Self {
+        Self {
+            parts: Vec::new(),
+            included: Vec::new(),
+            meta: BTreeMap::new(),
+            token_count: 0,
+            max_tokens,
+        }
+    }
+
+    fn add(
+        &mut self,
+        name: &str,
+        content: String,
+        items_included: Option<usize>,
+        items_dropped: Option<usize>,
+        truncated: bool,
+    ) -> bool {
+        let tokens = pack_estimate_tokens(&content);
+        if self.token_count + tokens > self.max_tokens {
+            let mut meta = Map::new();
+            meta.insert("tokens".into(), json!(0));
+            meta.insert("status".into(), json!("dropped"));
+            if let Some(dropped) = items_dropped {
+                meta.insert("items_dropped".into(), json!(dropped));
+            }
+            self.meta.insert(name.to_string(), Value::Object(meta));
+            return false;
+        }
+        self.parts.push(content);
+        self.token_count += tokens;
+        self.included.push(name.to_string());
+        let mut meta = Map::new();
+        meta.insert("tokens".into(), json!(tokens));
+        meta.insert(
+            "status".into(),
+            json!(if truncated { "truncated" } else { "included" }),
+        );
+        if let Some(included) = items_included {
+            meta.insert("items_included".into(), json!(included));
+        }
+        if let Some(dropped) = items_dropped {
+            if dropped != 0 {
+                meta.insert("items_dropped".into(), json!(dropped));
+            }
+        }
+        self.meta.insert(name.to_string(), Value::Object(meta));
+        true
+    }
+}
+
+fn pack_estimate_tokens(text: &str) -> usize {
+    text.encode_utf16().count().div_ceil(4)
+}
+
+fn pack_build_file_tree(paths: &[String]) -> String {
+    let mut sorted: Vec<&String> = paths.iter().collect();
+    sorted.sort();
+    let mut lines: Vec<String> = Vec::new();
+    for path in sorted.iter().take(200) {
+        let depth = path.matches('/').count();
+        let indent = "  ".repeat(depth.min(6));
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        lines.push(format!("{indent}{basename}"));
+    }
+    if sorted.len() > 200 {
+        lines.push(format!("  ... and {} more files", sorted.len() - 200));
+    }
+    lines.join("\n")
+}
+
+fn pack_is_test_file(path: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"\.(?:test|spec)\.[A-Za-z0-9_]+$").expect("pack test file regex")
+    });
+    path.contains("__tests__") || re.is_match(path)
+}
+
+fn pack_all_scope_files<'a>(
+    files: &'a [FileRow],
+    scope: &str,
+    scope_path: Option<&str>,
+) -> Vec<&'a FileRow> {
+    if scope == "module" {
+        if let Some(prefix) = scope_path {
+            return files
+                .iter()
+                .filter(|file| file.path.starts_with(prefix))
+                .collect();
+        }
+    }
+    files.iter().collect()
+}
+
+struct PackSelection<'a> {
+    scope: &'a str,
+    scope_path: Option<&'a str>,
+    query: Option<&'a str>,
+    limit: usize,
+    strategy: &'a str,
+}
+
+fn pack_scope_files<'a>(
+    ctx: &ToolContext,
+    files: &'a [FileRow],
+    file_by_id: &HashMap<i64, &'a FileRow>,
+    rank_map: &HashMap<String, f64>,
+    selection: &PackSelection<'_>,
+) -> Result<Vec<&'a FileRow>> {
+    let PackSelection {
+        scope,
+        scope_path,
+        query,
+        limit,
+        strategy,
+    } = *selection;
+    let rerank = |candidates: Vec<&'a FileRow>| -> Vec<&'a FileRow> {
+        let mut ordered = candidates;
+        ordered.sort_by(|a, b| {
+            let sa = rank_map.get(&a.path).copied().unwrap_or(0.0);
+            let sb = rank_map.get(&b.path).copied().unwrap_or(0.0);
+            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        ordered
+    };
+
+    if scope == "module" {
+        if let Some(prefix) = scope_path {
+            let filtered: Vec<&FileRow> = files
+                .iter()
+                .filter(|file| file.path.starts_with(prefix))
+                .collect();
+            let ordered = if strategy == "core_first" {
+                rerank(filtered)
+            } else {
+                filtered
+            };
+            return Ok(ordered.into_iter().take(limit).collect());
+        }
+    }
+
+    if scope == "feature" {
+        if let Some(q) = query {
+            let hits = search_fts(
+                ctx.store.connection(),
+                q,
+                limit * 2,
+                0,
+                &FtsFilters::default(),
+            )?;
+            let mut seen: HashSet<i64> = HashSet::new();
+            let mut selected: Vec<&FileRow> = Vec::new();
+            for hit in hits {
+                if !seen.contains(&hit.file_id) {
+                    if let Some(file) = file_by_id.get(&hit.file_id) {
+                        seen.insert(hit.file_id);
+                        selected.push(*file);
+                        if selected.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            let ordered = if strategy == "core_first" {
+                rerank(selected)
+            } else {
+                selected
+            };
+            return Ok(ordered.into_iter().take(limit).collect());
+        }
+    }
+
+    let ordered = rerank(files.iter().collect());
+    Ok(ordered.into_iter().take(limit).collect())
+}
+
 fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> Result<Value> {
     let scope = match optional_enum(args, "scope", &["project", "module", "feature"])? {
         Some(s) => s,
@@ -8434,339 +8621,386 @@ fn h_pack_context(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
     }
 
     let files = ctx.store.list_files()?;
+    let file_by_id: HashMap<i64, &FileRow> = files.iter().map(|file| (file.id, file)).collect();
     let graph = build_file_graph(&ctx.store, true)?;
-    let ranks = pagerank_results(&ctx.store, &graph, true)?;
+    // TS packContext calls getPageRank(store) with defaults: markdown and
+    // synthetic externals are excluded from the rank map. Scope selection
+    // still sees those files with a score of 0 (stable order after ranked ones).
+    let ranks = pagerank_results(&ctx.store, &graph, false)?;
     let rank_map: HashMap<String, f64> = ranks
         .iter()
         .map(|(file, _, score, _, _)| (file.clone(), *score))
         .collect();
 
-    let mut scope_files: Vec<&FileRow> = match scope.as_str() {
-        "module" => {
-            let prefix = scope_path.as_deref().unwrap_or("");
-            files
-                .iter()
-                .filter(|f| f.path.starts_with(prefix))
-                .collect()
+    let mut pack = PackSections::new(max_tokens);
+    let section_text = |markdown: String, xml: String, json: String| -> String {
+        match format.as_str() {
+            "markdown" => markdown,
+            "xml" => xml,
+            _ => json,
         }
-        "feature" => {
-            let mut matching: Vec<String> = Vec::new();
-            if let Some(q) = &query {
-                let outcome =
-                    ctx.store
-                        .search_symbols(q, &trace_store::SearchFilter::default(), 100, 0)?;
-                for hit in outcome.hits {
-                    if !matching.contains(&hit.file.path) {
-                        matching.push(hit.file.path);
-                    }
-                }
-                if matching.is_empty() {
-                    for f in &files {
-                        if let Some(content) = read_file_text(&ctx.project_root, &f.path) {
-                            if content
-                                .to_ascii_lowercase()
-                                .contains(&q.to_ascii_lowercase())
-                            {
-                                matching.push(f.path.clone());
-                            }
-                        }
-                    }
-                }
-            } else {
-                matching = files.iter().map(|f| f.path.clone()).collect();
-            }
-            files
-                .iter()
-                .filter(|f| matching.contains(&f.path))
-                .collect()
-        }
-        _ => files.iter().collect(),
     };
-    scope_files.sort_by(|a, b| {
-        let sa = rank_map.get(&a.path).copied().unwrap_or(0.0);
-        let sb = rank_map.get(&b.path).copied().unwrap_or(0.0);
-        sb.partial_cmp(&sa)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.path.cmp(&b.path))
-    });
 
-    let mut parts: Vec<String> = Vec::new();
-    let mut included_sections: Vec<String> = Vec::new();
-    let mut section_meta: BTreeMap<String, Value> = BTreeMap::new();
-    let mut token_count = 0usize;
-    let mut files_included = 0usize;
-
-    let add_section = |name: &str,
-                       content: String,
-                       items_included: Option<usize>,
-                       items_dropped: Option<usize>,
-                       token_count: &mut usize,
-                       parts: &mut Vec<String>,
-                       included_sections: &mut Vec<String>,
-                       section_meta: &mut BTreeMap<String, Value>| {
-        let tokens = content.chars().count().div_ceil(4);
-        if *token_count + tokens > max_tokens {
-            let mut meta = Map::new();
-            meta.insert("tokens".into(), json!(0));
-            meta.insert("status".into(), json!("dropped"));
-            if let Some(dropped) = items_dropped {
-                meta.insert("items_dropped".into(), json!(dropped));
-            }
-            section_meta.insert(name.to_string(), Value::Object(meta));
-            return false;
-        }
-        parts.push(content);
-        *token_count += tokens;
-        included_sections.push(name.to_string());
-        let mut meta = Map::new();
-        meta.insert("tokens".into(), json!(tokens));
-        meta.insert("status".into(), json!("included"));
-        if let Some(included) = items_included {
-            meta.insert("items_included".into(), json!(included));
-        }
-        if let Some(dropped) = items_dropped {
-            meta.insert("items_dropped".into(), json!(dropped));
-        }
-        section_meta.insert(name.to_string(), Value::Object(meta));
-        true
-    };
+    // Header (markdown + xml only — TS adds no header for format=json).
+    if format == "markdown" {
+        let path_part = scope_path
+            .as_ref()
+            .map(|p| format!(" ({p})"))
+            .unwrap_or_default();
+        let query_part = query
+            .as_ref()
+            .map(|q| format!(" — \"{q}\""))
+            .unwrap_or_default();
+        pack.add(
+            "header",
+            format!("# Context Pack: {scope}{path_part}{query_part}\n"),
+            None,
+            None,
+            false,
+        );
+    } else if format == "xml" {
+        let path_attr = scope_path
+            .as_ref()
+            .map(|p| format!(" path=\"{p}\""))
+            .unwrap_or_default();
+        let query_attr = query
+            .as_ref()
+            .map(|q| format!(" query=\"{q}\""))
+            .unwrap_or_default();
+        pack.add(
+            "header",
+            format!("<context scope=\"{scope}\"{path_attr}{query_attr}>\n"),
+            None,
+            None,
+            false,
+        );
+    }
 
     if include.iter().any(|s| s == "file_tree") {
-        let mut body = String::from("# File tree\n");
-        for file in &scope_files {
-            body.push_str(&format!("- {}\n", file.path));
-        }
-        add_section(
-            "file_tree",
-            body,
-            Some(scope_files.len()),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
+        let tree_files = pack_all_scope_files(&files, &scope, scope_path.as_deref());
+        let paths: Vec<String> = tree_files.iter().map(|f| f.path.clone()).collect();
+        let tree = pack_build_file_tree(&paths);
+        let section = section_text(
+            format!("## File Tree\n```\n{tree}\n```\n"),
+            format!("<file_tree>\n{tree}\n</file_tree>\n"),
+            tree,
         );
+        pack.add("file_tree", section, None, None, false);
     }
 
     if include.iter().any(|s| s == "outlines") {
-        let mut body = String::from("# Outlines\n");
-        let mut rendered = 0usize;
-        for file in &scope_files {
-            let syms = ctx.store.get_symbols_by_file(file.id)?;
-            if syms.is_empty() {
+        let outline_limit = if strategy == "compact" { 200 } else { 30 };
+        let outline_files = pack_scope_files(
+            ctx,
+            &files,
+            &file_by_id,
+            &rank_map,
+            &PackSelection {
+                scope: &scope,
+                scope_path: scope_path.as_deref(),
+                query: query.as_deref(),
+                limit: outline_limit,
+                strategy: &strategy,
+            },
+        )?;
+        let mut outline_lines: Vec<String> = Vec::new();
+        let mut outline_files_included = 0usize;
+        let mut outline_files_dropped = 0usize;
+        let mut outline_truncated = false;
+        for file in &outline_files {
+            let symbols = ctx.store.get_symbols_by_file(file.id)?;
+            if symbols.is_empty() {
                 continue;
             }
-            rendered += 1;
-            files_included += 1;
-            body.push_str(&format!("\n## {}\n", file.path));
-            for sym in syms {
-                let line = sym.line_start.unwrap_or(0);
-                let sig = sym.signature.unwrap_or_default();
-                if compress {
-                    body.push_str(&format!("- L{line} `{}` {}\n", sym.name, sig));
-                } else {
-                    body.push_str(&format!("- L{line} {} `{}` {}\n", sym.kind, sym.name, sig));
+            outline_lines.push(format!("### {}", file.path));
+            for symbol in &symbols {
+                match symbol.signature.as_deref().filter(|sig| !sig.is_empty()) {
+                    Some(signature) => outline_lines.push(format!("  {signature}")),
+                    None => {
+                        let line = symbol.line_start.unwrap_or(0);
+                        outline_lines
+                            .push(format!("  {} {} (line {})", symbol.kind, symbol.name, line));
+                    }
                 }
             }
+            outline_lines.push(String::new());
+            outline_files_included += 1;
+            let outline_tokens = pack_estimate_tokens(&outline_lines.join("\n"));
+            if (outline_tokens + pack.token_count) as f64 > max_tokens as f64 * 0.8 {
+                outline_truncated = true;
+                outline_files_dropped = outline_files.len() - outline_files_included;
+                break;
+            }
         }
-        add_section(
-            "outlines",
+        let body = outline_lines.join("\n");
+        let section = section_text(
+            format!("## Outlines\n{body}\n"),
+            format!("<outlines>\n{body}\n</outlines>\n"),
             body,
-            Some(rendered),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
+        );
+        pack.add(
+            "outlines",
+            section,
+            Some(outline_files_included),
+            Some(outline_files_dropped),
+            outline_truncated,
         );
     }
 
+    let mut source_scope_file_count = 0usize;
+    let mut have_source_scope_file_count = false;
     if include.iter().any(|s| s == "source") {
-        let mut body = String::from("# Source\n");
-        let mut rendered = 0usize;
-        for file in &scope_files {
-            let Some(content) = read_file_text(&ctx.project_root, &file.path) else {
+        let source_files = pack_scope_files(
+            ctx,
+            &files,
+            &file_by_id,
+            &rank_map,
+            &PackSelection {
+                scope: &scope,
+                scope_path: scope_path.as_deref(),
+                query: query.as_deref(),
+                limit: 20,
+                strategy: &strategy,
+            },
+        )?;
+        source_scope_file_count = source_files.len();
+        have_source_scope_file_count = true;
+        let budget_for_source =
+            ((max_tokens.saturating_sub(pack.token_count)) as f64 * 0.9).floor() as i64;
+        let mut source_lines: Vec<String> = Vec::new();
+        let mut source_tokens = 0usize;
+        let mut source_files_included = 0usize;
+        let mut source_truncated = false;
+        for file in &source_files {
+            let abs_path = Path::new(&ctx.project_root).join(&file.path);
+            if !abs_path.exists() {
+                continue;
+            }
+            let Some(mut content) = read_file_text(&ctx.project_root, &file.path) else {
                 continue;
             };
-            rendered += 1;
-            if rendered == 1 {
-                files_included += 1;
-            }
-            body.push_str(&format!("\n## {}\n```\n", file.path));
             if is_env_scope_file(file) {
-                body.push_str(&redact_env_file(&content));
+                content = redact_env_file(&content);
             } else if compress {
-                let syms = ctx.store.get_symbols_by_file(file.id)?;
-                for sym in syms {
-                    if let Some(sig) = sym.signature {
-                        body.push_str(&format!("{sig}\n"));
+                let symbols = ctx.store.get_symbols_by_file(file.id)?;
+                if !symbols.is_empty() {
+                    let mut compressed_lines = vec![format!("### {}", file.path)];
+                    for symbol in &symbols {
+                        compressed_lines.push(match symbol.signature.as_deref() {
+                            Some(signature) => signature.to_string(),
+                            None => format!("{} {}", symbol.kind, symbol.name),
+                        });
                     }
+                    content = compressed_lines.join("\n");
                 }
-            } else {
-                body.push_str(&content);
             }
-            body.push_str("\n```\n");
+            let file_tokens = pack_estimate_tokens(&content);
+            if source_tokens as i64 + file_tokens as i64 > budget_for_source {
+                let remaining = budget_for_source - source_tokens as i64;
+                if remaining > 200 {
+                    let truncated: String =
+                        content.chars().take((remaining * 4) as usize).collect();
+                    source_lines.push(format!("### {} (truncated)", file.path));
+                    source_lines.push("```".to_string());
+                    source_lines.push(truncated);
+                    source_lines.push("```\n".to_string());
+                    source_files_included += 1;
+                }
+                source_truncated = true;
+                break;
+            }
+            source_lines.push(format!("### {}", file.path));
+            source_lines.push("```".to_string());
+            source_lines.push(content);
+            source_lines.push("```\n".to_string());
+            source_tokens += file_tokens;
+            source_files_included += 1;
         }
-        add_section(
-            "source",
-            body,
-            Some(rendered),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
-        );
+        if !source_lines.is_empty() {
+            let body = source_lines.join("\n");
+            let section = section_text(
+                format!("## Source Code\n{body}\n"),
+                format!("<source>\n{body}\n</source>\n"),
+                body,
+            );
+            pack.add(
+                "source",
+                section,
+                Some(source_files_included),
+                Some(source_files.len().saturating_sub(source_files_included)),
+                source_truncated,
+            );
+        }
     }
 
     if include.iter().any(|s| s == "dependencies") {
-        let mut body = String::from("# Dependencies\n");
-        let mut count = 0usize;
-        for file in &scope_files {
-            let Some(entry) = ctx.store.get_file_by_path(&file.path)? else {
-                continue;
-            };
-            if let Some(targets) = graph.forward.get(&entry.id) {
-                for tgt in targets {
-                    if let Some(path) = graph.path_map.get(tgt) {
-                        body.push_str(&format!("- {} → {}\n", file.path, path));
-                        count += 1;
-                    }
-                }
-            }
+        let dep_lines: Vec<String> = ranks
+            .iter()
+            .take(20)
+            .map(|(file, _, score, _, _)| format!("- {file} (importance: {score:.3})"))
+            .collect();
+        if !dep_lines.is_empty() {
+            let body = dep_lines.join("\n");
+            let section = section_text(
+                format!("## Key Dependencies (by importance)\n{body}\n"),
+                format!("<dependencies>\n{body}\n</dependencies>\n"),
+                body,
+            );
+            pack.add("dependencies", section, None, None, false);
         }
-        add_section(
-            "dependencies",
-            body,
-            Some(count),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
-        );
     }
 
     if include.iter().any(|s| s == "routes") {
-        let mut body = String::from("# Routes\n");
-        let mut count = 0usize;
-        let mut stmt = ctx
-            .store
-            .connection()
-            .prepare("SELECT method, uri, COALESCE(handler,''), COALESCE(name,'') FROM routes ORDER BY id")
-            .map_err(TraceError::db)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .map_err(TraceError::db)?;
-        for row in rows {
-            let (method, uri, handler, name) = row.map_err(TraceError::db)?;
-            body.push_str(&format!("- {method} {uri} handler={handler} name={name}\n"));
-            count += 1;
+        let all_routes = ctx.store.get_all_routes()?;
+        if !all_routes.is_empty() {
+            let routes: Vec<_> = all_routes
+                .iter()
+                .filter(|r| !matches!(r.method.as_str(), "STORE" | "SLICE" | "DISPATCH"))
+                .take(100)
+                .collect();
+            let route_lines: Vec<String> = routes
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} {} → {}",
+                        r.method,
+                        r.uri,
+                        r.handler.clone().unwrap_or_default()
+                    )
+                })
+                .collect();
+            let markdown_rows: Vec<String> = routes
+                .iter()
+                .map(|r| {
+                    format!(
+                        "| {} | {} | {} |",
+                        r.method,
+                        r.uri,
+                        r.handler.clone().unwrap_or_default()
+                    )
+                })
+                .collect();
+            let section = section_text(
+                format!(
+                    "## API Routes\n| Method | Route | Handler |\n|--------|-------|----------|\n{}\n",
+                    markdown_rows.join("\n")
+                ),
+                format!("<routes>\n{}\n</routes>\n", route_lines.join("\n")),
+                route_lines.join("\n"),
+            );
+            pack.add("routes", section, None, None, false);
         }
-        add_section(
-            "routes",
-            body,
-            Some(count),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
-        );
     }
 
     if include.iter().any(|s| s == "models") {
-        let mut body = String::from("# Models\n");
-        let mut count = 0usize;
         let mut stmt = ctx
             .store
             .connection()
-            .prepare("SELECT name FROM orm_models ORDER BY name")
+            .prepare(
+                "SELECT s.name, s.line_start, s.signature, f.path \
+                 FROM symbols s JOIN files f ON f.id = s.file_id \
+                 WHERE s.kind = 'class' \
+                   AND (s.fqn LIKE '%Model%' OR s.fqn LIKE '%Entity%' OR s.fqn LIKE '%Schema%' \
+                     OR f.path LIKE '%model%' OR f.path LIKE '%entity%' OR f.path LIKE '%schema%') \
+                 LIMIT 200",
+            )
             .map_err(TraceError::db)?;
         let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<i64>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
             .map_err(TraceError::db)?;
+        let mut class_rows = Vec::new();
         for row in rows {
-            body.push_str(&format!("- {}\n", row.map_err(TraceError::db)?));
-            count += 1;
+            class_rows.push(row.map_err(TraceError::db)?);
         }
-        add_section(
-            "models",
-            body,
-            Some(count),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
-        );
+        if !class_rows.is_empty() {
+            let model_lines: Vec<String> = class_rows
+                .iter()
+                .take(30)
+                .map(|(name, line_start, signature, file_path)| {
+                    let signature_part = signature
+                        .as_deref()
+                        .filter(|sig| !sig.is_empty())
+                        .map(|sig| format!(": {sig}"))
+                        .unwrap_or_default();
+                    format!(
+                        "- **{name}** ({file_path}:{line_start}){signature_part}",
+                        line_start = line_start.unwrap_or(0)
+                    )
+                })
+                .collect();
+            let body = model_lines.join("\n");
+            let section = section_text(
+                format!("## Data Models\n{body}\n"),
+                format!("<models>\n{body}\n</models>\n"),
+                body,
+            );
+            pack.add("models", section, None, None, false);
+        }
     }
 
     if include.iter().any(|s| s == "tests") {
         let test_files: Vec<&FileRow> = files
             .iter()
-            .filter(|f| is_test_file_basic(&f.path))
+            .filter(|file| pack_is_test_file(&file.path))
             .collect();
-        let mut body = String::from("# Tests\n");
-        for f in &test_files {
-            body.push_str(&format!("- {}\n", f.path));
+        if !test_files.is_empty() {
+            let test_lines: Vec<String> = test_files
+                .iter()
+                .take(30)
+                .map(|file| format!("- {}", file.path))
+                .collect();
+            let body = test_lines.join("\n");
+            let section = section_text(
+                format!("## Test Files ({} total)\n{body}\n", test_files.len()),
+                format!("<tests count=\"{}\">\n{body}\n</tests>\n", test_files.len()),
+                body,
+            );
+            pack.add("tests", section, None, None, false);
         }
-        add_section(
-            "tests",
-            body,
-            Some(test_files.len()),
-            None,
-            &mut token_count,
-            &mut parts,
-            &mut included_sections,
-            &mut section_meta,
-        );
     }
 
-    let joined = parts.join("\n\n");
-    let content = match format.as_str() {
-        "xml" => format!("<context>\n{joined}\n</context>"),
-        "json" => {
-            let mut sections = Map::new();
-            for part in &parts {
-                if let Some(first) = part.lines().next() {
-                    sections.insert(first.trim_start_matches("# ").to_string(), json!(part));
-                }
+    if format == "xml" {
+        pack.parts.push("</context>".to_string());
+    }
+    let content = pack.parts.join("\n");
+
+    let files_included = pack
+        .meta
+        .get("source")
+        .and_then(|meta| meta.get("items_included"))
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or_else(|| {
+            if have_source_scope_file_count && pack.included.iter().any(|s| s == "source") {
+                source_scope_file_count
+            } else {
+                0
             }
-            serde_json::to_string_pretty(&json!({
-                "scope": scope,
-                "sections": Value::Object(sections),
-                "token_count": token_count,
-                "token_budget": max_tokens
-            }))
-            .unwrap_or(joined)
-        }
-        _ => joined,
-    };
+        });
 
     let mut payload = Map::new();
     payload.insert("format".into(), json!(format));
     payload.insert("content".into(), json!(content));
-    payload.insert("token_count".into(), json!(token_count));
+    payload.insert("token_count".into(), json!(pack.token_count));
     payload.insert("token_budget".into(), json!(max_tokens));
     payload.insert("files_included".into(), json!(files_included));
-    payload.insert("sections".into(), json!(included_sections));
+    payload.insert("sections".into(), json!(pack.included));
     if include_budget_report {
         payload.insert(
             "budget_report".into(),
             json!({
                 "strategy": strategy,
-                "total_used": token_count,
+                "total_used": pack.token_count,
                 "total_budget": max_tokens,
-                "headroom": max_tokens.saturating_sub(token_count),
-                "per_section": section_meta
+                "headroom": max_tokens.saturating_sub(pack.token_count),
+                "per_section": pack.meta
             }),
         );
     }
