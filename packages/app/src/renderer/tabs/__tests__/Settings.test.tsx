@@ -201,7 +201,7 @@ it('does not call provider discovery with the redacted placeholder key', async (
   const ai = SETTINGS.settings.ai as Record<string, unknown>;
   const previousProvider = ai.provider;
   ai.provider = 'openai';
-  ai.api_key = '__TRACE_API_KEY_REDACTED__';
+  ai.api_key = '__TRACE_API_KEY_REDACTED__'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key -- fixed redaction marker, not a credential.
   const fetchMock = vi.fn(() => Promise.resolve(new Response('{}')));
   vi.stubGlobal('fetch', fetchMock);
   try {

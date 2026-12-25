@@ -466,7 +466,7 @@ const OPENAI_COMPAT_PROVIDERS = new Set([
 ]);
 
 /** Wire placeholder GET /api/settings returns in place of a stored ai.api_key. */
-const REDACTED_API_KEY_PLACEHOLDER = '__TRACE_API_KEY_REDACTED__';
+const REDACTED_API_KEY_PLACEHOLDER = '__TRACE_API_KEY_REDACTED__'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key -- fixed redaction marker from the daemon's GET /api/settings, not a credential.
 
 /** Providers whose model-list endpoint authenticates with the API key. */
 const MODEL_DISCOVERY_KEY_PROVIDERS = new Set([
