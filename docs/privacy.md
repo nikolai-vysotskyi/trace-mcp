@@ -3,7 +3,7 @@ layout: default
 title: "Privacy — what trace-mcp sends, and how to turn it off"
 description: "Everything trace-mcp sends off your machine: one anonymous daily ping, its complete field list, both opt-outs, and how to delete the local state it keeps."
 category: concepts
-updated: 2026-12-20
+updated: 2026-12-25
 ---
 
 # Privacy
@@ -104,4 +104,4 @@ To remove a single project's index instead, use `trace-mcp remove <path>` — de
 
 trace-mcp returns graph results over MCP. What your client (Claude Code, Cursor, Codex, Windsurf) then forwards to a model, and under whose privacy policy, is governed by that client, not by us.
 
-Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it.
+Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it — except `trace-mcp oneshot`, where running the command for a remote endpoint is itself the request: it records a persisted consent grant for that provider/host automatically (suppress the write with `--no-consent-persist`) and says so once on stderr in human mode. The SSRF guard still applies, and every other tool keeps the consent gate unchanged.

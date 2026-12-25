@@ -24,6 +24,9 @@ export {
   MAX_FEEDBACK_CHARS,
   buildUserMessage,
   compactVerifyFeedback,
+  formatPackForModel,
+  type FormatPackForModelOptions,
+  type VerifyFeedbackOptions,
 } from './prompt.js';
 export { accumulateUsage, createOneshotTokens } from './usage.js';
 export {
@@ -31,8 +34,13 @@ export {
   ONESHOT_SESSION_ID_ENV,
   checkOneshotOutboundConsent,
   consentProviderForBaseUrl,
+  ensureOneshotOutboundConsent,
   isOpencodeBaseUrl,
   requestChatCompletion,
   resolveOneshotSessionId,
   traceMcpUserAgent,
 } from './client.js';
+export {
+  discoverOpencodeApiKey,
+  opencodeCredentialDbCandidates,
+} from './credentials.js';
