@@ -84,6 +84,23 @@ function probeTraceEntry(format: McpClientFormat, raw: string): boolean {
       return /^mcp_servers\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
     case 'goose-yaml':
       return /^extensions\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
+    case 'codewhale-json': {
+      const parsed = parseJson(raw);
+      return hasServerKey(parsed?.servers) || hasServerKey(parsed?.mcpServers);
+    }
+    case 'autohand-json': {
+      const parsed = parseJson(raw);
+      const mcp = parsed?.mcp as Record<string, unknown> | undefined;
+      const servers = mcp?.servers;
+      return (
+        Array.isArray(servers) &&
+        servers.some((entry) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+          const name = (entry as Record<string, unknown>).name;
+          return name === 'trace' || name === 'trace-mcp';
+        })
+      );
+    }
     case 'muse-json': {
       const parsed = parseJson(raw);
       return hasServerKey(parsed?.mcpServers) || hasServerKey(parsed?.mcp_servers);

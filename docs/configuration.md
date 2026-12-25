@@ -1042,18 +1042,20 @@ No existing tool's schema changes because of this — `call_project_tool` dispat
 
 ## Supported MCP clients
 
-trace-mcp supports **42 MCP clients** from one shared registry (`packages/app/src/shared/mcp-detector-registry.ts`), used by `trace init`, `trace clients`, the desktop app's MCP Clients tab and its detector. `trace init` (or `trace-mcp init`) writes a `trace` server entry into each automatic client's native config (with `trace-mcp` legacy compatibility preserved). Pick clients interactively, or pass `--mcp-client <name>` for non-interactive runs.
+trace-mcp supports **47 MCP clients** from one shared registry (`packages/app/src/shared/mcp-detector-registry.ts`), used by `trace init`, `trace clients`, the desktop app's MCP Clients tab and its detector. `trace init` (or `trace-mcp init`) writes a `trace` server entry into each automatic client's native config (with `trace-mcp` legacy compatibility preserved). Pick clients interactively, or pass `--mcp-client <name>` for non-interactive runs.
 
-- **35 auto-wired** — 23 with global + project config (Claude Code, Claw Code, Cursor, Windsurf, Continue, Junie, Codex, AMP, Factory Droid, Zed, OpenCode, Qwen Code, Kiro, Auggie, Devin CLI, OMP, Pi, Roo Code, Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Crush) and 12 global-only (Claude Desktop, Hermes Agent, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Orchestrator, GitHub Copilot CLI, Command Code, Goose, Muse Code).
+- **40 auto-wired** — 27 with global + project config (Claude Code, Claw Code, Cursor, Windsurf, Continue, Junie, Codex, AMP, Factory Droid, Zed, OpenCode, Qwen Code, Kiro, Auggie, Devin CLI, OMP, Pi, Roo Code, Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Crush, Mastra Code, Open Interpreter, Codewhale, Autohand Code) and 13 global-only (Claude Desktop, Hermes Agent, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Orchestrator, GitHub Copilot CLI, Command Code, Goose, Muse Code, Memcode).
 - **7 manual rows** — Trae (project `.trae/mcp.json` is auto-wired; global setup is manual), JetBrains AI Assistant, Warp, Aider, OpenHands, Gemini CLI and Docker Agent. The desktop app shows **Set up manually…** with a copyable command or snippet; the CLI reports them as `unmanageable` and never invents a config file.
 
-Per-client guides, exact config paths, formats, pickup hints and manual steps: [all 42 clients](clients/index.md) · [what trace init installs](/what-trace-init-installs.html).
+Per-client guides, exact config paths, formats, pickup hints and manual steps: [all 47 clients](clients/index.md) · [what trace init installs](/what-trace-init-installs.html).
 
 **Format families:**
 
-- **JSON / JSONC `mcpServers`** — Claude Code, Claw Code, Claude Desktop, Cursor, Windsurf, Continue, Junie, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Qwen Code, GitHub Copilot CLI, Kiro, Auggie, Devin CLI, OMP, Pi, Command Code, Roo Code, Amazon Q Developer CLI, Trae (project) and Factory Droid (entries stamped `type: "stdio"`).
+- **JSON / JSONC `mcpServers`** — Claude Code, Claw Code, Claude Desktop, Cursor, Windsurf, Continue, Junie, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Qwen Code, GitHub Copilot CLI, Kiro, Auggie, Devin CLI, OMP, Pi, Command Code, Roo Code, Amazon Q Developer CLI, Trae (project), Factory Droid (entries stamped `type: "stdio"`), Mastra Code and Memcode.
 - **JSONC special shapes** — AMP (`amp.mcpServers` dotted key), Zed (`context_servers` entries stamped `source: "custom"`), OpenCode and MiMo Code (`mcp.<name>` v1 or `mcp.servers.<name>` v2, preserving the file's existing shape), and Muse Code (`mcpServers` with required root `schema_version: 1`).
-- **TOML** — Codex and Grok CLI (`[mcp_servers.trace]`), Mistral Vibe (`[[mcp_servers]]` with `name = "trace"` and `transport = "stdio"`).
+- **Codewhale JSON** — `servers` or its `mcpServers` alias (exactly one per file; the writer keeps the key the file already uses, defaults to `servers`, and never adds the other).
+- **Autohand Code JSON** — `mcp.servers` array of `{ name, transport, command, args }` entries, keyed by `name` (`stdio` transport).
+- **TOML** — Codex, Grok CLI and Open Interpreter (`[mcp_servers.trace]`), Mistral Vibe (`[[mcp_servers]]` with `name = "trace"` and `transport = "stdio"`).
 - **YAML** — Hermes Agent (`mcp_servers.trace`), Goose (`extensions.trace` with `type: stdio`, `cmd`, `args`).
 - **Legacy JSON** — Crush (global `~/.config/crush/crush.json` or project `.crush.json` / `crush.json`, top-level `mcp.trace`).
 - **Orchestrator connector** — daemon-managed `ao connector add trace -- <launcher> serve`; a legacy `trace-mcp` connector is migrated to `trace`. Existing sessions keep the connectors they started with — restart the Orchestrator session after init/update.

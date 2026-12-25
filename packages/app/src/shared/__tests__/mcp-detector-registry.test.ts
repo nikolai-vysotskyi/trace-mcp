@@ -20,6 +20,9 @@ beforeEach(() => {
   vi.stubEnv('COPILOT_HOME', '');
   vi.stubEnv('VIBE_HOME', '');
   vi.stubEnv('HERMES_HOME', '');
+  vi.stubEnv('AUTOHAND_HOME', '');
+  vi.stubEnv('CODEWHALE_MCP_CONFIG', '');
+  vi.stubEnv('DEEPSEEK_MCP_CONFIG', '');
   vi.stubEnv('APPDATA', path.join(home, 'AppData', 'Roaming'));
   vi.stubEnv('PATH', path.join(home, 'empty-path'));
   vi.stubEnv('AO_INSTALL_BIN_DIR', '');
@@ -153,6 +156,77 @@ describe('dedicated format clients', () => {
       }),
     );
     expect(detect('muse')).toEqual({ name: 'muse', configPath: file, hasTraceMcp: true });
+  });
+
+  it('detects mastra-code standard mcpServers and memcode user-scope file', () => {
+    const mastra = write(path.join(home, '.mastracode', 'mcp.json'), TRACE_SERVERS);
+    const memcode = write(path.join(home, '.memcode', 'mcp.json'), TRACE_SERVERS);
+    expect(detect('mastra-code')).toEqual({
+      name: 'mastra-code',
+      configPath: mastra,
+      hasTraceMcp: true,
+    });
+    expect(detect('memcode')).toEqual({
+      name: 'memcode',
+      configPath: memcode,
+      hasTraceMcp: true,
+    });
+  });
+
+  it('detects open-interpreter TOML [mcp_servers.trace]', () => {
+    const file = write(
+      path.join(home, '.openinterpreter', 'config.toml'),
+      '[mcp_servers.trace]\ncommand = "/x/trace"\nargs = ["serve"]\n',
+    );
+    expect(detect('open-interpreter')).toEqual({
+      name: 'open-interpreter',
+      configPath: file,
+      hasTraceMcp: true,
+    });
+  });
+
+  it('detects codewhale servers and its mcpServers alias', () => {
+    const file = write(
+      path.join(home, '.codewhale', 'mcp.json'),
+      JSON.stringify({ servers: { trace: { command: '/x/trace', args: ['serve'] } } }),
+    );
+    expect(detect('codewhale')).toEqual({ name: 'codewhale', configPath: file, hasTraceMcp: true });
+    write(
+      file,
+      JSON.stringify({
+        mcpServers: { 'trace-mcp': { command: '/x/trace-mcp', args: ['serve'] } },
+      }),
+    );
+    expect(detect('codewhale')?.hasTraceMcp).toBe(true);
+  });
+
+  it('detects autohand mcp.servers array entries by name', () => {
+    const file = write(
+      path.join(home, '.autohand', 'config.json'),
+      JSON.stringify({
+        mcp: {
+          servers: [
+            { name: 'other', transport: 'stdio', command: '/x/other', args: [] },
+            { name: 'trace', transport: 'stdio', command: '/x/trace', args: ['serve'] },
+          ],
+        },
+      }),
+    );
+    expect(detect('autohand')).toEqual({ name: 'autohand', configPath: file, hasTraceMcp: true });
+    write(
+      file,
+      JSON.stringify({
+        mcp: { servers: [{ name: 'trace-mcp', transport: 'stdio', command: '/x/old', args: [] }] },
+      }),
+    );
+    expect(detect('autohand')?.hasTraceMcp).toBe(true);
+    write(
+      file,
+      JSON.stringify({
+        mcp: { servers: [{ name: 'other', transport: 'stdio', command: '/x/other', args: [] }] },
+      }),
+    );
+    expect(detect('autohand')?.hasTraceMcp).toBe(false);
   });
 
   it('detects opencode v2 mcp.servers.trace', () => {

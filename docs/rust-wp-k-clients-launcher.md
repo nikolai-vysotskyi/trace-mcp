@@ -18,8 +18,10 @@ fallback when a payload has no native launcher; the TypeScript config writers
 
 Contracts implemented:
 
-- `artifacts/trace-mcp-20/client-config-contract.md` — 21 client identifiers,
-  detection/writers/status, prompt blocks, IDE rules, launcher shim/env.
+- `artifacts/trace-mcp-20/client-config-contract.md` — the WP-K port's
+  21-identifier client snapshot (the live list is
+  `packages/app/src/shared/mcp-detector-registry.ts`), detection/writers/status,
+  prompt blocks, IDE rules, launcher shim/env.
 - `artifacts/trace-mcp-29/rust-rewrite-packaging-launcher-ci-rollout-spec.md`
   — npm optional package matrix/staging/verification, arch/dependency audit,
   `launcher.env` additive engine keys, native launcher ownership sidecar,
@@ -29,9 +31,12 @@ Contracts implemented:
   (verified against runtime output by
   `rust/crates/trace-cli/tests/clients_cli.rs`).
 
-## 1. Client compatibility matrix (21 identifiers)
+## 1. Client compatibility matrix (21-identifier WP-K snapshot)
 
-`trace clients status|update|disconnect|prompts` mirror `src/cli/clients.ts`.
+The 21 identifiers below are the snapshot the Rust WP-K port implements;
+`packages/app/src/shared/mcp-detector-registry.ts` is the live registry and has
+since grown past this port. `trace clients status|update|disconnect|prompts`
+mirror `src/cli/clients.ts`.
 Server key is `trace`; legacy `trace-mcp` is recognized on disk and
 deleted/replaced on every write. Args are always `["serve"]`; command is always
 the stable launcher path (`$TRACE_MCP_HOME/bin/trace`, `.cmd` on Windows).
@@ -300,7 +305,7 @@ cd packages/app && npx vitest run src/main/__tests__/daemon-install.test.ts
 Fixtures:
 
 - `rust/fixtures/contracts/wp-k-client-config-matrix.json` — compatibility
-  matrix contract (21 clients, scope classes, launcher keys, deviations,
+  matrix contract (21-client WP-K snapshot, scope classes, launcher keys, deviations,
   packaging script list), asserted against live `clients status --json`.
 - `rust/fixtures/wp-k/inputs/*` — realistic pre-existing configs (comments,
   legacy keys, neighboring settings) per format.

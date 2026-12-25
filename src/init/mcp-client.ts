@@ -656,6 +656,72 @@ export function configureMcpClients(
       continue;
     }
 
+    // Codewhale: JSON `servers` map or its `mcpServers` alias (exactly one).
+    if (format === 'codewhale-json') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && codewhaleEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeCodewhaleJsonEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
+    // Autohand Code: JSON `mcp.servers` array keyed by `name`.
+    if (format === 'autohand-json') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && autohandEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeAutohandJsonEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
     // All other clients: JSON format with mcpServers key
     const configPath = getConfigPath(name, projectRoot, opts.scope);
     if (!configPath) {
@@ -960,6 +1026,10 @@ function removeEntryForClient(
       return removeJsoncKeys(configPath, 'mcp', dryRun);
     case 'muse-json':
       return removeMuseJsonEntries(configPath, dryRun);
+    case 'codewhale-json':
+      return removeCodewhaleJsonEntries(configPath, dryRun);
+    case 'autohand-json':
+      return removeAutohandJsonEntries(configPath, dryRun);
     default:
       // Standard `mcpServers` JSON (claude-code, cursor, …) and Factory
       // Droid: removal doesn't care about the entry shape (`type: "stdio"`
@@ -2304,6 +2374,249 @@ function writeCrushJsonEntry(configPath: string, entry: McpServerEntry): 'create
 }
 
 // ---------------------------------------------------------------------------
+// Codewhale JSON writer (`servers` or its `mcpServers` alias, exactly one)
+// ---------------------------------------------------------------------------
+
+type CodewhaleServerKey = 'servers' | 'mcpServers';
+
+function codewhaleBucket(
+  content: Record<string, unknown> | null,
+  key: CodewhaleServerKey,
+): Record<string, unknown> | null {
+  const bucket = content?.[key];
+  return bucket && typeof bucket === 'object' && !Array.isArray(bucket)
+    ? (bucket as Record<string, unknown>)
+    : null;
+}
+
+/** Pick the key the file already uses: one holding our entry first, then any
+ *  existing server map, and `servers` (Codewhale's own writer default) for a
+ *  fresh file. Never introduces the second key or a conflicting alias. */
+function codewhaleWriteKey(content: Record<string, unknown>): CodewhaleServerKey {
+  const keys: CodewhaleServerKey[] = ['servers', 'mcpServers'];
+  for (const key of keys) {
+    const bucket = codewhaleBucket(content, key);
+    if (bucket && (MCP_KEY in bucket || LEGACY_MCP_KEY in bucket)) return key;
+  }
+  for (const key of keys) {
+    if (codewhaleBucket(content, key)) return key;
+  }
+  return 'servers';
+}
+
+function codewhaleEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    if (!content || typeof content !== 'object' || Array.isArray(content)) return false;
+    const carrying = (['servers', 'mcpServers'] as const).filter((key) => {
+      const bucket = codewhaleBucket(content, key);
+      return Boolean(bucket && (MCP_KEY in bucket || LEGACY_MCP_KEY in bucket));
+    });
+    // A correct entry in one bucket while the alias also carries our key is
+    // still stale — Codewhale tolerates only one of the two keys in a file.
+    if (carrying.length !== 1) return false;
+    const bucket = codewhaleBucket(content, carrying[0])!;
+    if (LEGACY_MCP_KEY in bucket) return false;
+    const current = bucket[MCP_KEY];
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+    return standardServerFieldsMatch(current as Record<string, unknown>, expected);
+  } catch {
+    return false;
+  }
+}
+
+function writeCodewhaleJsonEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  let config: Record<string, unknown> = {};
+  let isNew = true;
+  const raw = readIfExists(configPath);
+  if (raw !== null) {
+    try {
+      const parsed = parseJsonc(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        config = parsed as Record<string, unknown>;
+        isNew = false;
+      }
+    } catch {
+      /* malformed — overwrite */
+    }
+  }
+
+  const key = codewhaleWriteKey(config);
+  const servers = codewhaleBucket(config, key) ?? {};
+  config[key] = servers;
+  delete servers[LEGACY_MCP_KEY];
+  servers[MCP_KEY] = entry;
+
+  // Keep the file to one server key: drop our own entries from the alias if a
+  // hand-edited file ended up with both. Unrelated servers are left in place.
+  const alias = key === 'servers' ? 'mcpServers' : 'servers';
+  const other = codewhaleBucket(config, alias);
+  if (other) {
+    delete other[MCP_KEY];
+    delete other[LEGACY_MCP_KEY];
+  }
+
+  atomicWriteJson(configPath, config);
+  return isNew ? 'created' : 'updated';
+}
+
+function removeCodewhaleJsonEntries(
+  configPath: string,
+  dryRun?: boolean,
+): 'removed' | 'already_absent' {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+  const parsed = parseJsonc(raw) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'already_absent';
+  const keyPaths: string[][] = [];
+  for (const topKey of ['servers', 'mcpServers']) {
+    const bucket = codewhaleBucket(parsed, topKey as CodewhaleServerKey);
+    if (!bucket) continue;
+    for (const key of [MCP_KEY, LEGACY_MCP_KEY]) {
+      if (key in bucket) keyPaths.push([topKey, key]);
+    }
+  }
+  if (keyPaths.length === 0) return 'already_absent';
+  if (dryRun) return 'removed';
+
+  let updated = raw;
+  for (const keyPath of keyPaths) {
+    const edits = modify(updated, keyPath, undefined, { formattingOptions: AMP_FORMATTING });
+    updated = applyEdits(updated, edits);
+  }
+  atomicWriteString(configPath, updated.endsWith('\n') ? updated : updated + '\n', {
+    rejectSymlinks: true,
+  });
+  return 'removed';
+}
+
+// ---------------------------------------------------------------------------
+// Autohand Code JSON writer (`mcp.servers` array keyed by `name`)
+// ---------------------------------------------------------------------------
+
+interface AutohandServerEntry {
+  name: string;
+  transport: 'stdio';
+  command: string;
+  args: string[];
+}
+
+function autohandServersOf(content: Record<string, unknown> | null | undefined): unknown[] | null {
+  const mcp = content?.mcp;
+  if (!mcp || typeof mcp !== 'object' || Array.isArray(mcp)) return null;
+  const servers = (mcp as Record<string, unknown>).servers;
+  return Array.isArray(servers) ? servers : null;
+}
+
+function autohandServerName(entry: unknown): string | null {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const name = (entry as Record<string, unknown>).name;
+  return typeof name === 'string' ? name : null;
+}
+
+function buildAutohandEntry(expected: McpServerEntry): AutohandServerEntry {
+  return {
+    name: MCP_KEY,
+    transport: 'stdio',
+    command: expected.command,
+    args: expected.args,
+  };
+}
+
+function autohandEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    const servers = autohandServersOf(content);
+    if (!servers) return false;
+    if (servers.some((entry) => autohandServerName(entry) === LEGACY_MCP_KEY)) return false;
+    const traces = servers.filter((entry) => autohandServerName(entry) === MCP_KEY);
+    if (traces.length !== 1) return false;
+    const current = traces[0] as Record<string, unknown>;
+    if (current.transport !== 'stdio') return false;
+    if (current.command !== expected.command) return false;
+    return JSON.stringify(current.args ?? []) === JSON.stringify(expected.args);
+  } catch {
+    return false;
+  }
+}
+
+function writeAutohandJsonEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  let config: Record<string, unknown> = {};
+  let isNew = true;
+  const raw = readIfExists(configPath);
+  if (raw !== null) {
+    try {
+      const parsed = parseJsonc(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        config = parsed as Record<string, unknown>;
+        isNew = false;
+      }
+    } catch {
+      /* malformed — overwrite */
+    }
+  }
+
+  if (!config.mcp || typeof config.mcp !== 'object' || Array.isArray(config.mcp)) {
+    config.mcp = {};
+  }
+  const mcp = config.mcp as Record<string, unknown>;
+  const existing = Array.isArray(mcp.servers) ? (mcp.servers as unknown[]) : [];
+  const kept = existing.filter((entry) => {
+    const name = autohandServerName(entry);
+    return name !== MCP_KEY && name !== LEGACY_MCP_KEY;
+  });
+  kept.push(buildAutohandEntry(entry));
+  mcp.servers = kept;
+
+  atomicWriteJson(configPath, config);
+  return isNew ? 'created' : 'updated';
+}
+
+function removeAutohandJsonEntries(
+  configPath: string,
+  dryRun?: boolean,
+): 'removed' | 'already_absent' {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+  const parsed = parseJsonc(raw) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'already_absent';
+  const servers = autohandServersOf(parsed);
+  if (!servers) return 'already_absent';
+  const kept = servers.filter((entry) => {
+    const name = autohandServerName(entry);
+    return name !== MCP_KEY && name !== LEGACY_MCP_KEY;
+  });
+  if (kept.length === servers.length) return 'already_absent';
+  if (dryRun) return 'removed';
+
+  (parsed.mcp as Record<string, unknown>).servers = kept;
+  atomicWriteJson(configPath, parsed);
+  return 'removed';
+}
+
+// ---------------------------------------------------------------------------
 // Config path resolution
 // ---------------------------------------------------------------------------
 
@@ -2586,6 +2899,48 @@ function detectClientStatus(
         return { client: name, configPath, status: 'up_to_date' };
       }
       const reason = mcp && LEGACY_MCP_KEY in mcp ? 'legacy-key' : 'fields';
+      return { client: name, configPath, status: 'stale', staleReason: reason };
+    }
+    case 'codewhale-json': {
+      let content: Record<string, unknown> | null;
+      try {
+        content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+          string,
+          unknown
+        > | null;
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const buckets = (['servers', 'mcpServers'] as const)
+        .map((key) => codewhaleBucket(content, key))
+        .filter((bucket): bucket is Record<string, unknown> => bucket !== null);
+      const present = buckets.some((bucket) => MCP_KEY in bucket || LEGACY_MCP_KEY in bucket);
+      if (!present) return { client: name, configPath, status: 'missing' };
+      if (codewhaleEntryMatches(configPath, expected as McpServerEntry)) {
+        return { client: name, configPath, status: 'up_to_date' };
+      }
+      const reason = buckets.some((bucket) => LEGACY_MCP_KEY in bucket) ? 'legacy-key' : 'fields';
+      return { client: name, configPath, status: 'stale', staleReason: reason };
+    }
+    case 'autohand-json': {
+      let content: Record<string, unknown> | null;
+      try {
+        content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+          string,
+          unknown
+        > | null;
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const servers = autohandServersOf(content);
+      const names = servers ? servers.map((entry) => autohandServerName(entry)) : [];
+      if (!names.includes(MCP_KEY) && !names.includes(LEGACY_MCP_KEY)) {
+        return { client: name, configPath, status: 'missing' };
+      }
+      if (autohandEntryMatches(configPath, expected as McpServerEntry)) {
+        return { client: name, configPath, status: 'up_to_date' };
+      }
+      const reason = names.includes(LEGACY_MCP_KEY) ? 'legacy-key' : 'fields';
       return { client: name, configPath, status: 'stale', staleReason: reason };
     }
     case 'muse-json': {
