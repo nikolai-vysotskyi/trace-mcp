@@ -78,7 +78,18 @@ export function probeUpdaterConfig(
  */
 export function isUpdaterConfigError(err: unknown): boolean {
   const e = err as { code?: string; name?: string; message?: string } | null;
-  if (e?.name === 'YAMLException') return true;
-  if (e?.code === 'ENOENT' && /(?:dev-)?app-update\.yml/i.test(e.message ?? '')) return true;
-  return isUpdaterConfigErrorMessage(e?.message ?? String(err));
+  const message = e?.message ?? String(err);
+  // electron-updater parses the *remote* channel file (latest-mac.yml /
+  // latest.yml) with the same js-yaml, so a malformed or HTML feed can throw a
+  // YAML parse error too. That is a feed failure, not a local config problem:
+  // keep it on the normal electron-updater failure path so the user is not
+  // told to reinstall over a transient/corrupted feed.
+  if (
+    e?.code === 'ERR_UPDATER_INVALID_UPDATE_INFO' ||
+    /^Cannot parse update info from\b/i.test(message)
+  ) {
+    return false;
+  }
+  if (e?.code === 'ENOENT' && /(?:dev-)?app-update\.yml/i.test(message)) return true;
+  return isUpdaterConfigErrorMessage(message);
 }

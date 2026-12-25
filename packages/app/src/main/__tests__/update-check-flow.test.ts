@@ -8,6 +8,7 @@ import {
   type UpdateCheckResult,
 } from '../update-check-flow';
 import { isTransientUpdateError } from '../update-check-policy';
+import { isUpdaterConfigError } from '../update-channel';
 
 const NOW = 1_700_000_000_000;
 const CURRENT = '4.0.0-rc.10';
@@ -33,10 +34,7 @@ function baseOptions(over: Partial<RunUpdateCheckOptions> = {}): RunUpdateCheckO
     state: {},
     describeError: (err) => (err as Error)?.message ?? String(err),
     isTransient: isTransientUpdateError,
-    isUpdaterConfigError: (err) => {
-      const message = (err as Error)?.message ?? String(err);
-      return /app-update\.yml/i.test(message) && /ENOENT|no such file/i.test(message);
-    },
+    isUpdaterConfigError,
     ...over,
   };
 }
@@ -206,6 +204,37 @@ describe('runUpdateCheck — electron-updater present path', () => {
         error: message,
         transient: true,
       }),
+    );
+  });
+
+  it('keeps a malformed remote latest-mac.yml feed on the normal failure path', async () => {
+    const checkFallback = vi.fn();
+    const log = vi.fn();
+    const message =
+      "Cannot parse update info from latest-mac.yml in the latest release artifacts (https://github.com/x/y/releases/download/v4.0.0/latest-mac.yml): YAMLException: bad indentation, rawData: <html>";
+    const result = await runUpdateCheck(
+      baseOptions({
+        updaterConfigReady: true,
+        checkFallback,
+        log,
+        checkElectronUpdater: async () => {
+          throw Object.assign(new Error(message), { code: 'ERR_UPDATER_INVALID_UPDATE_INFO' });
+        },
+      }),
+    );
+
+    expect(checkFallback).not.toHaveBeenCalled();
+    expect(result.available).toBe(false);
+    expect(result.error).toBe(message);
+    expect(result.updateChannelUnavailable).toBeUndefined();
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'check-for-update:electron-updater-failed',
+        error: message,
+      }),
+    );
+    expect(log).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: UPDATER_CONFIG_UNAVAILABLE_EVENT }),
     );
   });
 });

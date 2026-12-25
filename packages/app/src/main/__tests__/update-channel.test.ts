@@ -90,9 +90,6 @@ describe('isUpdaterConfigError', () => {
         new Error("ENOENT: no such file or directory, open '/repo/dev-app-update.yml'"),
       ),
     ).toBe(true);
-    expect(
-      isUpdaterConfigError(Object.assign(new Error('bad yaml'), { name: 'YAMLException' })),
-    ).toBe(true);
   });
 
   it('does not swallow ordinary network/feed failures', () => {
@@ -102,5 +99,23 @@ describe('isUpdaterConfigError', () => {
       ),
     ).toBe(false);
     expect(isUpdaterConfigError(new Error('net::ERR_HTTP2_SERVER_REFUSED_STREAM'))).toBe(false);
+  });
+
+  /* electron-updater parses the remote channel file with the same js-yaml as
+     app-update.yml, so a malformed/HTML latest-mac.yml also throws a YAML
+     parse error. It must stay a feed failure, not mark the local channel
+     unavailable and tell the user to reinstall. */
+  it('keeps remote feed YAML parse errors out of the local-config branch', () => {
+    const wrapped = Object.assign(
+      new Error(
+        "Cannot parse update info from latest-mac.yml in the latest release artifacts (https://github.com/x/y/releases/download/v4.0.0/latest-mac.yml): YAMLException: bad indentation, rawData: <html>",
+      ),
+      { code: 'ERR_UPDATER_INVALID_UPDATE_INFO' },
+    );
+    const raw = Object.assign(new Error('bad indentation of a mapping entry'), {
+      name: 'YAMLException',
+    });
+    expect(isUpdaterConfigError(wrapped)).toBe(false);
+    expect(isUpdaterConfigError(raw)).toBe(false);
   });
 });
