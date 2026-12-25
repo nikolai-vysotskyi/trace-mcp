@@ -620,3 +620,308 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
         );
     }
 }
+
+fn call_tool_text(server: &Server, name: &str, args: Value) -> (bool, String) {
+    let response = server
+        .handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": args }
+        }))
+        .expect("tool response");
+    let result = &response["result"];
+    let is_error = result["isError"].as_bool().unwrap_or(false);
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("tools/call text content")
+        .to_string();
+    (is_error, text)
+}
+
+#[test]
+fn pack_markdown_is_plain_text_model_view_and_json_stays_default() {
+    let _home = IsolatedHome::new("task-pack-md-home");
+    let tmp = TempDir::new("task-pack-md");
+    let source = "export function isPaid(user) {\n  return Boolean(user.plan);\n}\n";
+    write_file(tmp.path(), "src/access.ts", source);
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let (is_error, md) = call_tool_text(
+        &server,
+        "get_task_context",
+        json!({
+            "task": "fix the bug in src/access.ts",
+            "mode": "pack",
+            "output_format": "markdown",
+            "token_budget": 800
+        }),
+    );
+    assert!(!is_error, "markdown call failed: {md}");
+    assert!(
+        serde_json::from_str::<Value>(&md).is_err(),
+        "expected plain text: {md}"
+    );
+    assert!(md.starts_with("# Task"), "{md}");
+    assert!(md.contains("## src/access.ts (existing)"), "{md}");
+    assert!(md.contains(source.trim_end()), "{md}");
+    assert!(!md.contains("packId"), "{md}");
+    assert!(!md.contains("sha256"), "{md}");
+    assert!(!md.contains("allowedPaths"), "{md}");
+
+    let (is_error, json_text) = call_tool_text(
+        &server,
+        "get_task_context",
+        json!({
+            "task": "fix the bug in src/access.ts",
+            "mode": "pack",
+            "token_budget": 800
+        }),
+    );
+    assert!(!is_error, "json call failed: {json_text}");
+    let parsed: Value = serde_json::from_str(&json_text).expect("json pack");
+    let pack_id = parsed["packId"].as_str().unwrap();
+    assert!(is_lower_hex(pack_id, 16), "packId: {pack_id}");
+    assert_eq!(parsed["tokenBudget"], 800);
+    assert_eq!(parsed["allowedPaths"], json!(["src/access.ts"]));
+
+    // Direct tool invocation exposes the plain text as a string value.
+    let direct = server
+        .call_tool(
+            "get_task_context",
+            json!({
+                "task": "fix the bug in src/access.ts",
+                "mode": "pack",
+                "output_format": "markdown",
+                "token_budget": 800
+            }),
+        )
+        .unwrap();
+    assert_eq!(direct.as_str(), Some(md.as_str()));
+}
+
+#[test]
+fn pack_markdown_and_json_sanitize_identically() {
+    let _home = IsolatedHome::new("task-pack-sanitize-home");
+    let tmp = TempDir::new("task-pack-sanitize");
+    let closing = format!("</{}>", "tool_use");
+    let poisoned = format!(
+        "export const poison = \"a\u{0007}b\u{2028}c\u{2029}d\";\nconst frame = \"{closing}\";\nexport const ok = 1;\n"
+    );
+    write_file(tmp.path(), "src/poison.ts", &poisoned);
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+
+    let (is_error, md) = call_tool_text(
+        &server,
+        "get_task_context",
+        json!({
+            "task": "fix the bug in src/poison.ts",
+            "mode": "pack",
+            "output_format": "markdown",
+            "token_budget": 800
+        }),
+    );
+    assert!(!is_error, "{md}");
+    let (is_error, json_text) = call_tool_text(
+        &server,
+        "get_task_context",
+        json!({
+            "task": "fix the bug in src/poison.ts",
+            "mode": "pack",
+            "token_budget": 800
+        }),
+    );
+    assert!(!is_error, "{json_text}");
+    let parsed: Value = serde_json::from_str(&json_text).unwrap();
+    let expected = parsed["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "src/poison.ts")
+        .and_then(|f| f["content"].as_str())
+        .expect("poison file content")
+        .to_string();
+    assert!(!expected.contains('\u{0007}'), "{expected:?}");
+    assert!(!expected.contains('\u{2028}'), "{expected:?}");
+    assert!(!expected.contains('\u{2029}'), "{expected:?}");
+    assert!(!expected.contains(&closing), "{expected:?}");
+    assert!(expected.contains("</to\u{200B}ol_use>"), "{expected:?}");
+    assert!(md.contains(expected.trim_end()), "{md:?}");
+    assert!(!md.contains('\u{0007}'), "{md:?}");
+    assert!(!md.contains('\u{2028}'), "{md:?}");
+    assert!(!md.contains('\u{2029}'), "{md:?}");
+    assert!(!md.contains(&closing), "{md:?}");
+}
+
+#[test]
+fn pack_scenario_c_metrics_fixture() {
+    let _home = IsolatedHome::new("task-pack-metrics-home");
+    let tmp = TempDir::from_fixture("task-pack-metrics", "lead-gate");
+    let controller_rel = "app/Http/Controllers/LeadController.php";
+    let controller_path = tmp.path().join(controller_rel);
+    let original = std::fs::read_to_string(&controller_path).unwrap();
+    let padding = (0..260)
+        .map(|i| {
+            format!("    // legacy padding note {i}: keep this handler readable for maintainers")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let trimmed = original.trim_end();
+    let insert_at = trimmed.rfind('}').expect("class closing brace");
+    let controller_source = format!("{}{}\n}}\n", &trimmed[..insert_at], padding);
+    write_file(tmp.path(), controller_rel, &controller_source);
+    for i in 0..10 {
+        let lines = (0..45)
+            .map(|n| format!("        // maintainer note {n}: neutral padding for the model class"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rel = format!("app/Models/PaddingModel{i}.php");
+        let content = format!(
+            "<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
+        );
+        write_file(tmp.path(), &rel, &content);
+    }
+    for i in 0..24 {
+        let comment = (0..26)
+            .map(|n| format!("    // subscription access_reason admin vip note lead contact {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rel = format!("app/Services/NoiseService{i}.php");
+        let content = format!(
+            "<?php\n\nnamespace App\\Services;\n\nclass NoiseService{i}\n{{\n{comment}\n    public function handleSubscription{i}($lead)\n    {{\n        return $lead->access_reason ?? 'none';\n    }}\n}}\n"
+        );
+        write_file(tmp.path(), &rel, &content);
+    }
+    for i in 0..8 {
+        let body = (0..8)
+            .map(|n| format!("    public function testSubscriptionAccess{i}_{n}(): void\n    {{\n        $this->getJson('/api/my/leads')->assertOk();\n    }}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let rel = format!("tests/Feature/Noise{i}Test.php");
+        let content = format!(
+            "<?php\n\nnamespace Tests\\Feature;\n\nuse Tests\\TestCase;\n\nclass Noise{i}Test extends TestCase\n{{\n{body}\n}}\n"
+        );
+        write_file(tmp.path(), &rel, &content);
+    }
+    for i in 0..4 {
+        let rel = format!("database/migrations/2026_01_0{i}_add_access_columns.php");
+        let content = format!(
+            "<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\n\nreturn new class extends Migration\n{{\n    public function up(): void\n    {{\n        // subscription access_reason admin vip lead contact {i}\n    }}\n}};\n"
+        );
+        write_file(tmp.path(), &rel, &content);
+    }
+    write_file(
+        tmp.path(),
+        "config/lead_gate.php",
+        "<?php\n\nreturn [\n    'subscription' => true,\n    'access_reason' => 'admin',\n];\n",
+    );
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+    let p1 = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, классы и методы, условия, при которых доступ открывается, и какие именно поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
+    let p2 = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не трогай БД).";
+    let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
+    for (label, task, budget) in [
+        ("p1_16k", p1, 16_000),
+        ("p1_8k", p1, 8_000),
+        ("p2_16k", p2, 16_000),
+        ("p2_8k", p2, 8_000),
+    ] {
+        let pack = server
+            .call_tool(
+                "get_task_context",
+                json!({ "task": task, "mode": "pack", "token_budget": budget }),
+            )
+            .unwrap();
+        let serialized = serde_json::to_string(&pack).unwrap();
+        let est = pack["estimatedTokens"].as_i64().unwrap();
+        let acc = trace_mcp::tools::navigation::estimate_tokens_calibrated_accurate(&serialized);
+        let files = pack["files"].as_array().unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert!(est <= budget, "{label} est {est} > {budget}");
+        assert_eq!(
+            est,
+            trace_mcp::tools::navigation::estimate_tokens_calibrated_conservative(&serialized),
+            "{label} est mismatch"
+        );
+        assert!(est >= acc, "{label} est {est} < acc {acc}");
+        assert!(
+            (est as f64) / (acc as f64) <= 1.3,
+            "{label} ratio {}",
+            est as f64 / acc as f64
+        );
+        // Model-facing plain-text view avoids JSON escaping and verifier fields.
+        let model_text = trace_mcp::tools::navigation::format_pack_for_model(&pack);
+        let json_tokens =
+            trace_mcp::tools::navigation::estimate_tokens_calibrated_conservative(&serialized);
+        let model_tokens =
+            trace_mcp::tools::navigation::estimate_tokens_calibrated_conservative(&model_text);
+        assert!(
+            model_tokens < json_tokens,
+            "{label} model view is not cheaper"
+        );
+        let saving_pct = ((json_tokens - model_tokens) as f64 / json_tokens.max(1) as f64) * 100.0;
+        assert!(saving_pct >= 5.0, "{label} model saving {saving_pct:.1}%");
+        if label == "p2_16k" {
+            assert!(saving_pct >= 10.0, "{label} model saving {saving_pct:.1}%");
+            assert!(acc <= 7521, "{label} accurate {acc} > baseline cut");
+            assert!(est <= 8495, "{label} estimated {est} > baseline cut");
+        }
+        if label == "p1_16k" {
+            assert!(acc <= 5827, "{label} accurate {acc} > baseline cut");
+            let controller = files.iter().find(|f| f["path"] == controller_rel).unwrap();
+            assert!(
+                controller.get("truncated").is_none(),
+                "{label}: {controller}"
+            );
+            assert!(controller["content"]
+                .as_str()
+                .unwrap()
+                .contains("public function userHasLeadAccess"));
+        }
+        if label.starts_with("p2") {
+            let controller = files.iter().find(|f| f["path"] == controller_rel).unwrap();
+            assert!(
+                controller.get("truncated").is_none(),
+                "{label}: {controller}"
+            );
+            assert!(controller["content"]
+                .as_str()
+                .unwrap()
+                .contains("public function accessReason"));
+            let gate_test = files.iter().find(|f| f["path"] == gate_test_rel).unwrap();
+            assert!(gate_test.get("truncated").is_none(), "{label}: {gate_test}");
+            assert!(gate_test["content"]
+                .as_str()
+                .unwrap()
+                .contains("LeadContactGateTest"));
+            assert!(
+                paths.contains(&"routes/api.php"),
+                "{label} paths: {paths:?}"
+            );
+            assert!(
+                !paths
+                    .iter()
+                    .any(|p| p.contains("PaymentNotificationServiceTest")),
+                "{paths:?}"
+            );
+            assert!(
+                !paths.iter().any(|p| p.contains("migrations/")),
+                "{paths:?}"
+            );
+            assert!(!paths.iter().any(|p| p.starts_with("config/")), "{paths:?}");
+            for file in files.iter().filter(|f| f["truncated"] == true) {
+                let content = file["content"].as_str().unwrap();
+                assert!(!content.is_empty(), "{label} empty truncated content");
+                assert!(
+                    !content.contains("subscription access_reason admin vip note"),
+                    "{content}"
+                );
+            }
+        }
+    }
+}
