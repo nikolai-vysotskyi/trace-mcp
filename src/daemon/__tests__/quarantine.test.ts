@@ -34,10 +34,14 @@ describe('QuarantineStore', () => {
   it('persists entries in the shared Rust-compatible file format and reloads them', () => {
     const dir = tmpDir('quarantine-store-');
     const store = QuarantineStore.load(dir);
-    const entry = store.quarantine('/work/app', 'oversized', 'too many files');
+    // The store normalizes roots with path.resolve(); on Windows
+    // path.resolve('/work/app') becomes e.g. 'D:\\work\\app'.
+    const inputRoot = '/work/app';
+    const expectedRoot = path.resolve(inputRoot);
+    const entry = store.quarantine(inputRoot, 'oversized', 'too many files');
 
     expect(entry.reason).toBe('oversized');
-    expect(entry.root).toBe('/work/app');
+    expect(entry.root).toBe(expectedRoot);
     expect(entry.quarantinedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     const raw = JSON.parse(fs.readFileSync(path.join(dir, QUARANTINE_FILENAME), 'utf-8')) as {
@@ -45,26 +49,32 @@ describe('QuarantineStore', () => {
       entries: Record<string, unknown>;
     };
     expect(raw.version).toBe(QUARANTINE_VERSION);
-    expect(raw.entries['/work/app']).toMatchObject({
-      root: '/work/app',
+    expect(raw.entries[expectedRoot]).toMatchObject({
+      root: expectedRoot,
       reason: 'oversized',
       message: 'too many files',
     });
 
     const reloaded = QuarantineStore.load(dir);
-    expect(reloaded.contains('/work/app')).toBe(true);
-    expect(reloaded.get('/work/app')?.message).toBe('too many files');
-    expect(reloaded.roots()).toEqual(['/work/app']);
+    expect(reloaded.contains(inputRoot)).toBe(true);
+    expect(reloaded.get(inputRoot)?.message).toBe('too many files');
+    expect(reloaded.roots()).toEqual([expectedRoot]);
   });
 
-  it('matches /private path aliases for lookups and clears', () => {
-    const dir = tmpDir('quarantine-alias-');
-    const store = QuarantineStore.load(dir);
-    store.quarantine('/private/tmp/quarantine-alias-app', 'oversized', 'large');
-    expect(store.get('/tmp/quarantine-alias-app')?.message).toBe('large');
-    expect(store.clear('/tmp/quarantine-alias-app')).toBe(true);
-    expect(store.list()).toEqual([]);
-  });
+  // `/private` is a macOS path-prefix alias (`/tmp` -> `/private/tmp`). On
+  // Windows path.resolve('/private/tmp/...') becomes `D:\private\tmp\...`, so
+  // the alias does not exist there and the test is darwin-only.
+  it.skipIf(process.platform !== 'darwin')(
+    'matches /private path aliases for lookups and clears',
+    () => {
+      const dir = tmpDir('quarantine-alias-');
+      const store = QuarantineStore.load(dir);
+      store.quarantine('/private/tmp/quarantine-alias-app', 'oversized', 'large');
+      expect(store.get('/tmp/quarantine-alias-app')?.message).toBe('large');
+      expect(store.clear('/tmp/quarantine-alias-app')).toBe(true);
+      expect(store.list()).toEqual([]);
+    },
+  );
 
   it('clears one root and resets all entries of one reason', () => {
     const dir = tmpDir('quarantine-clear-');
