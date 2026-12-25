@@ -3,84 +3,10 @@ title: "TokenSave Alternative: trace-mcp vs TokenSave for AI agents"
 description: "TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
 category: vs-comparisons
 updated: 2026-12-25
+schema: vs/tokensave
 ---
 
 # TokenSave alternative: trace-mcp vs TokenSave
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/tokensave.html",
-      "datePublished": "2026-09-08",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/tokensave.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between TokenSave and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "TokenSave is a Rust-based MCP server providing a symbol graph over an embedded libSQL database with tree-sitter AST parsing across 50+ languages, and lists 11 core tools plus a meta-tool by default. trace-mcp is a Node.js/TypeScript code intelligence engine providing a persistent 5-tier code graph, deep semantic edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring write tools, and OWASP Top-10 taint analysis."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do their MCP tool surfaces compare?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "TokenSave's current README lists 11 core tools plus a tokensave_more meta-tool by default, with deferred schema loading where the host supports it (its earlier 85+ advertised-tools reading is stale). trace-mcp ships a default minimal preset of 19 tools (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without bloating the prompt."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does TokenSave support web framework semantics?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "TokenSave extracts structural syntax (functions, structs, classes, call sites, imports) across 50+ languages, but models zero framework semantics. trace-mcp builds typed semantic edges across {{ site.data.counts.frameworks }} frameworks, connecting HTTP routes to handlers, controllers to UI templates, and ORM models to database tables."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does refactoring and code modification compare?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "TokenSave provides string replacement and insertion primitives (tokensave_str_replace, tokensave_insert_at) alongside optional ast-grep rewrites. trace-mcp provides semantic AST refactoring tools (refactor_rename, refactor_extract, refactor_move, codemods) that perform scope-aware symbol updates across files, including import graph rewrites."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do their session memory architectures compare?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "TokenSave records text decisions and code areas with 14-day exponential recency decay, summarizing past decisions on session start. trace-mcp binds architectural decisions directly to symbol IDs and file nodes, actively verifying code staleness before returning past context to the agent."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** TokenSave is a Rust-based code intelligence MCP server that indexes code into an embedded libSQL (SQLite) database with tree-sitter parsers across 50+ languages. Its current README lists 11 core tools plus a meta-tool by default, with subprocess-isolated grammar extraction, multi-branch indexing, git blame integration, and text replacement editing primitives. It is now developed at `tokensave-dev/tokensave-cli`; readings that quote "86 tools / 85+ advertised" come from the older repository.
 

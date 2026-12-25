@@ -746,6 +746,146 @@ svg {
   color: var(--text-display);
 }
 
+/* ── Figures, stat cards & expanders (benchmarks / comparisons) ── */
+.prose figure {
+  margin: 28px 0 0;
+}
+.prose figcaption {
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.prose figcaption strong {
+  color: var(--text-primary);
+}
+img.theme-dark-only {
+  display: none;
+}
+[data-theme="dark"] img.theme-dark-only {
+  display: block;
+}
+[data-theme="dark"] img.theme-light-only {
+  display: none;
+}
+
+.prose .stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-top: 32px;
+}
+.prose .stat-card {
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.prose .stat-value {
+  font-family: var(--font-body);
+  font-size: 34px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--text-display);
+}
+.prose .stat-label {
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.prose .stat-detail {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.prose .pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 32px;
+}
+.prose .pick-card {
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.prose .pick-card p {
+  margin: 0;
+}
+.prose .pick-title {
+  display: block;
+  margin-bottom: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-display);
+}
+
+.prose details {
+  padding: 0 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.prose details + details {
+  margin-top: 10px;
+}
+.prose details[open] {
+  padding-bottom: 18px;
+}
+.prose summary {
+  padding: 14px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  cursor: pointer;
+  list-style: none;
+}
+.prose summary::-webkit-details-marker {
+  display: none;
+}
+.prose summary::before {
+  content: "+";
+  display: inline-block;
+  width: 16px;
+  color: var(--text-disabled);
+}
+.prose details[open] > summary::before {
+  content: "−";
+}
+.prose details > :not(summary) {
+  margin-top: 16px;
+}
+.prose details table {
+  font-size: 13px;
+}
+/* Per-competitor detail: a readable title, not an uppercase log label. */
+.prose details.competitor > summary {
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

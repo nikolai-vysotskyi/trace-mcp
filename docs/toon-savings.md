@@ -3,35 +3,11 @@ title: "TOON Output Format — Measured Token Savings on Real Tool Calls"
 description: "Real-world token measurements for trace-mcp's TOON (Token-Oriented Object Notation) output format across tabular MCP tool responses."
 category: benchmarks
 updated: 2026-12-25
+schema: toon-savings
 ---
 
 # TOON Token Savings — Measured
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/toon-savings.html",
-  "datePublished": "2026-05-15",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/toon-savings.html"
-  }
-}
-</script>
 This document captures real-world token measurements for the TOON output
 format wired across trace-mcp tools, plus the independent `search_text`
 `grouping: "by_file"` reshape. Encoding is one of several levers on response

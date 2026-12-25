@@ -2,85 +2,11 @@
 title: "SocratiCode Alternative: trace-mcp vs SocratiCode for AI agents"
 description: "SocratiCode pairs Qdrant vector search with ast-grep in Docker. trace-mcp runs locally with SQLite, 81 languages, framework edges, and refactoring."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/socraticode
 ---
 
 # SocratiCode alternative: trace-mcp vs SocratiCode
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/socraticode.html",
-      "datePublished": "2026-09-07",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/socraticode.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between SocratiCode and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "SocratiCode combines hybrid vector search (Qdrant via Docker) with ast-grep syntax parsing across 19 languages. trace-mcp is local-first and self-contained: single npx invocation, embedded SQLite+FTS5 store, zero Docker requirement, {{ site.data.counts.languages }} languages via tree-sitter, and semantic framework edges across {{ site.data.counts.frameworks }} integrations."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does SocratiCode require Docker to run?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes, in its default configuration SocratiCode manages a local Qdrant container (qdrant/qdrant:v1.17.0) on port 16333 and an Ollama container on port 11435 for embeddings, or requires external API keys for cloud vector and embedding providers. trace-mcp has zero external infrastructure: everything runs inside the process using embedded SQLite and local ONNX embeddings."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which server has the smaller MCP tool surface?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "SocratiCode advertises all 25 tools by default (~5.2K tokens). trace-mcp advertises 19 tools on its default minimal preset (~4.8K tokens including server instructions), offers task-tailored presets (review, architecture, dev), and keeps unadvertised tools reachable dynamically via load_tools without requiring server restarts."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can SocratiCode refactor code or detect security vulnerabilities?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. SocratiCode is query-only: it provides no rename, move, function extraction, or codemod write tools, and no security taint analysis. trace-mcp includes an active refactoring suite and OWASP Top-10 taint analysis with OASIS SARIF 2.1.0 output for CI."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "What is the licensing difference between SocratiCode and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "SocratiCode is dual-licensed under AGPL-3.0-only for open-source use (which imposes copyleft obligations on network services) and offers commercial licenses for proprietary deployment. trace-mcp is licensed under the permissive MIT license with no copyleft strings attached."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** SocratiCode is a hybrid retrieval engine for AI agents that pairs vector embeddings in Qdrant with syntax AST dependency graphs via ast-grep. It excels at semantic natural-language chunk search, multi-agent concurrency locking, and includes an interactive browser-based HTML graph viewer.
 
