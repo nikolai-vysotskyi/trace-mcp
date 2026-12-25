@@ -787,11 +787,24 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
     // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
     const cyrTight = await getTaskPack(store, fixtureRoot, {
-      task: 'Как работает EventLead в контактах лидов?',
+      task: 'Как реализован EventLead в контактах лидов?',
       verifyConfig: { checks: [] },
       tokenBudget: 8000,
     });
     expect(cyrTight.mode).toBe('understand');
     expect(cyrTight.files.find((f) => f.path === gateTestRel)?.content).toBe(gateTestSource);
+
+    // Phase 3 promotes a file skipped by phase 1 to its full content even
+    // when its phase-2 structural summary is longer than the file itself.
+    const phase3Tight = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+      tokenBudget: 5000,
+    });
+    expect(phase3Tight.estimatedTokens).toBeLessThanOrEqual(5000);
+    const eventLeadRel = 'app/Models/Events/EventLead.php';
+    const eventLead = phase3Tight.files.find((f) => f.path === eventLeadRel);
+    expect(eventLead?.truncated).toBeUndefined();
+    expect(eventLead?.content).toBe(fs.readFileSync(path.join(fixtureRoot, eventLeadRel), 'utf8'));
   });
 });
