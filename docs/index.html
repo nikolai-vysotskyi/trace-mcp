@@ -1021,6 +1021,57 @@ updated: 2026-12-18
     }
     .metrics-strip-foot + .metrics-strip-foot { margin-top: 10px; }
 
+    /* ── Benchmarks ────────────────────────────────────────────────── */
+    .bench-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(24px, 3.2vw, 44px); align-items: start; }
+    .bench-table-wrap { overflow-x: auto; }
+    .bench-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .bench-table caption { text-align: left; font-size: 11.5px; color: var(--subtle); padding-bottom: 10px; }
+    .bench-table th, .bench-table td { padding: 11px 10px; border-top: 1px solid var(--rule); text-align: right; vertical-align: top; white-space: nowrap; }
+    .bench-table thead th { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; color: var(--subtle); vertical-align: bottom; }
+    .bench-table th:first-child, .bench-table td:first-child { text-align: left; white-space: normal; }
+    .bench-table tbody th { font-weight: 540; color: var(--heading); line-height: 1.35; min-width: 150px; }
+    .bench-table tbody th span { display: block; font-weight: 400; font-size: 11px; color: var(--subtle); margin-top: 3px; }
+    .bench-table td { color: var(--dim); }
+    .bench-table tr:last-child th, .bench-table tr:last-child td { border-bottom: 1px solid var(--rule); }
+    .bench-best { color: var(--accent-solid); font-weight: 620; }
+    .bench-caveats { display: grid; gap: 9px; margin-top: 16px; }
+    .bench-caveat { font-size: 12.5px; line-height: 1.55; color: var(--subtle); }
+    .bench-caveat strong { color: var(--heading); font-weight: 570; }
+    .bench-run { margin-top: 16px; font-size: 12.5px; line-height: 1.6; color: var(--subtle); }
+    .bench-run code { display: inline-block; font-size: 11.5px; color: var(--heading); padding: 4px 8px; margin-bottom: 6px; overflow-wrap: anywhere; }
+    .bench-run a { color: var(--ink-strong); font-weight: 540; }
+    .bench-figures { display: grid; gap: 16px; }
+    .bench-figure { margin: 0; border: 1px solid var(--rule); border-radius: var(--radius-lg); background: var(--surface); padding: 12px; }
+    .bench-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
+    .bench-figure figcaption { font-size: 11.5px; line-height: 1.5; color: var(--subtle); margin-top: 10px; }
+    .bench-figure figcaption code { font-size: 10.5px; }
+    @media (max-width: 860px) {
+      .bench-grid { grid-template-columns: 1fr; }
+    }
+
+    /* ── Client guides ─────────────────────────────────────────────── */
+    .client-guides { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .client-guide {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 18px 18px 16px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--bg);
+      transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+    }
+    .client-guide:hover { border-color: color-mix(in oklab, var(--ink) 26%, var(--bg)); background: var(--surface); transform: translateY(-1px); }
+    .client-guide .label { font-family: var(--font-mono); font-size: 10.5px; color: var(--subtle); }
+    .client-guide strong { font-size: 15.5px; font-weight: 570; color: var(--heading); letter-spacing: -0.02em; }
+    .client-guide .client-guide-go { font-size: 12.5px; color: var(--dim); line-height: 1.45; }
+    @media (max-width: 860px) {
+      .client-guides { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .client-guides { grid-template-columns: 1fr; }
+    }
+
     /* ── Two doors ─────────────────────────────────────────────────── */
     .doors { padding: clamp(48px, 5vw, 72px) 0; }
     .doors-lede {
@@ -2390,6 +2441,76 @@ updated: 2026-12-18
     </div>
   </section>
 
+  <!-- ── BENCHMARKS ── -->
+  <section id="benchmarks">
+    <div class="container">
+      <div class="section-meta">
+        <div class="section-meta-tag"><span class="label">Benchmarks / measured</span></div>
+        <div>
+          <h2 class="section-title">Measured end to end: <span class="em">total tokens per task.</span></h2>
+          <p class="section-lede">The one-shot runner (<code>trace-mcp oneshot</code>) builds one task pack, makes one model call and verifies the patch. On paired <code>WITHOUT trace-mcp</code> baselines it used <strong>97.93%</strong> fewer total tokens on Nokia 3310 (n=5) and <strong>85.84%</strong> on an existing Laravel repo (mean of two prompts).</p>
+        </div>
+      </div>
+
+      <div class="bench-grid reveal">
+        <div>
+          <div class="bench-table-wrap">
+            <table class="bench-table">
+              <caption>Total tokens (input + cache + output + reasoning), lower is better</caption>
+              <thead>
+                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6</th><th scope="col">oneshot rc.8</th><th scope="col">Saved</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Nokia 3310, plain prompt<span>runner n=3; baseline n=1</span></th>
+                  <td>1,972,823</td>
+                  <td>4,805,813 mean</td>
+                  <td><strong class="bench-best">38,607</strong></td>
+                  <td><strong class="bench-best">98.04%</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Scenario C, Laravel repo<span>runner n=1 per prompt</span></th>
+                  <td>132,312.5 mean</td>
+                  <td>164,954 mean</td>
+                  <td><strong class="bench-best">18,742</strong></td>
+                  <td><strong class="bench-best">85.84%</strong></td>
+                </tr>
+                <tr>
+                  <th scope="row">Nokia 3310, all runner runs<span>n=5; archived baseline 2,804,344</span></th>
+                  <td>1,972,823 fresh</td>
+                  <td>&mdash;</td>
+                  <td><strong class="bench-best">40,911</strong></td>
+                  <td><strong class="bench-best">97.93% / 98.54%</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="bench-caveats">
+            <p class="bench-caveat"><strong>Same model; static quality gate.</strong> Every arm used <code>opencode-go/deepseek-v4.1-flash#low</code>. Runner edits passed <code>verify_patch</code> and <code>node --check</code> / <code>php -l</code> plus static evals; no functional test was run.</p>
+            <p class="bench-caveat"><strong>Small samples.</strong> Runner n=5 on Nokia and n=1 per prompt on Scenario C; agentic rc.6 n=2 on Nokia and n=1 per prompt. Reasoning varies widely across runs.</p>
+            <p class="bench-caveat"><strong>Zodchi is not like-for-like.</strong> Its published 6.3 Astra low cell is 74,986 &rarr; 11,013 (&minus;85.3%) on GPT-6.x and Codex CLI against a 55&ndash;128k baseline. A higher percentage does not mean lower absolute tokens.</p>
+          </div>
+          <div class="bench-run">
+            <code>trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json</code><br>
+            <a href="/benchmarks.html">Full tables, per-run data, sources and reproduction &rarr;</a>
+          </div>
+        </div>
+        <div class="bench-figures">
+          <figure class="bench-figure">
+            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published 6.3 Astra low 11,013" width="1160" height="564" loading="lazy">
+            <figcaption>Nokia 3310, total tokens per run (log scale). Sources: <code>nokia-runner-benchmark-rc8.md</code>, <code>nokia-oneshot-rc6.md</code>; measured 25 Dec 2026.</figcaption>
+          </figure>
+          <figure class="bench-figure">
+            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: runner 98.04% on Nokia plain, 85.84% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: runner 98.04% on Nokia plain, 85.84% on Scenario C mean; agentic one-shot regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="692" loading="lazy">
+            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline. Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ── TWO DOORS ──
        The product ships through two doors, and the unit that decides a door is how a
        thing is installed, not which mechanism it belongs to. Door 2 — what `trace init`
@@ -2944,6 +3065,42 @@ updated: 2026-12-18
     </div>
   </section>
 
+  <!-- ── CLIENTS ── -->
+  <section id="clients">
+    <div class="container">
+      <div class="section-meta">
+        <div class="section-meta-tag"><span class="label">Clients / MCP</span></div>
+        <div>
+          <h2 class="section-title">Any MCP client. <span class="em">Set up in one step.</span></h2>
+          <p class="section-lede"><code>trace init</code> configures the clients it detects; the desktop app wires each one with a click. Dedicated guides cover the clients with a plugin or native hooks.</p>
+        </div>
+      </div>
+      <div class="client-guides reveal">
+        <a class="client-guide" href="/clients/claude-code.html">
+          <span class="label">/ Plugin + hooks</span>
+          <strong>Claude Code</strong>
+          <span class="client-guide-go">Install, routing hooks, context budget &rarr;</span>
+        </a>
+        <a class="client-guide" href="/clients/codex.html">
+          <span class="label">/ Plugin + guard</span>
+          <strong>Codex CLI</strong>
+          <span class="client-guide-go">Plugin, Bash guard, lean-context routing &rarr;</span>
+        </a>
+        <a class="client-guide" href="/clients/opencode.html">
+          <span class="label">/ v1 + v2</span>
+          <strong>OpenCode</strong>
+          <span class="client-guide-go">MCP setup, guard hooks, one-shot flow &rarr;</span>
+        </a>
+        <a class="client-guide" href="/clients/orchestrator.html">
+          <span class="label">/ Connector</span>
+          <strong>Orchestrator (AO)</strong>
+          <span class="client-guide-go">Connector setup, lean presets, verification &rarr;</span>
+        </a>
+      </div>
+      <p class="tool-more">Also detected by <code>trace init</code>: Claude Desktop, Claw Code, Cursor, Windsurf, Continue, Junie, JetBrains AI, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed and Kimi Code CLI &mdash; any other MCP-compatible client works over stdio or HTTP. <a href="https://github.com/nikolai-vysotskyi/trace-mcp#works-with-your-agent">Full client list &rarr;</a></p>
+    </div>
+  </section>
+
   <!-- ── INSTALL ── -->
   <section id="install">
     <div class="container">
@@ -3010,6 +3167,7 @@ updated: 2026-12-18
         </div>
       </div>
 
+      <p class="tool-more">Headless runner: <code>trace-mcp oneshot --task "..." --root . --json</code> &mdash; one task pack, one model call, verified patch. <a href="/benchmarks.html">Benchmarks and runner details &rarr;</a></p>
       <p class="tool-more">Stdio vs HTTP, semantic search, <code>.traceignore</code> and every other option: <a href="/configuration.html">Configuration &rarr;</a></p>
     </div>
   </section>

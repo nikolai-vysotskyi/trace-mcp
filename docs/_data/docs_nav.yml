@@ -22,6 +22,8 @@
   url: /vs/codegraph.html
 - title: PR review context benchmark
   url: /pr-context-benchmark.html
+- title: Token benchmarks — one-shot runner
+  url: /benchmarks.html
 - title: Cut Claude Code token usage
   url: /reduce-claude-code-token-usage.html
 - title: Supported frameworks

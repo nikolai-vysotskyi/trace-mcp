@@ -80,6 +80,38 @@ Cheaper is not the same as better, so the same 60 pull requests were reviewed tw
 
 ---
 
+## Benchmarks — total tokens per task
+
+Two tasks — greenfield Nokia 3310 and an existing Laravel repo ("Scenario C") — with paired `WITHOUT trace-mcp` baselines, one model and one harness per arm. Figures are **total tokens** (input + cache + output + reasoning) as the provider reported them; the full method, per-run tables, samples and caveats are on the [benchmarks page](https://trace-mcp.com/benchmarks.html).
+
+| Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | `trace-mcp oneshot` rc.8 | Saved vs WITHOUT |
+|---|---:|---:|---:|---:|
+| Nokia 3310, plain prompt (runner n=3; baseline n=1) | 1,972,823 | 4,805,813 mean (n=2) | **38,607 mean** | **98.04%** |
+| Scenario C, existing Laravel repo (runner n=1 per prompt) | 132,312.5 mean | 164,954 mean | **18,742 mean** | **85.84%** |
+| Nokia 3310, all runner runs (n=5) | 1,972,823 fresh / 2,804,344 archived | — | **40,911 mean**, median 42,447 | **97.93% / 98.54%** |
+
+<p align="center">
+  <img src="docs/images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published baseline 74,986 to 11,013" width="820" />
+  <br/>
+  <sub>Figure 1 &mdash; Nokia 3310, total tokens per run on a log scale. Sources: <code>nokia-runner-benchmark-rc8.md</code>, <code>nokia-oneshot-rc6.md</code>. Method and caveats: <a href="https://trace-mcp.com/benchmarks.html">benchmarks page</a>.</sub>
+</p>
+
+**How the runner did it.** `trace-mcp oneshot` (4.0.0-rc.8) builds the deterministic task pack, makes **one** OpenAI-compatible completion, parses the JSON patch, then runs the existing `verify_patch` (isolated copy, syntax check, stale check, apply only on pass) — no agent loop. The agentic rc.6 arm had MCP connected but kept calling host tools after the pack: on the same Nokia task it spent 1.90M to 7.71M tokens (mean 4,805,813), **143.6% more** than the baseline; on Scenario C it spent 149,846 to 180,062 (mean 164,954), **24.7% more** than its baseline. The runner saved **82.37%** on Scenario C comprehension and **87.88%** on the edit prompt.
+
+**Not a like-for-like win over Zodchi.** Zodchi publishes a **-91.6%** site mean and **-85.3%** on its 6.3 Astra low cell (74,986 to 11,013), on GPT-6.x and Codex CLI, against a 55-128k baseline and a three-stub starting repo. Our percentage is higher on our own paired baselines, but our absolute totals are higher too (28.8-53.7k on Nokia, 17.3-20.3k on Scenario C against their 7,990-12,326 low cells). [Side-by-side and caveats](https://trace-mcp.com/benchmarks.html#comparison-with-zodchis-published-numbers).
+
+**Method and limits.** Model `opencode-go/deepseek-v4.1-flash#low` for every arm; runner `trace-mcp` 4.0.0-rc.8 (`fd79af831`), agentic 4.0.0-rc.6 on OpenCode v2.6.7; measured 25 December 2026. Quality is static checks plus syntax (`node --check` / `php -l`), not functional tests. Nokia samples are small (runner n=3 plain, n=2 Zodchi-style; agentic n=2 plain) and reasoning varies widely. [Full tables, per-run records and reproduction](https://trace-mcp.com/benchmarks.html).
+
+### One-shot runner
+
+```bash
+trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json
+```
+
+One task pack, one model call, one `verify_patch`; retries only on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort`, `--files`, `--no-apply` and `--json` are available. [Runner details and reproduction](https://trace-mcp.com/benchmarks.html#reproduction).
+
+---
+
 ## The problem
 
 AI agents pay repeatedly for work they have already done. Every turn, the agent re-reads the same files, re-traverses the same dependencies, and re-inflates the context window with structure it discovered five steps ago. That repeated work is most of what a long session costs in tokens and latency.
@@ -315,6 +347,21 @@ benchmark_project  # runs against the current project
 **Knowledge vaults:** Obsidian, Logseq, plain markdown — `[[wikilinks]]`, `![[embeds]]`, `[text](path.md)`, frontmatter (YAML), `#tags`, ATX headings. Each note becomes a `note:<basename>` symbol with sections nested inside; wikilinks resolve to `references` / `embeds` edges between notes. Mix vault and code in one project — point `root` at a directory that contains both and run a single `find_usages` across them.
 
 > Full details: [Supported frameworks](https://trace-mcp.com/supported-frameworks.html) · [All tools](https://trace-mcp.com/tools-reference.html)
+
+---
+
+## Works with your agent
+
+`trace init` wires trace-mcp into your MCP client, and the optional desktop app detects and configures them with one click. Client guides:
+
+| Client | Setup | Guide |
+|---|---|---|
+| Claude Code | plugin `claude plugin install @nikolai-vysotskyi/trace-mcp`, or `trace init` | [Claude Code guide](https://trace-mcp.com/clients/claude-code.html) |
+| Codex CLI | plugin marketplace `codex plugin install trace-mcp@nikolai-vysotskyi-trace-mcp`, or `trace init` | [Codex guide](https://trace-mcp.com/clients/codex.html) |
+| OpenCode | `trace init` — auto-registers the MCP server and native guard hooks | [OpenCode guide](https://trace-mcp.com/clients/opencode.html) |
+| Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
+
+Also detected and wired by `trace init` or the desktop app: Claude Desktop, Claw Code, Cursor, Windsurf, Continue, Junie, JetBrains AI, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, and Kimi Code CLI. Any other MCP-compatible client works over stdio or HTTP. Full list: [Configuration](https://trace-mcp.com/configuration.html).
 
 ---
 

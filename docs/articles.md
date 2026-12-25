@@ -35,7 +35,7 @@ updated: 2026-12-24
   "mainEntity": {
     "@type": "ItemList",
     "name": "trace-mcp documentation and articles catalogue",
-    "numberOfItems": 47,
+    "numberOfItems": 48,
     "itemListElement": [
       {
         "@type": "ListItem",
@@ -264,104 +264,111 @@ updated: 2026-12-24
       {
         "@type": "ListItem",
         "position": 33,
+        "name": "Token Benchmarks — One-Shot Runner and MCP Savings, Measured",
+        "url": "https://trace-mcp.com/benchmarks.html",
+        "description": "Measured token cost of trace-mcp's one-shot runner and MCP workflow on greenfield and existing-code tasks, with baselines, Zodchi comparison and caveats."
+      },
+      {
+        "@type": "ListItem",
+        "position": 34,
         "name": "TOON Output Format — Measured Token Savings on Real Tool Calls",
         "url": "https://trace-mcp.com/toon-savings.html",
         "description": "Real-world token measurements for trace-mcp's TOON (Token-Oriented Object Notation) output format across tabular MCP tool responses."
       },
       {
         "@type": "ListItem",
-        "position": 34,
+        "position": 35,
         "name": "Decision Memory — a persistent knowledge graph for architectural decisions",
         "url": "https://trace-mcp.com/decision-memory.html",
         "description": "trace-mcp's decision graph captures architectural decisions, tech choices, bug root causes and conventions — each linked to the code it is about."
       },
       {
         "@type": "ListItem",
-        "position": 35,
+        "position": 36,
         "name": "Language capability matrix: what 81 languages extract",
         "url": "https://trace-mcp.com/language-matrix.html",
         "description": "What each of the 81 languages trace-mcp supports actually extracts — parser, edge kinds resolved and test coverage, one row per language."
       },
       {
         "@type": "ListItem",
-        "position": 36,
+        "position": 37,
         "name": "Daemon memory: what it costs and what caps it",
         "url": "https://trace-mcp.com/daemon-memory.html",
         "description": "Measured resident-set attribution for the trace-mcp daemon — what each region holds and which config knob bounds it."
       },
       {
         "@type": "ListItem",
-        "position": 37,
+        "position": 38,
         "name": "MCP Tracing — OpenTelemetry spans for every MCP tool call",
         "url": "https://trace-mcp.com/telemetry.html",
         "description": "How to trace MCP tool calls: trace-mcp emits OpenTelemetry spans for every MCP tool invocation and AI provider call, exported to Jaeger or Langfuse."
       },
       {
         "@type": "ListItem",
-        "position": 38,
+        "position": 39,
         "name": "Privacy — what trace-mcp sends, and how to turn it off",
         "url": "https://trace-mcp.com/privacy.html",
         "description": "Everything trace-mcp sends off your machine: one anonymous daily ping, its complete field list, both opt-outs, and how to delete the local state it keeps."
       },
       {
         "@type": "ListItem",
-        "position": 39,
+        "position": 40,
         "name": "Quality Gates — configure trace-mcp's thresholds",
         "url": "https://trace-mcp.com/quality-gates.html",
         "description": "The eight quality_gates.rules keys trace-mcp checks, which three run by default, and how this project calibrated its own thresholds as a worked example."
       },
       {
         "@type": "ListItem",
-        "position": 40,
+        "position": 41,
         "name": "System Prompt Routing via tweakcc — pairing trace-mcp with Claude Code",
         "url": "https://trace-mcp.com/tweakcc.html",
         "description": "How to pair trace-mcp with tweakcc to patch Claude Code's system prompts and route tool selection toward trace-mcp instead of native file reads."
       },
       {
         "@type": "ListItem",
-        "position": 41,
+        "position": 42,
         "name": "Contributing to trace-mcp — local setup, build, and test",
         "url": "https://trace-mcp.com/development.html",
         "description": "How to set up trace-mcp for local development: install, build, run the test suite, and the conventions to follow before opening a PR."
       },
       {
         "@type": "ListItem",
-        "position": 42,
+        "position": 43,
         "name": "Tool response token cost",
         "url": "https://trace-mcp.com/perf/response-tokens/",
         "description": "What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace."
       },
       {
         "@type": "ListItem",
-        "position": 43,
+        "position": 44,
         "name": "Laravel MCP Server: Code Graph & Context for AI Agents",
         "url": "https://trace-mcp.com/laravel-mcp.html",
         "description": "Code graph MCP server for Laravel. Indexes routes, Eloquent relationships, controllers, migrations, and events for precise AI agent code context."
       },
       {
         "@type": "ListItem",
-        "position": 44,
+        "position": 45,
         "name": "Vue MCP Server: Code Graph & Component Context for AI",
         "url": "https://trace-mcp.com/vue-mcp.html",
         "description": "Code graph MCP server for Vue.js. Indexes Single File Components, script setup symbols, props, emits, and composables for AI coding assistants."
       },
       {
         "@type": "ListItem",
-        "position": 45,
+        "position": 46,
         "name": "Nuxt MCP Server: Code Graph & Context for AI Agents",
         "url": "https://trace-mcp.com/nuxt-mcp.html",
         "description": "Code graph MCP server for Nuxt 3 and 4. Indexes file-based routes, Nitro API endpoints, auto-imports, and composables for AI coding agents."
       },
       {
         "@type": "ListItem",
-        "position": 46,
+        "position": 47,
         "name": "Django MCP Server: Code Graph & Context for AI Agents",
         "url": "https://trace-mcp.com/django-mcp.html",
         "description": "Code graph MCP server for Django. Indexes models, URL patterns, views, admin registrations, and signals for fast, token-efficient AI context."
       },
       {
         "@type": "ListItem",
-        "position": 47,
+        "position": 48,
         "name": "Spring MCP Server: Code Graph & Context for AI Agents",
         "url": "https://trace-mcp.com/spring-mcp.html",
         "description": "Code graph MCP server for Spring Boot. Indexes controllers, routes, dependency injection beans, and JPA entity relations across Java and Kotlin."
@@ -377,7 +384,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <nav class="articles-nav" aria-label="Article categories">
   <span class="articles-nav-label">Sections:</span>
   <a href="#vs-comparisons">VS Comparisons (21)</a>
-  <a href="#benchmarks">Benchmarks (3)</a>
+  <a href="#benchmarks">Benchmarks (4)</a>
   <a href="#guides">Guides (5)</a>
   <a href="#frameworks">Frameworks (7)</a>
   <a href="#reference">Reference (4)</a>
@@ -587,6 +594,15 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 </div>
 <h3 class="article-card-title"><a href="/pr-context-benchmark.html">PR Review Context Benchmark — Measured Input-Token Cost on Real Pull Requests</a></h3>
 <p class="article-card-desc">Reproducible measurement of the input tokens trace-mcp context saves over naive file loading when reviewing real merged pull requests in open-source repos.</p>
+</div>
+
+<div class="article-card">
+<div class="article-card-meta">
+<span class="article-card-category">BENCHMARKS</span>
+<time class="article-card-date">2026-12-25</time>
+</div>
+<h3 class="article-card-title"><a href="/benchmarks.html">Token Benchmarks — One-Shot Runner and MCP Savings, Measured</a></h3>
+<p class="article-card-desc">Measured token cost of trace-mcp&#39;s one-shot runner and MCP workflow on greenfield and existing-code tasks, with baselines, Zodchi comparison and caveats.</p>
 </div>
 
 <div class="article-card">
