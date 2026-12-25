@@ -66,6 +66,7 @@ export const clients = {
   hideSteps: 'Schritte ausblenden',
   copyShimPath: 'Shim-Pfad kopieren',
   copyWarpSnippet: 'JSON-Snippet kopieren',
+  copySnippet: 'Snippet kopieren',
 
   enforcementLevel: 'Durchsetzungsgrad',
   levelBase: 'Basis',

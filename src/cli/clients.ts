@@ -34,6 +34,7 @@ import {
   type ProjectPromptsStatus,
 } from '../init/mcp-client.js';
 import type { DetectedMcpClient, InitStepResult } from '../init/types.js';
+import { MCP_CLIENT_DISPLAY_NAMES } from '../../packages/app/src/shared/mcp-detector-registry.js';
 import { findProjectRoot } from '../project-root.js';
 import { minMax } from '../util/minmax.js';
 
@@ -321,26 +322,7 @@ function formatPickupHint(name: string, pickup: McpClientPickup): string {
 }
 
 function formatClientDisplayName(name: string): string {
-  const names: Record<string, string> = {
-    'claude-code': 'Claude Code',
-    'claw-code': 'Claw Code',
-    'claude-desktop': 'Claude Desktop',
-    cursor: 'Cursor',
-    windsurf: 'Windsurf',
-    continue: 'Continue',
-    junie: 'Junie',
-    codex: 'Codex',
-    hermes: 'Hermes Agent',
-    amp: 'AMP',
-    'factory-droid': 'Factory Droid',
-    cline: 'Cline',
-    kilocode: 'KiloCode',
-    antigravity: 'Antigravity',
-    kimi: 'Kimi Code CLI',
-    opencode: 'OpenCode',
-    orchestrator: 'Orchestrator',
-  };
-  return names[name] ?? name;
+  return (MCP_CLIENT_DISPLAY_NAMES as Record<string, string>)[name] ?? name;
 }
 
 function printHumanReport(scope: string, statuses: McpClientStatus[]): void {
