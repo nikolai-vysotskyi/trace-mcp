@@ -4,6 +4,7 @@
   "force-tag-creation": true,
   "packages": {
     ".": {
+      "release-as": "4.0.0",
       "release-type": "node",
       "changelog-path": "CHANGELOG.md",
       "include-component-in-tag": false,
