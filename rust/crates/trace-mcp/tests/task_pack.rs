@@ -629,6 +629,8 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
     let routes_rel = "routes/api.php";
     let controller_source = std::fs::read_to_string(tmp.path().join(controller_rel)).unwrap();
+    let event_lead_rel = "app/Models/Events/EventLead.php";
+    let event_lead_source = std::fs::read_to_string(tmp.path().join(event_lead_rel)).unwrap();
     let gate_test_source = std::fs::read_to_string(tmp.path().join(gate_test_rel)).unwrap();
     let routes_source = std::fs::read_to_string(tmp.path().join(routes_rel)).unwrap();
 
@@ -756,7 +758,7 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
 
     // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
     // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
-    let cyr_task = "Как работает EventLead в контактах лидов?";
+    let cyr_task = "Как реализован EventLead в контактах лидов?";
     let cyr_tight = server
         .call_tool(
             "get_task_context",
@@ -765,6 +767,21 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
         .unwrap();
     assert_eq!(cyr_tight["mode"], "understand");
     assert_eq!(find(&cyr_tight, gate_test_rel)["content"], gate_test_source);
+
+    // Phase 3 promotes a file skipped by phase 1 to its full content even
+    // when its phase-2 structural summary is longer than the file itself
+    // (5k understand: EventLead is full rather than a longer truncated summary).
+    let phase3_tight = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": p1, "mode": "pack", "token_budget": 5_000 }),
+        )
+        .unwrap();
+    assert_eq!(phase3_tight["mode"], "understand");
+    assert!(phase3_tight["estimatedTokens"].as_i64().unwrap() <= 5_000);
+    let phase3_event_lead = find(&phase3_tight, event_lead_rel);
+    assert_eq!(phase3_event_lead["content"], event_lead_source);
+    assert!(phase3_event_lead.get("truncated").is_none());
 }
 
 fn call_tool_text(server: &Server, name: &str, args: Value) -> (bool, String) {
