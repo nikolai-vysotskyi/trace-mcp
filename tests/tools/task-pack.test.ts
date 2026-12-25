@@ -664,4 +664,124 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(p2TightTest?.content).toBe(gateTestSource);
     expect(p2TightTest?.truncated).toBeUndefined();
   });
+
+  it('resolves route hints to handlers and keeps method bodies in tight summaries (rc.9 cells)', async () => {
+    const fixtureRoot = createTmpDir('trace-pack-lead-gate-pack-');
+    dirs.push(fixtureRoot);
+    fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/lead-gate-pack'), fixtureRoot, {
+      recursive: true,
+    });
+    const controllerRel = 'app/Http/Controllers/Leads/LeadController.php';
+    const gateTestRel = 'tests/Feature/LeadContactGateTest.php';
+    const routesRel = 'routes/api.php';
+    const controllerSource = fs.readFileSync(path.join(fixtureRoot, controllerRel), 'utf8');
+    const gateTestSource = fs.readFileSync(path.join(fixtureRoot, gateTestRel), 'utf8');
+    const routesSource = fs.readFileSync(path.join(fixtureRoot, routesRel), 'utf8');
+
+    const store = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+    const config: TraceMcpConfig = {
+      root: fixtureRoot,
+      include: ['app/**/*.php', 'routes/**/*.php', 'tests/**/*.php'],
+      exclude: ['vendor/**', 'node_modules/**'],
+      plugins: [],
+    };
+    await new IndexingPipeline(store, registry, config, fixtureRoot).indexAll();
+
+    const p1 =
+      'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
+      'ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, ' +
+      'классы и методы, условия, при которых доступ открывается, и какие именно поля ответа ' +
+      'API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах ' +
+      'применяется эта проверка. Ничего не меняй в коде.';
+    const p2 =
+      'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
+      'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason ' +
+      'со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
+      'tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
+      'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';
+
+    // Cell p2@16000 (edit): the route hint resolves to its handler
+    // (LeadController::index), which gets the full-content slot; the large
+    // route-definition file stays a lower-ranked summary snippet instead of
+    // taking the full-body budget before the controller.
+    const p2Wide = await getTaskPack(store, fixtureRoot, {
+      task: p2,
+      verifyConfig: { checks: [] },
+      tokenBudget: 16_000,
+    });
+    expect(p2Wide.mode).toBe('edit');
+    expect(p2Wide.estimatedTokens).toBeLessThanOrEqual(16_000);
+    const p2WideController = p2Wide.files.find((f) => f.path === controllerRel);
+    expect(p2WideController?.content).toBe(controllerSource);
+    expect(p2WideController?.truncated).toBeUndefined();
+    const p2WideTest = p2Wide.files.find((f) => f.path === gateTestRel);
+    expect(p2WideTest?.content).toBe(gateTestSource);
+    expect(p2WideTest?.truncated).toBeUndefined();
+    const p2WideRoutes = p2Wide.files.find((f) => f.path === routesRel);
+    expect(p2WideRoutes?.truncated).toBe(true);
+    expect(p2WideRoutes?.content.length).toBeGreaterThan(0);
+    expect(p2WideRoutes?.content).not.toBe(routesSource);
+
+    // Cell p2@8000 (edit): the truncated controller summary carries verbatim
+    // index() body lines (including the response tail) before the outline
+    // rest, instead of ending at the outline signatures/first snippet prefix.
+    const p2Tight = await getTaskPack(store, fixtureRoot, {
+      task: p2,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p2Tight.mode).toBe('edit');
+    expect(p2Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p2TightController = p2Tight.files.find((f) => f.path === controllerRel);
+    expect(p2TightController?.truncated).toBe(true);
+    const p2TightContent = p2TightController?.content ?? '';
+    expect(p2TightController?.content).toContain('$user = auth()->user();');
+    expect(p2TightController?.content).toContain(
+      "$leads = EventLead::whereIn('event_id', $allEventIds)",
+    );
+    expect(p2TightController?.content).toContain('$response = $leads->toArray();');
+    expect(p2TightController?.content).toContain(
+      "$response['requires_subscription'] = !$hasAccess;",
+    );
+    expect(p2TightController?.content).toContain('lines omitted]');
+    expect(p2TightContent.indexOf('$leads = EventLead::whereIn')).toBeLessThan(
+      p2TightContent.indexOf('class LeadController extends Controller'),
+    );
+
+    // Cell p1@8000 (understand): the behavior question keeps the gate test
+    // (linked to task-relevant files by calls edges) full, and the truncated
+    // controller summary exposes verbatim method bodies.
+    const p1Tight = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(p1Tight.mode).toBe('understand');
+    expect(p1Tight.estimatedTokens).toBeLessThanOrEqual(8000);
+    const p1TightTest = p1Tight.files.find((f) => f.path === gateTestRel);
+    expect(p1TightTest?.content).toBe(gateTestSource);
+    expect(p1TightTest?.truncated).toBeUndefined();
+    const p1TightController = p1Tight.files.find((f) => f.path === controllerRel);
+    expect(p1TightController?.truncated).toBe(true);
+    const p1TightContent = p1TightController?.content ?? '';
+    expect(p1TightController?.content).toContain("$user->loadCount('pixels');");
+    expect(p1TightController?.content).toContain('$user->loadMissing([');
+    expect(p1TightController?.content).toContain('return $user->computeIsPaid();');
+    expect(p1TightController?.content).toContain('lines omitted]');
+
+    // Understand-mode overview priority must not cost the handler its full
+    // slot at a 16k budget while keeping the linked behavior test present.
+    const p1Wide = await getTaskPack(store, fixtureRoot, {
+      task: p1,
+      verifyConfig: { checks: [] },
+    });
+    expect(p1Wide.mode).toBe('understand');
+    const p1WideController = p1Wide.files.find((f) => f.path === controllerRel);
+    expect(p1WideController?.content).toBe(controllerSource);
+    expect(p1WideController?.truncated).toBeUndefined();
+    expect(p1Wide.files.find((f) => f.path === gateTestRel)?.content).toBe(gateTestSource);
+  });
 });

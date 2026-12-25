@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use regex::Regex;
+use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
 use trace_core::{FileRow, Result, SymbolRow, TraceError};
@@ -51,6 +52,23 @@ const PACK_FULL_CONTEXT_MIN_SCORE: f64 = 0.4;
 const PACK_CONTEXT_SUPPORT_MIN_SCORE: f64 = 0.25;
 const PACK_LEXICAL_ONLY_MAX_FILES: usize = 4;
 const PACK_MAX_RANK_FILE_BYTES: u64 = 300_000;
+/// Overview-fallback context is centrality guess-work, not a task match.
+const PACK_OVERVIEW_CONTEXT_WEIGHT: f64 = 0.25;
+/// Weight for a file mentioned by a task word that collides with its stem.
+const PACK_STEM_MENTION_SCORE: i64 = 120;
+/// Route handlers outrank the route-definition file that points at them.
+const PACK_ROUTE_HANDLER_SCORE: i64 = 450;
+/// Route-definition files stay visible as summaries, not full-content slots.
+const PACK_ROUTE_DEFINITION_SCORE: i64 = 60;
+/// Behavior-defining test linked to task-relevant code gets a ranking boost.
+const PACK_BEHAVIOR_TEST_SCORE: i64 = 140;
+/// Max verbatim symbol bodies prioritized in a structural summary.
+const PACK_SUMMARY_MAX_TARGET_SYMBOLS: usize = 3;
+const PACK_TARGET_SYMBOL_MAX_CHARS: usize = 1400;
+const PACK_TARGET_SYMBOL_HEAD_CHARS: usize = 800;
+const PACK_TARGET_SYMBOL_TAIL_CHARS: usize = 600;
+const PACK_TARGET_FALLBACK_HEAD_CHARS: usize = 700;
+const PACK_TARGET_FALLBACK_TAIL_CHARS: usize = 400;
 
 const LEXICAL_MIN_TOKEN_LEN: usize = 4;
 const LEXICAL_PREFIX_LEN: usize = 5;
@@ -1106,6 +1124,9 @@ struct TaskMentionFlags {
     config: bool,
     docs: bool,
     deps: bool,
+    behavior: bool,
+    controller: bool,
+    service: bool,
 }
 
 fn task_mention_flags(task: &str) -> TaskMentionFlags {
@@ -1114,6 +1135,9 @@ fn task_mention_flags(task: &str) -> TaskMentionFlags {
     static CONFIG_RE: OnceLock<Regex> = OnceLock::new();
     static DOC_RE: OnceLock<Regex> = OnceLock::new();
     static DEPS_RE: OnceLock<Regex> = OnceLock::new();
+    static BEHAVIOR_RE: OnceLock<Regex> = OnceLock::new();
+    static CONTROLLER_RE: OnceLock<Regex> = OnceLock::new();
+    static SERVICE_RE: OnceLock<Regex> = OnceLock::new();
     let test_re = TEST_RE.get_or_init(|| {
         Regex::new(
             r"(?i)\b(?:test|tests|testing|spec|specs|phpunit|vitest|jest|pytest)\b|тест|спецификац",
@@ -1135,12 +1159,29 @@ fn task_mention_flags(task: &str) -> TaskMentionFlags {
         Regex::new(r"(?i)\b(?:dependenc(?:y|ies)|lockfile|lock file|package\.json|composer\.json)\b|зависимост")
             .expect("deps regex")
     });
+    // Behavior/gating questions ("where/how is this implemented", conditions,
+    // masking, routes applied, ...). Used in understand mode to keep
+    // behavior-defining tests/code instead of only BM25-ranked filler.
+    let behavior_re = BEHAVIOR_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:how|where|why|explain|understand|behavior|behaviour|logic|flow|condition|conditions|gate|guard|access|permission|permissions|policy|mask|masks|masked|hidden|visible|visibility|applies|applied|works?)\b|объясн|как\b|где\b|почему|поведен|логик|услови|гейт|доступ|проверк|маск|скрыт|видим|огранич|применя|правил",
+        )
+        .expect("behavior mention regex")
+    });
+    let controller_re = CONTROLLER_RE.get_or_init(|| {
+        Regex::new(r"(?i)\bcontrollers?\b|контроллер").expect("controller mention regex")
+    });
+    let service_re = SERVICE_RE
+        .get_or_init(|| Regex::new(r"(?i)\bservices?\b|сервис").expect("service mention regex"));
     TaskMentionFlags {
         tests: test_re.is_match(task),
         migrations: migration_re.is_match(task),
         config: config_re.is_match(task),
         docs: doc_re.is_match(task),
         deps: deps_re.is_match(task),
+        behavior: behavior_re.is_match(task),
+        controller: controller_re.is_match(task),
+        service: service_re.is_match(task),
     }
 }
 
@@ -1275,32 +1316,21 @@ fn task_explicitly_named_file(rel_path: &str, task_lower: &str, hints: &[String]
     utf16_len(&base) >= 4 && task_lower.contains(&base)
 }
 
-fn task_mentioned_file(
-    rel_path: &str,
-    task_lower: &str,
-    task_tokens: &HashSet<&str>,
-    hints: &[String],
-) -> bool {
-    if task_explicitly_named_file(rel_path, task_lower, hints) {
-        return true;
-    }
-    let stem = file_stem_lower(rel_path);
-    utf16_len(&stem) >= 4 && task_tokens.contains(stem.as_str())
-}
-
 fn should_drop_low_value_path(
     rel_path: &str,
     flags: TaskMentionFlags,
     mentioned: bool,
     context_relevant: bool,
     context_stems: &HashSet<String>,
+    behavior_question: bool,
 ) -> bool {
     if mentioned {
         return false;
     }
     if is_test_file_path(rel_path) {
         return !(context_relevant
-            || (flags.tests && context_stems.contains(&test_target_stem(rel_path))));
+            || (flags.tests && context_stems.contains(&test_target_stem(rel_path)))
+            || behavior_question);
     }
     if is_lock_pack_path(rel_path) {
         return !(flags.deps || context_relevant);
@@ -1554,6 +1584,125 @@ fn route_handler_label(route: &RouteRow) -> String {
     reference
 }
 
+#[derive(Debug, Clone)]
+struct RouteHandlerTarget {
+    file_path: String,
+    symbol_name: String,
+}
+
+fn route_handler_target_symbol(
+    store: &Store,
+    out: &mut Vec<RouteHandlerTarget>,
+    sym: Option<SymbolRow>,
+) -> bool {
+    let Some(sym) = sym else {
+        return false;
+    };
+    let Ok(Some(file)) = store.get_file_by_id(sym.file_id) else {
+        return false;
+    };
+    if pack_is_external(&file.path) {
+        return false;
+    }
+    out.push(RouteHandlerTarget {
+        file_path: file.path,
+        symbol_name: sym.name,
+    });
+    true
+}
+
+/// Resolve the handler (controller/service) a route points at, using the
+/// route's controller symbol id, handler, `Controller::method` ref or Laravel
+/// `controllerRef` JSON. Mirrors task-context's route hint resolution.
+fn route_handler_targets(store: &Store, route: &RouteRow) -> Vec<RouteHandlerTarget> {
+    let reference = route_ref(route);
+    if reference.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<RouteHandlerTarget> = Vec::new();
+    let conn = store.connection();
+    if reference.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(id) = reference.parse::<i64>() {
+            let sym = store.get_symbol_by_id(id).ok().flatten();
+            route_handler_target_symbol(store, &mut out, sym);
+        }
+        return out;
+    }
+    let normalized = reference.replace('@', "::");
+    let mut candidates: Vec<String> = vec![reference.clone()];
+    if normalized != reference {
+        candidates.push(normalized.clone());
+    }
+    for candidate in &candidates {
+        if let Ok(sym) = store.get_symbol_by_fqn(candidate) {
+            if route_handler_target_symbol(store, &mut out, sym) {
+                return out;
+            }
+        }
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT s.name, s.file_id FROM symbols s JOIN files f ON f.id = s.file_id \
+                 WHERE lower(s.fqn) = lower(?1) AND instr(f.path, '__external__') = 0 \
+                 ORDER BY s.id LIMIT 1",
+                rusqlite::params![candidate],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some((name, file_id)) = row {
+            if let Ok(Some(file)) = store.get_file_by_id(file_id) {
+                if !pack_is_external(&file.path) {
+                    out.push(RouteHandlerTarget {
+                        file_path: file.path,
+                        symbol_name: name,
+                    });
+                    return out;
+                }
+            }
+        }
+    }
+    let before_method = normalized.split("::").next().unwrap_or("").to_string();
+    let method_name = if normalized.contains("::") {
+        normalized.split("::").nth(1).unwrap_or("").to_string()
+    } else {
+        String::new()
+    };
+    let short_class = before_method
+        .rsplit(['\\', '/', '.'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(before_method.as_str())
+        .to_string();
+    let class_row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT s.name, s.file_id FROM symbols s JOIN files f ON f.id = s.file_id \
+             WHERE (lower(s.fqn) = lower(?1) OR lower(s.name) = lower(?2)) \
+               AND s.kind IN ('class', 'interface', 'trait', 'enum') \
+               AND instr(f.path, '__external__') = 0 \
+             ORDER BY s.id LIMIT 1",
+            rusqlite::params![before_method, short_class],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some((class_name, file_id)) = class_row {
+        if let Ok(Some(file)) = store.get_file_by_id(file_id) {
+            if !pack_is_external(&file.path) {
+                out.push(RouteHandlerTarget {
+                    file_path: file.path,
+                    symbol_name: if method_name.is_empty() {
+                        class_name
+                    } else {
+                        method_name
+                    },
+                });
+            }
+        }
+    }
+    out
+}
+
 fn routes_for_file_summary(
     all_routes: &[RouteRow],
     row: &FileRow,
@@ -1591,27 +1740,34 @@ fn routes_for_file_summary(
     lines
 }
 
+struct StructuralOutlineParts {
+    outline: String,
+    header: String,
+    rest: String,
+}
+
+fn push_outline_line(lines: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str) {
+    let line = if utf16_len(raw) > PACK_SUMMARY_LINE_MAX_CHARS {
+        format!("{}...", take_utf16(raw, PACK_SUMMARY_LINE_MAX_CHARS - 3))
+    } else {
+        raw.to_string()
+    };
+    if line.is_empty() || seen.contains(&line) {
+        return;
+    }
+    seen.insert(line.clone());
+    lines.push(line);
+}
+
 /// Structured outline: total size, imports, symbol signatures with line ranges, routes.
-fn build_structural_outline(
+fn build_structural_outline_parts(
     store: &Store,
     row: Option<&FileRow>,
     full_content: &str,
     all_routes: &[RouteRow],
-) -> String {
+) -> StructuralOutlineParts {
     let mut lines: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut push = |raw: &str| {
-        let line = if utf16_len(raw) > PACK_SUMMARY_LINE_MAX_CHARS {
-            format!("{}...", take_utf16(raw, PACK_SUMMARY_LINE_MAX_CHARS - 3))
-        } else {
-            raw.to_string()
-        };
-        if line.is_empty() || seen.contains(&line) {
-            return;
-        }
-        seen.insert(line.clone());
-        lines.push(line);
-    };
 
     let raw_lines: Vec<&str> = full_content.split('\n').collect();
     let line_count = if !raw_lines.is_empty() && raw_lines[raw_lines.len() - 1].is_empty() {
@@ -1619,10 +1775,14 @@ fn build_structural_outline(
     } else {
         raw_lines.len()
     };
-    push(&format!(
-        "[file {line_count} lines, {} chars]",
-        utf16_len(full_content)
-    ));
+    push_outline_line(
+        &mut lines,
+        &mut seen,
+        &format!(
+            "[file {line_count} lines, {} chars]",
+            utf16_len(full_content)
+        ),
+    );
 
     static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
     let import_re = IMPORT_RE.get_or_init(|| {
@@ -1638,12 +1798,13 @@ fn build_structural_outline(
             continue;
         }
         if import_count >= PACK_SUMMARY_MAX_IMPORT_LINES {
-            push("... +imports omitted");
+            push_outline_line(&mut lines, &mut seen, "... +imports omitted");
             break;
         }
-        push(trimmed);
+        push_outline_line(&mut lines, &mut seen, trimmed);
         import_count += 1;
     }
+    let header_line_count = lines.len();
 
     let symbols: Vec<SymbolRow> = if let Some(row) = row {
         store.get_symbols_by_file(row.id).unwrap_or_default()
@@ -1678,7 +1839,11 @@ fn build_structural_outline(
     let mut shown = 0usize;
     for s in &usable {
         if shown >= PACK_SUMMARY_MAX_SYMBOLS {
-            push(&format!("... +{} more symbols", usable.len() - shown));
+            push_outline_line(
+                &mut lines,
+                &mut seen,
+                &format!("... +{} more symbols", usable.len() - shown),
+            );
             break;
         }
         let sig_raw = match &s.signature {
@@ -1708,8 +1873,10 @@ fn build_structural_outline(
         };
         let indent = if s.parent_id.is_none() { "" } else { "  " };
         match range {
-            Some(range) => push(&format!("{indent}{sig} ({range})")),
-            None => push(&format!("{indent}{sig}")),
+            Some(range) => {
+                push_outline_line(&mut lines, &mut seen, &format!("{indent}{sig} ({range})"))
+            }
+            None => push_outline_line(&mut lines, &mut seen, &format!("{indent}{sig}")),
         }
         shown += 1;
     }
@@ -1717,20 +1884,344 @@ fn build_structural_outline(
     if let Some(row) = row {
         let routes = routes_for_file_summary(all_routes, row, &symbols);
         for route in routes.iter().take(PACK_SUMMARY_MAX_ROUTE_LINES) {
-            push(route);
+            push_outline_line(&mut lines, &mut seen, route);
         }
         if routes.len() > PACK_SUMMARY_MAX_ROUTE_LINES {
-            push(&format!(
-                "... +{} more routes",
-                routes.len() - PACK_SUMMARY_MAX_ROUTE_LINES
-            ));
+            push_outline_line(
+                &mut lines,
+                &mut seen,
+                &format!(
+                    "... +{} more routes",
+                    routes.len() - PACK_SUMMARY_MAX_ROUTE_LINES
+                ),
+            );
         }
     }
-    lines.join("\n")
+    let outline = lines.join("\n");
+    let split = header_line_count.min(lines.len());
+    let header = lines[..split].join("\n");
+    let rest = lines[split..].join("\n");
+    StructuralOutlineParts {
+        outline,
+        header,
+        rest,
+    }
+}
+
+struct SummaryTargetContext {
+    query_prefixes: HashSet<String>,
+    preferred_symbols_by_file: HashMap<String, Vec<String>>,
+    identifier_hints: Vec<String>,
+}
+
+/// Include an attached doc/comment block above a symbol for relevance scoring;
+/// code output is comment-stripped anyway.
+fn summary_symbol_start_line(lines: &[&str], start_line: usize, end_line: usize) -> usize {
+    if start_line == 0 {
+        return end_line.min(start_line);
+    }
+    let mut start = start_line;
+    let mut look: i64 = start_line as i64 - 2;
+    let mut guard = 0;
+    while look >= 0 && guard < 30 {
+        let trimmed = lines
+            .get(look as usize)
+            .map(|line| line.trim())
+            .unwrap_or("");
+        if trimmed.is_empty()
+            || trimmed.starts_with('*')
+            || trimmed.starts_with("/**")
+            || trimmed.contains("*/")
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("/*")
+        {
+            if !trimmed.is_empty() {
+                start = look as usize + 1;
+            }
+            look -= 1;
+            guard += 1;
+            continue;
+        }
+        break;
+    }
+    start.min(end_line)
+}
+
+/// UTF-16 suffix of `text` up to `max_chars`, starting after the first newline
+/// once past the cut when one exists.
+fn target_suffix(text: &str, max_chars: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if max_chars >= units.len() {
+        return text.to_string();
+    }
+    let start = units.len().saturating_sub(max_chars);
+    match units[start..].iter().position(|&u| u == 10) {
+        Some(offset) => {
+            let newline = start + offset;
+            if newline + 1 < units.len() {
+                String::from_utf16_lossy(&units[newline + 1..])
+            } else {
+                String::from_utf16_lossy(&units[start..])
+            }
+        }
+        None => String::from_utf16_lossy(&units[start..]),
+    }
+}
+
+fn head_tail_body_snippet(
+    text: &str,
+    max_chars: usize,
+    head_chars: usize,
+    tail_chars: usize,
+) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() <= max_chars {
+        return text.to_string();
+    }
+    let head = snippet_prefix(text, head_chars.min(units.len()));
+    let head_len = utf16_len(&head);
+    let tail_max = tail_chars.min(units.len().saturating_sub(head_len + 1));
+    let tail = target_suffix(text, tail_max);
+    let tail_len = utf16_len(&tail);
+    let slice_start = head_len.min(units.len());
+    let slice_end = slice_start.max(units.len().saturating_sub(tail_len));
+    let slice = if slice_end > slice_start {
+        String::from_utf16_lossy(&units[slice_start..slice_end])
+    } else {
+        String::new()
+    };
+    let omitted = slice.split('\n').count().saturating_sub(1).max(1);
+    format!("{head}\n... [{omitted} lines omitted] ...\n{tail}")
+}
+
+fn join_source_lines(lines: &[&str], start_line: usize, end_line: usize) -> String {
+    if start_line == 0 || end_line < start_line {
+        return String::new();
+    }
+    let lo = (start_line - 1).min(lines.len());
+    let hi = end_line.min(lines.len());
+    if lo >= hi {
+        return String::new();
+    }
+    lines[lo..hi].join("\n")
+}
+
+fn target_fallback_body(full_content: &str, language: Option<&str>) -> String {
+    let compacted = compact_code_lines(full_content, language);
+    let trimmed = compacted.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    head_tail_body_snippet(
+        trimmed,
+        PACK_TARGET_FALLBACK_HEAD_CHARS + PACK_TARGET_FALLBACK_TAIL_CHARS,
+        PACK_TARGET_FALLBACK_HEAD_CHARS,
+        PACK_TARGET_FALLBACK_TAIL_CHARS,
+    )
+}
+
+/// Verbatim method/function bodies for task-matched symbols. Summary layout
+/// places this block before the long outline/full compacted form so tight
+/// budgets keep real source lines for `edits` instead of ending at signatures.
+fn build_target_symbol_snippets(
+    store: &Store,
+    row: Option<&FileRow>,
+    full_content: &str,
+    target_ctx: &SummaryTargetContext,
+    full_eligible: bool,
+) -> String {
+    let Some(row) = row else {
+        return String::new();
+    };
+    if full_content.is_empty() {
+        return String::new();
+    }
+    let language = row.language.as_deref();
+    let lines: Vec<&str> = full_content.split('\n').collect();
+    let symbols: Vec<SymbolRow> = store.get_symbols_by_file(row.id).unwrap_or_default();
+    if symbols.is_empty() {
+        return if full_eligible {
+            target_fallback_body(full_content, language)
+        } else {
+            String::new()
+        };
+    }
+    let empty: Vec<String> = Vec::new();
+    let preferred = target_ctx
+        .preferred_symbols_by_file
+        .get(&row.path)
+        .unwrap_or(&empty);
+    let mut preferred_index: HashMap<String, usize> = HashMap::new();
+    for (i, name) in preferred.iter().enumerate() {
+        preferred_index.entry(name.to_lowercase()).or_insert(i);
+    }
+    let identifier_hints_lower: Vec<String> = target_ctx
+        .identifier_hints
+        .iter()
+        .map(|hint| hint.to_lowercase())
+        .collect();
+
+    struct TargetCandidate {
+        symbol_id: String,
+        name: String,
+        start_line: usize,
+        end_line: usize,
+        preferred_rank: usize,
+        identifier_rank: usize,
+        score: i64,
+    }
+
+    let mut candidates: Vec<TargetCandidate> = Vec::new();
+    for sym in &symbols {
+        if sym.name.is_empty() || sym.name == "<module>" || sym.name.starts_with("__module__") {
+            continue;
+        }
+        let kind = sym.kind.to_lowercase();
+        if matches!(
+            kind.as_str(),
+            "class"
+                | "interface"
+                | "trait"
+                | "enum"
+                | "file"
+                | "module"
+                | "import"
+                | "parameter"
+                | "local"
+        ) {
+            continue;
+        }
+        let (Some(start_line), Some(end_line)) = (sym.line_start, sym.line_end) else {
+            continue;
+        };
+        if start_line <= 0 || end_line < start_line {
+            continue;
+        }
+        let start_line = start_line as usize;
+        let end_line = end_line as usize;
+        let lower_name = sym.name.to_lowercase();
+        let pref = preferred_index.get(&lower_name).copied();
+        let mut identifier_rank = usize::MAX;
+        for (i, hint) in identifier_hints_lower.iter().enumerate() {
+            let hint_flat: String = hint
+                .chars()
+                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            let name_flat: String = lower_name.chars().filter(|c| *c != '_').collect();
+            if *hint == lower_name || hint_flat == name_flat {
+                identifier_rank = i;
+                break;
+            }
+        }
+        let start = summary_symbol_start_line(&lines, start_line, end_line);
+        let slice = join_source_lines(&lines, start, end_line);
+        let mut term_prefixes: HashSet<String> = HashSet::new();
+        for term in lexical_terms(&slice) {
+            term_prefixes.insert(lexical_prefix(&term));
+        }
+        let sig_text = format!("{} {}", sym.name, sym.signature.clone().unwrap_or_default());
+        for term in structured_tokens(&sig_text) {
+            term_prefixes.insert(lexical_prefix(&term));
+        }
+        let mut score = 0i64;
+        for q in &target_ctx.query_prefixes {
+            if term_prefixes.contains(q) {
+                score += 1;
+            }
+        }
+        if pref.is_some() {
+            score += 50;
+        }
+        if identifier_rank != usize::MAX {
+            score += 40;
+        }
+        candidates.push(TargetCandidate {
+            symbol_id: sym.symbol_id.clone(),
+            name: sym.name.clone(),
+            start_line,
+            end_line,
+            preferred_rank: pref.unwrap_or(usize::MAX),
+            identifier_rank,
+            score,
+        });
+    }
+    if candidates.is_empty() {
+        return if full_eligible {
+            target_fallback_body(full_content, language)
+        } else {
+            String::new()
+        };
+    }
+    let has_task_match = candidates
+        .iter()
+        .any(|c| c.preferred_rank != usize::MAX || c.identifier_rank != usize::MAX || c.score > 0);
+    if !has_task_match && !full_eligible {
+        return String::new();
+    }
+    let sort_candidates = |list: &mut Vec<TargetCandidate>| {
+        list.sort_by(|a, b| {
+            a.preferred_rank
+                .cmp(&b.preferred_rank)
+                .then_with(|| a.identifier_rank.cmp(&b.identifier_rank))
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| a.start_line.cmp(&b.start_line))
+                .then_with(|| a.symbol_id.cmp(&b.symbol_id))
+        });
+    };
+    sort_candidates(&mut candidates);
+    if !candidates.is_empty() {
+        let primary_slice =
+            join_source_lines(&lines, candidates[0].start_line, candidates[0].end_line);
+        for candidate in candidates.iter_mut().skip(1) {
+            if utf16_len(&candidate.name) < 5 {
+                continue;
+            }
+            if primary_slice.contains(&candidate.name) {
+                candidate.score += 30;
+            }
+        }
+        sort_candidates(&mut candidates);
+    }
+    let mut selected: Vec<&TargetCandidate> = Vec::new();
+    for candidate in &candidates {
+        if candidate.preferred_rank == usize::MAX
+            && candidate.identifier_rank == usize::MAX
+            && candidate.score == 0
+            && !selected.is_empty()
+        {
+            if selected.len() >= PACK_SUMMARY_MAX_TARGET_SYMBOLS {
+                break;
+            }
+            if !full_eligible {
+                continue;
+            }
+        }
+        selected.push(candidate);
+        if selected.len() >= PACK_SUMMARY_MAX_TARGET_SYMBOLS {
+            break;
+        }
+    }
+    let mut bodies: Vec<String> = Vec::new();
+    for candidate in selected {
+        let raw = join_source_lines(&lines, candidate.start_line, candidate.end_line);
+        let body = compact_code_lines(&raw, language).trim().to_string();
+        if body.is_empty() {
+            continue;
+        }
+        bodies.push(head_tail_body_snippet(
+            &body,
+            PACK_TARGET_SYMBOL_MAX_CHARS,
+            PACK_TARGET_SYMBOL_HEAD_CHARS,
+            PACK_TARGET_SYMBOL_TAIL_CHARS,
+        ));
+    }
+    bodies.join("\n")
 }
 
 /// Alternative representation for a non-full pack file: structural outline +
-/// optional task-context snippet + comment-stripped code.
+/// prioritized verbatim task-matched method bodies + optional task-context
+/// snippet + comment-stripped code.
 fn build_structural_summary(
     state: &PackFileState,
     store: &Store,
@@ -1738,12 +2229,17 @@ fn build_structural_summary(
     include_context_snippet: bool,
     max_chars: usize,
     all_routes: &[RouteRow],
+    target_ctx: &SummaryTargetContext,
 ) -> (String, String) {
     let full = &state.full_content;
     if full.is_empty() {
         return (String::new(), String::new());
     }
-    let outline = build_structural_outline(store, row, full, all_routes);
+    let StructuralOutlineParts {
+        outline,
+        header,
+        rest,
+    } = build_structural_outline_parts(store, row, full, all_routes);
     let language = row.and_then(|r| r.language.as_deref());
     let compacted = compact_code_lines(full, language);
     let raw_snippet = if include_context_snippet {
@@ -1759,11 +2255,19 @@ fn build_structural_summary(
     if compacted == *full && snippet.is_empty() && utf16_len(full) <= max_chars {
         return (outline, full.clone());
     }
+    let target_bodies =
+        build_target_symbol_snippets(store, row, full, target_ctx, state.full_eligible);
     let mut pieces: Vec<&str> = Vec::new();
-    if !outline.is_empty() {
-        pieces.push(&outline);
+    if !header.is_empty() {
+        pieces.push(&header);
     }
-    if !snippet.is_empty() {
+    if !target_bodies.is_empty() {
+        pieces.push(&target_bodies);
+    }
+    if !rest.is_empty() {
+        pieces.push(&rest);
+    }
+    if !snippet.is_empty() && target_bodies.is_empty() {
         pieces.push(&snippet);
     }
     if !compacted.is_empty() {
@@ -2035,6 +2539,237 @@ fn route_hint_matches_uri(hint_path: &str, uri: &str) -> bool {
     h.starts_with('/') && h.len() > 1 && u.ends_with(&h)
 }
 
+/// True when `content` references the type `name` in code (not a comment).
+fn is_source_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
+}
+
+fn source_references_type(content: &str, name: &str) -> bool {
+    let find_with_boundary = |needle: &str, check_after: bool| -> bool {
+        let mut from = 0usize;
+        while from + needle.len() <= content.len() {
+            let Some(offset) = content[from..].find(needle) else {
+                return false;
+            };
+            let pos = from + offset;
+            let before_ok = content[..pos]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !is_source_ident_char(ch));
+            let end = pos + needle.len();
+            let after_ok = !check_after
+                || content[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !is_source_ident_char(ch));
+            if before_ok && after_ok {
+                return true;
+            }
+            from = pos + 1;
+        }
+        false
+    };
+    let attached = format!("{name}::");
+    if find_with_boundary(&attached, false) {
+        return true;
+    }
+    for keyword in ["new", "extends", "implements"] {
+        let needle = format!("{keyword} {name}");
+        if find_with_boundary(&needle, true) {
+            return true;
+        }
+    }
+    let import_needle = format!("\\{name};");
+    match content.find(&import_needle) {
+        Some(pos) => content[..pos]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| ch != '\\' && ch != '$'),
+        None => false,
+    }
+}
+
+/// In an understand/behavior question, tests that exercise task-relevant code
+/// (graph calls/references into files matched by hints/context/lexical ranking,
+/// or source references to their top-level types when the graph has no
+/// cross-file edges from tests) are behavior-defining evidence. Mirrors the
+/// TS helper.
+fn behavior_linked_test_paths(
+    root: &Path,
+    store: &Store,
+    pool: &[&FileRow],
+    relevant_paths: &HashSet<String>,
+) -> Vec<String> {
+    let test_rows: Vec<&FileRow> = pool
+        .iter()
+        .copied()
+        .filter(|row| is_test_file_path(&row.path))
+        .collect();
+    if test_rows.is_empty() {
+        return Vec::new();
+    }
+    let mut linked: HashSet<String> = HashSet::new();
+    let test_path_by_file_id: HashMap<i64, String> = test_rows
+        .iter()
+        .map(|row| (row.id, row.path.clone()))
+        .collect();
+    let test_file_ids: Vec<i64> = test_rows.iter().map(|row| row.id).collect();
+    let symbols = store
+        .get_symbols_by_file_ids(&test_file_ids)
+        .unwrap_or_default();
+    let conn = store.connection();
+    if !symbols.is_empty() {
+        let symbol_ids: Vec<i64> = symbols.iter().map(|sym| sym.id).collect();
+        let node_map = trace_store::search::get_node_ids_batch(conn, "symbol", &symbol_ids)
+            .unwrap_or_default();
+        let mut node_to_test_path: HashMap<i64, String> = HashMap::new();
+        for sym in &symbols {
+            let Some(node_id) = node_map.get(&sym.id).copied() else {
+                continue;
+            };
+            let Some(path) = test_path_by_file_id.get(&sym.file_id) else {
+                continue;
+            };
+            node_to_test_path.insert(node_id, path.clone());
+        }
+        if !node_to_test_path.is_empty() {
+            let test_node_ids: HashSet<i64> = node_to_test_path.keys().copied().collect();
+            let test_node_list: Vec<i64> = test_node_ids.iter().copied().collect();
+            let edges =
+                super::store::get_edges_for_nodes_batch(conn, &test_node_list).unwrap_or_default();
+            let mut other_node_ids: HashSet<i64> = HashSet::new();
+            for edge in &edges {
+                let source_is_test = test_node_ids.contains(&edge.edge.source_node_id);
+                let target_is_test = test_node_ids.contains(&edge.edge.target_node_id);
+                if source_is_test && !target_is_test {
+                    other_node_ids.insert(edge.edge.target_node_id);
+                } else if target_is_test && !source_is_test {
+                    other_node_ids.insert(edge.edge.source_node_id);
+                }
+            }
+            if !other_node_ids.is_empty() {
+                let other_list: Vec<i64> = other_node_ids.into_iter().collect();
+                let refs = super::store::get_node_refs_rows(conn, &other_list).unwrap_or_default();
+                let mut node_to_symbol_id: HashMap<i64, i64> = HashMap::new();
+                let mut other_symbol_ids: Vec<i64> = Vec::new();
+                for row in &refs {
+                    if row.node_type != "symbol" {
+                        continue;
+                    }
+                    node_to_symbol_id.insert(row.id, row.ref_id);
+                    other_symbol_ids.push(row.ref_id);
+                }
+                if !other_symbol_ids.is_empty() {
+                    let other_symbols: HashMap<i64, SymbolRow> =
+                        super::store::get_symbols_by_ids(conn, &other_symbol_ids)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|sym| (sym.id, sym))
+                            .collect();
+                    let mut other_file_ids: Vec<i64> =
+                        other_symbols.values().map(|sym| sym.file_id).collect();
+                    other_file_ids.sort_unstable();
+                    other_file_ids.dedup();
+                    let other_files: HashMap<i64, FileRow> =
+                        super::store::get_files_by_ids(conn, &other_file_ids)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|file| (file.id, file))
+                            .collect();
+                    let mut node_to_file_path: HashMap<i64, String> = HashMap::new();
+                    for (node_id, symbol_id) in &node_to_symbol_id {
+                        let Some(sym) = other_symbols.get(symbol_id) else {
+                            continue;
+                        };
+                        let Some(file) = other_files.get(&sym.file_id) else {
+                            continue;
+                        };
+                        node_to_file_path.insert(*node_id, file.path.clone());
+                    }
+                    for edge in &edges {
+                        let source_is_test = test_node_ids.contains(&edge.edge.source_node_id);
+                        let target_is_test = test_node_ids.contains(&edge.edge.target_node_id);
+                        if source_is_test == target_is_test {
+                            continue;
+                        }
+                        let test_node = if source_is_test {
+                            edge.edge.source_node_id
+                        } else {
+                            edge.edge.target_node_id
+                        };
+                        let other_node = if source_is_test {
+                            edge.edge.target_node_id
+                        } else {
+                            edge.edge.source_node_id
+                        };
+                        let Some(test_path) = node_to_test_path.get(&test_node) else {
+                            continue;
+                        };
+                        let Some(other_path) = node_to_file_path.get(&other_node) else {
+                            continue;
+                        };
+                        if other_path != test_path && relevant_paths.contains(other_path) {
+                            linked.insert(test_path.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Graph fallback: languages whose call graph has no cross-file edges from
+    // test symbols still reference the relevant class by name in source.
+    let mut type_names: Vec<String> = Vec::new();
+    let mut relevant_sorted: Vec<&String> = relevant_paths.iter().collect();
+    relevant_sorted.sort();
+    for rel_path in relevant_sorted {
+        if is_test_file_path(rel_path) {
+            continue;
+        }
+        let Ok(Some(row)) = store.get_file(rel_path) else {
+            continue;
+        };
+        for sym in store.get_symbols_by_file(row.id).unwrap_or_default() {
+            if sym.parent_id.is_some() || utf16_len(&sym.name) < 4 {
+                continue;
+            }
+            if !matches!(
+                sym.kind.to_lowercase().as_str(),
+                "class" | "interface" | "trait" | "enum"
+            ) {
+                continue;
+            }
+            if !type_names.contains(&sym.name) {
+                type_names.push(sym.name);
+            }
+        }
+    }
+    if !type_names.is_empty() {
+        for test_row in &test_rows {
+            if linked.contains(&test_row.path) {
+                continue;
+            }
+            let Some(abs) = pack_readable_existing_abs(root, &test_row.path, Some(test_row)) else {
+                continue;
+            };
+            let Ok(bytes) = fs::read(&abs) else {
+                continue;
+            };
+            let content = String::from_utf8_lossy(&bytes);
+            for name in &type_names {
+                if source_references_type(&content, name) {
+                    linked.insert(test_row.path.clone());
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut out: Vec<String> = linked.into_iter().collect();
+    out.sort();
+    out
+}
+
 #[derive(Debug, Clone)]
 struct RankedCandidate {
     path: String,
@@ -2049,6 +2784,7 @@ struct ScoredCandidate {
     full_eligible: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pack_rank_candidates(
     root: &Path,
     store: &Store,
@@ -2057,6 +2793,7 @@ fn pack_rank_candidates(
     indexed: &[FileRow],
     context_result: Option<&Value>,
     route_hints: &[RouteHint],
+    mode: &str,
 ) -> Vec<RankedCandidate> {
     let eligible: Vec<&FileRow> = indexed
         .iter()
@@ -2068,6 +2805,7 @@ fn pack_rank_candidates(
         .filter(|s| !s.is_empty())
         .collect();
     let flags = task_mention_flags(task);
+    let behavior_question = mode == "understand" && flags.behavior;
 
     let mut context_relevant: HashSet<String> = HashSet::new();
     let mut context_stems: HashSet<String> = HashSet::new();
@@ -2104,6 +2842,7 @@ fn pack_rank_candidates(
                 mentioned,
                 context_relevant.contains(&row.path),
                 &context_stems,
+                behavior_question,
             )
         })
         .collect();
@@ -2145,30 +2884,55 @@ fn pack_rank_candidates(
         pack_add_score(&mut scores, hint, if exists { 1000 } else { 800 });
     }
 
-    // Route hints resolve to the file declaring the matching route.
+    // Route hints resolve to the handler/controller (full-content priority),
+    // not to the route-definition file. The route file only stays visible as a
+    // lower-ranked summary candidate; if the handler cannot be resolved (e.g.
+    // framework-inferred refs or a pure route question), fall back to boosting
+    // the route-definition file itself.
     let mut route_hinted_paths: HashSet<String> = HashSet::new();
+    let mut route_handler_hinted_paths: HashSet<String> = HashSet::new();
+    let mut route_handler_paths_for_context: HashSet<String> = HashSet::new();
+    let mut route_hinted_files_seen: HashSet<String> = HashSet::new();
     if !route_hints.is_empty() {
         for route in store.get_all_routes().unwrap_or_default() {
-            let Some(file_id) = route.file_id else {
-                continue;
-            };
             if !route_hints
                 .iter()
                 .any(|rh| route_hint_matches_uri(&rh.path, &route.uri))
             {
                 continue;
             }
-            let Some(route_file) = store.get_file_by_id(file_id).ok().flatten() else {
-                continue;
-            };
-            if !pool_set.contains(route_file.path.as_str()) {
-                continue;
+            let handler_targets = route_handler_targets(store, &route);
+            let resolved_handlers: Vec<&RouteHandlerTarget> = handler_targets
+                .iter()
+                .filter(|target| pool_set.contains(target.file_path.as_str()))
+                .collect();
+            let route_path: Option<String> = route
+                .file_id
+                .and_then(|id| store.get_file_by_id(id).ok().flatten())
+                .filter(|file| pool_set.contains(file.path.as_str()))
+                .map(|file| file.path);
+            if !resolved_handlers.is_empty() {
+                for handler in resolved_handlers {
+                    route_handler_paths_for_context.insert(handler.file_path.clone());
+                    if route_handler_hinted_paths.insert(handler.file_path.clone()) {
+                        pack_add_score(&mut scores, &handler.file_path, PACK_ROUTE_HANDLER_SCORE);
+                    }
+                }
+                if let Some(route_path) = route_path {
+                    if route_hinted_files_seen.insert(route_path.clone()) {
+                        pack_add_score(&mut scores, &route_path, PACK_ROUTE_DEFINITION_SCORE);
+                    }
+                }
+            } else if let Some(route_path) = route_path {
+                if route_hinted_paths.insert(route_path.clone()) {
+                    pack_add_score(&mut scores, &route_path, 400);
+                }
             }
-            route_hinted_paths.insert(route_file.path.clone());
-            pack_add_score(&mut scores, &route_file.path, 400);
         }
     }
 
+    static CONTROLLER_PATH_RE: OnceLock<Regex> = OnceLock::new();
+    static SERVICE_PATH_RE: OnceLock<Regex> = OnceLock::new();
     for entry in &pool {
         let base = pack_basename_lower(&entry.path);
         let stem = match base.rfind('.') {
@@ -2178,15 +2942,89 @@ fn pack_rank_candidates(
         if !base.is_empty() && task_lower.contains(&base) {
             pack_add_score(&mut scores, &entry.path, 500);
         } else if utf16_len(stem) >= 4 && task_tokens.contains(stem) {
-            pack_add_score(&mut scores, &entry.path, 300);
+            pack_add_score(&mut scores, &entry.path, PACK_STEM_MENTION_SCORE);
         }
         if PACK_ENTRY_BASENAMES.contains(&base.as_str()) {
             pack_add_score(&mut scores, &entry.path, 20);
+        }
+        if flags.controller
+            && CONTROLLER_PATH_RE
+                .get_or_init(|| Regex::new(r"(?i)(?:^|/)controllers?/").expect("controller path"))
+                .is_match(&entry.path)
+        {
+            pack_add_score(&mut scores, &entry.path, 20);
+        }
+        if flags.service
+            && SERVICE_PATH_RE
+                .get_or_init(|| Regex::new(r"(?i)(?:^|/)services?/").expect("service path"))
+                .is_match(&entry.path)
+        {
+            pack_add_score(&mut scores, &entry.path, 15);
         }
     }
 
     add_lexical_ranking(root, store, &pool, task, &mut scores);
 
+    let mut behavior_priority_paths: HashSet<String> = HashSet::new();
+    if behavior_question {
+        // Only link tests to behaviour-defining source files that actually
+        // carry strong task signal (hints/route handlers or top
+        // lexical/structured matches); overview-fallback centrality alone is
+        // not a task match.
+        let context_is_overview = match context_result {
+            Some(result) => {
+                let section_empty = |key: &str| {
+                    result
+                        .get("sections")
+                        .and_then(|s| s.get(key))
+                        .and_then(Value::as_array)
+                        .map(|items| items.is_empty())
+                        .unwrap_or(true)
+                };
+                let explored = result
+                    .get("graphNodesExplored")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let seeds = result.get("seedCount").and_then(Value::as_i64).unwrap_or(0);
+                explored <= seeds
+                    && section_empty("dependencies")
+                    && section_empty("callers")
+                    && section_empty("tests")
+                    && section_empty("types")
+            }
+            None => false,
+        };
+        let mut max_source_score = 0i64;
+        for (file_path, score) in &scores {
+            if is_test_file_path(file_path) {
+                continue;
+            }
+            if *score > max_source_score {
+                max_source_score = *score;
+            }
+        }
+        let min_linked_score = 20i64.max((max_source_score + 1) / 2);
+        let mut strong_source_paths: HashSet<String> = HashSet::new();
+        if !context_is_overview {
+            strong_source_paths.extend(context_relevant.iter().cloned());
+        }
+        strong_source_paths.extend(route_handler_paths_for_context.iter().cloned());
+        for (file_path, score) in &scores {
+            if !is_test_file_path(file_path) && *score >= min_linked_score {
+                strong_source_paths.insert(file_path.clone());
+            }
+        }
+        let linked_tests = behavior_linked_test_paths(root, store, &pool, &strong_source_paths);
+        for test_path in linked_tests {
+            if !pool_set.contains(test_path.as_str()) {
+                continue;
+            }
+            behavior_priority_paths.insert(test_path.clone());
+            pack_add_score(&mut scores, &test_path, PACK_BEHAVIOR_TEST_SCORE);
+        }
+    }
+
+    let mut overview_context = false;
     let mut context_min_score = PACK_FULL_CONTEXT_MIN_SCORE;
     if let Some(result) = context_result {
         let sections: [(&str, i64); 5] = [
@@ -2204,7 +3042,7 @@ fn pack_rank_candidates(
                 .map(Vec::as_slice)
                 .unwrap_or(&[])
         };
-        let overview_context = result
+        overview_context = result
             .get("graphNodesExplored")
             .and_then(Value::as_i64)
             .unwrap_or(0)
@@ -2217,6 +3055,11 @@ fn pack_rank_candidates(
             PACK_FULL_CONTEXT_MIN_SCORE
         } else {
             PACK_CONTEXT_SUPPORT_MIN_SCORE
+        };
+        let context_weight_scale = if overview_context {
+            PACK_OVERVIEW_CONTEXT_WEIGHT
+        } else {
+            1.0
         };
         let has_strong_context_item = sections.iter().any(|(key, _)| {
             section_items(key).iter().any(|item| {
@@ -2257,7 +3100,7 @@ fn pack_rank_candidates(
                 pack_add_score(
                     &mut scores,
                     file,
-                    ((weight as f64 * factor).round() as i64).max(1),
+                    ((weight as f64 * factor * context_weight_scale).round() as i64).max(1),
                 );
             }
         }
@@ -2268,7 +3111,8 @@ fn pack_rank_candidates(
         .filter(|(_, score)| *score > 0)
         .map(|(path, score)| {
             let hinted = route_hinted_paths.contains(&path)
-                || task_mentioned_file(&path, &task_lower, &task_tokens, hints);
+                || route_handler_hinted_paths.contains(&path)
+                || task_explicitly_named_file(&path, &task_lower, hints);
             let context_score = max_context_score.get(&path).copied().unwrap_or(0.0);
             ScoredCandidate {
                 path,
@@ -2281,14 +3125,19 @@ fn pack_rank_candidates(
         .collect();
     ranked.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
 
-    let has_strong_signal = ranked
-        .iter()
-        .any(|c| c.hinted || c.context_score >= context_min_score);
+    let has_strong_signal = ranked.iter().any(|c| {
+        c.hinted
+            || behavior_priority_paths.contains(&c.path)
+            || (!overview_context && c.context_score >= context_min_score)
+    });
     let mut pool_ranked: Vec<ScoredCandidate> = Vec::new();
     if has_strong_signal {
         let mut lexical_only_kept = 0usize;
         for candidate in ranked {
-            if candidate.hinted || candidate.context_score > 0.0 {
+            if candidate.hinted
+                || behavior_priority_paths.contains(&candidate.path)
+                || candidate.context_score > 0.0
+            {
                 pool_ranked.push(candidate);
                 continue;
             }
@@ -2302,8 +3151,9 @@ fn pack_rank_candidates(
     }
     for (i, candidate) in pool_ranked.iter_mut().enumerate() {
         candidate.full_eligible = candidate.hinted
-            || candidate.context_score >= context_min_score
-            || (!has_strong_signal && i < 3);
+            || behavior_priority_paths.contains(&candidate.path)
+            || (!overview_context && candidate.context_score >= context_min_score)
+            || ((overview_context || !has_strong_signal) && i < 3);
     }
 
     let mut selected: Vec<RankedCandidate> = Vec::new();
@@ -2561,7 +3411,10 @@ fn fit_content_within_budget(
         }
     }
 
-    // Phase 2: structural summaries for every remaining existing file.
+    // Phase 2: structural summaries for every remaining existing file. Fit the
+    // largest line-aligned summary prefix within the per-file share. Full-body
+    // promotion for a skipped full-eligible file happens only in phase 3, in
+    // rank order, after the higher-ranked files have claimed their room.
     let remaining: Vec<usize> = existing_ordered
         .iter()
         .copied()
@@ -2588,15 +3441,6 @@ fn fit_content_within_budget(
         let share = (share_tokens.floor() as i64).max(1);
         let share_limit = fit_limit.min(current + share);
 
-        let full_eligible = states[idx].full_eligible;
-        if full_eligible
-            && !full_content.is_empty()
-            && estimate_with(states, &order, ctx, idx, &full_content, false) <= share_limit
-        {
-            states[idx].content = full_content;
-            states[idx].truncated = false;
-            continue;
-        }
         if desired == full_content
             && estimate_with(states, &order, ctx, idx, &full_content, false) <= share_limit
         {
@@ -2625,7 +3469,11 @@ fn fit_content_within_budget(
         states[idx].truncated = states[idx].content != states[idx].full_content;
     }
 
-    // Phase 3: top up remaining budget in rank order.
+    // Phase 3: top up remaining budget in rank order. Shares in phase 2 are
+    // fair-share estimates; if lower-ranked summaries are small they leave
+    // budget idle, and the highest-ranked task-relevant/incomplete file should
+    // claim it first — full content when it fits, otherwise its richer summary
+    // — before lower-relevance files get full-body space.
     for &idx in &existing_ordered {
         if !states[idx].truncated && states[idx].content == states[idx].full_content {
             continue;
@@ -2686,6 +3534,84 @@ fn write_task_pack(pack_id: &str, pack: &Value, data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn add_preferred_symbol(
+    map: &mut HashMap<String, Vec<String>>,
+    file_path: &str,
+    symbol_name: &str,
+) {
+    if file_path.is_empty() || symbol_name.is_empty() {
+        return;
+    }
+    let list = map.entry(file_path.to_string()).or_default();
+    let lower = symbol_name.to_lowercase();
+    if !list.iter().any(|name| name.to_lowercase() == lower) {
+        list.push(symbol_name.to_string());
+    }
+}
+
+fn build_summary_target_context(
+    store: &Store,
+    task: &str,
+    context_result: Option<&Value>,
+    all_routes: &[RouteRow],
+    route_hints: &[RouteHint],
+    identifier_hints: &[String],
+) -> SummaryTargetContext {
+    let mut preferred_symbols_by_file: HashMap<String, Vec<String>> = HashMap::new();
+    if !route_hints.is_empty() {
+        for route in all_routes {
+            if !route_hints
+                .iter()
+                .any(|rh| route_hint_matches_uri(&rh.path, &route.uri))
+            {
+                continue;
+            }
+            let route_file = route
+                .file_id
+                .and_then(|id| store.get_file_by_id(id).ok().flatten());
+            for target in route_handler_targets(store, route) {
+                add_preferred_symbol(
+                    &mut preferred_symbols_by_file,
+                    &target.file_path,
+                    &target.symbol_name,
+                );
+                if let Some(route_file) = route_file.as_ref() {
+                    add_preferred_symbol(
+                        &mut preferred_symbols_by_file,
+                        &route_file.path,
+                        &target.symbol_name,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(result) = context_result {
+        for key in ["primary", "dependencies", "callers", "tests", "types"] {
+            let Some(items) = result
+                .get("sections")
+                .and_then(|s| s.get(key))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            for item in items {
+                let file_path = item.get("filePath").and_then(Value::as_str).unwrap_or("");
+                let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                add_preferred_symbol(&mut preferred_symbols_by_file, file_path, name);
+            }
+        }
+    }
+    let query_prefixes: HashSet<String> = lexical_terms(task)
+        .iter()
+        .map(|term| lexical_prefix(term))
+        .collect();
+    SummaryTargetContext {
+        query_prefixes,
+        preferred_symbols_by_file,
+        identifier_hints: identifier_hints.to_vec(),
+    }
+}
+
 pub(super) fn compute_task_pack(
     ctx: &ToolContext,
     task: &str,
@@ -2732,6 +3658,7 @@ pub(super) fn compute_task_pack_with(
         .iter()
         .filter_map(|p| normalize_pack_rel_path(p))
         .collect();
+    let identifier_hints = extracted.identifier_texts();
     let route_hints = extracted.routes;
 
     let mut explicit: Vec<String> = Vec::new();
@@ -2752,6 +3679,7 @@ pub(super) fn compute_task_pack_with(
     }
 
     let mut states: Vec<PackFileState> = Vec::new();
+    let mut pack_context_result: Option<Value> = None;
     if mode == "create" {
         let mut chosen: Vec<String> = if !explicit.is_empty() {
             let mut list = explicit.clone();
@@ -2790,6 +3718,7 @@ pub(super) fn compute_task_pack_with(
         } else {
             None
         };
+        pack_context_result = context_result.clone();
         let snippets = pack_snippets_by_file(context_result.as_ref());
         let candidates: Vec<RankedCandidate> = if !explicit.is_empty() {
             let mut list = explicit.clone();
@@ -2809,6 +3738,7 @@ pub(super) fn compute_task_pack_with(
                 &indexed,
                 context_result.as_ref(),
                 &route_hints,
+                mode,
             )
         };
         for candidate in candidates {
@@ -2826,6 +3756,14 @@ pub(super) fn compute_task_pack_with(
     let summary_max_chars = (token_budget.saturating_mul(PACK_SUMMARY_CHARS_PER_TOKEN))
         .max(PACK_SUMMARY_MAX_CHARS_FLOOR as i64) as usize;
     let all_routes = ctx.store.get_all_routes().unwrap_or_default();
+    let summary_target_ctx = build_summary_target_context(
+        &ctx.store,
+        task,
+        pack_context_result.as_ref(),
+        &all_routes,
+        &route_hints,
+        &identifier_hints,
+    );
     for state in states.iter_mut() {
         if state.status != "existing" {
             continue;
@@ -2839,6 +3777,7 @@ pub(super) fn compute_task_pack_with(
             include_context_snippet,
             summary_max_chars,
             &all_routes,
+            &summary_target_ctx,
         );
         state.summary_outline = outline;
         state.summary = summary;
