@@ -1,9 +1,7 @@
 <!-- Shared head-to-head benchmark block (homepage + benchmarks page).
-     One model, five tasks. Numbers are the 26 Dec 2026 rerun on master
-     f3dc3e38f (post-#2193) against the paired rc.6 WITHOUT baselines. Update
-     numbers and demo hrefs here; both pages get the change. Screenshots:
-     docs/images/bench-nokia-without.webp and docs/images/bench-nokia-with.webp
-     (captured from the demo pages listed). -->
+     One model, three tasks. Update the numbers and demo hrefs here; both pages
+     get the change. Screenshots: docs/images/bench-nokia-without.webp and
+     docs/images/bench-nokia-with.webp (captured from the demo pages listed). -->
 <div class="bench-showcase reveal">
   <div class="bench-showcase-top">
     <div class="bench-showcase-intro">
@@ -24,11 +22,11 @@
         <h3 class="bench-duel-title" id="bench-nokia-title">One 198-byte prompt, run twice</h3>
       </div>
       <div class="bench-save">
-        <strong>96.23%</strong>
+        <strong>96.77%</strong>
         <span>fewer total tokens</span>
       </div>
     </header>
-    <p class="bench-duel-task">Pixel screen, Snake, SMS composer and Nokia Tune visualiser. Same task and model; <code>node --check</code> passes and all 3 <code>oneshot</code> runs pass the behavioural Playwright gate (heading, keyboard, Snake, SMS multi-tap, ringtone).</p>
+    <p class="bench-duel-task">Pixel screen, Snake, SMS composer and Nokia Tune visualiser. Same task and model; <code>node --check</code> passes, static eval 6/6 on all 3 <code>oneshot</code> runs (single-file baseline 4/6).</p>
 
     <div class="bench-duel-grid">
       <a class="bench-side bench-side-against" href="/demos/nokia/without-trace-mcp/">
@@ -49,23 +47,23 @@
 
       <span class="bench-duel-mid" aria-hidden="true">vs</span>
 
-      <a class="bench-side bench-side-with" href="/demos/nokia/with-trace-mcp-r6/">
+      <a class="bench-side bench-side-with" href="/demos/nokia/with-trace-mcp-r2/">
         <span class="bench-side-head">
           <span class="bench-side-flag">WITH</span>
           <span class="bench-side-name">trace-mcp</span>
         </span>
         <span class="bench-side-shot">
-          <img src="images/bench-nokia-with.webp" alt="Nokia 3310 demo built with trace-mcp oneshot — dark page with a green Nokia 3310 heading, pixel Snake on a yellow LCD screen, full keypad and Змейка / SMS / Рингтон mode tabs" width="960" height="720" loading="lazy" decoding="async">
+          <img src="images/bench-nokia-with.webp" alt="Nokia 3310 demo built with trace-mcp oneshot — a clean phone with a 02:30 LCD clock, MENU and SMS soft keys and a numeric keypad" width="960" height="720" loading="lazy" decoding="async">
           <span class="bench-side-play">Play the median run <span aria-hidden="true">&rarr;</span></span>
         </span>
         <span class="bench-side-stats">
-          <span class="bench-stat bench-stat-primary"><strong>74,306.33</strong><small>mean tokens</small></span>
-          <span class="bench-stat"><strong>1</strong><small>model call</small></span>
+          <span class="bench-stat bench-stat-primary"><strong>63,790.67</strong><small>mean tokens</small></span>
+          <span class="bench-stat"><strong>1&ndash;2</strong><small>model calls</small></span>
           <span class="bench-stat"><strong>3</strong><small>files</small></span>
         </span>
       </a>
     </div>
-    <p class="bench-duel-foot">WITHOUT: fresh paired baseline, n=1 (the archived 2,804,344 baseline saves 97.35%). WITH: n=3 <code>oneshot</code> runs on master <code>f3dc3e38f</code> (post-#2193) &mdash; mean 74,306.33, median 75,314 (67,791 / 75,314 / 79,814), 1 call each; the playable run is the median, r6. 96.23% is the mean saving; the median run saves 96.18%. Earlier rc.10 reference: mean 63,790.67. <a href="/benchmarks.html#headline-results">Per-run records and caveats &rarr;</a></p>
+    <p class="bench-duel-foot">WITHOUT: fresh paired baseline, n=1 (the archived 2,804,344 baseline saves 97.73%). WITH: n=3 <code>oneshot</code> runs &mdash; mean 63,790.67, median 51,311 (41,203 / 51,311 / 98,858); the playable run is the median, r2. 96.77% is the mean saving; the median run saves 97.40%. <a href="/benchmarks.html#headline-results">Per-run records and caveats &rarr;</a></p>
   </article>
 
   <div class="bench-more">
@@ -75,7 +73,7 @@
           <span class="label">Example 02 &middot; existing Laravel app</span>
           <h3 class="bench-mini-title">Understand the code</h3>
         </div>
-        <span class="bench-mini-save">86.46% fewer</span>
+        <span class="bench-mini-save">86.30% fewer</span>
       </header>
       <div class="bench-mini-grid">
         <div class="bench-mini-side">
@@ -91,11 +89,11 @@
             <span class="bench-side-flag">WITH</span>
             <span class="bench-side-name">trace-mcp</span>
           </span>
-          <span class="bench-mini-value">13,281.67</span>
+          <span class="bench-mini-value">13,441.67</span>
           <span class="bench-mini-unit">mean tokens &middot; 16k, n=3</span>
         </div>
       </div>
-      <p class="bench-mini-foot">626-file app &middot; static eval 3/3 pass (10/11 each) &middot; 8k pack: 7,563.00 (92.29% saved). No hosted demo for this task.</p>
+      <p class="bench-mini-foot">626-file app &middot; static eval 3/3 pass (mean 10.33/11) &middot; 8k pack: 7,458.00 (92.40% saved). No hosted demo for this task.</p>
     </article>
 
     <article class="bench-mini">
@@ -104,7 +102,7 @@
           <span class="label">Example 03 &middot; existing Laravel app</span>
           <h3 class="bench-mini-title">Edit + verify</h3>
         </div>
-        <span class="bench-mini-save">91.07% fewer</span>
+        <span class="bench-mini-save">90.70% fewer</span>
       </header>
       <div class="bench-mini-grid">
         <div class="bench-mini-side">
@@ -120,74 +118,16 @@
             <span class="bench-side-flag">WITH</span>
             <span class="bench-side-name">trace-mcp</span>
           </span>
-          <span class="bench-mini-value">14,872.33</span>
+          <span class="bench-mini-value">15,487.67</span>
           <span class="bench-mini-unit">mean tokens &middot; 16k, n=3</span>
         </div>
       </div>
-      <p class="bench-mini-foot">Same 626-file snapshot &middot; static eval 3/3 pass (11/11 &times;3) &middot; 8k pack: 19,826.67 (88.09% saved; median 14,506 from one 3-call run). No hosted demo for this task.</p>
-    </article>
-
-    <article class="bench-mini">
-      <header class="bench-mini-head">
-        <div>
-          <span class="label">Example 04 &middot; existing Laravel app &middot; review comment</span>
-          <h3 class="bench-mini-title">Small single-file edit</h3>
-        </div>
-        <span class="bench-mini-save">59.68% fewer</span>
-      </header>
-      <div class="bench-mini-grid">
-        <div class="bench-mini-side">
-          <span class="bench-side-head">
-            <span class="bench-side-flag">WITHOUT</span>
-            <span class="bench-side-name">trace-mcp</span>
-          </span>
-          <span class="bench-mini-value">30,436</span>
-          <span class="bench-mini-unit">mean tokens &middot; n=2 &middot; 5 steps</span>
-        </div>
-        <div class="bench-mini-side bench-mini-side-with">
-          <span class="bench-side-head">
-            <span class="bench-side-flag">WITH</span>
-            <span class="bench-side-name">trace-mcp</span>
-          </span>
-          <span class="bench-mini-value">12,271.67</span>
-          <span class="bench-mini-unit">mean tokens &middot; 16k, n=3 &middot; 1 call</span>
-        </div>
-      </div>
-      <p class="bench-mini-foot">Add an Avito source to <code>EventLead.php</code> (+2 lines) &middot; executable PHP gate 3/3 vs 2/2 (<code>php -l</code> + label runtime check) &middot; wall 4.1 s vs 12.7 s. No hosted demo for this task.</p>
-    </article>
-
-    <article class="bench-mini">
-      <header class="bench-mini-head">
-        <div>
-          <span class="label">Example 05 &middot; existing Laravel app &middot; bug report</span>
-          <h3 class="bench-mini-title">Fix a pricing bug</h3>
-        </div>
-        <span class="bench-mini-save">57.43% fewer</span>
-      </header>
-      <div class="bench-mini-grid">
-        <div class="bench-mini-side">
-          <span class="bench-side-head">
-            <span class="bench-side-flag">WITHOUT</span>
-            <span class="bench-side-name">trace-mcp</span>
-          </span>
-          <span class="bench-mini-value">30,133</span>
-          <span class="bench-mini-unit">mean tokens &middot; n=2 &middot; 5 steps</span>
-        </div>
-        <div class="bench-mini-side bench-mini-side-with">
-          <span class="bench-side-head">
-            <span class="bench-side-flag">WITH</span>
-            <span class="bench-side-name">trace-mcp</span>
-          </span>
-          <span class="bench-mini-value">12,827.67</span>
-          <span class="bench-mini-unit">mean tokens &middot; 16k, n=3 &middot; 1 call</span>
-        </div>
-      </div>
-      <p class="bench-mini-foot">Clamp the discount in <code>DiscountHelper.php</code> to 0&ndash;100% so the price cannot go negative &middot; executable PHP gate 3/3 vs 2/2 (<code>php -l</code> + runtime price checks) &middot; wall 7.2 s vs 13.5 s. No hosted demo for this task.</p>
+      <p class="bench-mini-foot">Same 626-file snapshot &middot; static eval 3/3 pass (11/11 &times;3), <code>php -l</code> pass &middot; 8k pack: 18,686.67 (88.78% saved). No hosted demo for this task.</p>
     </article>
   </div>
 
   <p class="bench-showcase-foot">
-    <span>One model for every arm: deepseek-v4.1-flash at low effort. WITHOUT is the agentic loop on OpenCode v2.6.7 without trace-mcp (Nokia and original Laravel runs are the earlier rc.6 baselines; the two one-file baselines were run 26 Dec). WITH is <code>trace-mcp oneshot</code> on master <code>f3dc3e38f</code> (post-#2193; reports 3.48.1 until the next release). Agentic WITH-MCP rc.6 figures elsewhere are pre-fix. Gates: Playwright + <code>node --check</code> (Nokia), static eval (original Laravel tasks), <code>php -l</code> + executable PHP checks (one-file tasks); no PHPUnit or DB run. Small n (2&ndash;3 per arm).</span>
+    <span>One model for every arm: deepseek-v4.1-flash at low effort. WITHOUT is the agentic rc.6 baseline on OpenCode v2.6.7; WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10. Static checks only (<code>node --check</code> / <code>php -l</code>), no browser or PHPUnit run.</span>
     <a href="/benchmarks.html#headline-results">All examples, per-run data and caveats &rarr;</a>
   </p>
 </div>

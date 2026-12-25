@@ -2917,7 +2917,7 @@ updated: 2026-12-25
         <div class="section-meta-tag"><span class="label">Benchmarks / measured</span></div>
         <div>
           <h2 class="section-title">Measured end to end: <span class="em">total tokens per task.</span></h2>
-          <p class="section-lede"><code>trace-mcp oneshot</code> on master <code>f3dc3e38f</code> (post-#2193) builds one task pack, makes one model call and verifies the patch. Against paired <code>WITHOUT trace-mcp</code> baselines on the same model it cut total tokens by <strong>96.23%</strong> on Nokia 3310 from scratch (74,306.33 mean) and by <strong>86.46%</strong> / <strong>91.07%</strong> on the existing Laravel app&rsquo;s original two tasks (16k pack). Two new one-file tasks saved <strong>59.68%</strong> and <strong>57.43%</strong>.</p>
+          <p class="section-lede"><code>trace-mcp oneshot</code> (4.0.0-rc.10) builds one task pack, makes one model call and verifies the patch. Against paired <code>WITHOUT trace-mcp</code> baselines on the same model it used <strong>96.77%</strong> fewer total tokens on Nokia 3310 from scratch and <strong>89.07%</strong> on an existing Laravel app (16k pack; <strong>90.12%</strong> with the 8k pack).</p>
         </div>
       </div>
 
@@ -2929,53 +2929,39 @@ updated: 2026-12-25
             <table class="bench-table">
               <caption>Total tokens (input + cache + output + reasoning), lower is better</caption>
               <thead>
-                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6 (pre-fix)</th><th scope="col">oneshot &middot; f3dc3e38f</th><th scope="col">Saved</th></tr>
+                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6</th><th scope="col">oneshot rc.10</th><th scope="col">Saved</th></tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Nokia 3310 from scratch<span>oneshot n=3, 26 Dec; fresh baseline n=1, archived 2,804,344</span></th>
+                  <th scope="row">Nokia 3310 from scratch<span>oneshot n=3; fresh baseline n=1, archived 2,804,344</span></th>
                   <td>1,972,823</td>
                   <td>4,805,813 mean</td>
-                  <td><strong class="bench-best">74,306.33</strong></td>
-                  <td><strong class="bench-best">96.23%</strong> / 97.35%</td>
+                  <td><strong class="bench-best">63,790.67</strong></td>
+                  <td><strong class="bench-best">96.77%</strong> / 97.73%</td>
                 </tr>
                 <tr>
-                  <th scope="row">Existing Laravel app — understand the code<span>oneshot n=3, 26 Dec; 16k pack; 8k 7,563.00</span></th>
+                  <th scope="row">Existing Laravel app — understand the code<span>oneshot n=3; 16k pack</span></th>
                   <td>98,110</td>
                   <td>180,062</td>
-                  <td><strong class="bench-best">13,281.67</strong></td>
-                  <td><strong class="bench-best">86.46%</strong></td>
+                  <td><strong class="bench-best">13,441.67</strong></td>
+                  <td><strong class="bench-best">86.30%</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Existing Laravel app — edit + verify<span>oneshot n=3, 26 Dec; 16k pack; 8k 19,826.67</span></th>
+                  <th scope="row">Existing Laravel app — edit + verify<span>oneshot n=3; 16k pack</span></th>
                   <td>166,515</td>
                   <td>149,846</td>
-                  <td><strong class="bench-best">14,872.33</strong></td>
-                  <td><strong class="bench-best">91.07%</strong></td>
+                  <td><strong class="bench-best">15,487.67</strong></td>
+                  <td><strong class="bench-best">90.70%</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Existing Laravel app — both tasks (derived average)<span>means of the two task rows; 16k / 8k pack</span></th>
+                  <th scope="row">Existing Laravel app — both tasks (average)<span>oneshot n=3 per task; 16k / 8k pack</span></th>
                   <td>132,312.5 mean</td>
                   <td>164,954 mean</td>
-                  <td><strong class="bench-best">14,077.00</strong> / 13,694.84</td>
-                  <td><strong class="bench-best">89.36%</strong> / 89.65%</td>
+                  <td><strong class="bench-best">14,464.67</strong> / 13,072.33</td>
+                  <td><strong class="bench-best">89.07%</strong> / 90.12%</td>
                 </tr>
                 <tr>
-                  <th scope="row">Existing Laravel app — small single-file edit (review comment)<span>oneshot n=3, 1 call, 16k; WITH n=2, 5 steps</span></th>
-                  <td>30,436 mean</td>
-                  <td>&mdash;</td>
-                  <td><strong class="bench-best">12,271.67</strong></td>
-                  <td><strong class="bench-best">59.68%</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">Existing Laravel app — fix a pricing bug<span>oneshot n=3, 1 call, 16k; WITH n=2, 5 steps</span></th>
-                  <td>30,133 mean</td>
-                  <td>&mdash;</td>
-                  <td><strong class="bench-best">12,827.67</strong></td>
-                  <td><strong class="bench-best">57.43%</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">Nokia 3310 — Zodchi-style prompt (rc.10)<span>n=2 planned; 0/2 succeeded (300 s timeouts); not re-run</span></th>
+                  <th scope="row">Nokia 3310 — Zodchi-style prompt<span>n=2 planned; 0/2 succeeded (300 s timeouts)</span></th>
                   <td>2,510,047</td>
                   <td>2,254,640</td>
                   <td>&mdash; not reported</td>
@@ -2985,7 +2971,7 @@ updated: 2026-12-25
             </table>
           </div>
           <div class="bench-caveats">
-            <p class="bench-caveat"><strong>n=3 per task (new one-file baselines n=2), one model and effort, small samples.</strong> Nokia 26 Dec mean 74,306.33 vs rc.10 63,790.67 (+16.48%: all 3 runs now finish under the 600 s timeout). The agentic WITH-MCP rc.6 column is pre-fix (post-fix agent + MCP is measured separately). Gates: Playwright + <code>node --check</code> (Nokia), static eval (original Laravel), executable PHP (one-file tasks); no PHPUnit run. Zodchi-style prompt 0/2 is rc.10, not re-run; Zodchi&rsquo;s published numbers aren&rsquo;t like-for-like &rarr; <a href="/benchmarks.html#caveats">full caveats</a>.</p>
+            <p class="bench-caveat"><strong>n=3 per task, static checks only, same model.</strong> Nokia mean is outlier-driven (median 51,311); Zodchi-style prompt 0/2, not reported; Zodchi&rsquo;s published numbers aren&rsquo;t like-for-like &rarr; <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">full caveats</a>.</p>
           </div>
           <div class="bench-run">
             <code>trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json</code><br>
@@ -2994,14 +2980,14 @@ updated: 2026-12-25
         </div>
         <div class="bench-figures">
           <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 74,306.33 (median 75,314); Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 74,306.33 (median 75,314); Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
-            <figcaption>Nokia 3310 from scratch, total tokens per run (log scale); oneshot 26 Dec mean of 3 runs on master <code>f3dc3e38f</code>, median 75,314. Earlier rc.10 source: <code>benchmarks/oneshot/results-rc10.json</code>; rerun measured 26 Dec 2026.</figcaption>
+            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
+            <figcaption>Nokia 3310 from scratch, total tokens per run (log scale); oneshot rc.10 mean of 3 runs, median 51,311. Source: <code>benchmarks/oneshot/results-rc10.json</code>, 25 Dec 2026.</figcaption>
           </figure>
           <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: oneshot 96.23% on Nokia 3310 from scratch and 86.46 to 91.07% on the existing Laravel app tasks; agentic rc.6 (pre-fix) regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: oneshot 96.23% on Nokia 3310 from scratch and 86.46 to 91.07% on the existing Laravel app tasks; agentic rc.6 (pre-fix) regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
-            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline; the agentic rc.6 bars are pre-fix; Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
+            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: oneshot 96.77% on Nokia 3310 from scratch, 89.07% on the existing Laravel app; agentic rc.6 regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
+            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: oneshot 96.77% on Nokia 3310 from scratch, 89.07% on the existing Laravel app; agentic rc.6 regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
+            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline; Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
           </figure>
         </div>
       </div>
