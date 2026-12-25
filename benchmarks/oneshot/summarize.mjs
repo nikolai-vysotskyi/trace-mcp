@@ -1,30 +1,40 @@
 #!/usr/bin/env node
 /**
- * Render the one-shot runner benchmark tables from results-rc8.json.
+ * Render the one-shot runner benchmark tables from results-rc10.json.
  *
  * Deterministic and dependency-free. No LLM, no network.
  *
  *   node benchmarks/oneshot/summarize.mjs
- *   node benchmarks/oneshot/summarize.mjs --measurement rc8
+ *   node benchmarks/oneshot/summarize.mjs --measurement rc10
+ *   node benchmarks/oneshot/summarize.mjs --results results-rc8.json --measurement rc8
  */
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const data = JSON.parse(readFileSync(join(HERE, 'results-rc8.json'), 'utf8'));
 
 function parseArgs(argv) {
   let measurement;
+  let results;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--measurement') measurement = argv[++i];
+    else if (argv[i] === '--results') results = argv[++i];
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      process.stdout.write('Usage: node benchmarks/oneshot/summarize.mjs [--measurement rc8]\n');
+      process.stdout.write(
+        'Usage: node benchmarks/oneshot/summarize.mjs [--results results-rc10.json] [--measurement rc10]\n',
+      );
       process.exit(0);
     } else throw new Error(`Unknown argument: ${argv[i]}`);
   }
-  return { measurement };
+  return { measurement, results };
 }
+
+const options = parseArgs(process.argv.slice(2));
+const resultsFile = options.results
+  ? resolve(HERE, options.results)
+  : join(HERE, 'results-rc10.json');
+const data = JSON.parse(readFileSync(resultsFile, 'utf8'));
 
 function fmt(n) {
   const rounded = Math.round(n * 100) / 100;
@@ -56,6 +66,9 @@ function naturalCompare(a, b) {
 }
 
 function verifyLabel(run) {
+  if (run.rc !== 0) {
+    return /timeout|timed out/i.test(run.note ?? '') ? 'failed (300 s model timeout)' : 'failed';
+  }
   if (!run.verify) return run.taskType === 'comprehension' ? 'n/a (answer)' : 'n/a';
   if (!run.verify.ok) return 'failed';
   const files = Array.isArray(run.verify.changedFiles) ? run.verify.changedFiles.length : 0;
@@ -63,6 +76,13 @@ function verifyLabel(run) {
 }
 
 function evalLabel(run) {
+  if (run.rc !== 0) {
+    if (typeof run.eval?.score === 'string') return `${run.eval.score} (failed)`;
+    if (run.eval?.passedStatic !== undefined || run.eval?.totalStatic !== undefined) {
+      return `${run.eval?.passedStatic ?? 0}/${run.eval?.totalStatic ?? 0} (failed)`;
+    }
+    return 'failed';
+  }
   if (typeof run.eval?.score === 'string') return run.eval.score;
   if (run.eval?.staticPass === true) return `${run.eval.passedStatic}/${run.eval.totalStatic}`;
   if (run.eval?.staticPassingReference === true) return 'static-passing ref (legacy)';
@@ -95,6 +115,8 @@ function findRecord(suite, id) {
 function scenarioCSection(suite, measurement) {
   const cmp = data.comparisons.scenarioC;
   const runs = sortedRuns(suite, measurement, 'runner');
+  const failed = runs.filter((run) => run.rc !== 0);
+  const okRuns = runs.filter((run) => run.rc === 0);
   const baselines = Object.entries(cmp.baselineByTask).map(([task, id]) => ({
     task,
     record: findRecord(suite, id),
@@ -121,9 +143,9 @@ function scenarioCSection(suite, measurement) {
   for (const run of runs) {
     const budget = `${Math.round(run.budgetEffective / 1000)}k${run.budgetRequested == null ? ' (default)' : ''}`;
     const base = baselineByTask[run.task];
-    const saved = savedPct(base.tokens.total, run.tokens.total);
+    const saved = run.rc === 0 ? pct(savedPct(base.tokens.total, run.tokens.total)) : '—';
     lines.push(
-      `| ${run.task} | ${budget} | \`${run.id}\` | ${fmt(run.tokens.total)} | ${fmt(run.tokens.prompt)} | ${fmt(run.tokens.output)} | ${fmt(run.tokens.reasoning)} | ${run.modelCalls} | ${run.attempts} | ${verifyLabel(run)} | ${evalLabel(run)} | ${pct(saved)} |`,
+      `| ${run.task} | ${budget} | \`${run.id}\` | ${fmt(run.tokens.total)} | ${fmt(run.tokens.prompt)} | ${fmt(run.tokens.output)} | ${fmt(run.tokens.reasoning)} | ${run.modelCalls} | ${run.attempts} | ${verifyLabel(run)} | ${evalLabel(run)} | ${saved} |`,
     );
   }
   lines.push('');
@@ -132,22 +154,49 @@ function scenarioCSection(suite, measurement) {
   lines.push('| Scope | WITHOUT | Runner 16k | Saved 16k | Runner 8k | Saved 8k |');
   lines.push('| --- | ---: | ---: | ---: | ---: | ---: |');
   const tasks = ['p1', 'p2'];
+  const cellMean = (task, budget) => {
+    const cell = okRuns.filter((run) => run.task === task && run.budgetEffective === budget);
+    return cell.length === 0 ? null : mean(cell.map((run) => run.tokens.total));
+  };
+  const cellValue = (value) => (value === null ? 'not reported (0 ok)' : fmt(value));
+  const cellSaved = (baseTotal, value) => (value === null ? '—' : pct(savedPct(baseTotal, value)));
+  let hasMissingCell = false;
   for (const task of tasks) {
     const baseTotal = baselineByTask[task].tokens.total;
-    const at = (budget) =>
-      runs.find((run) => run.task === task && run.budgetEffective === budget)?.tokens.total ?? null;
-    const r16 = at(cmp.defaultBudget);
-    const r8 = at(cmp.alternateBudget);
+    const r16 = cellMean(task, cmp.defaultBudget);
+    const r8 = cellMean(task, cmp.alternateBudget);
+    if (r16 === null || r8 === null) hasMissingCell = true;
     lines.push(
-      `| ${task} | ${fmt(baseTotal)} | ${fmt(r16)} | ${pct(savedPct(baseTotal, r16))} | ${fmt(r8)} | ${pct(savedPct(baseTotal, r8))} |`,
+      `| ${task} | ${fmt(baseTotal)} | ${cellValue(r16)} | ${cellSaved(baseTotal, r16)} | ${cellValue(r8)} | ${cellSaved(baseTotal, r8)} |`,
     );
   }
+  const combinedMean = (budget) => {
+    const values = tasks.map((task) => cellMean(task, budget));
+    return values.some((value) => value === null) ? null : mean(values);
+  };
+  const meanValue = (value) => (value === null ? 'not reported' : fmt(value));
+  const meanSaved = (baseTotal, value) => (value === null ? '—' : pct(savedPct(baseTotal, value)));
   const meanBase = mean(tasks.map((task) => baselineByTask[task].tokens.total));
-  const defaultRuns = runs.filter((run) => run.budgetEffective === cmp.defaultBudget);
-  const meanRunner = mean(defaultRuns.map((run) => run.tokens.total));
+  const mean16 = combinedMean(cmp.defaultBudget);
+  const mean8 = combinedMean(cmp.alternateBudget);
   lines.push(
-    `| mean (p1+p2, default budget) | ${fmt(meanBase)} | ${fmt(meanRunner)} | ${pct(savedPct(meanBase, meanRunner))} | — | — |`,
+    `| mean (p1+p2, default budget) | ${fmt(meanBase)} | ${meanValue(mean16)} | ${meanSaved(meanBase, mean16)} | — | — |`,
   );
+  lines.push(
+    `| mean (p1+p2, 8k budget) | ${fmt(meanBase)} | — | — | ${meanValue(mean8)} | ${meanSaved(meanBase, mean8)} |`,
+  );
+  if (failed.length > 0) {
+    lines.push('');
+    lines.push(
+      `Failed runs (${failed.map((run) => `\`${run.id}\``).join(', ')}) are listed above and excluded from cell means; a cell with no successful run is reported as not reported (0 ok) with no savings figure.`,
+    );
+  }
+  if (hasMissingCell) {
+    lines.push('');
+    lines.push(
+      'Combined means are reported only when both cells have successful runs; a missing cell shows not reported (0 ok) and no combined mean or savings figure is computed.',
+    );
+  }
   return lines;
 }
 
@@ -180,6 +229,12 @@ function nokiaSection(suite, measurement) {
   );
   lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: |');
   for (const run of runs) {
+    if (run.rc !== 0) {
+      lines.push(
+        `| ${run.variant} | \`${run.id}\` | ${fmt(run.tokens.total)} | ${fmt(run.tokens.prompt)} | ${fmt(run.tokens.output)} | ${fmt(run.tokens.reasoning)} | ${run.modelCalls} | ${run.attempts} | ${verifyLabel(run)} | ${evalLabel(run)} | — | — |`,
+      );
+      continue;
+    }
     const fresh = freshByVariant[run.variant];
     const savedFresh = savedPct(fresh.tokens.total, run.tokens.total);
     const savedArchived = savedPct(archived.tokens.total, run.tokens.total);
@@ -202,13 +257,31 @@ function nokiaSection(suite, measurement) {
   const plainBaseline = freshByVariant.plain.tokens.total;
   for (const [name, groupRuns] of groups) {
     if (groupRuns.length === 0) continue;
-    const totals = groupRuns.map((run) => run.tokens.total);
+    const okRuns = groupRuns.filter((run) => run.rc === 0);
+    if (okRuns.length === 0) {
+      lines.push(
+        `| ${name} | 0/${groupRuns.length} ok | — | — | not reported (upstream model timeouts) | — | — |`,
+      );
+      continue;
+    }
+    const totals = okRuns.map((run) => run.tokens.total);
     const groupMean = mean(totals);
     const groupMedian = median(totals);
+    const nLabel =
+      okRuns.length === groupRuns.length
+        ? `${okRuns.length}`
+        : `${okRuns.length}/${groupRuns.length} ok`;
     const sameVariantBaseline =
       name === 'plain' || name === 'zodchi' ? freshByVariant[name].tokens.total : Number.NaN;
     lines.push(
-      `| ${name} | ${groupRuns.length} | ${fmt(groupMean)} | ${fmt(groupMedian)} | ${Number.isNaN(sameVariantBaseline) ? '—' : pct(savedPct(sameVariantBaseline, groupMean))} | ${pct(savedPct(plainBaseline, groupMean))} | ${pct(savedPct(archived.tokens.total, groupMean))} |`,
+      `| ${name} | ${nLabel} | ${fmt(groupMean)} | ${fmt(groupMedian)} | ${Number.isNaN(sameVariantBaseline) ? '—' : pct(savedPct(sameVariantBaseline, groupMean))} | ${pct(savedPct(plainBaseline, groupMean))} | ${pct(savedPct(archived.tokens.total, groupMean))} |`,
+    );
+  }
+  const failed = runs.filter((run) => run.rc !== 0);
+  if (failed.length > 0) {
+    lines.push('');
+    lines.push(
+      `Failed runs (${failed.map((run) => `\`${run.id}\``).join(', ')}) are listed above and excluded from means; no token-saving figure is reported for a variant with zero successful runs.`,
     );
   }
   return lines;
@@ -286,7 +359,6 @@ function externalSection() {
 }
 
 function main() {
-  const options = parseArgs(process.argv.slice(2));
   const scenarioC = data.suites['scenario-c'];
   const nokia = data.suites.nokia;
   const measurements = [
@@ -304,7 +376,7 @@ function main() {
   );
   lines.push('');
   lines.push(
-    '`Saved` = (baseline − arm) / baseline × 100; **positive means fewer tokens** than the baseline (the rc.8 writeup expresses the same reduction as a negative change).',
+    `\`Saved\` = (baseline − arm) / baseline × 100; **positive means fewer tokens** than the baseline (the ${selected} writeup expresses the same reduction as a negative change).`,
   );
   lines.push('');
   lines.push(...scenarioCSection(scenarioC, selected));
