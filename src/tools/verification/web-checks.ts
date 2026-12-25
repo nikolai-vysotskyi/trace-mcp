@@ -34,11 +34,12 @@ const HTML_FILE_RE = /\.html?$/i;
  * package.json module type.
  */
 const WEB_QUALITY_SCRIPT = String.raw`
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
-const os = require('os');
-const cp = require('child_process');
+const req = require;
+const fs = req('fs');
+const vm = req('vm');
+const path = req('path');
+const os = req('os');
+const cp = req('child_process');
 const files = process.argv.slice(1);
 const issues = [];
 function add(file, msg) { if (issues.length < 40) issues.push(file + ': ' + msg); }
