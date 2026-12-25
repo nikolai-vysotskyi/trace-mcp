@@ -54,6 +54,31 @@
           "type": "json",
           "path": "server.json",
           "jsonpath": "$.packages[0].version"
+        },
+        {
+          "type": "toml",
+          "path": "rust/Cargo.toml",
+          "jsonpath": "$.workspace.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "rust/Cargo.lock",
+          "jsonpath": "$.package[?(!@.source)].version"
+        },
+        {
+          "type": "json",
+          "path": "rust/fixtures/contracts/initialize.json",
+          "jsonpath": "$.serverInfo.version"
+        },
+        {
+          "type": "json",
+          "path": "rust/fixtures/contracts/conformance_replay_baseline.json",
+          "jsonpath": "$.rust_version"
+        },
+        {
+          "type": "json",
+          "path": "rust/fixtures/contracts/conformance_differential_baseline.json",
+          "jsonpath": "$.rust_version"
         }
       ],
       "changelog-sections": [

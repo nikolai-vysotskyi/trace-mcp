@@ -447,6 +447,13 @@ jobs:
           fi
           echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
 
+      # release-please updates rust/Cargo.lock workspace member versions via
+      # extra-files; this fail-safe only rewrites source-less [[package]]
+      # versions from rust/Cargo.toml. Dependency entries stay untouched so the
+      # --locked build below still verifies the rest of the lockfile.
+      - name: Sync Cargo.lock workspace versions from Cargo.toml
+        run: node scripts/sync-rust-workspace-version.mjs
+
       # The app's staged server payload embeds the Rust engine and native
       # trace-mcp-launcher for each target architecture
       # (packages/app/scripts/stage-server.mjs). Build them here so
@@ -682,6 +689,13 @@ jobs:
       - name: Install app dependencies
         working-directory: packages/app
         run: pnpm install --frozen-lockfile
+
+      # Same fail-safe as build-app-mac: release-please updates the workspace
+      # entries, and this only rewrites source-less [[package]] versions from
+      # rust/Cargo.toml before the --locked build.
+      - name: Sync Cargo.lock workspace versions from Cargo.toml
+        shell: bash
+        run: node scripts/sync-rust-workspace-version.mjs
 
       - name: Build Rust engine binary
         shell: bash

@@ -26,8 +26,8 @@ use crate::paths::{
     default_server_contract, extract_fixture_project, run_command, TempDir,
 };
 use crate::response::{
-    analyze_response, check_envelope, is_unknown_tool_error, outcome_hash_value,
-    payload_error_code, strip_baseline_volatile,
+    analyze_response, check_envelope, comparable_server_info, is_unknown_tool_error,
+    outcome_hash_value, payload_error_code, strip_baseline_volatile,
 };
 use crate::wire::{group_sessions, load_wire, WireRecord};
 
@@ -911,10 +911,13 @@ fn compare_initialize(
         ));
     }
 
-    // serverInfo identity is strict contract.
+    // serverInfo identity is strict contract; `version` is masked because the
+    // recorded TS fixture is pinned to its capture release (3.48.1) while the
+    // Rust binary reports the current workspace version. The Rust version is
+    // captured in `report.rust_version` and asserted against CARGO_PKG_VERSION.
     let server_info_summary = compare_values(
-        &json!({ "serverInfo": golden_result.get("serverInfo").cloned().unwrap_or(Value::Null) }),
-        &json!({ "serverInfo": actual_result.get("serverInfo").cloned().unwrap_or(Value::Null) }),
+        &comparable_server_info(golden_result),
+        &comparable_server_info(actual_result),
         ctx,
         40,
     );

@@ -37,7 +37,10 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     assert_eq!(report.mode, "recorded");
     assert_eq!(report.fixture, "wp-l/shared-repo");
     assert_eq!(report.ts_version.as_deref(), Some("3.48.1"));
-    assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
+    assert_eq!(
+        report.rust_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
 
     // WP-G instructions/capabilities now match the recorded TS baseline.
     assert_eq!(report.initialize.status, "pass");

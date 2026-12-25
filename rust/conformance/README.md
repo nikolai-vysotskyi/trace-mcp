@@ -140,7 +140,8 @@ Gate outcomes per request:
 
 The normalization rules mirror the capture script: temp path tokens (raw and
 URI-encoded, in keys too), ISO timestamps and UUIDs, timestamp-key values
-(`0`/`"0"`/`null` preserved), volatile numeric keys, all numbers directly
+(`0`/`"0"`/`null` preserved), top-level `version` values (`<VERSION>`),
+volatile numeric keys, all numbers directly
 under `heap`, and 4-decimal float quantization. Unlike `replay`/`differential`
 there is no committed baseline snapshot: the TS goldens are the contract.
 `--fail-on-gaps` turns the remaining `expected_missing`/`expected_gap`
