@@ -25,6 +25,21 @@ import {
   runOrchestratorCli,
 } from '../../packages/app/src/shared/orchestrator.js';
 import type { DetectedMcpClient, InitStepResult } from './types.js';
+import {
+  ALL_MCP_CLIENT_NAMES as REGISTRY_ALL_MCP_CLIENT_NAMES,
+  ALWAYS_GLOBAL_CLIENTS as REGISTRY_ALWAYS_GLOBAL_CLIENTS,
+  CLAUDE_FAMILY_CONFIG_DIR as REGISTRY_CLAUDE_FAMILY_CONFIG_DIR,
+  getMcpClientSpec,
+  MCP_CLIENT_PICKUP as REGISTRY_MCP_CLIENT_PICKUP,
+  resolveMcpClientPath,
+  type McpClientFormat,
+  type McpClientName,
+  type McpClientPathContext,
+  type McpClientPickup,
+  type McpClientSpec,
+} from '../../packages/app/src/shared/mcp-detector-registry.js';
+
+export type { McpClientPickup };
 
 function getHome(): string {
   return getHomeDir();
@@ -110,6 +125,35 @@ function buildMcpEntry(): { command: string } {
   return { command: getLauncherPath() };
 }
 
+/**
+ * CLI-facing instructions for a client with no writable config file. The app
+ * owns its own copyable snippets (manualHints.ts); this keeps `init` and
+ * `clients update` honest instead of reporting a write that never happened.
+ */
+function manualSetupDetail(name: DetectedMcpClient['name']): string {
+  const launcher = getLauncherPath();
+  switch (name) {
+    case 'jetbrains-ai':
+      return `Add via Settings → Tools → AI Assistant → MCP → Add → Command: ${launcher}, Args: serve`;
+    case 'warp':
+      return `Open Settings → Agents → MCP servers → + Add → paste: ${JSON.stringify({ mcpServers: { [MCP_KEY]: { command: launcher, args: ['serve'] } } })}`;
+    case 'aider':
+      return `Aider has no native MCP config; point your MCP bridge at ${launcher} serve`;
+    case 'openhands':
+      return `Add via Settings → MCP Servers → stdio → Command: ${launcher}, Args: serve`;
+    case 'gemini-cli':
+      return `Gemini CLI is deprecated in favour of Antigravity; add manually via ~/.gemini/settings.json (Command: ${launcher}, Args: serve)`;
+    case 'docker-agent':
+      return `Add under mcps: in your Docker Agent YAML — command: ${launcher}, args: [serve]`;
+    case 'trae':
+      return `Trae publishes no global config path — use project scope (.trae/mcp.json) or Settings → MCP → Command: ${launcher}, Args: serve`;
+    default: {
+      const label = getMcpClientSpec(name)?.label ?? name;
+      return `Configure ${label} manually (Command: ${launcher}, Args: serve)`;
+    }
+  }
+}
+
 export type McpScope = 'global' | 'project';
 
 /**
@@ -125,6 +169,9 @@ export function configureMcpClients(
   const results: InitStepResult[] = [];
 
   for (const name of clientNames) {
+    const spec = getMcpClientSpec(name);
+    const format = spec?.format ?? 'manual';
+
     // JetBrains AI Assistant: config stored in IDE XML (llm.mcpServers.xml), not editable as JSON.
     // If Claude Desktop is also selected, user can "Import from Claude" in the IDE.
     // TRA-1109: name the absolute launcher shim, not a bare binary from PATH —
@@ -253,10 +300,17 @@ export function configureMcpClients(
       continue;
     }
 
+    // Manual-only clients: no writable config file. Keep the row honest — a
+    // skipped step with the paste-ready steps, never a pretend write.
+    if (format === 'manual') {
+      results.push({ target: name, action: 'skipped', detail: manualSetupDetail(name) });
+      continue;
+    }
+
     // AMP (Sourcegraph Amp): JSONC with the literal-dot key `amp.mcpServers`.
     // Use jsonc-parser's modify()/applyEdits() so existing comments and formatting
     // are preserved across writes.
-    if (name === 'amp') {
+    if (format === 'amp-jsonc') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -290,7 +344,7 @@ export function configureMcpClients(
     }
 
     // Factory Droid: standard JSON `mcpServers`, but each entry needs `type: "stdio"`.
-    if (name === 'factory-droid') {
+    if (format === 'factory-json') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -328,7 +382,7 @@ export function configureMcpClients(
     // Zed: `context_servers` (not `mcpServers`) in settings.json, entries
     // stamped `source: "custom"`. jsonc-parser modify()/applyEdits() so the
     // rest of the editor config (and any comments) survives the write.
-    if (name === 'zed') {
+    if (format === 'zed-jsonc') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -362,7 +416,7 @@ export function configureMcpClients(
     }
 
     // OpenCode: JSON format with `mcp` key and `command: string[]`
-    if (name === 'opencode') {
+    if (format === 'opencode-json') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -396,7 +450,7 @@ export function configureMcpClients(
     }
 
     // Hermes Agent: YAML format, always global, key `mcp_servers.trace-mcp`.
-    if (name === 'hermes') {
+    if (format === 'hermes-yaml') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -433,7 +487,7 @@ export function configureMcpClients(
     }
 
     // Codex: TOML format
-    if (name === 'codex') {
+    if (format === 'codex-toml') {
       const configPath = getConfigPath(name, projectRoot, opts.scope);
       if (!configPath) {
         results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
@@ -469,10 +523,147 @@ export function configureMcpClients(
       continue;
     }
 
+    // Muse Code: standard mcpServers JSON, but the app refuses to start
+    // without the root `schema_version: 1` key.
+    if (format === 'muse-json') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && museEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeMuseJsonEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
+    // Goose: YAML `extensions:` map (not mcpServers).
+    if (format === 'goose-yaml') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && gooseEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeGooseYamlEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
+    // Mistral Vibe: TOML `[[mcp_servers]]` array-of-tables with name/transport.
+    if (format === 'vibe-toml') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && vibeEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeVibeTomlEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
+    // Crush (legacy JSON): top-level `mcp` map, stdio entries carry type: stdio.
+    if (format === 'crush-json') {
+      const configPath = getConfigPath(name, projectRoot, opts.scope);
+      if (!configPath) {
+        results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+        continue;
+      }
+      const entry = buildExpectedEntry(name, projectRoot, opts.scope);
+      if (fs.existsSync(configPath) && crushEntryMatches(configPath, entry)) {
+        results.push({ target: configPath, action: 'already_configured', detail: name });
+        continue;
+      }
+      if (opts.dryRun) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Would configure ${name} (${opts.scope})`,
+        });
+        continue;
+      }
+      try {
+        const action = writeCrushJsonEntry(configPath, entry);
+        results.push({ target: configPath, action, detail: `${name} (${opts.scope})` });
+      } catch (err) {
+        results.push({
+          target: configPath,
+          action: 'skipped',
+          detail: `Error: ${(err as Error).message}`,
+        });
+      }
+      continue;
+    }
+
     // All other clients: JSON format with mcpServers key
     const configPath = getConfigPath(name, projectRoot, opts.scope);
     if (!configPath) {
-      results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+      results.push({
+        target: name,
+        action: 'skipped',
+        detail: spec?.manual ? manualSetupDetail(name) : 'Unknown client',
+      });
       continue;
     }
 
@@ -611,6 +802,18 @@ export function removeMcpClients(
       continue;
     }
 
+    // New manual-only clients have no file to remove; older daemons still send
+    // only the pair above through rich status, so handle both by registry flag.
+    const removeSpec = getMcpClientSpec(name);
+    if (removeSpec?.format === 'manual') {
+      results.push({
+        target: name,
+        action: 'skipped',
+        detail: `Remove the trace entry for ${name} in its Settings UI (managed outside trace-mcp)`,
+      });
+      continue;
+    }
+
     // Orchestrator connectors are daemon-managed; removal goes through the CLI.
     if (name === 'orchestrator') {
       const aoCli = resolveOrchestratorCli(getHome());
@@ -669,7 +872,11 @@ export function removeMcpClients(
 
     const configPath = getConfigPath(name, projectRoot, opts.scope);
     if (!configPath) {
-      results.push({ target: name, action: 'skipped', detail: 'Unknown client' });
+      results.push({
+        target: name,
+        action: 'skipped',
+        detail: removeSpec?.manual ? manualSetupDetail(name) : 'Unknown client',
+      });
       continue;
     }
 
@@ -733,17 +940,26 @@ function removeEntryForClient(
   configPath: string,
   dryRun?: boolean,
 ): 'removed' | 'already_absent' {
-  switch (name) {
-    case 'codex':
+  switch (getMcpClientSpec(name)?.format ?? 'manual') {
+    case 'codex-toml':
       return removeCodexTomlEntries(configPath, dryRun);
-    case 'hermes':
+    case 'hermes-yaml':
       return removeHermesYamlEntries(configPath, dryRun);
-    case 'amp':
+    case 'goose-yaml':
+      return removeGooseYamlEntries(configPath, dryRun);
+    case 'amp-jsonc':
       return removeJsoncKeys(configPath, 'amp.mcpServers', dryRun);
-    case 'zed':
+    case 'zed-jsonc':
       return removeJsoncKeys(configPath, 'context_servers', dryRun);
-    case 'opencode':
+    case 'opencode-json':
+      // v1 `mcp.<name>` and v2 `mcp.servers.<name>` both live in this file.
+      return removeOpenCodeJsonEntries(configPath, dryRun);
+    case 'vibe-toml':
+      return removeVibeTomlEntries(configPath, dryRun);
+    case 'crush-json':
       return removeJsoncKeys(configPath, 'mcp', dryRun);
+    case 'muse-json':
+      return removeMuseJsonEntries(configPath, dryRun);
     default:
       // Standard `mcpServers` JSON (claude-code, cursor, …) and Factory
       // Droid: removal doesn't care about the entry shape (`type: "stdio"`
@@ -888,14 +1104,17 @@ function verifyTraceMcpEntry(configPath: string): boolean {
 
 function entryMatches(configPath: string, expected: McpServerEntry): boolean {
   try {
-    const content = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    const servers = content?.mcpServers;
+    const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    const servers = content?.mcpServers as Record<string, unknown> | undefined;
     // A lingering legacy key must always force the write path (which deletes
     // it) — otherwise a config with both `trace` (already correct) and a
     // stale `trace-mcp` short-circuits to already_configured, and the client
     // keeps spawning two copies of the same server forever.
     if (servers && typeof servers === 'object' && LEGACY_MCP_KEY in servers) return false;
-    const current = servers?.[MCP_KEY];
+    const current = servers?.[MCP_KEY] as Record<string, unknown> | undefined;
     if (!current || typeof current !== 'object') return false;
     if (current.command !== expected.command) return false;
     if (JSON.stringify(current.args ?? []) !== JSON.stringify(expected.args)) return false;
@@ -922,8 +1141,11 @@ function writeJsonEntry(configPath: string, entry: McpServerEntry): 'created' | 
   const raw = readIfExists(configPath);
   if (raw !== null) {
     try {
-      config = JSON.parse(raw);
-      isNew = false;
+      const parsed = parseJsonc(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        config = parsed as Record<string, unknown>;
+        isNew = false;
+      }
     } catch {
       /* malformed — overwrite */
     }
@@ -1262,15 +1484,48 @@ function buildExpectedOpenCodeEntry(): OpenCodeMcpServerEntry {
   };
 }
 
+interface OpenCodeEntryLookup {
+  current?: Record<string, unknown>;
+  legacy: boolean;
+  hasAny: boolean;
+}
+
+/** v2 moved servers under `mcp.servers`; v1 keeps them directly under `mcp`. */
+function opencodeV2Servers(mcp: Record<string, unknown>): Record<string, unknown> | undefined {
+  const servers = mcp.servers;
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return undefined;
+  return servers as Record<string, unknown>;
+}
+
+function lookupOpenCodeEntry(content: Record<string, unknown> | null): OpenCodeEntryLookup {
+  const mcp = content?.mcp as Record<string, unknown> | undefined;
+  if (!mcp || typeof mcp !== 'object') return { legacy: false, hasAny: false };
+  const valid = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object');
+  const servers = opencodeV2Servers(mcp);
+  if (servers) {
+    // v2 layout: only `mcp.servers.<key>` counts. A direct `mcp.<key>` is a
+    // leftover v1 entry the writer removes, so it forces the write path
+    // instead of letting the matcher short-circuit and leave it behind.
+    const strayV1 = MCP_KEY in mcp || LEGACY_MCP_KEY in mcp;
+    const legacy = strayV1 || LEGACY_MCP_KEY in servers;
+    const current = valid(servers[MCP_KEY])
+      ? (servers[MCP_KEY] as Record<string, unknown>)
+      : undefined;
+    return { current, legacy, hasAny: Boolean(current) || legacy };
+  }
+  const legacy = LEGACY_MCP_KEY in mcp;
+  const current = valid(mcp[MCP_KEY]) ? (mcp[MCP_KEY] as Record<string, unknown>) : undefined;
+  return { current, legacy, hasAny: Boolean(current) || legacy };
+}
+
 function opencodeEntryMatches(configPath: string, expected: OpenCodeMcpServerEntry): boolean {
   try {
     const raw = fs.readFileSync(configPath, 'utf-8');
     const content = parseJsonc(raw) as Record<string, unknown> | null;
-    const mcp = content?.mcp as Record<string, unknown> | undefined;
+    const { current, legacy } = lookupOpenCodeEntry(content);
     // A lingering legacy key must force the write path (which deletes it)
-    if (mcp && typeof mcp === 'object' && LEGACY_MCP_KEY in mcp) return false;
-    const current = mcp?.[MCP_KEY] as Record<string, unknown> | undefined;
-    if (!current || typeof current !== 'object') return false;
+    if (legacy) return false;
+    if (!current) return false;
     if (current.type !== expected.type) return false;
     if (JSON.stringify(current.command ?? []) !== JSON.stringify(expected.command)) return false;
     if ((current.enabled ?? true) !== expected.enabled) return false;
@@ -1300,12 +1555,26 @@ function writeOpenCodeJsonEntry(
     }
   }
 
-  if (!config.mcp || typeof config.mcp !== 'object') {
-    config.mcp = {};
+  const existingMcp =
+    config.mcp && typeof config.mcp === 'object' && !Array.isArray(config.mcp)
+      ? (config.mcp as Record<string, unknown>)
+      : null;
+  const v2Servers = existingMcp ? opencodeV2Servers(existingMcp) : undefined;
+  if (v2Servers) {
+    // Existing OpenCode v2 layout: keep servers under mcp.servers and drop a
+    // stray v1 entry so the app cannot see two trace servers at once.
+    delete v2Servers[LEGACY_MCP_KEY];
+    v2Servers[MCP_KEY] = entry;
+    if (existingMcp) {
+      delete existingMcp[LEGACY_MCP_KEY];
+      delete existingMcp[MCP_KEY];
+    }
+  } else {
+    if (!existingMcp) config.mcp = {};
+    const mcp = config.mcp as Record<string, unknown>;
+    delete mcp[LEGACY_MCP_KEY];
+    mcp[MCP_KEY] = entry;
   }
-  const mcp = config.mcp as Record<string, unknown>;
-  delete mcp[LEGACY_MCP_KEY];
-  mcp[MCP_KEY] = entry;
 
   atomicWriteJson(configPath, config);
   return isNew ? 'created' : 'updated';
@@ -1315,12 +1584,9 @@ function pinpointOpenCodeEntryDrift(configPath: string, expected: OpenCodeMcpSer
   try {
     const raw = fs.readFileSync(configPath, 'utf-8');
     const content = parseJsonc(raw) as Record<string, unknown> | null;
-    const mcp = content?.mcp as Record<string, unknown> | undefined;
-    const current = mcp?.[MCP_KEY] as Record<string, unknown> | undefined;
-    if (!current || typeof current !== 'object') {
-      return mcp?.[LEGACY_MCP_KEY] ? 'legacy-key' : 'entry-missing';
-    }
-    if (mcp && typeof mcp === 'object' && LEGACY_MCP_KEY in mcp) return 'legacy-key';
+    const { current, legacy, hasAny } = lookupOpenCodeEntry(content);
+    if (!current) return hasAny ? 'legacy-key' : 'entry-missing';
+    if (legacy) return 'legacy-key';
     if (current.type !== expected.type) return 'type';
     if (JSON.stringify(current.command ?? []) !== JSON.stringify(expected.command))
       return 'command';
@@ -1330,6 +1596,46 @@ function pinpointOpenCodeEntryDrift(configPath: string, expected: OpenCodeMcpSer
   } catch {
     return 'parse-error';
   }
+}
+
+/**
+ * Remove both server keys from either OpenCode schema shape, again in place:
+ * v1 `mcp.<key>` and v2 `mcp.servers.<key>`.
+ */
+function removeOpenCodeJsonEntries(
+  configPath: string,
+  dryRun?: boolean,
+): 'removed' | 'already_absent' {
+  let content: string;
+  try {
+    content = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+
+  const parsed = parseJsonc(content) as Record<string, unknown> | null;
+  const mcp = parsed?.mcp as Record<string, unknown> | undefined;
+  if (!mcp || typeof mcp !== 'object') return 'already_absent';
+  const servers = opencodeV2Servers(mcp);
+
+  const keyPaths: string[][] = [];
+  for (const key of [MCP_KEY, LEGACY_MCP_KEY]) {
+    if (key in mcp) keyPaths.push(['mcp', key]);
+    if (servers && key in servers) keyPaths.push(['mcp', 'servers', key]);
+  }
+  if (keyPaths.length === 0) return 'already_absent';
+  if (dryRun) return 'removed';
+
+  let updated = content;
+  for (const keyPath of keyPaths) {
+    const edits = modify(updated, keyPath, undefined, { formattingOptions: AMP_FORMATTING });
+    updated = applyEdits(updated, edits);
+  }
+  atomicWriteString(configPath, updated.endsWith('\n') ? updated : updated + '\n', {
+    rejectSymlinks: true,
+  });
+  return 'removed';
 }
 
 // ---------------------------------------------------------------------------
@@ -1534,6 +1840,470 @@ function writeCodexTomlEntry(configPath: string, entry: McpServerEntry): 'create
 }
 
 // ---------------------------------------------------------------------------
+// Muse Code JSON writer (standard mcpServers + required schema_version: 1)
+// ---------------------------------------------------------------------------
+
+function standardServerFieldsMatch(
+  current: Record<string, unknown>,
+  expected: McpServerEntry,
+): boolean {
+  if (current.command !== expected.command) return false;
+  if (JSON.stringify(current.args ?? []) !== JSON.stringify(expected.args)) return false;
+  if ((current.cwd ?? undefined) !== (expected.cwd ?? undefined)) return false;
+  if (expected.env || current.env) {
+    if (JSON.stringify(current.env ?? {}) !== JSON.stringify(expected.env ?? {})) return false;
+  }
+  return true;
+}
+
+function museEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    if (!content || content.schema_version !== 1) return false;
+    const servers = content.mcpServers as Record<string, unknown> | undefined;
+    const legacyServers = content.mcp_servers as Record<string, unknown> | undefined;
+    if (
+      legacyServers &&
+      typeof legacyServers === 'object' &&
+      (MCP_KEY in legacyServers || LEGACY_MCP_KEY in legacyServers)
+    ) {
+      return false;
+    }
+    if (!servers || typeof servers !== 'object') return false;
+    if (LEGACY_MCP_KEY in servers) return false;
+    const current = servers[MCP_KEY] as Record<string, unknown> | undefined;
+    if (!current || typeof current !== 'object') return false;
+    return standardServerFieldsMatch(current, expected);
+  } catch {
+    return false;
+  }
+}
+
+function writeMuseJsonEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  let config: Record<string, unknown> = {};
+  let isNew = true;
+  const raw = readIfExists(configPath);
+  if (raw !== null) {
+    try {
+      const parsed = parseJsonc(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        config = parsed as Record<string, unknown>;
+        isNew = false;
+      }
+    } catch {
+      /* malformed — overwrite */
+    }
+  }
+  if (isNew) {
+    config = { schema_version: 1 };
+  } else if (typeof config.schema_version !== 'number') {
+    // Keep schema_version first when adding it to an existing settings file.
+    config = { schema_version: 1, ...config };
+  }
+  if (
+    !config.mcpServers ||
+    typeof config.mcpServers !== 'object' ||
+    Array.isArray(config.mcpServers)
+  ) {
+    config.mcpServers = {};
+  }
+  const servers = config.mcpServers as Record<string, unknown>;
+  delete servers[LEGACY_MCP_KEY];
+  servers[MCP_KEY] = entry;
+
+  // Drop any trace entries under the legacy snake_case spelling so the app
+  // cannot read a stale duplicate.
+  const legacyServers = config.mcp_servers;
+  if (legacyServers && typeof legacyServers === 'object' && !Array.isArray(legacyServers)) {
+    const legacy = legacyServers as Record<string, unknown>;
+    delete legacy[MCP_KEY];
+    delete legacy[LEGACY_MCP_KEY];
+  }
+
+  atomicWriteJson(configPath, config);
+  return isNew ? 'created' : 'updated';
+}
+
+function removeMuseJsonEntries(configPath: string, dryRun?: boolean): 'removed' | 'already_absent' {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+  const parsed = parseJsonc(raw) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== 'object') return 'already_absent';
+  const keyPaths: string[][] = [];
+  for (const topKey of ['mcpServers', 'mcp_servers']) {
+    const container = parsed[topKey];
+    if (container && typeof container === 'object' && !Array.isArray(container)) {
+      for (const key of [MCP_KEY, LEGACY_MCP_KEY]) {
+        if (key in (container as Record<string, unknown>)) keyPaths.push([topKey, key]);
+      }
+    }
+  }
+  if (keyPaths.length === 0) return 'already_absent';
+  if (dryRun) return 'removed';
+
+  let updated = raw;
+  for (const keyPath of keyPaths) {
+    const edits = modify(updated, keyPath, undefined, { formattingOptions: AMP_FORMATTING });
+    updated = applyEdits(updated, edits);
+  }
+  atomicWriteString(configPath, updated.endsWith('\n') ? updated : updated + '\n', {
+    rejectSymlinks: true,
+  });
+  return 'removed';
+}
+
+// ---------------------------------------------------------------------------
+// Mistral Vibe TOML writer ([[mcp_servers]] array-of-tables)
+// ---------------------------------------------------------------------------
+
+interface VibeMcpBlock {
+  name: string | null;
+  transport?: string;
+  command?: string;
+  args?: string[];
+  cwd?: string;
+}
+
+function parseVibeTomlBlocks(content: string): VibeMcpBlock[] {
+  const blocks: VibeMcpBlock[] = [];
+  let current: VibeMcpBlock | null = null;
+  const pushCurrent = () => {
+    if (current) {
+      blocks.push(current);
+      current = null;
+    }
+  };
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim();
+    if (/^\[\[\s*mcp_servers\s*\]\]$/.test(line)) {
+      pushCurrent();
+      current = { name: null };
+      continue;
+    }
+    if (line.startsWith('[')) {
+      // Any other table header ends the current array element; the writer
+      // never emits sub-tables under [[mcp_servers]].
+      pushCurrent();
+      continue;
+    }
+    if (!current || !line || line.startsWith('#')) continue;
+    const mName = line.match(/^name\s*=\s*["']([^"']*)["']/);
+    if (mName) {
+      current.name = mName[1];
+      continue;
+    }
+    const mTransport = line.match(/^transport\s*=\s*["']([^"']*)["']/);
+    if (mTransport) {
+      current.transport = mTransport[1];
+      continue;
+    }
+    const mCommand = line.match(/^command\s*=\s*["']([^"']*)["']/);
+    if (mCommand) {
+      current.command = mCommand[1];
+      continue;
+    }
+    const mCwd = line.match(/^cwd\s*=\s*["']([^"']*)["']/);
+    if (mCwd) {
+      current.cwd = mCwd[1];
+      continue;
+    }
+    const mArgs = line.match(/^args\s*=\s*\[(.*)\]/);
+    if (mArgs) {
+      current.args = mArgs[1]
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) =>
+          (item.startsWith('"') && item.endsWith('"')) ||
+          (item.startsWith("'") && item.endsWith("'"))
+            ? item.slice(1, -1)
+            : item,
+        );
+    }
+  }
+  pushCurrent();
+  return blocks;
+}
+
+function stripVibeTomlBlocks(
+  content: string,
+  names: ReadonlyArray<string>,
+): { content: string; removed: boolean } {
+  const lines = content.split('\n');
+  const out: string[] = [];
+  let block: string[] | null = null;
+  let removed = false;
+  const flush = () => {
+    if (!block) return;
+    const nameLine = block.find((line) => /^\s*name\s*=/.test(line));
+    const m = nameLine?.match(/name\s*=\s*["']([^"']*)["']/);
+    if (m && names.includes(m[1])) {
+      removed = true;
+    } else {
+      out.push(...block);
+    }
+    block = null;
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^\[\[\s*mcp_servers\s*\]\]$/.test(trimmed)) {
+      flush();
+      block = [line];
+      continue;
+    }
+    if (trimmed.startsWith('[')) {
+      flush();
+      out.push(line);
+      continue;
+    }
+    if (block) block.push(line);
+    else out.push(line);
+  }
+  flush();
+  return { content: out.join('\n'), removed };
+}
+
+function vibeEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const blocks = parseVibeTomlBlocks(fs.readFileSync(configPath, 'utf-8'));
+    if (blocks.some((block) => block.name === LEGACY_MCP_KEY)) return false;
+    const current = blocks.find((block) => block.name === MCP_KEY);
+    if (!current) return false;
+    if (current.transport !== 'stdio') return false;
+    if (current.command !== expected.command) return false;
+    if (JSON.stringify(current.args ?? []) !== JSON.stringify(expected.args)) return false;
+    if ((current.cwd ?? undefined) !== (expected.cwd ?? undefined)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeVibeTomlEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  const argsToml = entry.args.map((arg) => JSON.stringify(arg)).join(', ');
+  const section = [
+    '',
+    '[[mcp_servers]]',
+    `name = "${MCP_KEY}"`,
+    'transport = "stdio"',
+    `command = ${JSON.stringify(entry.command)}`,
+    `args = [${argsToml}]`,
+  ];
+  if (entry.cwd) section.push(`cwd = ${JSON.stringify(entry.cwd)}`);
+  const block = `${section.join('\n')}\n`;
+
+  const existing = readIfExists(configPath);
+  if (existing !== null) {
+    const stripped = stripVibeTomlBlocks(existing, [MCP_KEY, LEGACY_MCP_KEY]).content.trimEnd();
+    atomicWriteString(
+      configPath,
+      stripped.length > 0 ? `${stripped}\n${block}` : block.trimStart(),
+      { rejectSymlinks: true },
+    );
+    return 'updated';
+  }
+  atomicWriteString(configPath, block.trimStart(), { rejectSymlinks: true });
+  return 'created';
+}
+
+function removeVibeTomlEntries(configPath: string, dryRun?: boolean): 'removed' | 'already_absent' {
+  let content: string;
+  try {
+    content = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+  const { content: stripped, removed } = stripVibeTomlBlocks(content, [MCP_KEY, LEGACY_MCP_KEY]);
+  if (!removed) return 'already_absent';
+  if (dryRun) return 'removed';
+  atomicWriteString(configPath, stripped, { rejectSymlinks: true });
+  return 'removed';
+}
+
+// ---------------------------------------------------------------------------
+// Goose YAML writer (`extensions:` map, not mcpServers)
+// ---------------------------------------------------------------------------
+
+interface GooseExtensionEntry {
+  type: 'stdio';
+  name: string;
+  enabled: boolean;
+  cmd: string;
+  args: string[];
+  timeout: number;
+}
+
+function buildExpectedGooseEntry(expected: McpServerEntry): GooseExtensionEntry {
+  return {
+    type: 'stdio',
+    name: MCP_KEY,
+    enabled: true,
+    cmd: expected.command,
+    args: expected.args,
+    timeout: 300,
+  };
+}
+
+function gooseEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const doc = YAML.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, unknown> | null;
+    const extensions = doc?.extensions as Record<string, unknown> | undefined;
+    if (extensions && typeof extensions === 'object' && LEGACY_MCP_KEY in extensions) return false;
+    const current = extensions?.[MCP_KEY] as Record<string, unknown> | undefined;
+    if (!current || typeof current !== 'object') return false;
+    const exp = buildExpectedGooseEntry(expected);
+    return (
+      current.type === exp.type &&
+      current.name === exp.name &&
+      (current.enabled ?? true) === exp.enabled &&
+      current.cmd === exp.cmd &&
+      JSON.stringify(current.args ?? []) === JSON.stringify(exp.args) &&
+      (current.timeout ?? exp.timeout) === exp.timeout
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeGooseYamlEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  let doc: YAML.Document;
+  let isNew = true;
+  const raw = readIfExists(configPath);
+  if (raw !== null) {
+    isNew = false;
+    doc = YAML.parseDocument(raw);
+    if (doc.errors.length > 0) {
+      throw new Error(`Goose config.yaml has parse errors: ${doc.errors[0].message}`);
+    }
+  } else {
+    doc = new YAML.Document({});
+  }
+
+  if (doc.hasIn(['extensions', LEGACY_MCP_KEY])) {
+    doc.deleteIn(['extensions', LEGACY_MCP_KEY]);
+  }
+  doc.setIn(['extensions', MCP_KEY], buildExpectedGooseEntry(entry));
+  atomicWriteString(configPath, doc.toString({ lineWidth: 0 }), { rejectSymlinks: true });
+  return isNew ? 'created' : 'updated';
+}
+
+function removeGooseYamlEntries(
+  configPath: string,
+  dryRun?: boolean,
+): 'removed' | 'already_absent' {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, 'utf-8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'already_absent';
+    throw e;
+  }
+
+  const doc = YAML.parseDocument(raw);
+  if (doc.errors.length > 0) {
+    throw new Error(`Goose config.yaml has parse errors: ${doc.errors[0].message}`);
+  }
+  const present = [MCP_KEY, LEGACY_MCP_KEY].filter((key) => doc.hasIn(['extensions', key]));
+  if (present.length === 0) return 'already_absent';
+  if (dryRun) return 'removed';
+
+  for (const key of present) doc.deleteIn(['extensions', key]);
+  atomicWriteString(configPath, doc.toString({ lineWidth: 0 }), { rejectSymlinks: true });
+  return 'removed';
+}
+
+// ---------------------------------------------------------------------------
+// Crush JSON writer (legacy crush.json top-level `mcp` map)
+// ---------------------------------------------------------------------------
+
+interface CrushMcpEntry {
+  type: 'stdio';
+  command: string;
+  args: string[];
+  cwd?: string;
+}
+
+function buildExpectedCrushEntry(expected: McpServerEntry): CrushMcpEntry {
+  return {
+    type: 'stdio',
+    command: expected.command,
+    args: expected.args,
+    ...(expected.cwd ? { cwd: expected.cwd } : {}),
+  };
+}
+
+function crushEntryMatches(configPath: string, expected: McpServerEntry): boolean {
+  try {
+    const parsed = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    const mcp = parsed?.mcp as Record<string, unknown> | undefined;
+    if (!mcp || typeof mcp !== 'object') return false;
+    if (LEGACY_MCP_KEY in mcp) return false;
+    const current = mcp[MCP_KEY] as Record<string, unknown> | undefined;
+    if (!current || typeof current !== 'object') return false;
+    const exp = buildExpectedCrushEntry(expected);
+    return (
+      current.type === exp.type &&
+      current.command === exp.command &&
+      JSON.stringify(current.args ?? []) === JSON.stringify(exp.args) &&
+      (current.cwd ?? undefined) === (exp.cwd ?? undefined)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeCrushJsonEntry(configPath: string, entry: McpServerEntry): 'created' | 'updated' {
+  const dir = path.dirname(configPath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  let config: Record<string, unknown> = {};
+  let isNew = true;
+  const raw = readIfExists(configPath);
+  if (raw !== null) {
+    try {
+      const parsed = parseJsonc(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        config = parsed as Record<string, unknown>;
+        isNew = false;
+      }
+    } catch {
+      /* malformed — overwrite */
+    }
+  }
+
+  if (!config.mcp || typeof config.mcp !== 'object' || Array.isArray(config.mcp)) {
+    config.mcp = {};
+  }
+  const mcp = config.mcp as Record<string, unknown>;
+  delete mcp[LEGACY_MCP_KEY];
+  mcp[MCP_KEY] = buildExpectedCrushEntry(entry);
+
+  atomicWriteJson(configPath, config);
+  return isNew ? 'created' : 'updated';
+}
+
+// ---------------------------------------------------------------------------
 // Config path resolution
 // ---------------------------------------------------------------------------
 
@@ -1561,63 +2331,8 @@ function writeCodexTomlEntry(configPath: string, entry: McpServerEntry): 'create
  * nothing". Never add a running-guard off this table: only a proven
  * background rewrite earns one, and only `claude-desktop` has it.
  */
-export type McpClientPickup = 'hot-reload' | 'reload-window' | 'restart-session' | 'restart-app';
-
-export const MCP_CLIENT_PICKUP: Record<DetectedMcpClient['name'], McpClientPickup | null> = {
-  // No hot-reload; open feature requests (anomalyco/claude-code#40059, #24057, #13281).
-  'claude-code': 'restart-session',
-  // CLI agent, same shape as claude-code (conservative — no pickup docs found).
-  'claw-code': 'restart-session',
-  // Reads the config at launch (plus the background-rewrite clobber above).
-  'claude-desktop': 'restart-app',
-  // cursor.com/docs/mcp: "Save the file and restart Cursor". Community reports
-  // auto-detect, but 2026 regressions show only a full restart is reliable.
-  cursor: 'restart-app',
-  // Refresh button in Manage MCPs re-reads mcp_config.json, no restart
-  // (docs.devin.ai/windsurf/plugins/cascade/mcp); a window reload also applies.
-  windsurf: 'reload-window',
-  // "Continue: Reload Configuration" command / reload the extension
-  // (docs.continue.dev, connector.zone guides).
-  continue: 'reload-window',
-  // JetBrains docs ("Clients Auto-Configuration"): "Restart your client for
-  // the configuration to take effect".
-  junie: 'restart-app',
-  // Manual setup through the IDE — n/a.
-  'jetbrains-ai': null,
-  // Config shared by CLI/desktop/IDE; restart the client (docs, issue #7767).
-  codex: 'restart-session',
-  // Conservative — no pickup docs found for the YAML agent config.
-  hermes: 'restart-session',
-  // Guides: "Restart Amp" / "Restart VS Code and Amp CLI after making changes".
-  amp: 'restart-session',
-  // Manual setup through Warp Settings — n/a.
-  warp: null,
-  // Conservative — no pickup docs found for the CLI agent config.
-  'factory-droid': 'restart-session',
-  // McpHub watches cline_mcp_settings.json via chokidar and reconnects
-  // changed servers itself (cline/cline src/services/mcp/McpHub.ts).
-  cline: 'hot-reload',
-  // Cline fork, but the watcher's lineage in the current extension is
-  // unproven — conservative.
-  kilocode: 'reload-window',
-  // Reload window / manual server reload (antigravity.google/docs + guides).
-  antigravity: 'reload-window',
-  // No pickup confirmation in official docs (third-party guides claim saving
-  // settings.json restarts the context-server process). Conservative
-  // restart-app until verified on a live Zed (TRA-1658 review).
-  zed: 'restart-app',
-  // No pickup docs found; desktop app + CLI read the data-dir files at
-  // launch. Conservative restart-app (TRA-1670).
-  'minimax-code': 'restart-app',
-  // Conservative — no pickup docs found (kimi-cli reads ~/.kimi/mcp.json).
-  kimi: 'restart-session',
-  // Config + MCP servers are connected once at startup; hot-reload is an open
-  // feature request (anomalyco/opencode#39987).
-  opencode: 'restart-session',
-  // Connectors are read when a session starts; sessions already open keep the
-  // connectors they started with (ao connector --help).
-  orchestrator: 'restart-session',
-};
+export const MCP_CLIENT_PICKUP: Record<McpClientName, McpClientPickup | null> =
+  REGISTRY_MCP_CLIENT_PICKUP;
 
 /**
  * Per-client config status:
@@ -1691,11 +2406,10 @@ export interface McpClientStatus {
  * exported so `clients update` targets exactly the same set without a second,
  * possibly-drifting list.
  */
-export const CLAUDE_FAMILY_CONFIG_DIR: Partial<Record<DetectedMcpClient['name'], string>> = {
-  'claude-code': '.claude',
-  'claude-desktop': '.claude',
-  'claw-code': '.claw',
-};
+export const CLAUDE_FAMILY_CONFIG_DIR: Partial<Record<DictClientName, string>> =
+  REGISTRY_CLAUDE_FAMILY_CONFIG_DIR;
+
+type DictClientName = DetectedMcpClient['name'];
 
 /** PreToolUse redirect state: only the Claude family runs hooks (TRA-1698). */
 function detectHookState(name: DetectedMcpClient['name']): ClientHookState {
@@ -1717,45 +2431,15 @@ function detectEnforcementLevel(name: DetectedMcpClient['name']): EnforcementLev
 }
 
 /** Every client we know how to surface in `clients status`. */
-export const ALL_MCP_CLIENT_NAMES: ReadonlyArray<DetectedMcpClient['name']> = [
-  'claude-code',
-  'claw-code',
-  'claude-desktop',
-  'cursor',
-  'windsurf',
-  'continue',
-  'junie',
-  'codex',
-  'amp',
-  'factory-droid',
-  'hermes',
-  'jetbrains-ai',
-  'warp',
-  'cline',
-  'kilocode',
-  'antigravity',
-  'minimax-code',
-  'zed',
-  'kimi',
-  'opencode',
-  'orchestrator',
-];
+export const ALL_MCP_CLIENT_NAMES: ReadonlyArray<DetectedMcpClient['name']> =
+  REGISTRY_ALL_MCP_CLIENT_NAMES;
 
 /**
  * Clients whose config file is user-level no matter which scope was asked
  * for — `getConfigPath` ignores `projectRoot` for these, so a project-scoped
  * run would otherwise pin one project's path into a shared global file.
  */
-const ALWAYS_GLOBAL_CLIENTS: ReadonlySet<DetectedMcpClient['name']> = new Set([
-  'claude-desktop',
-  'hermes',
-  'cline',
-  'kilocode',
-  'antigravity',
-  'minimax-code',
-  'kimi',
-  'orchestrator',
-]);
+const ALWAYS_GLOBAL_CLIENTS = REGISTRY_ALWAYS_GLOBAL_CLIENTS;
 
 /**
  * Build the entry we'd write for `name` right now. Single source of truth
@@ -1777,15 +2461,17 @@ function buildExpectedEntry(
   projectRoot: string,
   scope: McpScope,
 ): McpServerEntry & { type?: 'stdio' } {
+  const spec = getMcpClientSpec(name);
   const base: McpServerEntry = { ...buildMcpEntry(), args: ['serve'] };
   const effectiveScope: McpScope = ALWAYS_GLOBAL_CLIENTS.has(name) ? 'global' : scope;
-  // claude-code/claw-code read a project-scoped config from the project root
-  // itself, so they already run there — no cwd needed.
-  if (effectiveScope === 'project' && name !== 'claude-code' && name !== 'claw-code') {
+  // Project configs that already sit at the project root (or whose client
+  // picks the workspace up from there) need no cwd; the registry marks them
+  // noCwd so this cannot drift per client.
+  if (effectiveScope === 'project' && !spec?.noCwd) {
     base.cwd = projectRoot;
   }
   // alwaysLoad is intentionally never set here — see McpServerEntry.alwaysLoad.
-  if (name === 'factory-droid') {
+  if (spec?.format === 'factory-json') {
     return { type: 'stdio', ...base };
   }
   return base;
@@ -1793,20 +2479,25 @@ function buildExpectedEntry(
 
 /**
  * Decide whether the on-disk entry for one client matches what we'd write.
- * Reuses the per-format matchers above (entryMatches / hermesEntryMatches /
- * ampEntryMatches / factoryEntryMatches) to avoid duplicating the
- * format-specific compare logic.
+ * Format-driven: a new client that shares an existing format (e.g. Grok with
+ * Codex's TOML, MiMo with OpenCode's JSONC, Qwen with plain mcpServers JSON)
+ * inherits the same matcher without a new switch arm.
  */
 function detectClientStatus(
   name: DetectedMcpClient['name'],
   projectRoot: string,
   scope: McpScope,
 ): Omit<McpClientStatus, 'level' | 'configExists' | 'pickup' | 'hook'> {
+  const spec = getMcpClientSpec(name);
   if (name === 'jetbrains-ai' || name === 'warp') {
     return { client: name, configPath: null, status: 'unmanageable' };
   }
   if (name === 'orchestrator') {
     return detectOrchestratorStatus();
+  }
+  const format = spec?.format ?? 'manual';
+  if (format === 'manual') {
+    return { client: name, configPath: null, status: 'unmanageable' };
   }
   const configPath = getConfigPath(name, projectRoot, scope);
   if (!configPath) {
@@ -1817,8 +2508,8 @@ function detectClientStatus(
   }
   const expected = buildExpectedEntry(name, projectRoot, scope);
 
-  switch (name) {
-    case 'hermes': {
+  switch (format) {
+    case 'hermes-yaml': {
       const hermesEntry = expected as HermesYamlEntry;
       const present = (() => {
         try {
@@ -1835,7 +2526,93 @@ function detectClientStatus(
         ? { client: name, configPath, status: 'up_to_date' }
         : { client: name, configPath, status: 'stale', staleReason: 'fields' };
     }
-    case 'amp': {
+    case 'goose-yaml': {
+      let extensions: Record<string, unknown> | undefined;
+      try {
+        const doc = YAML.parse(fs.readFileSync(configPath, 'utf-8')) as Record<
+          string,
+          unknown
+        > | null;
+        extensions = doc?.extensions as Record<string, unknown> | undefined;
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const present = Boolean(
+        extensions &&
+          typeof extensions === 'object' &&
+          (MCP_KEY in extensions || LEGACY_MCP_KEY in extensions),
+      );
+      if (!present) return { client: name, configPath, status: 'missing' };
+      if (gooseEntryMatches(configPath, expected)) {
+        return { client: name, configPath, status: 'up_to_date' };
+      }
+      const reason = extensions && LEGACY_MCP_KEY in extensions ? 'legacy-key' : 'fields';
+      return { client: name, configPath, status: 'stale', staleReason: reason };
+    }
+    case 'vibe-toml': {
+      let blocks: VibeMcpBlock[];
+      try {
+        blocks = parseVibeTomlBlocks(fs.readFileSync(configPath, 'utf-8'));
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const hasTrace = blocks.some((block) => block.name === MCP_KEY);
+      const hasLegacy = blocks.some((block) => block.name === LEGACY_MCP_KEY);
+      if (!hasTrace && !hasLegacy) return { client: name, configPath, status: 'missing' };
+      if (hasLegacy) {
+        return { client: name, configPath, status: 'stale', staleReason: 'legacy-key' };
+      }
+      if (vibeEntryMatches(configPath, expected)) {
+        return { client: name, configPath, status: 'up_to_date' };
+      }
+      return { client: name, configPath, status: 'stale', staleReason: 'fields' };
+    }
+    case 'crush-json': {
+      let mcp: Record<string, unknown> | undefined;
+      try {
+        const parsed = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+          string,
+          unknown
+        > | null;
+        mcp = parsed?.mcp as Record<string, unknown> | undefined;
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const present = Boolean(
+        mcp && typeof mcp === 'object' && (MCP_KEY in mcp || LEGACY_MCP_KEY in mcp),
+      );
+      if (!present) return { client: name, configPath, status: 'missing' };
+      if (crushEntryMatches(configPath, expected)) {
+        return { client: name, configPath, status: 'up_to_date' };
+      }
+      const reason = mcp && LEGACY_MCP_KEY in mcp ? 'legacy-key' : 'fields';
+      return { client: name, configPath, status: 'stale', staleReason: reason };
+    }
+    case 'muse-json': {
+      let content: Record<string, unknown> | null;
+      try {
+        content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+          string,
+          unknown
+        > | null;
+      } catch {
+        return { client: name, configPath, status: 'missing' };
+      }
+      const hasTraceKey = (value: unknown): boolean =>
+        Boolean(
+          value &&
+            typeof value === 'object' &&
+            !Array.isArray(value) &&
+            (MCP_KEY in (value as Record<string, unknown>) ||
+              LEGACY_MCP_KEY in (value as Record<string, unknown>)),
+        );
+      const present = hasTraceKey(content?.mcpServers) || hasTraceKey(content?.mcp_servers);
+      if (!present) return { client: name, configPath, status: 'missing' };
+      return museEntryMatches(configPath, expected)
+        ? { client: name, configPath, status: 'up_to_date' }
+        : { client: name, configPath, status: 'stale', staleReason: 'fields' };
+    }
+    case 'amp-jsonc': {
       const present = (() => {
         try {
           const text = fs.readFileSync(configPath, 'utf-8');
@@ -1849,12 +2626,13 @@ function detectClientStatus(
         ? { client: name, configPath, status: 'up_to_date' }
         : { client: name, configPath, status: 'stale', staleReason: 'fields' };
     }
-    case 'factory-droid': {
+    case 'factory-json': {
       const factoryEntry = expected as McpServerEntry & { type: 'stdio' };
       const present = (() => {
         try {
           const content = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-          return Boolean(content?.mcpServers?.[MCP_KEY] ?? content?.mcpServers?.[LEGACY_MCP_KEY]);
+          const servers = content?.mcpServers as Record<string, unknown> | undefined;
+          return Boolean(servers?.[MCP_KEY] ?? servers?.[LEGACY_MCP_KEY]);
         } catch {
           return false;
         }
@@ -1864,7 +2642,7 @@ function detectClientStatus(
         ? { client: name, configPath, status: 'up_to_date' }
         : { client: name, configPath, status: 'stale', staleReason: 'fields' };
     }
-    case 'zed': {
+    case 'zed-jsonc': {
       const present = (() => {
         try {
           const parsed = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
@@ -1884,7 +2662,7 @@ function detectClientStatus(
       const reason = pinpointZedEntryDrift(configPath, expected as McpServerEntry);
       return { client: name, configPath, status: 'stale', staleReason: reason };
     }
-    case 'codex': {
+    case 'codex-toml': {
       try {
         const content = fs.readFileSync(configPath, 'utf-8');
         const present =
@@ -1900,34 +2678,37 @@ function detectClientStatus(
         return { client: name, configPath, status: 'missing' };
       }
     }
-    case 'opencode': {
-      const expected = buildExpectedOpenCodeEntry();
+    case 'opencode-json': {
+      const openCodeExpected = buildExpectedOpenCodeEntry();
       const present = (() => {
         try {
           const raw = fs.readFileSync(configPath, 'utf-8');
           const content = parseJsonc(raw) as Record<string, unknown> | null;
-          const mcp = content?.mcp as Record<string, unknown> | undefined;
-          return Boolean(mcp?.[MCP_KEY] ?? mcp?.[LEGACY_MCP_KEY]);
+          return lookupOpenCodeEntry(content).hasAny;
         } catch {
           return false;
         }
       })();
       if (!present) return { client: name, configPath, status: 'missing' };
-      if (opencodeEntryMatches(configPath, expected)) {
+      if (opencodeEntryMatches(configPath, openCodeExpected)) {
         return { client: name, configPath, status: 'up_to_date' };
       }
-      const reason = pinpointOpenCodeEntryDrift(configPath, expected);
+      const reason = pinpointOpenCodeEntryDrift(configPath, openCodeExpected);
       return { client: name, configPath, status: 'stale', staleReason: reason };
     }
     default: {
-      // claude-code, claw-code, claude-desktop, cursor, windsurf, continue, junie,
-      // cline, kilocode, antigravity, minimax-code, kimi all use
-      // the standard mcpServers JSON shape compared by entryMatches().
-      // Zed has its own matcher (context_servers) just below.
+      // Standard mcpServers JSON: Claude family, Cursor, Windsurf, Continue,
+      // Junie, Qwen Code, Copilot CLI, Kiro, Auggie, Devin, OMP, Pi, Command
+      // Code, Roo Code, Amazon Q, Cline, KiloCode, Antigravity, MiniMax Code,
+      // Kimi, Trae.
       const present = (() => {
         try {
-          const content = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-          return Boolean(content?.mcpServers?.[MCP_KEY] ?? content?.mcpServers?.[LEGACY_MCP_KEY]);
+          const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+            string,
+            unknown
+          > | null;
+          const servers = content?.mcpServers as Record<string, unknown> | undefined;
+          return Boolean(servers?.[MCP_KEY] ?? servers?.[LEGACY_MCP_KEY]);
         } catch {
           return false;
         }
@@ -1980,9 +2761,12 @@ function detectOrchestratorStatus(): Omit<
 
 function pinpointEntryDrift(configPath: string, expected: McpServerEntry): string {
   try {
-    const content = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    const servers = content?.mcpServers;
-    const current = servers?.[MCP_KEY];
+    const content = parseJsonc(fs.readFileSync(configPath, 'utf-8')) as Record<
+      string,
+      unknown
+    > | null;
+    const servers = content?.mcpServers as Record<string, unknown> | undefined;
+    const current = servers?.[MCP_KEY] as Record<string, unknown> | undefined;
     if (!current || typeof current !== 'object') {
       return servers?.[LEGACY_MCP_KEY] ? 'legacy-key' : 'entry-missing';
     }
@@ -2106,185 +2890,21 @@ export function getProjectPromptsStatus(projectRoot: string): ProjectPromptsStat
   };
 }
 
+function clientPathContext(projectRoot?: string): McpClientPathContext {
+  return {
+    home: getHome(),
+    projectRoot,
+    platform: process.platform,
+    env: process.env,
+    exists: (p: string) => fs.existsSync(p),
+    join: (...parts: string[]) => path.join(...parts),
+  };
+}
+
 export function getConfigPath(
   name: DetectedMcpClient['name'],
   projectRoot: string,
   scope: McpScope,
 ): string | null {
-  switch (name) {
-    case 'claude-code':
-      return scope === 'global'
-        ? path.join(getHome(), '.claude.json') // user-level MCP in Claude Code
-        : path.join(projectRoot, '.mcp.json');
-    case 'claw-code':
-      return scope === 'global'
-        ? path.join(getHome(), '.claw', 'settings.json')
-        : path.join(projectRoot, '.claw.json');
-    case 'claude-desktop':
-      // Claude Desktop is always global
-      return process.platform === 'darwin'
-        ? path.join(
-            getHome(),
-            'Library',
-            'Application Support',
-            'Claude',
-            'claude_desktop_config.json',
-          )
-        : path.join(
-            process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-            'Claude',
-            'claude_desktop_config.json',
-          );
-    case 'cursor':
-      return scope === 'global'
-        ? path.join(getHome(), '.cursor', 'mcp.json')
-        : path.join(projectRoot, '.cursor', 'mcp.json');
-    case 'windsurf':
-      return scope === 'global'
-        ? path.join(getHome(), '.windsurf', 'mcp.json')
-        : path.join(projectRoot, '.windsurf', 'mcp.json');
-    case 'continue':
-      return scope === 'global'
-        ? path.join(getHome(), '.continue', 'mcpServers', 'mcp.json')
-        : path.join(projectRoot, '.continue', 'mcpServers', 'mcp.json');
-    case 'junie':
-      return scope === 'global'
-        ? path.join(getHome(), '.junie', 'mcp', 'mcp.json')
-        : path.join(projectRoot, '.junie', 'mcp', 'mcp.json');
-    case 'codex':
-      return scope === 'global'
-        ? path.join(getHome(), '.codex', 'config.toml')
-        : path.join(projectRoot, '.codex', 'config.toml');
-    case 'jetbrains-ai':
-      return null; // Configured through IDE Settings UI, not a file we can write
-    case 'warp':
-      return null; // Configured through Warp Settings UI; cloud-synced storage
-    case 'amp': {
-      const base =
-        scope === 'global'
-          ? path.join(getHome(), '.config', 'amp')
-          : path.join(projectRoot, '.amp');
-      // Prefer existing .jsonc, fall back to .json. Otherwise create .json.
-      const jsoncPath = path.join(base, 'settings.jsonc');
-      const jsonPath = path.join(base, 'settings.json');
-      if (fs.existsSync(jsoncPath)) return jsoncPath;
-      if (fs.existsSync(jsonPath)) return jsonPath;
-      return jsonPath;
-    }
-    case 'factory-droid':
-      return scope === 'global'
-        ? path.join(getHome(), '.factory', 'mcp.json')
-        : path.join(projectRoot, '.factory', 'mcp.json');
-    case 'hermes':
-      // Hermes Agent is always-global; project scope is a no-op here.
-      return path.join(process.env.HERMES_HOME ?? path.join(getHome(), '.hermes'), 'config.yaml');
-    case 'cline':
-      // Cline (VS Code extension saoudrizwan.claude-dev): standard mcpServers JSON,
-      // global-only (lives in VS Code globalStorage, no per-project variant).
-      // Source: cline_mcp_settings.json documented shape.
-      return path.join(
-        vscodeUserDir(),
-        'globalStorage',
-        'saoudrizwan.claude-dev',
-        'settings',
-        'cline_mcp_settings.json',
-      );
-    case 'kilocode':
-      // KiloCode legacy VS Code extension (kilocode.kilo-code): standard mcpServers
-      // JSON, global-only. The newer CLI (>= v7) uses a non-standard ~/.config/kilo/
-      // kilo.jsonc shape we deliberately do not write; we target the standard
-      // extension config only.
-      return path.join(
-        vscodeUserDir(),
-        'globalStorage',
-        'kilocode.kilo-code',
-        'settings',
-        'mcp_settings.json',
-      );
-    case 'antigravity':
-      // Antigravity (Google agentic IDE): standard mcpServers JSON, global-only.
-      // Source: ~/.gemini/config/mcp_config.json — NOT ~/.gemini/settings.json,
-      // which belonged to the deprecated Gemini CLI (removed in TRA-1931).
-      // Same parent dir, different file; the writer/detector must never touch
-      // settings.json (TRA-1659).
-      return path.join(getHome(), '.gemini', 'config', 'mcp_config.json');
-    case 'zed': {
-      // Zed: `context_servers` in settings.json (not `mcpServers`). User file
-      // ~/.config/zed (macOS/Linux; $XDG_CONFIG_HOME honored on Linux),
-      // %APPDATA%\Zed on Windows; project layer <project>/.zed/settings.json
-      // overrides it. Source: https://zed.dev/docs/ai/mcp
-      if (scope === 'project') return path.join(projectRoot, '.zed', 'settings.json');
-      if (process.platform === 'win32') {
-        return path.join(
-          process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-          'Zed',
-          'settings.json',
-        );
-      }
-      const xdg = process.env.XDG_CONFIG_HOME?.trim();
-      return path.join(xdg ? xdg : path.join(getHome(), '.config'), 'zed', 'settings.json');
-    }
-    case 'minimax-code': {
-      // MiniMax Code (open-source, MIT): standard mcpServers JSON, global-only.
-      // Primary data dir ~/.minimax (their resolver migrates ~/.mavis itself);
-      // both <dir>/mcp.json and <dir>/mcp/mcp.json are read, writes go to
-      // <dir>/mcp.json. Prefer an existing file so we edit where the user's
-      // data is; create at the primary otherwise. Their own CLI writes the
-      // project layer <project>/.mcp.json (shared filename/shape with Claude
-      // Code, which reads it too), so init targets global only.
-      // Source: MiniMax-AI/minimax-code,
-      // packages/local-runtime-v2/src/service/mcp/ (TRA-1670).
-      const candidates = [
-        path.join(getHome(), '.minimax', 'mcp.json'),
-        path.join(getHome(), '.minimax', 'mcp', 'mcp.json'),
-        path.join(getHome(), '.mavis', 'mcp', 'mcp.json'),
-        path.join(getHome(), '.mavis', 'mcp.json'),
-      ];
-      return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
-    }
-    case 'kimi':
-      // Kimi Code CLI (Moonshot): standard mcpServers JSON at ~/.kimi/mcp.json,
-      // global-only. Source: https://moonshotai.github.io/kimi-cli/en/customization/mcp.html
-      return path.join(getHome(), '.kimi', 'mcp.json');
-    case 'opencode': {
-      if (scope === 'global') {
-        const dir = path.join(getHome(), '.config', 'opencode');
-        const jsonc = path.join(dir, 'opencode.jsonc');
-        return fs.existsSync(jsonc) ? jsonc : path.join(dir, 'opencode.json');
-      }
-      const projJsonc = path.join(projectRoot, 'opencode.jsonc');
-      return fs.existsSync(projJsonc) ? projJsonc : path.join(projectRoot, 'opencode.json');
-    }
-    case 'orchestrator':
-      // Connectors are managed through `ao connector` against the local
-      // daemon, not a config file trace-mcp writes. Status/config helpers
-      // resolve the CLI path directly so the launcher health scan never
-      // mistakes the binary for a JSON config.
-      return null;
-    default:
-      return null;
-  }
-}
-
-/**
- * VS Code User data dir — Cline and KiloCode (VS Code extensions) store their
- * MCP settings under globalStorage/<extension-id>/settings/ inside it. Verified
- * per-OS locations (mid-2026):
- *   macOS:   ~/Library/Application Support/Code/User
- *   Windows: %APPDATA%\Code\User
- *   Linux:   ~/.config/Code/User
- * Source: https://code.visualstudio.com/docs/getstarted/settings#_settings-file-locations
- */
-function vscodeUserDir(): string {
-  if (process.platform === 'darwin') {
-    return path.join(getHome(), 'Library', 'Application Support', 'Code', 'User');
-  }
-  if (process.platform === 'win32') {
-    return path.join(
-      process.env.APPDATA ?? path.join(getHome(), 'AppData', 'Roaming'),
-      'Code',
-      'User',
-    );
-  }
-  return path.join(getHome(), '.config', 'Code', 'User');
+  return resolveMcpClientPath(name, scope, clientPathContext(projectRoot));
 }

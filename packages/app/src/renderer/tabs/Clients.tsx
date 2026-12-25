@@ -66,70 +66,43 @@ import { useUsefulPaint } from '../perf';
 import {
   buildManualCopyText,
   buildManualHint,
+  manualCopyIsSnippet,
   type ManualClientName,
 } from './manualHints';
+import {
+  MANUAL_CLIENTS as REGISTRY_MANUAL_CLIENTS,
+  MCP_CLIENT_SPECS,
+  type McpClientName,
+} from '../../shared/mcp-detector-registry';
 
-// ── All supported MCP clients (same order as CLI init) ────────────
-type ClientName =
-  | 'claude-code'
-  | 'claw-code'
-  | 'claude-desktop'
-  | 'cursor'
-  | 'windsurf'
-  | 'continue'
-  | 'junie'
-  | 'jetbrains-ai'
-  | 'codex'
-  | 'hermes'
-  | 'amp'
-  | 'warp'
-  | 'factory-droid'
-  | 'cline'
-  | 'kilocode'
-  | 'antigravity'
-  | 'minimax-code'
-  | 'zed'
-  | 'kimi'
-  | 'opencode'
-  | 'orchestrator';
+// ── All supported MCP clients (shared registry = same order as CLI init) ──
+type ClientName = McpClientName;
 
-/* Product names: the same in every locale, so they stay inline. */
-const ALL_CLIENTS: { name: ClientName; label: string }[] = [
-  { name: 'claude-code', label: 'Claude Code' }, // i18n-exempt
-  { name: 'claw-code', label: 'Claw Code' }, // i18n-exempt
-  { name: 'claude-desktop', label: 'Claude Desktop' }, // i18n-exempt
-  { name: 'cursor', label: 'Cursor' }, // i18n-exempt
-  { name: 'windsurf', label: 'Windsurf' }, // i18n-exempt
-  { name: 'continue', label: 'Continue' }, // i18n-exempt
-  { name: 'junie', label: 'Junie' }, // i18n-exempt
-  { name: 'jetbrains-ai', label: 'JetBrains AI Assistant' }, // i18n-exempt
-  { name: 'codex', label: 'Codex' }, // i18n-exempt
-  { name: 'hermes', label: 'Hermes Agent' }, // i18n-exempt
-  { name: 'amp', label: 'AMP' }, // i18n-exempt
-  { name: 'warp', label: 'Warp' }, // i18n-exempt
-  { name: 'factory-droid', label: 'Factory Droid' }, // i18n-exempt
-  { name: 'cline', label: 'Cline' }, // i18n-exempt
-  { name: 'kilocode', label: 'KiloCode' }, // i18n-exempt
-  { name: 'antigravity', label: 'Antigravity' }, // i18n-exempt
-  { name: 'minimax-code', label: 'MiniMax Code' }, // i18n-exempt
-  { name: 'zed', label: 'Zed' }, // i18n-exempt
-  { name: 'kimi', label: 'Kimi Code CLI' }, // i18n-exempt
-  { name: 'opencode', label: 'OpenCode' }, // i18n-exempt
-  { name: 'orchestrator', label: 'Orchestrator' }, // i18n-exempt
-];
+/* Product names and plain-language descriptions come from the shared registry;
+   the CLI prompt, detector and this screen all read the same table. */
+const ALL_CLIENTS: { name: ClientName; label: string; description: string }[] =
+  MCP_CLIENT_SPECS.map((spec) => ({
+    name: spec.name,
+    label: spec.label,
+    description: spec.description,
+  }));
 
 // Clients that support enforcement levels (hooks & tweakcc are CC-specific)
-const CLAUDE_CLIENTS = new Set<ClientName>(['claude-code', 'claw-code', 'claude-desktop']);
+const CLAUDE_CLIENTS = new Set<ClientName>(
+  MCP_CLIENT_SPECS.filter((spec) => spec.claudeFamilyDir).map((spec) => spec.name),
+);
 
 // Clients that require manual configuration (no programmatic write path)
-const MANUAL_CLIENTS = new Set<ClientName>(['jetbrains-ai', 'warp']);
+const MANUAL_CLIENTS = REGISTRY_MANUAL_CLIENTS;
 
 /* Not translated, on purpose: this is the literal path a user clicks inside
    somebody else's app, and those menus ship in English. A translated path sends
    them looking for a menu that is not there. The hint bodies themselves live in
    ./manualHints, built around the absolute launcher shim path (TRA-1109) rather
    than a bare binary name resolved from PATH. */
-const MANUAL_CLIENT_NAMES: ManualClientName[] = ['jetbrains-ai', 'warp'];
+const MANUAL_CLIENT_NAMES: ManualClientName[] = MCP_CLIENT_SPECS.filter(
+  (spec) => spec.manual,
+).map((spec) => spec.name as ManualClientName);
 
 function isManualHintName(name: ClientName): name is ManualClientName {
   return (MANUAL_CLIENT_NAMES as ClientName[]).includes(name);
@@ -456,6 +429,7 @@ function ConnectedClientRow({ client, last }: { client: ClientInfo; last: boolea
 function SupportedClientRow({
   name,
   label,
+  description,
   status,
   configPath,
   configExists,
@@ -477,6 +451,8 @@ function SupportedClientRow({
 }: {
   name: ClientName;
   label: string;
+  /** Plain-language sentence from the shared registry, shown on the label. */
+  description?: string;
   /**
    * Drives the right-hand control, and the control is the only thing that names
    * the state (TRA-479). A row used to carry an "Update available" badge next to
@@ -568,7 +544,11 @@ function SupportedClientRow({
      Connect there is the valuable action. */
   const EMPTY_SCOPE: ReadonlySet<ClientConfigStatus> = new Set(['missing', 'unmanageable']);
   const showDisclosure =
-    projectFile != null && !(EMPTY_SCOPE.has(status) && EMPTY_SCOPE.has(projectFile.entry.status));
+    projectFile != null &&
+    ((status === 'unmanageable' &&
+      projectFile.entry.configPath != null &&
+      projectFile.entry.status !== 'unmanageable') ||
+      !(EMPTY_SCOPE.has(status) && EMPTY_SCOPE.has(projectFile.entry.status)));
   /* Presence-only detection (Codex TOML): the entry is there, drift cannot be
      compared. It gets its own word, not "Connected" borrowed from a row we
      actually verified. */
@@ -613,7 +593,12 @@ function SupportedClientRow({
      different program at a different version. */
   const manualHint = isManual && isManualHintName(name) ? buildManualHint(name, shimPath) : null;
   const manualCopy = isManual && isManualHintName(name) ? buildManualCopyText(name, shimPath) : null;
-  const copyLabel = name === 'warp' ? t('copyWarpSnippet') : t('copyShimPath');
+  const copyLabel =
+    name === 'warp'
+      ? t('copyWarpSnippet')
+      : isManualHintName(name) && manualCopyIsSnippet(name)
+        ? t('copySnippet')
+        : t('copyShimPath');
   const caption = error
     ? error
     : restartHint
@@ -662,7 +647,11 @@ function SupportedClientRow({
         />
       )}
       <div className="flex-1 min-w-0">
-        <div className="text-[13px] leading-4 truncate" style={{ color: 'var(--label)' }}>
+        <div
+          className="text-[13px] leading-4 truncate"
+          style={{ color: 'var(--label)' }}
+          title={description}
+        >
           {label}
         </div>
         {caption && (
@@ -1601,6 +1590,7 @@ export function Clients() {
         const status = resolveStatus(c.name);
         return (
           c.label.toLowerCase().includes(normalizedClientQuery) ||
+          c.description.toLowerCase().includes(normalizedClientQuery) ||
           (status.configPath ?? '').toLowerCase().includes(normalizedClientQuery)
         );
       })
@@ -1739,6 +1729,7 @@ export function Clients() {
                       key={c.name}
                       name={c.name}
                       label={c.label}
+                      description={c.description}
                       status={s.status}
                       configPath={s.configPath}
                       configExists={s.configExists}

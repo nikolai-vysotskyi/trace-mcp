@@ -34,29 +34,10 @@ export interface DetectedFramework {
     | 'view';
 }
 
+import type { McpClientName } from '../../packages/app/src/shared/mcp-detector-registry.js';
+
 export interface DetectedMcpClient {
-  name:
-    | 'claude-code'
-    | 'claw-code'
-    | 'claude-desktop'
-    | 'cursor'
-    | 'windsurf'
-    | 'continue'
-    | 'junie'
-    | 'jetbrains-ai'
-    | 'codex'
-    | 'hermes'
-    | 'amp'
-    | 'warp'
-    | 'factory-droid'
-    | 'cline'
-    | 'kilocode'
-    | 'antigravity'
-    | 'minimax-code'
-    | 'zed'
-    | 'kimi'
-    | 'opencode'
-    | 'orchestrator';
+  name: McpClientName;
   configPath: string;
   hasTraceMcp: boolean;
 }

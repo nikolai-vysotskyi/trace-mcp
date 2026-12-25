@@ -24,6 +24,10 @@ import {
 } from '../init/hooks.js';
 import { setupLauncher } from '../init/launcher.js';
 import { configureMcpClients } from '../init/mcp-client.js';
+import {
+  ALL_MCP_CLIENT_NAMES,
+  MCP_CLIENT_DISPLAY_NAMES,
+} from '../../packages/app/src/shared/mcp-detector-registry.js';
 import { writeStampedVersion } from '../init/version-stamp.js';
 
 declare const PKG_VERSION_INJECTED: string;
@@ -76,7 +80,7 @@ export const initCommand = new Command('init')
   .option('--skip-app', 'Do not install or update the menu bar app')
   .option(
     '--mcp-client <name>',
-    'Force MCP client: claude-code | claw-code | claude-desktop | cursor | windsurf | continue | junie | codex | hermes | amp | warp | factory-droid | cline | kilocode | antigravity | minimax-code | zed | kimi | opencode | orchestrator',
+    'Force MCP client (e.g. claude-code | cursor | codex | opencode | orchestrator); see docs/clients for the full list',
   )
   .option('--scope <scope>', 'MCP config target: project | global', 'global')
   .option('--force', 'Overwrite existing configuration')
@@ -168,29 +172,7 @@ export const initCommand = new Command('init')
 
         // Q1: Which MCP clients
         if (!opts.skipMcpClient && !opts.mcpClient) {
-          const allClients: DetectedMcpClient['name'][] = [
-            'claude-code',
-            'claw-code',
-            'claude-desktop',
-            'cursor',
-            'windsurf',
-            'continue',
-            'junie',
-            'jetbrains-ai',
-            'codex',
-            'hermes',
-            'amp',
-            'warp',
-            'factory-droid',
-            'cline',
-            'kilocode',
-            'antigravity',
-            'minimax-code',
-            'zed',
-            'kimi',
-            'opencode',
-            'orchestrator',
-          ];
+          const allClients: DetectedMcpClient['name'][] = [...ALL_MCP_CLIENT_NAMES];
           const detectedNames = new Set(mcpClients.map((c) => c.name));
 
           const clientResult = await p.multiselect({
@@ -1051,30 +1033,7 @@ async function registerMultiRootProject(
 }
 
 function formatClientName(name: string): string {
-  const names: Record<string, string> = {
-    'claude-code': 'Claude Code',
-    'claw-code': 'Claw Code',
-    'claude-desktop': 'Claude Desktop',
-    cursor: 'Cursor',
-    windsurf: 'Windsurf',
-    continue: 'Continue',
-    junie: 'Junie',
-    'jetbrains-ai': 'JetBrains AI Assistant',
-    codex: 'Codex',
-    hermes: 'Hermes Agent',
-    amp: 'AMP',
-    warp: 'Warp',
-    'factory-droid': 'Factory Droid',
-    cline: 'Cline',
-    kilocode: 'Kilo Code',
-    antigravity: 'Antigravity',
-    'minimax-code': 'MiniMax Code',
-    zed: 'Zed',
-    kimi: 'Kimi Code CLI',
-    opencode: 'OpenCode',
-    orchestrator: 'Orchestrator',
-  };
-  return names[name] ?? name;
+  return (MCP_CLIENT_DISPLAY_NAMES as Record<string, string>)[name] ?? name;
 }
 
 function shortPath(p: string): string {

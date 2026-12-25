@@ -64,6 +64,7 @@ export const clients = {
   hideSteps: '手順を隠す',
   copyShimPath: 'シムのパスをコピー',
   copyWarpSnippet: 'JSONスニペットをコピー',
+  copySnippet: 'スニペットをコピー',
 
   enforcementLevel: '適用レベル',
   levelBase: 'ベース',

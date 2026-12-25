@@ -54,7 +54,8 @@ export function launcherConfigLocations(projectRoot = process.cwd()): ClientConf
   return out;
 }
 
-/** Our `command` in a TOML config — Codex's `[mcp_servers.trace]` section. */
+/** Our `command` in a TOML config — Codex's `[mcp_servers.trace]` section or
+ * Mistral Vibe's repeated `[[mcp_servers]]` array-of-tables keyed by `name`. */
 function commandsFromToml(raw: string): string[] {
   const out: string[] = [];
   for (const key of [MCP_KEY, LEGACY_MCP_KEY]) {
@@ -72,14 +73,58 @@ function commandsFromToml(raw: string): string[] {
       if (m?.[1]) out.push(m[1]);
     }
   }
+
+  // Mistral Vibe keeps each server in its own `[[mcp_servers]]` block.
+  let block: string[] | null = null;
+  const flush = () => {
+    if (!block) return;
+    let name: string | undefined;
+    let command: string | undefined;
+    for (const line of block) {
+      const mName = line.match(/^name\s*=\s*["']([^"']*)["']/);
+      if (mName) name = mName[1];
+      const mCmd = line.match(/^command\s*=\s*["']([^"']+)["']/);
+      if (mCmd) command = mCmd[1];
+    }
+    if (command && (name === MCP_KEY || name === LEGACY_MCP_KEY)) out.push(command);
+    block = null;
+  };
+  for (const rawLine of raw.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (/^\[\[\s*mcp_servers\s*\]\]$/.test(trimmed)) {
+      flush();
+      block = [];
+      continue;
+    }
+    if (trimmed.startsWith('[')) {
+      flush();
+      continue;
+    }
+    if (block) block.push(trimmed);
+  }
+  flush();
   return out;
 }
 
-/** Our `command` in Hermes' `mcp_servers:` YAML block. */
+/** Our `command` in Hermes' `mcp_servers:` YAML block and Goose's
+ * `extensions:` map (`cmd`, not `command`). */
 function commandsFromYaml(raw: string): string[] {
   const doc = YAML.parse(raw) as Record<string, unknown> | null;
-  const servers = doc?.mcp_servers as Record<string, { command?: unknown }> | undefined;
-  return collectCommands([servers]);
+  if (!doc || typeof doc !== 'object') return [];
+  const servers = doc.mcp_servers as Record<string, { command?: unknown }> | undefined;
+  const out = collectCommands([servers]);
+  const extensions = doc.extensions as Record<string, unknown> | undefined;
+  if (extensions && typeof extensions === 'object') {
+    const mapped: Record<string, { command?: unknown }> = {};
+    for (const key of [MCP_KEY, LEGACY_MCP_KEY]) {
+      const ext = extensions[key] as { cmd?: unknown } | undefined;
+      if (ext && typeof ext === 'object' && typeof ext.cmd === 'string') {
+        mapped[key] = { command: ext.cmd };
+      }
+    }
+    out.push(...collectCommands([mapped]));
+  }
+  return out;
 }
 
 /**
@@ -100,6 +145,13 @@ function commandsFromJson(raw: string): string[] {
     parsed.context_servers,
     parsed.mcp,
   ];
+  // OpenCode and MiMo Code v2 nest the server map one level deeper under
+  // `mcp.servers`; v1 entries stay directly under `mcp`.
+  const mcp = parsed.mcp;
+  if (mcp && typeof mcp === 'object' && !Array.isArray(mcp)) {
+    const servers = (mcp as Record<string, unknown>).servers;
+    if (servers && typeof servers === 'object' && !Array.isArray(servers)) buckets.push(servers);
+  }
   const projects = parsed.projects as Record<string, { mcpServers?: unknown }> | undefined;
   if (projects && typeof projects === 'object') {
     for (const proj of Object.values(projects)) buckets.push(proj?.mcpServers);

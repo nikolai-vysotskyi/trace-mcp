@@ -63,6 +63,7 @@ export const clients = {
   hideSteps: '隐藏步骤',
   copyShimPath: '复制 shim 路径',
   copyWarpSnippet: '复制 JSON 片段',
+  copySnippet: '复制片段',
 
   enforcementLevel: '管控级别',
   levelBase: '基础',

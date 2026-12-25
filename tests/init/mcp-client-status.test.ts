@@ -689,7 +689,15 @@ describe('MCP_CLIENT_PICKUP (TRA-1647)', () => {
     const nulls = (Object.entries(MCP_CLIENT_PICKUP) as Array<[string, string | null]>).filter(
       ([, v]) => v === null,
     );
-    expect(nulls.map(([k]) => k).sort()).toEqual(['jetbrains-ai', 'warp']);
+    expect(nulls.map(([k]) => k).sort()).toEqual([
+      'aider',
+      'docker-agent',
+      'gemini-cli',
+      'jetbrains-ai',
+      'openhands',
+      'trae',
+      'warp',
+    ]);
   });
 
   // Cline watches cline_mcp_settings.json itself (McpHub + chokidar) — the

@@ -170,6 +170,92 @@ describe('checkRegisteredLaunchers', () => {
     expect(checks.map((c) => c.path)).toContain(cmd);
   });
 
+  it('reads Goose YAML extensions entries through `cmd`', () => {
+    const cmd = path.join(dir, 'goose-launcher');
+    const legacy = path.join(dir, 'goose-legacy-launcher');
+    const checks = checkRegisteredLaunchers(
+      raw(
+        'config.yaml',
+        [
+          'extensions:',
+          '  developer:',
+          '    type: builtin',
+          '    name: developer',
+          '  trace:',
+          '    type: stdio',
+          '    name: trace',
+          '    enabled: true',
+          `    cmd: "${cmd}"`,
+          '    args: [serve]',
+          '  trace-mcp:',
+          '    type: stdio',
+          `    cmd: "${legacy}"`,
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(checks.map((c) => c.path)).toContain(cmd);
+    expect(checks.map((c) => c.path)).toContain(legacy);
+  });
+
+  it('reads a Mistral Vibe [[mcp_servers]] TOML block keyed by name', () => {
+    const cmd = path.join(dir, 'vibe-launcher');
+    const legacy = path.join(dir, 'vibe-legacy-launcher');
+    const checks = checkRegisteredLaunchers(
+      raw(
+        'config.toml',
+        [
+          'model = "devstral"',
+          '',
+          '[[mcp_servers]]',
+          'name = "other"',
+          'transport = "stdio"',
+          'command = "unrelated"',
+          '',
+          '[[mcp_servers]]',
+          'name = "trace"',
+          'transport = "stdio"',
+          `command = '${cmd}'`,
+          'args = ["serve"]',
+          '',
+          '[[mcp_servers]]',
+          'name = "trace-mcp"',
+          'transport = "stdio"',
+          `command = "${legacy}"`,
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(checks.map((c) => c.path)).toContain(cmd);
+    expect(checks.map((c) => c.path)).toContain(legacy);
+    expect(checks.map((c) => c.path)).not.toContain('unrelated');
+  });
+
+  it('reads OpenCode v1 and OpenCode/MiMo v2 nested mcp.servers commands', () => {
+    const v1 = path.join(dir, 'opencode-v1-launcher');
+    const v2 = path.join(dir, 'opencode-v2-launcher');
+    const mimo = path.join(dir, 'mimo-launcher');
+    const checks = checkRegisteredLaunchers([
+      ...raw(
+        'opencode-v1.json',
+        JSON.stringify({ mcp: { trace: { type: 'local', command: [v1, 'serve'] } } }),
+      ),
+      ...raw(
+        'opencode.jsonc',
+        `{\n  // comment JSONC tolerates\n  "mcp": { "servers": { "trace": { "type": "local", "command": [${JSON.stringify(v2)}, "serve"] } } }\n}\n`,
+      ),
+      ...raw(
+        'mimocode.json',
+        JSON.stringify({
+          mcp: { servers: { trace: { type: 'local', command: [mimo, 'serve'] } } },
+        }),
+      ),
+    ]);
+    expect(checks.map((c) => c.path)).toContain(v1);
+    expect(checks.map((c) => c.path)).toContain(v2);
+    expect(checks.map((c) => c.path)).toContain(mimo);
+  });
+
   it("reads AMP's literal-dot key out of commented JSONC", () => {
     const cmd = path.join(dir, 'amp-launcher');
     const checks = checkRegisteredLaunchers(

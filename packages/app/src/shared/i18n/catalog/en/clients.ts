@@ -83,6 +83,7 @@ export const clients = {
      snippet is pasted (Warp). */
   copyShimPath: 'Copy shim path',
   copyWarpSnippet: 'Copy JSON snippet',
+  copySnippet: 'Copy snippet',
 
   enforcementLevel: 'Enforcement level',
   levelBase: 'Base',
