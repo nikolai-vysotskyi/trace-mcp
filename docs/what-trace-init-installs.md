@@ -151,7 +151,7 @@ is a `bash` + `jq` pipeline, so it is not available on Windows yet.
 
 | What | Where | Notes |
 |---|---|---|
-| MCP server entry | each detected client's native config | JSON, JSONC, TOML, YAML, or an Orchestrator connector (`ao connector add trace -- <launcher> serve`) depending on the client — see [supported MCP clients](clients/index.md) for all 42 clients and their exact paths |
+| MCP server entry | each detected client's native config | JSON, JSONC, TOML, YAML, or an Orchestrator connector (`ao connector add trace -- <launcher> serve`) depending on the client — see [supported MCP clients](clients/index.md) for all 47 clients and their exact paths |
 | Tool routing block | `CLAUDE.md` / `AGENTS.md` | Only the block it generated; your own prose is not rewritten |
 | IDE rules file | `.cursor/rules/trace.mdc`, `.windsurfrules` | The Cursor and Windsurf equivalent of the routing block |
 | Lifecycle hooks | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` | Inject decision memory across the session lifecycle instead of waiting for the agent to ask |
@@ -174,7 +174,8 @@ full per-client paths and formats are on the
   MiniMax Code, Zed, Kimi Code CLI, OpenCode, Orchestrator, Qwen Code, GitHub
   Copilot CLI, Kiro, Auggie, Devin CLI, OMP, Pi, Command Code, Roo Code,
   Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush,
-  Muse Code, and Trae's project file (.trae/mcp.json).
+  Muse Code, Mastra Code, Open Interpreter, Codewhale, Autohand Code, Memcode,
+  and Trae's project file (.trae/mcp.json).
 - **Manual-only clients** — JetBrains AI Assistant, Warp, Trae's global setup,
   Aider, OpenHands, Gemini CLI (deprecated in favour of Antigravity, TRA-1931)
   and Docker Agent have no writable config file trace-mcp can safely own. The
@@ -184,7 +185,9 @@ full per-client paths and formats are on the
 - **Project vs global** — global entries carry no `cwd` (TRA-501); project
   entries are written where the client's documented project file lives
   (`.mcp.json`, `.cursor/mcp.json`, `.trae/mcp.json`, `.grok/config.toml`,
-  `.vibe/config.toml`, `.roo/mcp.json`, and so on).
+  `.vibe/config.toml`, `.roo/mcp.json`, `.mastracode/mcp.json`,
+  `.openinterpreter/config.toml`, `.codewhale/mcp.json`,
+  `.autohand/config.json`, and so on).
 
 Three enforcement tiers pick how much of this you get: **Base** is the
 instruction block alone, **Standard** adds the guard hooks, **Max** adds the

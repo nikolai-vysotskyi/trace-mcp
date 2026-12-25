@@ -146,11 +146,24 @@ function commandsFromJson(raw: string): string[] {
     parsed.mcp,
   ];
   // OpenCode and MiMo Code v2 nest the server map one level deeper under
-  // `mcp.servers`; v1 entries stay directly under `mcp`.
+  // `mcp.servers`; v1 entries stay directly under `mcp`. Autohand Code uses
+  // an array there (`mcp.servers[].name`), handled separately below.
   const mcp = parsed.mcp;
   if (mcp && typeof mcp === 'object' && !Array.isArray(mcp)) {
     const servers = (mcp as Record<string, unknown>).servers;
     if (servers && typeof servers === 'object' && !Array.isArray(servers)) buckets.push(servers);
+    if (Array.isArray(servers)) {
+      const mapped: Record<string, { command?: unknown }> = {};
+      for (const entry of servers) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const record = entry as Record<string, unknown>;
+        const name = record.name;
+        if (name === MCP_KEY || name === LEGACY_MCP_KEY) {
+          mapped[String(name)] = { command: record.command };
+        }
+      }
+      buckets.push(mapped);
+    }
   }
   const projects = parsed.projects as Record<string, { mcpServers?: unknown }> | undefined;
   if (projects && typeof projects === 'object') {

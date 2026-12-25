@@ -7,7 +7,7 @@ noindex: true
 
 # Supported MCP clients
 
-trace-mcp configures **42 MCP clients** from one shared registry
+trace-mcp configures **47 MCP clients** from one shared registry
 ([`packages/app/src/shared/mcp-detector-registry.ts`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/packages/app/src/shared/mcp-detector-registry.ts))
 used by `trace-mcp init`, `trace-mcp clients`, the desktop app’s MCP Clients
 tab, and the app’s detector. The CLI prompt lists every row in registry order.
@@ -71,6 +71,11 @@ else `init` writes.
 | [Goose](goose.md) | `goose` | Auto (global only) | `~/.config/goose/config.yaml` (Windows: `%APPDATA%\Block\goose\config\config.yaml`) |
 | [Crush](crush.md) | `crush` | Auto (global + project) | `~/.config/crush/crush.json` · `.crush.json` (preferred when present) or `crush.json` |
 | [Muse Code](muse.md) | `muse` | Auto (global only) | `~/.config/muse/settings.json` (`$XDG_CONFIG_HOME/muse/settings.json`) |
+| [Mastra Code](mastra-code.md) | `mastra-code` | Auto (global + project) | `~/.mastracode/mcp.json` · `.mastracode/mcp.json` |
+| [Open Interpreter](open-interpreter.md) | `open-interpreter` | Auto (global + project) | `~/.openinterpreter/config.toml` · `.openinterpreter/config.toml` |
+| [Codewhale](codewhale.md) | `codewhale` | Auto (global + project) | `~/.codewhale/mcp.json` (`$CODEWHALE_MCP_CONFIG` / `$DEEPSEEK_MCP_CONFIG` when set; legacy `~/.deepseek/mcp.json` edited when present) · `.codewhale/mcp.json` |
+| [Autohand Code](autohand.md) | `autohand` | Auto (global + project) | `~/.autohand/config.json` (`$AUTOHAND_HOME/config.json` when set) · `.autohand/config.json` |
+| [Memcode](memcode.md) | `memcode` | Auto (global only) | `~/.memcode/mcp.json` |
 | [Trae](trae.md) | `trae` | Project auto · global manual | manual · `.trae/mcp.json` |
 | [Aider](aider.md) | `aider` | Manual | Manual (no writable file) |
 | [OpenHands](openhands.md) | `openhands` | Manual | Manual (no writable file) |
@@ -105,7 +110,7 @@ restart session, restart app, or hot-reload) after a write.
 |---|---|
 | Hot-reload | Cline |
 | Reload window | Windsurf, Continue, KiloCode, Antigravity, Kiro, Roo Code |
-| Restart session | Claude Code, Claw Code, Codex, Hermes Agent, AMP, Factory Droid, Kimi, OpenCode, Orchestrator, Qwen Code, GitHub Copilot CLI, Auggie, Devin, OMP, Pi, Command Code, Amazon Q, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush, Muse Code |
+| Restart session | Claude Code, Claw Code, Codex, Hermes Agent, AMP, Factory Droid, Kimi, OpenCode, Orchestrator, Qwen Code, GitHub Copilot CLI, Auggie, Devin, OMP, Pi, Command Code, Amazon Q, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush, Muse Code, Mastra Code, Open Interpreter, Codewhale, Autohand Code, Memcode |
 | Restart app | Claude Desktop, Cursor, Junie, MiniMax Code, Zed |
 | No pickup (manual) | JetBrains AI Assistant, Warp, Trae (global), Aider, OpenHands, Gemini CLI, Docker Agent |
 
@@ -114,13 +119,17 @@ restart session, restart app, or hot-reload) after a write.
 - **Standard JSON / JSONC** `mcpServers`: Claude Code, Claw Code, Claude
   Desktop, Cursor, Windsurf, Continue, Junie, Cline, KiloCode, Antigravity,
   MiniMax Code, Kimi, Qwen Code, Copilot CLI, Kiro, Auggie, Devin, OMP, Pi,
-  Command Code, Roo Code, Amazon Q, Trae.
+  Command Code, Roo Code, Amazon Q, Trae, Mastra Code, Memcode.
+- **Codewhale** — JSON `servers` map or its `mcpServers` alias (exactly one
+  per file; the writer keeps the existing key, defaults to `servers`).
+- **Autohand Code** — JSON `mcp.servers` array of `{ name, transport, command,
+  args }` entries keyed by `name` (`transport: "stdio"`).
 - **Factory Droid** — JSON `mcpServers` with `type: "stdio"` on the entry.
 - **AMP** — JSONC with the literal dotted key `amp.mcpServers`.
 - **Zed** — JSONC `context_servers` with `source: "custom"`.
 - **OpenCode and MiMo Code** — JSONC `mcp.<name>` (v1) or
   `mcp.servers.<name>` (v2), preserving the shape the file already uses.
-- **Codex and Grok CLI** — TOML `[mcp_servers.trace]`.
+- **Codex, Grok CLI and Open Interpreter** — TOML `[mcp_servers.trace]`.
 - **Mistral Vibe** — TOML `[[mcp_servers]]` with `name = "trace"` and
   `transport = "stdio"`.
 - **Hermes Agent** — YAML `mcp_servers.trace`.

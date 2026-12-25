@@ -41,6 +41,17 @@ export type McpClientFormat =
   | 'opencode-json'
   /** Crush's legacy JSON `crush.json` with the `mcp` map. */
   | 'crush-json'
+  /**
+   * Codewhale JSON `servers` map or its `mcpServers` alias. Docs require
+   * exactly one of the two keys in a file; the writer keeps the key the file
+   * already uses and defaults to `servers`.
+   */
+  | 'codewhale-json'
+  /**
+   * Autohand Code JSON `mcp.servers` array of `{ name, transport, command,
+   * args, … }` entries (`~/.autohand/config.json`).
+   */
+  | 'autohand-json'
   /** Codex/Grok TOML `[mcp_servers.<name>]` section. */
   | 'codex-toml'
   /** Mistral Vibe TOML `[[mcp_servers]]` array-of-tables with `name = "…"`. */
@@ -98,7 +109,12 @@ export type McpClientName =
   | 'aider'
   | 'openhands'
   | 'gemini-cli'
-  | 'docker-agent';
+  | 'docker-agent'
+  | 'mastra-code'
+  | 'open-interpreter'
+  | 'codewhale'
+  | 'autohand'
+  | 'memcode';
 
 export interface McpClientPathContext {
   home: string;
@@ -657,6 +673,76 @@ export const MCP_CLIENT_SPECS: ReadonlyArray<McpClientSpec> = [
     pickup: 'restart-session',
     alwaysGlobal: true,
     globalPath: (ctx) => ctx.join(configDir(ctx, 'muse'), 'settings.json'),
+  },
+  // ── Added after the docs-verification rollout ─────────────────────────
+  {
+    name: 'mastra-code',
+    label: 'Mastra Code', // i18n-exempt
+    description:
+      'Mastra Code CLI. Standard mcpServers JSON in ~/.mastracode/mcp.json for every project or .mastracode/mcp.json in a project (the highest-priority files in its MCP lookup).',
+    format: 'mcp-servers',
+    pickup: 'restart-session',
+    globalPath: homePath('.mastracode', 'mcp.json'),
+    projectPath: projectPath('.mastracode', 'mcp.json'),
+    noCwd: true,
+  },
+  {
+    name: 'open-interpreter',
+    label: 'Open Interpreter', // i18n-exempt
+    description:
+      'Open Interpreter CLI. Reads TOML [mcp_servers.trace] from ~/.openinterpreter/config.toml or .openinterpreter/config.toml in a trusted project.',
+    format: 'codex-toml',
+    pickup: 'restart-session',
+    globalPath: homePath('.openinterpreter', 'config.toml'),
+    projectPath: projectPath('.openinterpreter', 'config.toml'),
+  },
+  {
+    name: 'codewhale',
+    label: 'Codewhale', // i18n-exempt
+    description:
+      'Codewhale CLI. Writes ~/.codewhale/mcp.json or a trusted project’s .codewhale/mcp.json, keeping whichever server key (servers or mcpServers) the file already uses and never both.',
+    format: 'codewhale-json',
+    pickup: 'restart-session',
+    globalPath: (ctx) => {
+      const explicit =
+        ctx.env.CODEWHALE_MCP_CONFIG?.trim() || ctx.env.DEEPSEEK_MCP_CONFIG?.trim();
+      if (explicit) return explicit;
+      return preferExisting(
+        ctx,
+        [
+          ctx.join(ctx.home, '.codewhale', 'mcp.json'),
+          ctx.join(ctx.home, '.deepseek', 'mcp.json'),
+        ],
+        ctx.join(ctx.home, '.codewhale', 'mcp.json'),
+      );
+    },
+    projectPath: projectPath('.codewhale', 'mcp.json'),
+    noCwd: true,
+  },
+  {
+    name: 'autohand',
+    label: 'Autohand Code', // i18n-exempt
+    description:
+      'Autohand Code CLI. Stores MCP servers as entries in mcp.servers in ~/.autohand/config.json (or $AUTOHAND_HOME/config.json) or .autohand/config.json in a project.',
+    format: 'autohand-json',
+    pickup: 'restart-session',
+    globalPath: (ctx) =>
+      ctx.join(
+        ctx.env.AUTOHAND_HOME?.trim() || ctx.join(ctx.home, '.autohand'),
+        'config.json',
+      ),
+    projectPath: projectPath('.autohand', 'config.json'),
+    noCwd: true,
+  },
+  {
+    name: 'memcode',
+    label: 'Memcode', // i18n-exempt
+    description:
+      'Memcode CLI. Reads standard mcpServers JSON from ~/.memcode/mcp.json; user-level only here because its project .mcp.json is shared with other clients.',
+    format: 'mcp-servers',
+    pickup: 'restart-session',
+    alwaysGlobal: true,
+    globalPath: homePath('.memcode', 'mcp.json'),
   },
   {
     name: 'trae',

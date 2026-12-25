@@ -278,8 +278,10 @@ Not started (unchanged TS). Contracts to preserve when porting (WP-H/I/K):
 - Launcher shim `~/.trace/bin/trace` + `~/.trace/launcher.env`
   (`scripts/postinstall-control-plane.mjs`), `proxy-entry.ts` thin proxy
   (~73 MB RSS session vs full local session).
-- 21 MCP client config formats and 10 resources; Electron app IPC/HTTP —
-  out of scope until the core parity gates pass.
+- The live MCP client registry (`packages/app/src/shared/mcp-detector-registry.ts`)
+  and its writers are the source of truth for client configs; the Rust WP-K
+  port covers a 21-client snapshot of it — plus 10 resources; Electron app
+  IPC/HTTP — out of scope until the core parity gates pass.
 
 ---
 
@@ -303,7 +305,7 @@ WP-G/H/I (surface + daemon) → WP-J/K/L (AI/packaging/conformance).
 | **WP-H** | CLI parity: remaining `trace` subcommands, config discovery (`.trace-mcp.json` etc.), hooks, status/repair, daemon client commands | `trace-cli/src/commands/*.rs` | WP-0 | CLI golden help/behavior tests |
 | **WP-I** | HTTP daemon: `trace serve-http` on `127.0.0.1:3741`, shared project registry, `X-Trace-Project`, proxy/session modes, lockfiles, supervision, health | new `trace-daemon` crate + `trace-mcp/src/http.rs` | WP-0, WP-A | Multi-client integration test; stdio + HTTP answer identically |
 | **WP-J** | AI/embeddings behind feature flags (`ort`/ONNX or external TS sidecar), lazy background pipeline, sqlite-vec, summaries | new `trace-ai` crate (feature-gated) | WP-A | Off by default; no ONNX in default build; feature test optional |
-| **WP-K** | Client configs (21 formats), launcher shim/`launcher.env`, release packaging/signing, Electron/server-payload hooks | `trace-cli/src/clients/*`, `ops/`, packaging scripts | WP-H/I | Config snapshot per client; install smoke |
+| **WP-K** | Client configs (21-client WP-K snapshot; live list in `packages/app/src/shared/mcp-detector-registry.ts`), launcher shim/`launcher.env`, release packaging/signing, Electron/server-payload hooks | `trace-cli/src/clients/*`, `ops/`, packaging scripts | WP-H/I | Config snapshot per client; install smoke |
 | **WP-L** | Conformance harness: replay TS-recorded wire fixtures (`scripts/record-wire-fixtures.ts`), differential TS-vs-Rust runs on shared fixture repos, recall/benchmark gates | `rust/conformance/**`, contract files | WP-0 onward | CI job comparing normalized outputs; perf gate (`≥2–3×` hot path per research) |
 
 Suggested swarm start order: **WP-A, WP-B1..B4, WP-C, WP-D** in parallel
