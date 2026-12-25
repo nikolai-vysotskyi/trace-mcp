@@ -11,7 +11,7 @@ import { getFeatureContext } from '../../navigation/context.js';
 import { getContextBundle } from '../../navigation/context-bundle.js';
 import { buildNegativeEvidence } from '../../shared/evidence.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
-import { OutputFormatSchema, encodeResponse } from '../../_common/output-format.js';
+import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
 import { withRecallTimeout } from '../../../utils/recall-timeout.js';
 import { markToolConsultation } from '../../../server/consultation-markers.js';
 
@@ -161,7 +161,7 @@ export function registerContextTools(server: McpServer, ctx: ServerContext): voi
         .describe('Max tokens for assembled context (default 4000)'),
       detail_level: DetailLevelSchema,
       output_format: OutputFormatSchema.describe(
-        '"json" (default, structured items), "markdown" (fenced code blocks, ~15-20% cheaper), or "toon" (lossless, 30-60% fewer tokens).',
+        '"json" (default, structured items), "markdown" (fenced code blocks), "toon" (lossless), or "auto" (TOON when ≥15% smaller).',
       ),
     },
     async ({ description, token_budget, detail_level, output_format }) => {
@@ -189,10 +189,16 @@ export function registerContextTools(server: McpServer, ctx: ServerContext): voi
         },
       );
       if ('degraded' in result && result.degraded === true) {
-        if (output_format === 'toon') {
-          return { content: [{ type: 'text', text: encodeResponse(result, 'toon') }] };
-        }
-        return { content: [{ type: 'text', text: jh('get_feature_context', result) }] };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: encodeToolResponse(result, output_format, () =>
+                jh('get_feature_context', result),
+              ),
+            },
+          ],
+        };
       }
       if (result.items.length === 0) {
         const stats = store.getStats();
@@ -205,10 +211,16 @@ export function registerContextTools(server: McpServer, ctx: ServerContext): voi
             'get_feature_context',
           ),
         };
-        if (output_format === 'toon') {
-          return { content: [{ type: 'text', text: encodeResponse(enriched, 'toon') }] };
-        }
-        return { content: [{ type: 'text', text: jh('get_feature_context', enriched) }] };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: encodeToolResponse(enriched, output_format, () =>
+                jh('get_feature_context', enriched),
+              ),
+            },
+          ],
+        };
       }
       // FeatureContextItem carries the path as `filePath`; enrichItemsWithFreshness
       // keys off `file`. Provide it so per-item freshness actually resolves instead
@@ -263,10 +275,16 @@ export function registerContextTools(server: McpServer, ctx: ServerContext): voi
         };
         return { content: [{ type: 'text', text: jh('get_feature_context', mdPayload) }] };
       }
-      if (output_format === 'toon') {
-        return { content: [{ type: 'text', text: encodeResponse(payload, 'toon') }] };
-      }
-      return { content: [{ type: 'text', text: jh('get_feature_context', payload) }] };
+      return {
+        content: [
+          {
+            type: 'text',
+            text: encodeToolResponse(payload, output_format, () =>
+              jh('get_feature_context', payload),
+            ),
+          },
+        ],
+      };
     },
   );
 }

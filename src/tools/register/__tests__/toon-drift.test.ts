@@ -163,4 +163,12 @@ describe('TOON output_format drift guardrail', () => {
     ].sort();
     expect(toonEnabled).toEqual(expected);
   });
+
+  it('every tool that accepts output_format=toon also accepts output_format=auto', () => {
+    const missingAuto = tools
+      .filter((t) => acceptsToon(t.schemaShape.output_format))
+      .filter((t) => !t.schemaShape.output_format?.safeParse('auto').success)
+      .map((t) => t.name);
+    expect(missingAuto).toEqual([]);
+  });
 });

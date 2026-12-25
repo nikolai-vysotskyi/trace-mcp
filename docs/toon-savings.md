@@ -2,7 +2,7 @@
 title: "TOON Output Format — Measured Token Savings on Real Tool Calls"
 description: "Real-world token measurements for trace-mcp's TOON (Token-Oriented Object Notation) output format across tabular MCP tool responses."
 category: benchmarks
-updated: 2026-10-19
+updated: 2026-12-25
 ---
 
 # TOON Token Savings — Measured
@@ -58,6 +58,94 @@ accepted in the schema — the per-tool `toon` parameter is listed with each
 tool in the [tools reference](tools-reference.md). To see what the encoding is
 worth on your own traffic rather than on this corpus, `get_real_savings` and
 `get_optimization_report` report it per session ([analytics](analytics.md)).
+
+## Auto mode — `output_format: "auto"`
+
+TOON wins on tabular payloads and loses on nested/list-mode ones, so asking
+every caller to know which tool is which is brittle. `output_format: "auto"` is
+a per-call mode in the shared encoder (`src/tools/_common/output-format.ts`)
+that encodes the **whole payload** both ways and emits TOON only when the TOON
+text is at most **85% of the compact JSON text's UTF-8 byte length** (i.e. saves
+≥15% bytes); otherwise it returns JSON unchanged. `_meta`, `error` and envelope
+fields are part of both candidates and are never stripped to win the size test.
+The threshold uses an integer comparison (`toon * 100 <= json * 85`) so the
+exact 85% boundary is deterministic. TOON encoding errors fall back to JSON
+exactly like the existing `"toon"` path.
+
+- The default stays `json`; `"toon"` still forces TOON; `"auto"` is opt-in.
+- All 13 tools that accept `output_format: "toon"` accept `"auto"` through the
+  same `OutputFormatSchema` (`search`, `get_outline`, `get_feature_context`,
+  and the ten analysis/git/memory/session keepers). The three navigation tools
+  that branch on the format route `"auto"` through the shared encoder too.
+- No global config/env default was added in this change, so default behaviour
+  is unchanged.
+- For `search`, `get_outline` and `get_feature_context` the JSON output goes
+  through the server's `jh` helper (`sanitizeValue`, `_hints`, budget notices,
+  null stripping). `auto` compares TOON against that **actual JSON text** and,
+  when JSON wins (or TOON encoding fails), returns it verbatim: an `auto` reply
+  that does not pick TOON is byte-for-byte identical to `"json"`, and one that
+  picks TOON is byte-for-byte the `"toon"` reply. The other ten tools' JSON
+  path is `JSON.stringify`, so their fallback is unchanged.
+
+### Measured on the committed fixture — bytes, not user tokens
+
+Script: [`scripts/bench-toon-auto.ts`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/scripts/bench-toon-auto.ts).
+It runs the real registered handlers in-process against an isolated copy of the
+46-file [`benchmarks/token-economy/fixtures/sample-repo`](https://github.com/nikolai-vysotskyi/trace-mcp/tree/master/benchmarks/token-economy/fixtures/sample-repo)
+(temp `TRACE_MCP_DATA_DIR`, no daemon, no live `~/.trace`), captures the JSON
+payload, normalizes the temp root to `<ROOT>`, and re-encodes the **same
+payload** as JSON, TOON (forced), and `auto`.
+
+> **These are UTF-8 byte counts on fixture payloads, not user-token
+> measurements.** Actual token savings depend on the consumer tokenizer. Six of
+> the nine tools below (`find_usages`, `get_task_context` pack, `get_symbol`,
+> `get_change_impact`, `get_dead_code`, `search_text`) do not currently declare
+> `output_format` in their schema, so their rows are a forecast from re-encoding
+> the returned JSON payload; `search`, `get_outline`, and `get_untested_symbols`
+> declare `output_format`. On a live server `search`/`get_outline` JSON goes
+> through `jh` (hints, budget notices, null stripping); the hints and notices
+> dominate on this fixture, so the decisions above stand.
+
+| tool | scenario | items | json_bytes | toon_bytes | ratio (toon/json) | toon mode | auto | auto_bytes | bytes_saved |
+|---|---|---:|---:|---:|---:|:---:|:---:|---:|---:|
+| `search` | search query=token limit=20 | 4 | 1267 | 960 | 0.758 | table | toon | 960 | 307 |
+| `get_outline` | get_outline src/auth.ts | 13 | 2470 | 1605 | 0.650 | table | toon | 1605 | 865 |
+| `find_usages` | find_usages symbol_id=signToken | 34 | 11162 | 6856 | 0.614 | list | toon | 6856 | 4306 |
+| `get_task_context` | mode=pack task=change token signing behavior | 20 | 10266 | 9413 | 0.917 | table | json | 10266 | 0 |
+| `get_symbol` | get_symbol signToken | 1 | 346 | 325 | 0.939 | list | json | 346 | 0 |
+| `get_change_impact` | get_change_impact file_path=src/token.ts | 25 | 11260 | 11033 | 0.980 | table | json | 11260 | 0 |
+| `get_dead_code` | default multi-signal | 25 | 11545 | 6649 | 0.576 | list | toon | 6649 | 4896 |
+| `get_untested_symbols` | default all_symbols | 59 | 13523 | 9536 | 0.705 | table | toon | 9536 | 3987 |
+| `search_text` | query=signToken grouping=by_file | 25 | 6716 | 8060 | 1.200 | list | json | 6716 | 0 |
+| **TOTAL** | 9 scenarios | — | **68555** | **54437** | **0.794** | — | — | **54194** | **14361** |
+
+Auto picked TOON on **5 of 9** scenarios and saved **14,361 bytes (20.9% of
+JSON)** in aggregate. Forcing TOON on all nine would be 54,437 bytes (14,118
+saved, 20.6%) — auto is smaller in total because it keeps `search_text` as JSON
+instead of paying its 1.20× list-mode regression, and it also keeps JSON where
+TOON's win is under the 15% cutoff (`get_task_context` pack 0.917, `get_symbol`
+0.939, `get_change_impact` 0.980).
+
+Shape findings (consistent with the earlier self-index measurements above):
+
+- **Table-mode payloads win** (`search`, `get_outline`,
+  `get_untested_symbols`). They clear the 85% cutoff comfortably.
+- **`search_text` remains a list-mode loser** (`context[]`/nested `hits[]`), so
+  auto returns JSON; it was not reshaped in this change.
+- **Pack/impact/single-source payloads stay JSON** — their TOON encoding is
+  only 2–8% smaller, under the 15% threshold, so paying decode/read overhead for
+  TOON is not worth it.
+- **`find_usages` and `get_dead_code` can still land in list mode and win by
+  bytes on a small fixture** (repetitive rows), while the earlier 567-reference
+  self-index run measured `find_usages` at −8.4% bytes. Auto handles both
+  outcomes without a per-tool decision: TOON when the bytes prove it, JSON
+  otherwise. No payload scalarisation/reshape was added to either tool.
+
+Run it:
+
+```bash
+pnpm exec tsx scripts/bench-toon-auto.ts
+```
 
 ## Why we removed TOON from 4 tools
 

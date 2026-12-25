@@ -592,7 +592,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-10-19</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/toon-savings.html">TOON Output Format — Measured Token Savings on Real Tool Calls</a></h3>
 <p class="article-card-desc">Real-world token measurements for trace-mcp&#39;s TOON (Token-Oriented Object Notation) output format across tabular MCP tool responses.</p>
