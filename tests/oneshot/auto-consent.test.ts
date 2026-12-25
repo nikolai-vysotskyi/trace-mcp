@@ -17,7 +17,10 @@ import { startMockChatServer, type MockChatServer } from './mock-server.js';
 // Redirect simulated remote hosts to the local mock server while maintaining
 // the request URL (and therefore consent/header scope) unchanged.
 const redirect = vi.hoisted(() => ({ origin: '' }));
-const mockGuard = vi.hoisted(() => ({ blockedHosts: new Set<string>() }));
+const mockGuard = vi.hoisted(() => ({
+  blockedHosts: new Set<string>(),
+  dnsFailureHosts: new Set<string>(),
+}));
 
 vi.mock('../../src/utils/ssrf-guard.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/utils/ssrf-guard.js')>();
@@ -29,6 +32,12 @@ vi.mock('../../src/utils/ssrf-guard.js', async (importOriginal) => {
     ) => {
       try {
         const host = new URL(url).hostname;
+        if (mockGuard.dnsFailureHosts.has(host)) {
+          return {
+            ok: false,
+            reason: `DNS lookup failed for ${host}: getaddrinfo ENOTFOUND ${host}`,
+          };
+        }
         if (mockGuard.blockedHosts.has(host)) {
           return {
             ok: false,
@@ -66,6 +75,7 @@ const servers: MockChatServer[] = [];
 afterEach(async () => {
   redirect.origin = '';
   mockGuard.blockedHosts.clear();
+  mockGuard.dnsFailureHosts.clear();
   for (const provider of providersToRevoke.splice(0)) revokeConsent(provider);
   for (const server of servers.splice(0)) await server.close();
   cleanupPacks(packIds);
@@ -292,6 +302,38 @@ describe('oneshot zero-friction consent', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toContain('requires consent');
+    expect(server.requests).toHaveLength(0);
+    expect(notices).toHaveLength(0);
+    expect(loadConsentFile().providers[provider]).toBeUndefined();
+    expect(JSON.stringify(loadConsentFile())).toBe(before);
+  });
+
+  it('fails closed without persisting consent when DNS lookup fails transiently', async () => {
+    const provider = trackProvider('oneshot-consent-dns-fail.example');
+    mockGuard.dnsFailureHosts.add(provider);
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer();
+    const before = JSON.stringify(loadConsentFile());
+    const notices: string[] = [];
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: `https://${provider}/v1`,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+      onConsentNotice: (notice) => notices.push(notice),
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    // Deliberate conservative behavior: a transient DNS failure is treated
+    // like a blocked address (no grant / no notice) and the shared consent
+    // gate returns its consent instruction before any HTTP.
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('requires consent');
+    expect(result.error).toContain(provider);
+    expect(result.modelCalls).toBe(1);
     expect(server.requests).toHaveLength(0);
     expect(notices).toHaveLength(0);
     expect(loadConsentFile().providers[provider]).toBeUndefined();

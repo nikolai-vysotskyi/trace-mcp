@@ -267,7 +267,10 @@ export interface OneshotConsentResolution {
  * and the run proceeds; pass `persist: false` (`--no-consent-persist`) to
  * proceed without writing. The SSRF guard still runs on the actual fetch, and
  * URLs/hosts that resolve to blocked private/metadata addresses are never
- * granted (the async DNS-aware guard check runs before persisting).
+ * granted (the async DNS-aware guard check runs before persisting). Transient
+ * DNS lookup failures are treated the same way: fail closed, persist no
+ * grant, and let the shared explicit gate report the consent instruction
+ * until a retry resolves the host.
  */
 export async function ensureOneshotOutboundConsent(
   baseUrl: string,
@@ -283,7 +286,8 @@ export async function ensureOneshotOutboundConsent(
   }
   // Do not persist a grant for an endpoint the SSRF guard rejects outright
   // (metadata IPs, hosts resolving to private/metadata addresses, disallowed
-  // schemes): let the request fail instead of recording consent.
+  // schemes, or a transient DNS failure): fail closed and let the explicit
+  // gate/request error instead of recording consent.
   const guard = await checkOutboundUrl(baseUrl, { allowPrivateNetworks: false });
   if (!guard.ok) {
     return { local: false, autoApproved: false, persisted: false, provider };
