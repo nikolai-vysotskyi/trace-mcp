@@ -12,7 +12,8 @@ export interface UpdateCheckResult {
   available: boolean;
   current?: string;
   latest?: string;
-  lastChecked: number;
+  /** Optional: the GitHub fallback can report the cached check time, which may be unset. */
+  lastChecked?: number;
   error?: string;
   updateChannelUnavailable?: boolean;
 }
