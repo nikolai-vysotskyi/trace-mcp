@@ -37,15 +37,18 @@ pub const DEFAULT_DEBOUNCE_MS: u64 = 300;
 /// Default polling scan cadence (ms) for the snapshot watcher. Small trees
 /// are polled at this base cadence; larger trees back off adaptively.
 pub const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
-/// Ceiling for the adaptive poll interval (ms).
+/// Ceiling for the file-count adaptive poll interval (ms). The walk-duration
+/// floor is not clamped here: a slow walk always leaves idle time between
+/// scans (see [`adaptive_poll_interval_ms`]).
 pub const MAX_ADAPTIVE_POLL_INTERVAL_MS: u64 = 30_000;
 /// Ceiling for idle backoff on unchanged trees (ms).
 pub const MAX_IDLE_POLL_INTERVAL_MS: u64 = 10_000;
 /// Number of consecutive unchanged scans that double the poll interval before
 /// the idle ceiling is reached (base × 16).
 const IDLE_BACKOFF_MAX_SHIFT: u32 = 4;
-/// A walk that took `d` ms sets a floor of `d * factor` before the next scan
-/// so each watcher stays well below one core of walk duty.
+/// A walk that took `d` ms sets an uncapped floor of `d * factor` before the
+/// next scan so each watcher stays well below one core of walk duty, even
+/// when one walk takes longer than the file-count ceiling.
 const WALK_DURATION_POLL_FACTOR: u64 = 10;
 /// `(max_files, multiplier)` tiers for scaling the configured base interval.
 const POLL_INTERVAL_TIERS: &[(usize, u64)] = &[(1_000, 1), (10_000, 2), (25_000, 5), (50_000, 10)];
@@ -674,9 +677,11 @@ impl StormBreaker {
 ///
 /// Small trees keep the configured base interval (1 s by default). Larger
 /// trees scale by [`POLL_INTERVAL_TIERS`] (`5x` around 25k files, `20x` above
-/// 50k), and a walk that took `last_walk_ms` imposes a `10x` floor. The result
-/// is bounded by [`MAX_ADAPTIVE_POLL_INTERVAL_MS`] (30 s) while always
-/// honoring a configured base interval larger than that ceiling.
+/// 50k), capped at [`MAX_ADAPTIVE_POLL_INTERVAL_MS`] (30 s). A walk that took
+/// `last_walk_ms` imposes a `10x` duration floor that is deliberately not
+/// clamped to that ceiling: clamping it below the walk time re-walked a slow
+/// tree almost continuously and pinned one CPU core. The configured base
+/// interval is always a floor, even above the 30 s ceiling.
 pub fn adaptive_poll_interval_ms(
     base_interval_ms: u64,
     file_count: usize,
@@ -687,10 +692,10 @@ pub fn adaptive_poll_interval_ms(
         .find(|(max_files, _)| file_count <= *max_files)
         .map(|(_, multiplier)| *multiplier)
         .unwrap_or(POLL_INTERVAL_ABOVE_TIERS_MULTIPLIER);
-    let by_count = base_interval_ms.saturating_mul(multiplier);
-    let by_duration = last_walk_ms.saturating_mul(WALK_DURATION_POLL_FACTOR);
     let cap = MAX_ADAPTIVE_POLL_INTERVAL_MS.max(base_interval_ms);
-    by_count.max(by_duration).min(cap).max(base_interval_ms)
+    let by_count = base_interval_ms.saturating_mul(multiplier).min(cap);
+    let by_duration = last_walk_ms.saturating_mul(WALK_DURATION_POLL_FACTOR);
+    by_count.max(by_duration).max(base_interval_ms)
 }
 
 /// Back off the poll cadence for an unchanged tree.
@@ -1733,11 +1738,32 @@ mod tests {
         assert_eq!(adaptive_poll_interval_ms(1_000, 23_657, 0), 5_000);
         assert_eq!(adaptive_poll_interval_ms(1_000, 50_000, 0), 10_000);
         assert_eq!(adaptive_poll_interval_ms(1_000, 100_000, 0), 20_000);
-        // A slow walk imposes a 10x duration floor, capped at 30 s.
+        // File-count tiers are capped at 30 s.
+        assert_eq!(adaptive_poll_interval_ms(1_000, 10_000_000, 0), 20_000);
+        assert_eq!(adaptive_poll_interval_ms(5_000, 10_000_000, 0), 30_000);
+        // A slow walk imposes a 10x duration floor that is not clamped to the
+        // file-count ceiling.
         assert_eq!(adaptive_poll_interval_ms(1_000, 100, 1_500), 15_000);
-        assert_eq!(adaptive_poll_interval_ms(1_000, 100, 5_000), 30_000);
+        assert_eq!(adaptive_poll_interval_ms(1_000, 100, 5_000), 50_000);
         // The configured base is always a floor (even above the 30 s cap).
         assert_eq!(adaptive_poll_interval_ms(60_000, 100, 0), 60_000);
+    }
+
+    #[test]
+    fn slow_walk_poll_interval_is_not_clamped_to_the_file_count_ceiling() {
+        // Observed in production: a multi-root container tree whose watcher
+        // scan took ~97 s while only ~2.7k files were watch-eligible. The
+        // 30 s ceiling turned the walk-duration floor into a near-continuous
+        // re-walk loop that pinned one CPU core.
+        let walk_ms = 97_000;
+        let interval = adaptive_poll_interval_ms(1_000, 2_693, walk_ms);
+        assert_eq!(interval, walk_ms * WALK_DURATION_POLL_FACTOR);
+        // Idle backoff never shortens the duration floor.
+        assert_eq!(idle_poll_interval_ms(interval, 1_000, 4), interval);
+        // Walk duty stays at or below 1/10 of wall time (one core not pinned).
+        assert!(walk_ms * 100 / interval <= 100 / WALK_DURATION_POLL_FACTOR);
+        // Even a walk just over the ceiling leaves proportional idle time.
+        assert_eq!(adaptive_poll_interval_ms(1_000, 100, 31_000), 310_000);
     }
 
     #[test]
@@ -1791,7 +1817,7 @@ mod tests {
         assert_eq!(window.median_ms(), 5_000);
         assert_eq!(
             adaptive_poll_interval_ms(1_000, 100, window.median_ms()),
-            30_000
+            50_000
         );
     }
 
