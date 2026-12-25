@@ -1,0 +1,1515 @@
+{
+  "schema": "oneshot-runner-bench/v1",
+  "measuredAt": "2026-12-25",
+  "timezone": "Asia/Dubai",
+  "description": "Structured copy of the measured trace-mcp one-shot runner benchmark (rc.10) and its rc.6 baselines: Nokia 3310 greenfield task (plain n=3; zodchi planned n=2, 0/2 succeeded due to upstream 300 s model timeouts) and Scenario C existing-repo Laravel comprehension/edit prompts at default 16k and 8k pack budgets (n=3 per cell).",
+  "provenance": {
+    "runnerVersion": "4.0.0-rc.10",
+    "masterCommit": "2e11e9c1e",
+    "model": "opencode-go/deepseek-v4.1-flash#low",
+    "modelName": "deepseek-v4.1-flash",
+    "effort": "low",
+    "endpoint": "https://opencode.ai/inference/go/openai/v1",
+    "sourceDocuments": [
+      "Official rc.10 headless one-shot runner results (installed CLI 4.0.0-rc.10, master 2e11e9c1e)",
+      "rc.6 Scenario C same-session WITHOUT and agentic WITH baselines (carried forward unchanged from results-rc8.json)",
+      "rc.6 Nokia agentic WITH and fresh WITHOUT baselines (carried forward unchanged from results-rc8.json)",
+      "Zodchi external published reference (different harness, model and baseline)"
+    ],
+    "runCollections": {
+      "runnerScenarioC": "C_p2_fixed_with_r50..r52 (p2@16000), C_p2_fixed_with_r53..r55 (p2@8000), C_p1_fixed_with_r56..r58 (p1@16000), C_p1_fixed_with_r59..r61 (p1@8000)",
+      "runnerNokia": "O_plain_runner_r1..r3_rc10 (plain, n=3); O_zodchi_runner_r1..r2_rc10 (zodchi, planned n=2, 0/2 succeeded: both attempts and retries timed out at 300 s with 0 tokens and no files)",
+      "rc6ScenarioC": "C_p1_prefix_without_r5, C_p2_prefix_without_r5, C_p1_fixed_with_r5, C_p2_fixed_with_r5",
+      "rc6Nokia": "O_plain_without_r1_rc6, O_plain_with_r1_rc6, O_plain_with_r2_rc6, O_zodchi_without_r1_rc6, O_zodchi_with_r1_rc6",
+      "archivedNokia": "A_without_r2"
+    },
+    "isolation": "Every run used isolated HOME/TMPDIR/proj and run-local TRACE_MCP_DATA_DIR=TRACE_MCP_HOME=<run>/trace, TRACE_MCP_NO_DAEMON=1, TRACE_MCP_DAEMON_PORT=39999; live ~/.trace task_packs/verify_logs were unchanged before/after and the live daemon was not called."
+  },
+  "tokenAccounting": {
+    "formula": "total = prompt + output + reasoning",
+    "prompt": "provider-reported total input tokens (fresh input + cache_read + cache_write)",
+    "inputFresh": "uncached input tokens reported by the provider",
+    "output": "provider output tokens excluding reasoning",
+    "reasoning": "provider reasoning tokens reported separately",
+    "completion": "output + reasoning",
+    "savingsFormula": "savedPct = (baselineTotal - armTotal) / baselineTotal * 100; positive means fewer tokens than the baseline",
+    "note": "Runner runs have cacheRead=0 (no cached prefix). rc.6 agentic runs include cacheRead in prompt. All totals are provider-reported."
+  },
+  "methodology": {
+    "runner": "trace-mcp oneshot (4.0.0-rc.10, with the pack-selection fix: full edit-target controller at 16k, response tail retained at 8k, full test file at both budgets): builds a deterministic get_task_context(mode:\"pack\") task pack, makes one OpenAI-compatible /chat/completions call (no tools/history), parses JSON patch/answer, verifies with verify_patch(apply_on_pass:true) in an isolated copy, and on ok:false retries with only a compact error (<=~400 tokens) up to attempts. --mode answer is one plain-text call with no verify.",
+    "model": "Same model and effort for every arm: opencode-go/deepseek-v4.1-flash#low.",
+    "scenarioC": "Existing Laravel repo snapshot (626 files): p1 comprehension (read-only, no verify), p2 edit with verify_patch apply. Same-session fresh rc.6 WITHOUT baseline (r5) per prompt; default pack budget 16k and alternate 8k; n=3 per prompt per budget (12 runner runs).",
+    "nokia": "Greenfield empty repo (Nokia 3310 Snake/SMS/ringtone): plain prompt (198 bytes) and zodchi prompt (560 bytes, 362-byte preamble + task). Same-variant fresh rc.6 WITHOUT baseline; archived A_without_r2 plain baseline; rc.6 agentic WITH arm shown for context. Plain n=3; zodchi planned n=2 but 0/2 succeeded (both first attempts and single retries hit the runner 300 s model timeout, 0 tokens, no files).",
+    "sample": {
+      "scenarioCRunner": {
+        "p1": 3,
+        "p2": 3,
+        "budgets": [16000, 8000]
+      },
+      "nokiaRunner": {
+        "plain": 3,
+        "zodchi": 2,
+        "zodchiSucceeded": 0
+      },
+      "rc6Baselines": "Scenario C n=1 per prompt and variant; Nokia plain n=1 fresh WITHOUT, n=2 agentic WITH; zodchi n=1 fresh WITHOUT and n=1 agentic WITH (0 trace calls); archived plain n=1."
+    },
+    "caveats": [
+      "Small samples: n=3 per Scenario C cell, n=3 Nokia plain, n=2 zodchi (0/2 succeeded). Single model (deepseek-v4.1-flash) and low effort only; small deltas are not statistically settled.",
+      "Reasoning tokens vary widely (Scenario C p2@8k 3,652-8,318; Nokia plain 30,480-85,545), driving run-to-run spread.",
+      "Nokia plain n=3 mean 63,790.67 is higher than the rc.8 official mean 38,606.67 (+65.23%) on this sample. Run r3 (98,858; 85,545 reasoning; 2 model calls; 519.42 s) and r2 (51,311; first attempt timed out at 300 s, single retry succeeded) pull the mean above the median 51,311. Savings vs WITHOUT remain 96.77% fresh / 97.73% archived because the baselines are 1,972,823 / 2,804,344.",
+      "Nokia zodchi 0/2: both planned runs failed every attempt at the runner 300 s model-request timeout with 0 tokens and no files. No rc.10 zodchi token-savings number is reported; the prior rc.8 zodchi mean was 44,366.5 (n=2). These are upstream model latency/timeout failures, not pack or eval failures; no 429/quota or HTTP 5xx occurred.",
+      "Scenario C p2@8k r53/r54 used 2 model calls / 2 verify attempts (total 22,803 / 22,594); r55 succeeded on 1 call (10,663). Only the final successful verify wrote attempt-1.log. Prompt mean includes both calls on retried runs.",
+      "rc.9 measurements were held after an A/B check found pack v2 truncation regressed two Scenario C quality cells; rc.10 fixes selection and passes all four Scenario C cells 3/3.",
+      "Runner was invoked as a CLI (harness -> CLI -> model -> verify_patch); no harness system prompt/tool schema/history is counted because none is sent. Not comparable token-by-token with agentic runs beyond \"tokens billed to the model\".",
+      "Static eval only: Scenario C static strings/conditions + php -l; Nokia expected files + keywords + node --check; no browser/PHPUnit/DB execution (same limitation as rc.8/rc.9). verify_patch only proves the patch applies and syntax-checks changed files.",
+      "rc.6 plain fresh WITHOUT baseline static_pass=false (single-file index.html); archived A_without_r2 is the static-passing plain baseline. Both are reported.",
+      "rc.6 zodchi WITH made 0 trace-mcp calls, so its savings are not attributable to trace-mcp.",
+      "rc.6 Nokia plain WITH r1 is a token outlier (7,713,983, 39 steps); n=2 plain.",
+      "Zodchi published reference numbers use a different model (GPT-6.x), harness (Codex CLI), prompt constraints, baseline (three stubs, 55-128k low cells) and hidden gateway context; they are external and not apples-to-apples."
+    ]
+  },
+  "comparisons": {
+    "scenarioC": {
+      "runnerMeasurement": "rc10",
+      "baselineMeasurement": "rc6",
+      "baselineByTask": {
+        "p1": "C_p1_prefix_without_r5",
+        "p2": "C_p2_prefix_without_r5"
+      },
+      "defaultBudget": 16000,
+      "alternateBudget": 8000
+    },
+    "nokia": {
+      "runnerMeasurement": "rc10",
+      "freshBaselineByVariant": {
+        "plain": "O_plain_without_r1_rc6",
+        "zodchi": "O_zodchi_without_r1_rc6"
+      },
+      "archivedBaseline": "A_without_r2",
+      "agenticWithMeasurement": "rc6"
+    }
+  },
+  "suites": {
+    "scenario-c": {
+      "description": "Existing-code Laravel repo (626 files): p1 comprehension and p2 edit with verify_patch.",
+      "taskTypes": {
+        "p1": {
+          "type": "comprehension",
+          "verify": "n/a (answer mode)"
+        },
+        "p2": {
+          "type": "edit",
+          "verify": "verify_patch apply_on_pass:true; php -l on changed files"
+        }
+      },
+      "baselines": [
+        {
+          "id": "C_p1_prefix_without_r5",
+          "suite": "scenario-c",
+          "measurement": "rc6",
+          "arm": "without",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 5,
+          "tokens": {
+            "prompt": 96262,
+            "inputFresh": 20230,
+            "cacheRead": 76032,
+            "cacheWrite": 0,
+            "output": 1639,
+            "reasoning": 209,
+            "completion": 1848,
+            "total": 98110
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "10/11",
+            "missed": ["event_lead_model"]
+          },
+          "wallSec": 19.89,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 7,
+          "toolCalls": 8,
+          "traceCallsByTool": {},
+          "guardBlocks": 0
+        },
+        {
+          "id": "C_p1_fixed_with_r5",
+          "suite": "scenario-c",
+          "measurement": "rc6",
+          "arm": "agentic-with",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 5,
+          "tokens": {
+            "prompt": 176983,
+            "inputFresh": 30039,
+            "cacheRead": 146944,
+            "cacheWrite": 0,
+            "output": 1875,
+            "reasoning": 1204,
+            "completion": 3079,
+            "total": 180062
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "10/11",
+            "missed": ["event_lead_model"]
+          },
+          "wallSec": 32.32,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 8,
+          "toolCalls": 10,
+          "traceCallsByTool": {
+            "get_symbol": 4,
+            "get_task_context": 1,
+            "search": 5
+          },
+          "guardBlocks": 0
+        },
+        {
+          "id": "C_p2_prefix_without_r5",
+          "suite": "scenario-c",
+          "measurement": "rc6",
+          "arm": "without",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 5,
+          "tokens": {
+            "prompt": 163532,
+            "inputFresh": 24524,
+            "cacheRead": 139008,
+            "cacheWrite": 0,
+            "output": 2338,
+            "reasoning": 645,
+            "completion": 2983,
+            "total": 166515
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 30.48,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 12,
+          "toolCalls": 11,
+          "traceCallsByTool": {},
+          "guardBlocks": 0
+        },
+        {
+          "id": "C_p2_fixed_with_r5",
+          "suite": "scenario-c",
+          "measurement": "rc6",
+          "arm": "agentic-with",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 5,
+          "tokens": {
+            "prompt": 145856,
+            "inputFresh": 33216,
+            "cacheRead": 112640,
+            "cacheWrite": 0,
+            "output": 2427,
+            "reasoning": 1563,
+            "completion": 3990,
+            "total": 149846
+          },
+          "modelCalls": null,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": 2,
+            "attempts": 1,
+            "source": "rc6 report (verify_patch apply_on_pass:true, attempt 1/3)"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 30.08,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 7,
+          "toolCalls": 11,
+          "traceCallsByTool": {
+            "get_symbol": 4,
+            "get_task_context": 1,
+            "verify_patch": 1
+          },
+          "guardBlocks": 1
+        }
+      ],
+      "runs": [
+        {
+          "id": "C_p2_fixed_with_r50",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 50,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11825,
+            "inputFresh": 11825,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 1263,
+            "reasoning": 2163,
+            "completion": 3426,
+            "total": 15251
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 23.07,
+          "runnerWallMs": 22902,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p2_fixed_with_r51",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 51,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11847,
+            "inputFresh": 11847,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 1215,
+            "reasoning": 2070,
+            "completion": 3285,
+            "total": 15132
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 18.85,
+          "runnerWallMs": 18623,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p2_fixed_with_r52",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 52,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11791,
+            "inputFresh": 11791,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 1376,
+            "reasoning": 2913,
+            "completion": 4289,
+            "total": 16080
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 25.68,
+          "runnerWallMs": 25485,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p2_fixed_with_r53",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 53,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 12442,
+            "inputFresh": 12442,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 2043,
+            "reasoning": 8318,
+            "completion": 10361,
+            "total": 22803
+          },
+          "modelCalls": 2,
+          "attempts": 2,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 61.59,
+          "runnerWallMs": 61380,
+          "rc": 0,
+          "timedOut": false,
+          "note": "2 model calls / 2 verify attempts; only the final successful verify wrote attempt-1.log"
+        },
+        {
+          "id": "C_p2_fixed_with_r54",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 54,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 12442,
+            "inputFresh": 12442,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 2066,
+            "reasoning": 8086,
+            "completion": 10152,
+            "total": 22594
+          },
+          "modelCalls": 2,
+          "attempts": 2,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 64.35,
+          "runnerWallMs": 64164,
+          "rc": 0,
+          "timedOut": false,
+          "note": "2 model calls / 2 verify attempts; only the final successful verify wrote attempt-1.log"
+        },
+        {
+          "id": "C_p2_fixed_with_r55",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p2",
+          "taskType": "edit",
+          "variant": null,
+          "run": 55,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 6136,
+            "inputFresh": 6136,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 875,
+            "reasoning": 3652,
+            "completion": 4527,
+            "total": 10663
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "checks": [
+              {
+                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "ok": true,
+                "exitCode": 0
+              },
+              {
+                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "checksPassed": 11,
+            "checksTotal": 11,
+            "changedFiles": [
+              "app/Http/Controllers/Leads/LeadController.php",
+              "tests/Feature/LeadContactGateTest.php"
+            ],
+            "lintFailures": []
+          },
+          "wallSec": 27.13,
+          "runnerWallMs": 26969,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r56",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 56,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11802,
+            "inputFresh": 11802,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 772,
+            "reasoning": 1147,
+            "completion": 1919,
+            "total": 13721
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "10/11",
+            "missed": ["event_lead_model"]
+          },
+          "wallSec": 14.5,
+          "runnerWallMs": 14311,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r57",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 57,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11802,
+            "inputFresh": 11802,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 1028,
+            "reasoning": 606,
+            "completion": 1634,
+            "total": 13436
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "missed": []
+          },
+          "wallSec": 11.44,
+          "runnerWallMs": 11261,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r58",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 58,
+          "budgetRequested": null,
+          "budgetEffective": 16000,
+          "budgetSource": "default",
+          "tokens": {
+            "prompt": 11802,
+            "inputFresh": 11802,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 840,
+            "reasoning": 526,
+            "completion": 1366,
+            "total": 13168
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "10/11",
+            "missed": ["event_lead_model"]
+          },
+          "wallSec": 10.06,
+          "runnerWallMs": 9870,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r59",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 59,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 5831,
+            "inputFresh": 5831,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 1001,
+            "reasoning": 249,
+            "completion": 1250,
+            "total": 7081
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "10/11",
+            "missed": ["event_lead_model"]
+          },
+          "wallSec": 9.82,
+          "runnerWallMs": 9645,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r60",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 60,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 5831,
+            "inputFresh": 5831,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 761,
+            "reasoning": 822,
+            "completion": 1583,
+            "total": 7414
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "missed": []
+          },
+          "wallSec": 12.75,
+          "runnerWallMs": 12575,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "C_p1_fixed_with_r61",
+          "suite": "scenario-c",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "p1",
+          "taskType": "comprehension",
+          "variant": null,
+          "run": 61,
+          "budgetRequested": 8000,
+          "budgetEffective": 8000,
+          "budgetSource": "cli",
+          "tokens": {
+            "prompt": 5831,
+            "inputFresh": 5831,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 914,
+            "reasoning": 1134,
+            "completion": 2048,
+            "total": 7879
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "score": "11/11",
+            "missed": []
+          },
+          "wallSec": 17.39,
+          "runnerWallMs": 17211,
+          "rc": 0,
+          "timedOut": false
+        }
+      ]
+    },
+    "nokia": {
+      "description": "Greenfield empty-repo Nokia 3310 task (pixel screen, Snake, SMS, ringtone).",
+      "promptVariants": {
+        "plain": {
+          "bytes": 198,
+          "text": "Создайте Nokia 3310 с пиксельным экраном, игрой Змейка, составлением SMS и визуализатором классического рингтона."
+        },
+        "zodchi": {
+          "bytes": 560,
+          "note": "362-byte preamble (index.html/style.css/app.js only, no network) + 198-byte task"
+        }
+      },
+      "baselines": [
+        {
+          "id": "O_plain_without_r1_rc6",
+          "suite": "nokia",
+          "measurement": "rc6",
+          "arm": "without",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 1,
+          "tokens": {
+            "prompt": 1904298,
+            "inputFresh": 66986,
+            "cacheRead": 1837312,
+            "cacheWrite": 0,
+            "output": 23746,
+            "reasoning": 44779,
+            "completion": 68525,
+            "total": 1972823
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": false,
+            "staticPass": false,
+            "passedStatic": 4,
+            "totalStatic": 6,
+            "nodeCheckPass": false,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": false,
+              "app.js": false
+            }
+          },
+          "wallSec": 407.76,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 30,
+          "toolCalls": 29,
+          "traceCallsByTool": {},
+          "guardBlocks": 0,
+          "note": "Single self-contained index.html; expected style.css/app.js missing, static eval 4/6 (kept as-is)."
+        },
+        {
+          "id": "O_plain_with_r1_rc6",
+          "suite": "nokia",
+          "measurement": "rc6",
+          "arm": "agentic-with",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 1,
+          "tokens": {
+            "prompt": 7496672,
+            "inputFresh": 40160,
+            "cacheRead": 7456512,
+            "cacheWrite": 0,
+            "output": 61673,
+            "reasoning": 155638,
+            "completion": 217311,
+            "total": 7713983
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": ["app.js", "index.html", "style.css"],
+            "attempts": 1,
+            "note": "verify_patch apply_on_pass:true, attempt 1; token outlier (39 steps)"
+          },
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 1151.29,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 39,
+          "toolCalls": 47,
+          "traceCallsByTool": {
+            "get_task_context": 1,
+            "verify_patch": 1
+          },
+          "guardBlocks": 4
+        },
+        {
+          "id": "O_plain_with_r2_rc6",
+          "suite": "nokia",
+          "measurement": "rc6",
+          "arm": "agentic-with",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 2,
+          "tokens": {
+            "prompt": 1763072,
+            "inputFresh": 89856,
+            "cacheRead": 1673216,
+            "cacheWrite": 0,
+            "output": 33992,
+            "reasoning": 100578,
+            "completion": 134570,
+            "total": 1897642
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": ["app.js", "index.html", "style.css"],
+            "attempts": 2,
+            "note": "attempt 1 applied; attempt 2 stale"
+          },
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 724.37,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 16,
+          "toolCalls": 25,
+          "traceCallsByTool": {
+            "get_task_context": 1,
+            "search": 1,
+            "verify_patch": 2
+          },
+          "guardBlocks": 1
+        },
+        {
+          "id": "O_zodchi_without_r1_rc6",
+          "suite": "nokia",
+          "measurement": "rc6",
+          "arm": "without",
+          "task": "nokia-3310",
+          "variant": "zodchi",
+          "run": 1,
+          "tokens": {
+            "prompt": 2382183,
+            "inputFresh": 74343,
+            "cacheRead": 2307840,
+            "cacheWrite": 0,
+            "output": 43768,
+            "reasoning": 84096,
+            "completion": 127864,
+            "total": 2510047
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 692.84,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 23,
+          "toolCalls": 24,
+          "traceCallsByTool": {},
+          "guardBlocks": 0
+        },
+        {
+          "id": "O_zodchi_with_r1_rc6",
+          "suite": "nokia",
+          "measurement": "rc6",
+          "arm": "agentic-with",
+          "task": "nokia-3310",
+          "variant": "zodchi",
+          "run": 1,
+          "tokens": {
+            "prompt": 2109364,
+            "inputFresh": 89012,
+            "cacheRead": 2020352,
+            "cacheWrite": 0,
+            "output": 45437,
+            "reasoning": 99839,
+            "completion": 145276,
+            "total": 2254640
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 785.02,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 18,
+          "toolCalls": 22,
+          "traceCallsByTool": {},
+          "guardBlocks": 0,
+          "note": "MCP connected but 0 trace calls; delta not attributable to trace-mcp."
+        },
+        {
+          "id": "A_without_r2",
+          "suite": "nokia",
+          "measurement": "archived",
+          "arm": "without",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 2,
+          "tokens": {
+            "prompt": 2689034,
+            "inputFresh": 38154,
+            "cacheRead": 2650880,
+            "cacheWrite": 0,
+            "output": 34562,
+            "reasoning": 80748,
+            "completion": 115310,
+            "total": 2804344
+          },
+          "modelCalls": null,
+          "attempts": null,
+          "verify": null,
+          "eval": {
+            "pass": null,
+            "staticPassingReference": true,
+            "note": "Legacy eval format (no static_pass flag): 3 files present, canvas + snake/sms/ringtone keywords true; report treats it as the static-passing plain WITHOUT reference.",
+            "paths": ["app.js", "index.html", "style.css"],
+            "nFiles": 3,
+            "totalBytes": 80408,
+            "hasCanvas": true,
+            "kwSnake": true,
+            "kwSms": true,
+            "kwRingtone": true
+          },
+          "wallSec": 880.68,
+          "rc": 0,
+          "timedOut": false,
+          "steps": 25,
+          "toolCalls": 25,
+          "traceCallsByTool": {},
+          "guardBlocks": 0
+        }
+      ],
+      "runs": [
+        {
+          "id": "O_plain_runner_r1_rc10",
+          "suite": "nokia",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 1,
+          "promptBytes": 198,
+          "budgetRequested": null,
+          "budgetEffective": 3000,
+          "budgetSource": "pack-create-default",
+          "tokens": {
+            "prompt": 297,
+            "inputFresh": 297,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 10426,
+            "reasoning": 30480,
+            "completion": 40906,
+            "total": 41203
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": ["app.js", "index.html", "style.css"],
+            "checks": [
+              {
+                "name": "node-check-app.js",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 203.7,
+          "runnerWallMs": 203502,
+          "rc": 0,
+          "timedOut": false
+        },
+        {
+          "id": "O_plain_runner_r2_rc10",
+          "suite": "nokia",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 2,
+          "promptBytes": 198,
+          "budgetRequested": null,
+          "budgetEffective": 3000,
+          "budgetSource": "pack-create-default",
+          "tokens": {
+            "prompt": 297,
+            "inputFresh": 297,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 10783,
+            "reasoning": 40231,
+            "completion": 51014,
+            "total": 51311
+          },
+          "modelCalls": 1,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": ["app.js", "index.html", "style.css"],
+            "checks": [
+              {
+                "name": "node-check-app.js",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 225.82,
+          "runnerWallMs": 225624,
+          "rc": 0,
+          "timedOut": false,
+          "note": "first attempt hit model request timeout after 300000ms (0 tokens); single retry succeeded"
+        },
+        {
+          "id": "O_plain_runner_r3_rc10",
+          "suite": "nokia",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "nokia-3310",
+          "variant": "plain",
+          "run": 3,
+          "promptBytes": 198,
+          "budgetRequested": null,
+          "budgetEffective": 3000,
+          "budgetSource": "pack-create-default",
+          "tokens": {
+            "prompt": 620,
+            "inputFresh": 620,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 12693,
+            "reasoning": 85545,
+            "completion": 98238,
+            "total": 98858
+          },
+          "modelCalls": 2,
+          "attempts": 1,
+          "verify": {
+            "ok": true,
+            "applied": true,
+            "changedFiles": ["app.js", "index.html", "style.css"],
+            "checks": [
+              {
+                "name": "node-check-app.js",
+                "ok": true,
+                "exitCode": 0
+              }
+            ],
+            "next": "done"
+          },
+          "eval": {
+            "pass": true,
+            "staticPass": true,
+            "passedStatic": 6,
+            "totalStatic": 6,
+            "nodeCheckPass": true,
+            "expectedFilesPresent": {
+              "index.html": true,
+              "style.css": true,
+              "app.js": true
+            }
+          },
+          "wallSec": 519.42,
+          "runnerWallMs": 519211,
+          "rc": 0,
+          "timedOut": false,
+          "note": "2 model calls (one repair call); verify succeeded on attempt 1; 519.42 s wall (largest run)"
+        },
+        {
+          "id": "O_zodchi_runner_r1_rc10",
+          "suite": "nokia",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "nokia-3310",
+          "variant": "zodchi",
+          "run": 1,
+          "promptBytes": 560,
+          "budgetRequested": null,
+          "budgetEffective": 3000,
+          "budgetSource": "pack-create-default",
+          "tokens": {
+            "prompt": 0,
+            "inputFresh": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 0,
+            "reasoning": 0,
+            "completion": 0,
+            "total": 0
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": false,
+            "staticPass": false,
+            "passedStatic": 0,
+            "totalStatic": 6,
+            "nodeCheckPass": false,
+            "expectedFilesPresent": {
+              "index.html": false,
+              "style.css": false,
+              "app.js": false
+            }
+          },
+          "wallSec": 300.6,
+          "runnerWallMs": 300040,
+          "rc": 1,
+          "timedOut": false,
+          "note": "failed after retry: first attempt and single retry both ended with model request timeout after 300000ms; 0 tokens; no files produced"
+        },
+        {
+          "id": "O_zodchi_runner_r2_rc10",
+          "suite": "nokia",
+          "measurement": "rc10",
+          "arm": "runner",
+          "task": "nokia-3310",
+          "variant": "zodchi",
+          "run": 2,
+          "promptBytes": 560,
+          "budgetRequested": null,
+          "budgetEffective": 3000,
+          "budgetSource": "pack-create-default",
+          "tokens": {
+            "prompt": 0,
+            "inputFresh": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "output": 0,
+            "reasoning": 0,
+            "completion": 0,
+            "total": 0
+          },
+          "modelCalls": 1,
+          "attempts": 0,
+          "verify": null,
+          "eval": {
+            "pass": false,
+            "staticPass": false,
+            "passedStatic": 0,
+            "totalStatic": 6,
+            "nodeCheckPass": false,
+            "expectedFilesPresent": {
+              "index.html": false,
+              "style.css": false,
+              "app.js": false
+            }
+          },
+          "wallSec": 300.23,
+          "runnerWallMs": 300036,
+          "rc": 1,
+          "timedOut": false,
+          "note": "failed after retry: first attempt and single retry both ended with model request timeout after 300000ms; 0 tokens; no files produced"
+        }
+      ]
+    }
+  },
+  "externalReferences": {
+    "zodchi": {
+      "label": "EXTERNAL — different model (GPT-6.x), harness (Codex CLI), prompt constraints, baseline (three stubs, 55-128k low cells) and hidden gateway context; not apples-to-apples with our OpenCode harness.",
+      "source": "https://axisrow.github.io/zodchi/ and axisrow/zodchi branch benchmarks/codex-gateway-2026-12-20",
+      "pairs": 286,
+      "models": "9 models × 5 effort levels",
+      "siteAverageSavingsPct": -91.6,
+      "convention": "As published: negative percentage = fewer tokens than their baseline.",
+      "rows": [
+        {
+          "model": "6.3 Astra",
+          "effort": "low",
+          "baseline": 74986,
+          "result": 11013,
+          "changePct": -85.3
+        },
+        {
+          "model": "6.3 Astra",
+          "effort": "medium",
+          "baseline": 127840,
+          "result": 12326,
+          "changePct": -90.4
+        },
+        {
+          "model": "6.3 Astra",
+          "effort": "high",
+          "baseline": 820748,
+          "result": 27409,
+          "changePct": -96.7
+        },
+        {
+          "model": "6.2 Astra",
+          "effort": "low",
+          "baseline": 55071,
+          "result": 8123,
+          "changePct": -85.3
+        },
+        {
+          "model": "6.2 Astra",
+          "effort": "medium",
+          "baseline": 57765,
+          "result": 8556,
+          "changePct": -85.2
+        },
+        {
+          "model": "6.2 Astra",
+          "effort": "high",
+          "baseline": 107993,
+          "result": 10998,
+          "changePct": -89.8
+        },
+        {
+          "model": "6.2 Sol",
+          "effort": "low",
+          "baseline": 69958,
+          "result": 9477,
+          "changePct": -86.5
+        },
+        {
+          "model": "6.2 Sol",
+          "effort": "medium",
+          "baseline": 141972,
+          "result": 12569,
+          "changePct": -91.1
+        },
+        {
+          "model": "6.2 Sol",
+          "effort": "high",
+          "baseline": 334431,
+          "result": 22096,
+          "changePct": -93.8
+        },
+        {
+          "model": "6.1 Terra",
+          "effort": "low",
+          "baseline": 54604,
+          "result": 7990,
+          "changePct": -85
+        },
+        {
+          "model": "6.1 Terra",
+          "effort": "medium",
+          "baseline": 70479,
+          "result": 7775,
+          "changePct": -89
+        },
+        {
+          "model": "6.1 Terra",
+          "effort": "high",
+          "baseline": 70130,
+          "result": 8297,
+          "changePct": -88
+        },
+        {
+          "model": "6.1 Sol",
+          "effort": "low",
+          "baseline": 57410,
+          "result": 8282,
+          "changePct": -86
+        },
+        {
+          "model": "6.1 Sol",
+          "effort": "medium",
+          "baseline": 95541,
+          "result": 11352,
+          "changePct": -88
+        },
+        {
+          "model": "6.1 Sol",
+          "effort": "high",
+          "baseline": 149035,
+          "result": 16849,
+          "changePct": -89
+        }
+      ],
+      "notes": [
+        "Zodchi arm = one writer call via gateway, no tool loop; input ~5.0-5.1k tokens fixed, output 3-43k depending on effort.",
+        "Quality is visual smoke only (functional_acceptance: null); checks do not prove Snake/SMS/ringtone work.",
+        "Accepted absolute floor low/medium ~5-12k tokens; our rc.10 runner absolute totals 41.2-98.9k on Nokia plain and 7.1-22.8k on Scenario C (single-call p2@8k 10,663; p1@8k 7,081-7,879)."
+      ]
+    }
+  }
+}
