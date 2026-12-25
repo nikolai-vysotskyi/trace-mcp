@@ -170,15 +170,15 @@ function scenarioCSection(suite, measurement) {
       `| ${task} | ${fmt(baseTotal)} | ${cellValue(r16)} | ${cellSaved(baseTotal, r16)} | ${cellValue(r8)} | ${cellSaved(baseTotal, r8)} |`,
     );
   }
-  const meanAvailable = (budget) => {
-    const values = tasks.map((task) => cellMean(task, budget)).filter((value) => value !== null);
-    return values.length === 0 ? null : mean(values);
+  const combinedMean = (budget) => {
+    const values = tasks.map((task) => cellMean(task, budget));
+    return values.some((value) => value === null) ? null : mean(values);
   };
   const meanValue = (value) => (value === null ? 'not reported' : fmt(value));
   const meanSaved = (baseTotal, value) => (value === null ? '—' : pct(savedPct(baseTotal, value)));
   const meanBase = mean(tasks.map((task) => baselineByTask[task].tokens.total));
-  const mean16 = meanAvailable(cmp.defaultBudget);
-  const mean8 = meanAvailable(cmp.alternateBudget);
+  const mean16 = combinedMean(cmp.defaultBudget);
+  const mean8 = combinedMean(cmp.alternateBudget);
   lines.push(
     `| mean (p1+p2, default budget) | ${fmt(meanBase)} | ${meanValue(mean16)} | ${meanSaved(meanBase, mean16)} | — | — |`,
   );
@@ -194,7 +194,7 @@ function scenarioCSection(suite, measurement) {
   if (hasMissingCell) {
     lines.push('');
     lines.push(
-      'Combined means average only cells with successful runs; a missing cell is omitted from its mean.',
+      'Combined means are reported only when both cells have successful runs; a missing cell shows not reported (0 ok) and no combined mean or savings figure is computed.',
     );
   }
   return lines;
