@@ -105,6 +105,12 @@ pub trait Tool: Send + Sync {
     fn error_payload(&self, _ctx: &ToolContext, _args: &Value, _err: &TraceError) -> Option<Value> {
         None
     }
+    /// Optional plain-text payload: when `Some`, the MCP server writes the
+    /// string directly into `content[0].text` instead of JSON-encoding the
+    /// returned `Value` (used by `get_task_context` pack model view).
+    fn text_payload(&self, _payload: &Value) -> Option<String> {
+        None
+    }
     /// Whether `output_format: "toon"` is encoded by the server for this tool.
     fn supports_toon(&self) -> bool {
         false
@@ -209,6 +215,11 @@ impl RegisteredTool {
         err: &TraceError,
     ) -> Option<Value> {
         self.tool.error_payload(ctx, args, err)
+    }
+
+    /// Plain-text wire override for payloads the tool wants emitted raw.
+    pub(crate) fn text_payload(&self, payload: &Value) -> Option<String> {
+        self.tool.text_payload(payload)
     }
 
     /// `load_tools` entry in its response `tools` array (`input_schema` is

@@ -3687,7 +3687,7 @@ fn needs_cleanup_char(ch: char) -> bool {
         || code == 0x2029
 }
 
-fn sanitize_string(input: &str) -> String {
+pub(crate) fn sanitize_string(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
@@ -3758,7 +3758,7 @@ fn sanitize_string_in_place(input: &mut String) {
     }
 }
 
-fn sanitize_value_in_place(value: &mut Value) {
+pub(crate) fn sanitize_value_in_place(value: &mut Value) {
     match value {
         Value::String(s) => sanitize_string_in_place(s),
         Value::Array(items) => {
