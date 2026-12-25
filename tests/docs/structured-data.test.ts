@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -155,7 +155,14 @@ describe('JSON-LD blocks', () => {
     expect(layout.indexOf('include page-schema.html')).toBeLessThan(layout.indexOf('</head>'));
 
     const dispatcher = readFileSync(join(DOCS, '_includes', 'page-schema.html'), 'utf-8');
-    const keys = schemaIncludes().map((p) => p.slice(SCHEMA_DIR.length + 1, -'.html'.length));
+    // Logical include keys are POSIX-style (`perf/response-tokens`), while
+    // filesystem paths use the host separator — normalize before comparing.
+    const keys = schemaIncludes().map((p) =>
+      relative(SCHEMA_DIR, p)
+        .split(sep)
+        .join('/')
+        .replace(/\.html$/, ''),
+    );
     const missing = keys.filter(
       (key) =>
         !dispatcher.includes(`when '${key}'`) || !dispatcher.includes(`include schema/${key}.html`),
