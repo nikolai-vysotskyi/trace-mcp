@@ -1292,7 +1292,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-11-08</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/code-graph-mcp.html">Code Graph MCP Server for AI Coding Agents</a></h3>
 <p class="article-card-desc">How a code graph MCP server gives AI coding agents persistent symbol, call, and framework relationships without re-reading whole repositories.</p>
