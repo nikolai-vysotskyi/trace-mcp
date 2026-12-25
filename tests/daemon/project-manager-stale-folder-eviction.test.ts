@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unmountedVolumeFixture } from '../helpers/unmounted-volume.js';
 
 // Issue #168: a registry entry pointing at a folder the user deleted used to
 // keep blocking startup and produce confusing "Project not found" 404s at
@@ -87,10 +88,13 @@ describe('ProjectManager.loadAllRegistered — stale folder eviction (issue #168
   });
 
   it('keeps registry rows for projects on an unmounted volume', async () => {
-    // Simulate /Volumes/UnmountedUSB/foo where the whole volume is gone.
-    const unmountedRoot = '/Volumes/trace-mcp-test-unmounted-volume/project';
+    const fixture = unmountedVolumeFixture('evict');
+    if (!fixture) return; // all candidate drives are mounted on this machine
+    // Simulate a volume that is not mounted: a missing drive root on Windows,
+    // or `/Volumes/<name>` on POSIX.
+    const { volumeRoot, projectRoot: unmountedRoot } = fixture;
     expect(fs.existsSync(unmountedRoot)).toBe(false);
-    expect(fs.existsSync('/Volumes/trace-mcp-test-unmounted-volume')).toBe(false);
+    expect(fs.existsSync(volumeRoot)).toBe(false);
     listProjectsMock.mockReturnValue([{ root: unmountedRoot }]);
 
     const pm = new ProjectManager();

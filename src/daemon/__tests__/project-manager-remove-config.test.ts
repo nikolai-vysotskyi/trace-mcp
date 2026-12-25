@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse } from 'jsonc-parser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { removeTmpDir, tmpRootOutsideTaskDir } from '../../../tests/test-utils.js';
 
@@ -76,16 +77,26 @@ describe('ProjectManager.removeProject clears persisted config section', () => {
     fs.mkdirSync(projectRoot, { recursive: true });
     fs.writeFileSync(path.join(projectRoot, 'package.json'), '{"name":"app"}');
 
+    const readPersistedProjects = (): Record<string, unknown> => {
+      const parsed = parse(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')) as {
+        projects?: Record<string, unknown>;
+      };
+      return parsed?.projects ?? {};
+    };
+
     const pm = new ProjectManager();
     pmRef = pm;
     await pm.addProject(projectRoot, { watch: false });
     expect(getProject(projectRoot)).not.toBeNull();
-    expect(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')).toContain(projectRoot);
+    // Assert on the parsed `projects[<root>]` section, not a raw substring:
+    // JSON escapes Windows backslashes (`C:\\Users\\...`), so the literal
+    // regex/contains check only works for POSIX root spellings.
+    expect(Object.keys(readPersistedProjects())).toContain(projectRoot);
 
     await pm.removeProject(projectRoot, { keepDbFiles: false });
     expect(getProject(projectRoot)).toBeNull();
     expect(listProjects()).toEqual([]);
-    expect(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')).not.toContain(projectRoot);
+    expect(Object.keys(readPersistedProjects())).not.toContain(projectRoot);
 
     // Simulated restart: reloading from disk does not resurrect the project.
     await pm.shutdown();
@@ -98,6 +109,6 @@ describe('ProjectManager.removeProject clears persisted config section', () => {
     await fresh.loadAllRegistered();
     expect(listFresh()).toEqual([]);
     expect(fresh.getProject(projectRoot)).toBeUndefined();
-    expect(fs.readFileSync(GLOBAL_CONFIG_PATH, 'utf8')).not.toContain(projectRoot);
+    expect(Object.keys(readPersistedProjects())).not.toContain(projectRoot);
   });
 });

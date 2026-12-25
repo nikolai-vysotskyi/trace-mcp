@@ -139,15 +139,18 @@ describe('verify_patch — patch planning & path validation', () => {
     const outside = tmp();
     writeFile(workspace, 'app.js', APP_SOURCE);
     writeFile(outside, 'app.js', APP_SOURCE);
+    // Create the symlink target first so Windows can resolve it right away.
+    fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
     try {
       fs.symlinkSync(outside, path.join(workspace, 'linked'), 'dir');
       fs.symlinkSync(path.join(workspace, 'app.js'), path.join(workspace, 'alias.js'), 'file');
-      // A symlink to a directory inside the workspace stays contained.
-      fs.symlinkSync(path.join(workspace, 'src'), path.join(workspace, 'inner'));
+      // A symlink to a directory inside the workspace stays contained. The
+      // explicit `dir` type matters on Windows: a file-type symlink to a
+      // directory fails stat/realpath with EPERM.
+      fs.symlinkSync(path.join(workspace, 'src'), path.join(workspace, 'inner'), 'dir');
     } catch {
       return; // platform without symlink permission
     }
-    fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
 
     const escaping = resolveContainedPath(workspace, 'linked/app.js');
     expect(escaping.ok).toBe(false);
@@ -1049,32 +1052,38 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
   });
 
-  it('preserves executable permissions in the copy and when applying to the workspace', async () => {
-    const root = tmp();
-    const script = writeFile(root, 'app.sh', '#!/bin/sh\necho one\n');
-    fs.chmodSync(script, 0o755);
-    const packId = writeTestPack({
-      files: [{ path: 'app.sh' }],
-      checks: [
-        { name: 'script-executable', command: ['sh', '-c', 'test -x app.sh'], timeoutMs: 30000 },
-      ],
-    });
+  // Executable permission bits are a POSIX concept: on Windows chmod only
+  // toggles the read-only flag (stat reports 0o666) and `test -x` is emulated
+  // by a POSIX shell, so the mode-preservation assertion cannot apply there.
+  it.skipIf(process.platform === 'win32')(
+    'preserves executable permissions in the copy and when applying to the workspace',
+    async () => {
+      const root = tmp();
+      const script = writeFile(root, 'app.sh', '#!/bin/sh\necho one\n');
+      fs.chmodSync(script, 0o755);
+      const packId = writeTestPack({
+        files: [{ path: 'app.sh' }],
+        checks: [
+          { name: 'script-executable', command: ['sh', '-c', 'test -x app.sh'], timeoutMs: 30000 },
+        ],
+      });
 
-    const result = await verifyPatch(
-      {
-        packId,
-        patch: { files: { 'app.sh': '#!/bin/sh\necho two\n' } },
-        applyOnPass: true,
-      },
-      { projectRoot: root, config: { verify: {} } },
-    );
+      const result = await verifyPatch(
+        {
+          packId,
+          patch: { files: { 'app.sh': '#!/bin/sh\necho two\n' } },
+          applyOnPass: true,
+        },
+        { projectRoot: root, config: { verify: {} } },
+      );
 
-    expect(result.ok).toBe(true);
-    expect(result.applied).toBe(true);
-    expect(result.checks).toEqual([{ name: 'script-executable', ok: true, exitCode: 0 }]);
-    expect(fs.statSync(script).mode & 0o777).toBe(0o755);
-    expect(fs.readFileSync(script, 'utf8')).toBe('#!/bin/sh\necho two\n');
-  });
+      expect(result.ok).toBe(true);
+      expect(result.applied).toBe(true);
+      expect(result.checks).toEqual([{ name: 'script-executable', ok: true, exitCode: 0 }]);
+      expect(fs.statSync(script).mode & 0o777).toBe(0o755);
+      expect(fs.readFileSync(script, 'utf8')).toBe('#!/bin/sh\necho two\n');
+    },
+  );
 
   it('runs configured shell checks with timeout and detected syntax checks when a pack has none', async () => {
     const root = tmp();

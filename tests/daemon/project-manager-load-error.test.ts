@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { unmountedVolumeFixture } from '../helpers/unmounted-volume.js';
 
 // Mock registry BEFORE importing the SUT — listProjects() drives the
 // loadAllRegistered() loop. We deliberately return ONE good-looking entry so
 // the loop reaches the addProject() call and we can force a rejection.
-//
-// The root uses a nonexistent parent dir so the issue-#168 stale-folder
-// eviction does NOT prune it before addProject runs — that eviction only
-// fires when the parent dir still exists (real deletion vs. unmounted volume).
+const { listProjectsMock } = vi.hoisted(() => ({
+  listProjectsMock: vi.fn(),
+}));
+
 vi.mock('../../src/registry.js', () => ({
-  listProjects: vi.fn(() => [{ root: '/Volumes/__trace_mcp_nonexistent_volume__/proj-corrupt' }]),
+  listProjects: listProjectsMock,
   unregisterProject: vi.fn(),
   findOverlappingProjects: vi.fn(() => []),
 }));
@@ -41,9 +42,18 @@ import { logger } from '../../src/logger.js';
 
 const mockedErrorLog = vi.mocked(logger.error);
 
-describe('ProjectManager.loadAllRegistered — error logging', () => {
+// The root sits on a volume that is not mounted (POSIX /Volumes/... or a
+// missing Windows drive root), so the issue-#168 stale-folder eviction does
+// NOT prune it before addProject runs. That keeps the test reaching the
+// failure-log path on both platforms.
+const volumeFixture = unmountedVolumeFixture('load-error', 'proj-corrupt');
+
+describe.skipIf(volumeFixture === null)('ProjectManager.loadAllRegistered — error logging', () => {
+  const projectRoot = volumeFixture?.projectRoot ?? '';
+
   beforeEach(() => {
     mockedErrorLog.mockClear();
+    listProjectsMock.mockReturnValue([{ root: projectRoot }]);
   });
 
   it("emits the SQLite error's .message field (not just .code) when a project fails to load", async () => {
@@ -70,7 +80,7 @@ describe('ProjectManager.loadAllRegistered — error logging', () => {
     expect(failureCall, 'Failed to load registered project log call').toBeDefined();
 
     const payload = failureCall![0] as Record<string, unknown>;
-    expect(payload.projectRoot).toBe('/Volumes/__trace_mcp_nonexistent_volume__/proj-corrupt');
+    expect(payload.projectRoot).toBe(projectRoot);
     // dbPath is included so the operator can run `sqlite3 <path>` for triage.
     expect(typeof payload.dbPath).toBe('string');
     expect((payload.dbPath as string).length).toBeGreaterThan(0);
