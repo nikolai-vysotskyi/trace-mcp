@@ -243,6 +243,57 @@ pub fn resolve_user_home() -> PathBuf {
     home
 }
 
+/// Canonicalise an existing path so symlinks and aliases like `/var` vs
+/// `/private/var` compare equal. Non-existent paths fall back to lexical
+/// normalization, which still absorbs trailing slashes and `..` segments.
+pub fn canonical_compare_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| trace_core::normalize_abs(path))
+}
+
+/// User home directory used as the stop boundary for project-local config
+/// discovery. Mirrors cosmiconfig's default `stopDir = os.homedir()`: files
+/// directly in the user's home (`~/.trace/.config.json`, `~/.trace.json`,
+/// `~/.trace-mcp.json`, ...) are global config, never a project-local config.
+///
+/// When the state home has the default `<user_home>/.trace` shape, its parent
+/// is the user home even when `Paths::with_home` redirects it in tests.
+pub fn local_config_home(paths: &Paths) -> PathBuf {
+    let state_home = canonical_compare_path(&paths.home);
+    if matches!(
+        state_home.file_name().and_then(|name| name.to_str()),
+        Some(".trace") | Some(".trace-mcp")
+    ) {
+        if let Some(parent) = state_home.parent() {
+            return parent.to_path_buf();
+        }
+    }
+    canonical_compare_path(&resolve_user_home())
+}
+
+/// Global config documents for `home` + the active state-home config. These
+/// must never be selected as a project-local override.
+pub fn global_config_documents(home: &Path, active_global_config: &Path) -> Vec<PathBuf> {
+    let home = canonical_compare_path(home);
+    vec![
+        canonical_compare_path(active_global_config),
+        canonical_compare_path(&home.join(".trace").join(".config.json")),
+        canonical_compare_path(&home.join(".trace-mcp").join(".config.json")),
+    ]
+}
+
+/// Global config documents for a [`Paths`] state home.
+pub fn paths_global_config_documents(paths: &Paths) -> Vec<PathBuf> {
+    global_config_documents(&local_config_home(paths), &paths.global_config_path)
+}
+
+/// True when `candidate` resolves to any of the global config documents.
+pub fn is_global_config_candidate(candidate: &Path, globals: &[PathBuf]) -> bool {
+    let candidate = canonical_compare_path(candidate);
+    globals
+        .iter()
+        .any(|global| canonical_compare_path(global) == candidate)
+}
+
 fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())

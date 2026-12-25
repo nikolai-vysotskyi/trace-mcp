@@ -19,6 +19,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use trace_config::paths::{
+    canonical_compare_path, is_global_config_candidate, local_config_home,
+    paths_global_config_documents, Paths as ConfigPaths,
+};
 use trace_core::normalize_abs;
 use trace_mcp::{AgentBehavior, ServerOptions, Verbosity};
 
@@ -210,25 +214,34 @@ fn read_config_file(path: &Path, place: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Search `project_root` and its ancestors (up to the user's home directory,
-/// like cosmiconfig's default `stopDir`) for a local config file.
+/// Search `project_root` and its ancestors for a local config file. Stops
+/// before the user's home directory (cosmiconfig's default `stopDir`) and
+/// skips global config documents, so `~/.trace/.config.json` and
+/// `~/.trace.json` are never mistaken for a project-local override.
 pub fn discover_local_config(project_root: &Path) -> Map<String, Value> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|value| !value.is_empty())
-        .map(|value| normalize_abs(Path::new(&value)));
-    let mut dir = normalize_abs(project_root);
+    let state_paths = ConfigPaths::with_home(trace_core::data_dir());
+    let home = local_config_home(&state_paths);
+    let globals = paths_global_config_documents(&state_paths);
+    discover_local_config_in(project_root, &home, &globals)
+}
+
+fn discover_local_config_in(
+    project_root: &Path,
+    home: &Path,
+    global_configs: &[PathBuf],
+) -> Map<String, Value> {
+    let mut dir = canonical_compare_path(project_root);
     loop {
+        if dir == home {
+            break;
+        }
         for place in SEARCH_PLACES {
             let candidate = dir.join(place);
-            if candidate.is_file() {
+            if candidate.is_file() && !is_global_config_candidate(&candidate, global_configs) {
                 if let Some(config) = read_config_file(&candidate, place) {
                     return config;
                 }
             }
-        }
-        if home.as_deref() == Some(dir.as_path()) {
-            break;
         }
         match dir.parent() {
             Some(parent) if parent != dir => dir = parent.to_path_buf(),
@@ -250,7 +263,10 @@ pub fn merged_project_config(data_dir: &Path, project_root: &Path) -> Map<String
             _ => None,
         })
         .unwrap_or_default();
-    let local = discover_local_config(project_root);
+    let state_paths = ConfigPaths::with_home(data_dir.to_path_buf());
+    let home = local_config_home(&state_paths);
+    let globals = paths_global_config_documents(&state_paths);
+    let local = discover_local_config_in(project_root, &home, &globals);
     let mut merged = global;
     for (key, value) in project_section {
         merged.insert(key, value);
@@ -793,5 +809,41 @@ mod tests {
         assert_eq!(local.instructions_verbosity, Verbosity::None);
         assert_eq!(local.agent_behavior, AgentBehavior::Strict);
         assert_eq!(local.client_profile.as_deref(), Some("codex"));
+    }
+
+    #[test]
+    fn home_global_config_is_not_merged_as_local_override() {
+        let tmp = trace_testkit::TempDir::new("daemon-home-global-local");
+        let home = tmp.path().join("home");
+        let data_dir = home.join(".trace");
+        let project = home.join("workspace").join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let abs = normalize_abs(&project).to_string_lossy().into_owned();
+        fs::write(
+            global_config_path(&data_dir),
+            serde_json::json!({
+                "security": {},
+                "projects": { abs: { "security": { "max_files": 40_000 } } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(home.join(".trace.json"), r#"{"security":{"max_files":7}}"#).unwrap();
+
+        let merged = merged_project_config(&data_dir, &project);
+        assert_eq!(merged["security"]["max_files"], 40_000);
+        let state_paths = ConfigPaths::with_home(data_dir.clone());
+        let home_dir = local_config_home(&state_paths);
+        let globals = paths_global_config_documents(&state_paths);
+        assert!(discover_local_config_in(&project, &home_dir, &globals).is_empty());
+
+        fs::write(
+            project.join(".trace.json"),
+            r#"{"security":{"max_files":500}}"#,
+        )
+        .unwrap();
+        let local = merged_project_config(&data_dir, &project);
+        assert_eq!(local["security"]["max_files"], 500);
     }
 }

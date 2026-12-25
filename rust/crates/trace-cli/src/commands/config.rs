@@ -13,7 +13,10 @@ use super::jsonc::{
     self, insert_nested_prop_if_missing, insert_root_prop_if_missing, set_project_section,
 };
 use super::lock::acquire_named_lock;
-use super::paths::{atomic_write_string, ensure_global_dirs, read_to_string_if_exists, Paths};
+use super::paths::{
+    atomic_write_string, canonical_compare_path, ensure_global_dirs, is_global_config_candidate,
+    local_config_home, paths_global_config_documents, read_to_string_if_exists, Paths,
+};
 
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 1_048_576;
 /// Advisory default file-count threshold for one root. A root above this but
@@ -254,12 +257,34 @@ fn load_place_value(path: &Path) -> Result<Option<Map<String, Value>>, String> {
 /// Walk up from `search_from` looking for a local config document, in the
 /// exact cosmiconfig `searchPlaces` order. `package.json` requires a
 /// `"trace-mcp"` property to count.
+///
+/// The walk stops before the user's home directory (cosmiconfig's default
+/// `stopDir = os.homedir()`) and skips global config documents explicitly, so
+/// `~/.trace/.config.json` / `~/.trace.json` are never mistaken for a
+/// project-local override when a project lives under `$HOME`.
 pub fn discover_local_config(search_from: &Path) -> Result<Map<String, Value>, String> {
-    let mut dir: PathBuf = trace_core::normalize_abs(search_from);
+    let default_paths = Paths::with_home(trace_core::data_dir());
+    let home = local_config_home(&default_paths);
+    let globals = paths_global_config_documents(&default_paths);
+    discover_local_config_in(search_from, &home, &globals)
+}
+
+fn discover_local_config_in(
+    search_from: &Path,
+    home: &Path,
+    global_configs: &[PathBuf],
+) -> Result<Map<String, Value>, String> {
+    let mut dir = canonical_compare_path(search_from);
     loop {
+        if dir == home {
+            return Ok(Map::new());
+        }
         for place in SEARCH_PLACES {
             let candidate = dir.join(place);
             if !candidate.is_file() {
+                continue;
+            }
+            if is_global_config_candidate(&candidate, global_configs) {
                 continue;
             }
             if *place == "package.json" {
@@ -279,8 +304,8 @@ pub fn discover_local_config(search_from: &Path) -> Result<Map<String, Value>, S
             }
         }
         match dir.parent() {
-            Some(parent) => dir = parent.to_path_buf(),
-            None => return Ok(Map::new()),
+            Some(parent) if parent != dir => dir = parent.to_path_buf(),
+            _ => return Ok(Map::new()),
         }
     }
 }
@@ -576,7 +601,11 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
     }
 
     let local_raw = search_from
-        .map(|from| discover_local_config(from).unwrap_or_default())
+        .map(|from| {
+            let home = local_config_home(paths);
+            let globals = paths_global_config_documents(paths);
+            discover_local_config_in(from, &home, &globals).unwrap_or_default()
+        })
         .unwrap_or_default();
 
     for (k, v) in projects_section {
@@ -1043,4 +1072,68 @@ fn looks_like_tmp_body(body: &str) -> bool {
         return false;
     };
     !name.is_empty() && !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use trace_testkit::TempDir;
+
+    #[test]
+    fn cli_config_does_not_treat_home_global_config_as_local() {
+        let tmp = TempDir::new("cli-config-home-global");
+        let home = tmp.path().join("home");
+        let state_home = home.join(".trace");
+        let project = home.join("workspace").join("project");
+        fs::create_dir_all(&state_home).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        let project_key = trace_core::normalize_abs(&project)
+            .to_string_lossy()
+            .into_owned();
+        fs::write(
+            state_home.join(".config.json"),
+            json!({
+                "security": {},
+                "ignore": { "directories": ["global-ignored"] },
+                "projects": {
+                    project_key: {
+                        "security": { "max_files": 40000 },
+                        "ignore": { "directories": ["project-ignored"] }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            home.join(".trace.json"),
+            json!({ "security": { "max_files": 7 } }).to_string(),
+        )
+        .unwrap();
+
+        let paths = Paths::with_home(state_home);
+        let config = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(config.security_max_files, 40_000);
+        assert_eq!(
+            config.ignore_directories,
+            vec!["project-ignored".to_string()]
+        );
+        assert_eq!(raised_file_limit(config.security_max_files), 400_000);
+
+        let home_dir = canonical_compare_path(&local_config_home(&paths));
+        let globals = paths_global_config_documents(&paths);
+        assert!(discover_local_config_in(&project, &home_dir, &globals)
+            .unwrap()
+            .is_empty());
+
+        // Project-local overrides still win.
+        fs::write(
+            project.join(".trace.json"),
+            json!({ "security": { "max_files": 500 } }).to_string(),
+        )
+        .unwrap();
+        let local = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(local.security_max_files, 500);
+    }
 }

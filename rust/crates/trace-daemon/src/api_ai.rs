@@ -406,6 +406,9 @@ fn load_ai_config(state: &Arc<State>, project_root: &str) -> AiConfig {
         }
     }
     // Local cosmiconfig-style overrides, walking up from the project root.
+    // Stops before the user's home directory (cosmiconfig `stopDir`) and
+    // skips the global config documents, so `~/.trace/.config.json` is never
+    // misread as a project-local override.
     let search_places = [
         ".trace/.config.json",
         ".trace.json",
@@ -415,11 +418,18 @@ fn load_ai_config(state: &Arc<State>, project_root: &str) -> AiConfig {
         ".config/trace.json",
         ".config/trace-mcp.json",
     ];
-    let mut dir = PathBuf::from(project_root);
+    let stop_dir = trace_config::paths::canonical_compare_path(&state.config.home_dir);
+    let global_configs = trace_config::paths::global_config_documents(&stop_dir, &global_path);
+    let mut dir = trace_config::paths::canonical_compare_path(Path::new(project_root));
     'walk: for _ in 0..32 {
+        if dir == stop_dir {
+            break;
+        }
         for place in search_places {
             let candidate = dir.join(place);
-            if candidate.is_file() {
+            if candidate.is_file()
+                && !trace_config::paths::is_global_config_candidate(&candidate, &global_configs)
+            {
                 if let Some(local) = read_json_file(&candidate) {
                     if let Some(obj) = local.as_object() {
                         merge_objects(&mut merged, obj);
@@ -429,7 +439,8 @@ fn load_ai_config(state: &Arc<State>, project_root: &str) -> AiConfig {
             }
         }
         let pkg = dir.join("package.json");
-        if pkg.is_file() {
+        if pkg.is_file() && !trace_config::paths::is_global_config_candidate(&pkg, &global_configs)
+        {
             if let Some(local) = read_json_file(&pkg) {
                 if let Some(section) = local.get("trace-mcp").and_then(Value::as_object) {
                     merge_objects(&mut merged, section);
