@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 
 use trace_config::paths::{
     canonical_compare_path, is_global_config_candidate, local_config_home,
-    paths_global_config_documents, Paths as ConfigPaths,
+    paths_global_config_documents, resolve_user_home, Paths as ConfigPaths,
 };
 use trace_core::normalize_abs;
 use trace_mcp::{AgentBehavior, ServerOptions, Verbosity};
@@ -219,7 +219,9 @@ fn read_config_file(path: &Path, place: &str) -> Option<Map<String, Value>> {
 /// skips global config documents, so `~/.trace/.config.json` and
 /// `~/.trace.json` are never mistaken for a project-local override.
 pub fn discover_local_config(project_root: &Path) -> Map<String, Value> {
-    let state_paths = ConfigPaths::with_home(trace_core::data_dir());
+    let data_dir = trace_core::data_dir();
+    let user_home = resolve_user_home();
+    let state_paths = ConfigPaths::with_home_and_user_home(data_dir, user_home);
     let home = local_config_home(&state_paths);
     let globals = paths_global_config_documents(&state_paths);
     discover_local_config_in(project_root, &home, &globals)
@@ -254,6 +256,16 @@ fn discover_local_config_in(
 /// Merged raw config for one project (`loadConfig`): global defaults minus
 /// `projects`, overlaid with global `projects[absRoot]`, then local config.
 pub fn merged_project_config(data_dir: &Path, project_root: &Path) -> Map<String, Value> {
+    merged_project_config_with_home(data_dir, &resolve_user_home(), project_root)
+}
+
+/// [`merged_project_config`] with an explicit user home for the local-config
+/// stop boundary (the daemon passes its configured `home_dir`).
+pub fn merged_project_config_with_home(
+    data_dir: &Path,
+    user_home: &Path,
+    project_root: &Path,
+) -> Map<String, Value> {
     let mut global = read_global_config_raw(data_dir);
     let abs_root = normalize_abs(project_root).to_string_lossy().into_owned();
     let project_section = global
@@ -263,7 +275,8 @@ pub fn merged_project_config(data_dir: &Path, project_root: &Path) -> Map<String
             _ => None,
         })
         .unwrap_or_default();
-    let state_paths = ConfigPaths::with_home(data_dir.to_path_buf());
+    let state_paths =
+        ConfigPaths::with_home_and_user_home(data_dir.to_path_buf(), user_home.to_path_buf());
     let home = local_config_home(&state_paths);
     let globals = paths_global_config_documents(&state_paths);
     let local = discover_local_config_in(project_root, &home, &globals);
@@ -316,7 +329,27 @@ pub fn resolve_session_server_options(
     client_preset: Option<&str>,
     daemon_preset: Option<&str>,
 ) -> ServerOptions {
-    let merged = merged_project_config(data_dir, project_root);
+    resolve_session_server_options_with_home(
+        data_dir,
+        &resolve_user_home(),
+        project_root,
+        full_surface,
+        client_preset,
+        daemon_preset,
+    )
+}
+
+/// [`resolve_session_server_options`] with an explicit user home (the daemon
+/// passes its configured `home_dir`).
+pub fn resolve_session_server_options_with_home(
+    data_dir: &Path,
+    user_home: &Path,
+    project_root: &Path,
+    full_surface: bool,
+    client_preset: Option<&str>,
+    daemon_preset: Option<&str>,
+) -> ServerOptions {
+    let merged = merged_project_config_with_home(data_dir, user_home, project_root);
     let tools = merged.get("tools").and_then(Value::as_object);
     let env_preset = std::env::var("TRACE_MCP_PRESET")
         .ok()
@@ -831,9 +864,9 @@ mod tests {
         .unwrap();
         fs::write(home.join(".trace.json"), r#"{"security":{"max_files":7}}"#).unwrap();
 
-        let merged = merged_project_config(&data_dir, &project);
+        let merged = merged_project_config_with_home(&data_dir, &home, &project);
         assert_eq!(merged["security"]["max_files"], 40_000);
-        let state_paths = ConfigPaths::with_home(data_dir.clone());
+        let state_paths = ConfigPaths::with_home_and_user_home(data_dir.clone(), home.clone());
         let home_dir = local_config_home(&state_paths);
         let globals = paths_global_config_documents(&state_paths);
         assert!(discover_local_config_in(&project, &home_dir, &globals).is_empty());
@@ -843,7 +876,7 @@ mod tests {
             r#"{"security":{"max_files":500}}"#,
         )
         .unwrap();
-        let local = merged_project_config(&data_dir, &project);
+        let local = merged_project_config_with_home(&data_dir, &home, &project);
         assert_eq!(local["security"]["max_files"], 500);
     }
 }

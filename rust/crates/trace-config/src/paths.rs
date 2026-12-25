@@ -255,19 +255,11 @@ pub fn canonical_compare_path(path: &Path) -> PathBuf {
 /// directly in the user's home (`~/.trace/.config.json`, `~/.trace.json`,
 /// `~/.trace-mcp.json`, ...) are global config, never a project-local config.
 ///
-/// When the state home has the default `<user_home>/.trace` shape, its parent
-/// is the user home even when `Paths::with_home` redirects it in tests.
+/// The user home is explicit on [`Paths`] (never inferred from the state-home
+/// basename), so a custom `TRACE_MCP_HOME=/Volumes/ext/.trace` still stops at
+/// the real user home.
 pub fn local_config_home(paths: &Paths) -> PathBuf {
-    let state_home = canonical_compare_path(&paths.home);
-    if matches!(
-        state_home.file_name().and_then(|name| name.to_str()),
-        Some(".trace") | Some(".trace-mcp")
-    ) {
-        if let Some(parent) = state_home.parent() {
-            return parent.to_path_buf();
-        }
-    }
-    canonical_compare_path(&resolve_user_home())
+    canonical_compare_path(&paths.user_home)
 }
 
 /// Global config documents for `home` + the active state-home config. These
@@ -365,6 +357,9 @@ pub fn resolve_state_home() -> PathBuf {
 #[allow(dead_code)]
 pub struct Paths {
     pub home: PathBuf,
+    /// Explicit user home used for local-config discovery stop boundaries.
+    /// Defaults to [`resolve_user_home`]; isolated tests can pass a temp home.
+    pub user_home: PathBuf,
     pub index_dir: PathBuf,
     pub ephemeral_index_dir: PathBuf,
     pub registry_path: PathBuf,
@@ -391,13 +386,23 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// Deterministic paths rooted at an explicit home (unit tests / isolated
-    /// helpers). Production resolves via [`Paths::resolve`].
+    /// Deterministic paths rooted at an explicit state home (unit tests /
+    /// isolated helpers). The user-home stop boundary defaults to
+    /// [`resolve_user_home`]; use [`Paths::with_home_and_user_home`] to pin it.
+    /// Production resolves via [`Paths::resolve`].
     pub fn with_home(home: PathBuf) -> Self {
+        Self::with_home_and_user_home(home, resolve_user_home())
+    }
+
+    /// Like [`Paths::with_home`] with an explicit user home for local-config
+    /// discovery (for daemons pinned to a test home or isolated tests).
+    pub fn with_home_and_user_home(home: PathBuf, user_home: PathBuf) -> Self {
         let home = trace_core::normalize_abs(&home);
+        let user_home = trace_core::normalize_abs(&user_home);
         let index_dir = home.join("index");
         let ephemeral_index_dir = index_dir.join("ephemeral");
         Self {
+            user_home,
             index_dir: index_dir.clone(),
             ephemeral_index_dir,
             registry_path: home.join("registry.json"),
@@ -427,6 +432,7 @@ impl Paths {
 
     pub fn resolve() -> Self {
         let home = resolve_state_home();
+        let user_home = trace_core::normalize_abs(&resolve_user_home());
         let index_dir = home.join("index");
         let ephemeral_index_dir = index_dir.join("ephemeral");
         let port = std::env::var("TRACE_MCP_DAEMON_PORT")
@@ -441,6 +447,7 @@ impl Paths {
             .and_then(|n| u16::try_from(n).ok())
             .unwrap_or(3741);
         Self {
+            user_home,
             index_dir: index_dir.clone(),
             ephemeral_index_dir,
             registry_path: home.join("registry.json"),

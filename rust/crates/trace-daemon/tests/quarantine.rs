@@ -450,7 +450,8 @@ fn raise_limit_keeps_explicit_per_project_limit_for_project_under_home() {
     .unwrap();
     write_registry(&data_dir, &[root.as_path()]);
 
-    let cfg = config_for(&data_dir, true);
+    let mut cfg = config_for(&data_dir, true);
+    cfg.home_dir = home.clone();
     let daemon = Daemon::start(cfg).expect("start daemon");
     let addr = daemon.local_addr();
     wait_health_ok(addr);

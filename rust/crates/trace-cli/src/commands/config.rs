@@ -1112,7 +1112,7 @@ mod tests {
         )
         .unwrap();
 
-        let paths = Paths::with_home(state_home);
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
         let config = load_config(&paths, Some(&project)).unwrap();
         assert_eq!(config.security_max_files, 40_000);
         assert_eq!(

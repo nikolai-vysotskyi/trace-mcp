@@ -2776,7 +2776,7 @@ mod tests {
         )
         .unwrap();
 
-        let paths = Paths::with_home(state_home);
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
         let home_dir = canonical_compare_path(&local_config_home(&paths));
         let globals = paths_global_config_documents(&paths);
 
@@ -2813,6 +2813,65 @@ mod tests {
     }
 
     #[test]
+    fn custom_state_home_ending_in_trace_still_stops_at_explicit_user_home() {
+        let tmp = TempDir::new("config-external-trace-home");
+        let home = tmp.path().join("home");
+        let state_home = tmp.path().join("external").join(".trace");
+        let project = home.join("workspace").join("project");
+        std::fs::create_dir_all(&state_home).unwrap();
+        std::fs::create_dir_all(home.join(".trace")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let project_key = trace_core::normalize_abs(&project)
+            .to_string_lossy()
+            .into_owned();
+        // Active global config lives outside the real user home and happens to
+        // end in `.trace`; the explicit user home must still drive the stopDir.
+        std::fs::write(
+            state_home.join(".config.json"),
+            json!({
+                "security": {},
+                "projects": {
+                    project_key: {
+                        "security": { "max_files": 40000 },
+                        "ignore": { "directories": ["project-ignored"] }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Leftover default global documents under the real home.
+        std::fs::write(
+            home.join(".trace").join(".config.json"),
+            json!({ "security": {}, "ignore": { "directories": ["leftover-ignored"] } })
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".trace.json"),
+            json!({
+                "security": { "max_files": 7 },
+                "ignore": { "directories": ["home-ignored"] }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
+        let config = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(config.security_max_files, 40_000);
+        assert_eq!(
+            config.ignore_directories,
+            vec!["project-ignored".to_string()]
+        );
+        let home_dir = canonical_compare_path(&local_config_home(&paths));
+        let globals = paths_global_config_documents(&paths);
+        assert!(discover_local_config_in(&project, &home_dir, &globals)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn project_outside_home_still_discovers_local_config() {
         let tmp = TempDir::new("config-outside-home");
         let home = tmp.path().join("home");
@@ -2831,7 +2890,7 @@ mod tests {
         )
         .unwrap();
 
-        let paths = Paths::with_home(state_home);
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
         let config = load_config(&paths, Some(&project)).unwrap();
         assert_eq!(config.security_max_files, 321);
         assert!(config.security_max_files_configured);
