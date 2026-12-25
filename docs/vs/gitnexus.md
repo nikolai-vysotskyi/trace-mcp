@@ -2,7 +2,7 @@
 title: "GitNexus Alternative: trace-mcp vs GitNexus for AI agents"
 description: "GitNexus couples LadybugDB with in-memory Leiden clustering under a non-commercial license. trace-mcp adds 91 frameworks, typed tools, and AST refactoring."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # GitNexus alternative: trace-mcp vs GitNexus

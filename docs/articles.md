@@ -424,7 +424,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/codebase-memory-mcp.html">codebase-memory-mcp Alternative: trace-mcp vs codebase-memory-mcp</a></h3>
 <p class="article-card-desc">Both build a persistent code knowledge graph for AI agents. Head-to-head on language coverage, tool cost, framework awareness, refactoring and security.</p>
@@ -451,7 +451,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/jcodemunch.html">jCodeMunch Alternative: trace-mcp vs jCodeMunch for AI agents</a></h3>
 <p class="article-card-desc">Looking for a jCodeMunch alternative you can use commercially? Honest trace-mcp vs jCodeMunch comparison: license, framework edges, refactoring.</p>
@@ -460,7 +460,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/tokensave.html">TokenSave Alternative: trace-mcp vs TokenSave for AI agents</a></h3>
 <p class="article-card-desc">TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis.</p>
@@ -469,7 +469,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/gitnexus.html">GitNexus Alternative: trace-mcp vs GitNexus for AI agents</a></h3>
 <p class="article-card-desc">GitNexus couples LadybugDB with in-memory Leiden clustering under a non-commercial license. trace-mcp adds 91 frameworks, typed tools, and AST refactoring.</p>
@@ -505,7 +505,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/context-mode.html">Context Mode alternative? trace-mcp vs Context Mode for AI coding agents</a></h3>
 <p class="article-card-desc">Context Mode keeps raw tool output out of the context window; trace-mcp makes questions about your code cheap to ask. Head-to-head — and why run both.</p>
