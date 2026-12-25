@@ -361,7 +361,7 @@ benchmark_project  # runs against the current project
 
 | Client | Setup | Guide |
 |---|---|---|
-| Claude Code | plugin `claude plugin install @nikolai-vysotskyi/trace-mcp`, or `trace init` | [Claude Code guide](https://trace-mcp.com/clients/claude-code.html) |
+| Claude Code | plugin marketplace `claude plugin marketplace add nikolai-vysotskyi/trace-mcp` then `claude plugin install trace-mcp@trace-mcp`, or `trace init` | [Claude Code guide](https://trace-mcp.com/clients/claude-code.html) |
 | Codex CLI | plugin marketplace `codex plugin marketplace add nikolai-vysotskyi/trace-mcp` then `codex plugin add trace-mcp@trace-mcp`, or `trace init` | [Codex guide](https://trace-mcp.com/clients/codex.html) |
 | OpenCode | `trace init` â€” auto-registers the MCP server and native guard hooks | [OpenCode guide](https://trace-mcp.com/clients/opencode.html) |
 | Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
@@ -401,7 +401,8 @@ All state lives in `~/.trace/` (with automatic fallback from `~/.trace-mcp/`) â€
 
 ```bash
 # Claude Code
-claude plugin install @nikolai-vysotskyi/trace-mcp
+claude plugin marketplace add nikolai-vysotskyi/trace-mcp
+claude plugin install trace-mcp@trace-mcp
 
 # Codex CLI
 codex plugin marketplace add nikolai-vysotskyi/trace-mcp

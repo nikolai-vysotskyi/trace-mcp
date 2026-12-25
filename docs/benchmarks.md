@@ -414,6 +414,15 @@ baselines are not (Codex Max 95% CI 1.4–4.7M).
 
 ## Reproduction
 
+The committed data and its deterministic renderer are in this repository:
+`benchmarks/oneshot-runner/results-rc8.json` (the values reported below) and
+`benchmarks/oneshot-runner/summarize.mjs`. Re-collecting a run needs a paid
+model API key and the external harness described in
+`benchmarks/oneshot-runner/methodology.md` — its run-driver scripts are **not**
+in the public checkout, so the commands below are the invocation recorded in
+the benchmark artifact directory, not a scripted path you can run from a clean
+clone.
+
 The runner is reproducible from the CLI:
 
 ```bash
@@ -447,10 +456,11 @@ export OPENCODE_API_KEY=...            # env only; never written to summaries
 node dist/cli.js oneshot --task "..." --root "$RUN/proj" --json
 ```
 
-The harness scripts live in the benchmark artifact directory and create one
-run directory per arm with `summary.json`, `eval.json`, `tools.json`,
-`out.json`, and (for WITH/runner runs) `trace/task_packs/` and
-`trace/verify_logs/`:
+The per-run driver scripts live in the private benchmark artifact directory
+(not this repository) and create one run directory per arm with `summary.json`,
+`eval.json`, `tools.json`, `out.json`, and (for WITH/runner runs)
+`trace/task_packs/` and `trace/verify_logs/`. The command lines recorded there
+were:
 
 ```bash
 # Runner arm — Scenario C (fixed prompts; run 6 default budget, run 7 = 8k)
@@ -477,16 +487,18 @@ live `~/.trace`, `~/.config/opencode` or port 3741.
 All measurement artifacts are dated 25 December 2026 unless noted; each
 number on this page is taken from one of them:
 
-- **`nokia-runner-benchmark-rc8.md`** — official rc.8 runner results: headline
-  table, baseline comparisons, per-run table, wall times, Zodchi comparison,
-  isolation evidence, caveats, commands.
-- **`nokia-oneshot-rc6.md`** — agentic one-shot rc.6 Nokia runs (WITH/WITHOUT,
-  plain and zodchi prompts), flow evidence, abort record, tool-call mix and
-  caveats.
-- **`nokia-scenario-c-oneshot-rc6.md`** — agentic one-shot rc.6 Scenario C
-  p1/p2 runs, paired WITHOUT r5 baselines, pack sizes, verify logs, static
-  eval.
-- **`zodchi-benchmark-methodology.md`** (2026-12-24) — Zodchi site
+- **`benchmarks/oneshot-runner/results-rc8.json`** — committed structured copy
+  of the official rc.8 runner results and rc.6 baselines (headline table,
+  baseline comparisons, per-run records, wall times and the Zodchi comparison);
+  rendered deterministically by `benchmarks/oneshot-runner/summarize.mjs`.
+  `benchmarks/oneshot-runner/methodology.md` and `schema.md` document
+  provenance, token accounting, task definitions and the record schema. The
+  per-run markdown notes the numbers were first written in
+  (`nokia-runner-benchmark-rc8.md`, `nokia-oneshot-rc6.md`,
+  `nokia-scenario-c-oneshot-rc6.md`, `zodchi-benchmark-methodology.md`) live in
+  the benchmark artifact directory and are not part of this repository.
+- **`zodchi-benchmark-methodology.md`** (2026-12-24, benchmark artifact
+  directory — not committed) — Zodchi site
   (`https://axisrow.github.io/zodchi/`) and `axisrow/zodchi` branches
   `codex-gateway-2026-12-20` / `nokia-3310-2026-12-21`,
   downloaded dataset `work_a_oneshot/zodchi-token-data.csv` (120 rows / 60
