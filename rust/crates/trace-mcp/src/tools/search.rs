@@ -33,11 +33,12 @@ use trace_core::{FileRow, Result, SymbolRow, TraceError};
 use trace_store::search as store_search;
 use trace_store::Store;
 
+use super::verdict;
 use super::{Tool, ToolContext};
 
 pub struct SearchTool;
 
-const SEARCH_DESCRIPTION: &str = "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported.";
+const SEARCH_DESCRIPTION: &str = "Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: \"toon\"` supported. `_meta.verdict` says found|absent|partial|degraded.";
 
 const RETRIEVAL_MODES: [&str; 5] = ["single", "tiered", "drill", "flat", "get"];
 const SEARCH_MODE_NAMES: [&str; 6] = [
@@ -281,11 +282,22 @@ impl Tool for SearchTool {
 
         // ── Named-retriever branch (priority over everything else) ───
         if let Some(retriever) = retriever {
-            let (items, total) = run_named_search_mode(&ctx.store, query, &retriever, limit)?;
+            let (items, total, truncated) =
+                run_named_search_mode(&ctx.store, query, &retriever, limit)?;
+            let item_count = items.len();
+            let mut signals =
+                verdict::base_signals(&verdict::StoreCoverage::read(ctx.store.connection()));
+            signals.match_count = item_count;
+            signals.truncated = truncated;
             let mut payload = Map::new();
             payload.insert("retriever".into(), json!(retriever));
             payload.insert("items".into(), Value::Array(items));
             payload.insert("total".into(), json!(total));
+            verdict::apply_verdict(
+                &mut payload,
+                &signals,
+                detail_level.as_deref() == Some("minimal"),
+            );
             return Ok(finalize_payload(payload, toon_requested));
         }
 
@@ -295,8 +307,9 @@ impl Tool for SearchTool {
             None => select_retrieval_mode(query, drill_from.as_deref()).to_string(),
         };
 
-        let stats = ctx.store.stats()?;
-        if stats.files == 0 {
+        let stats = ctx.store.index_stats()?;
+        let conn = ctx.store.connection();
+        if stats.total_files == 0 {
             let fb_limit = limit.unwrap_or(DEFAULT_LIMIT as i64) as usize;
             let matches = fallback_search(
                 &ctx.project_root,
@@ -305,6 +318,10 @@ impl Tool for SearchTool {
                 fb_limit,
             );
             let total = matches.len();
+            let coverage = verdict::StoreCoverage::from_stats(conn, &stats);
+            let mut signals = verdict::base_signals(&coverage);
+            signals.match_count = total;
+            signals.fallback_scan = true;
             let mut payload = Map::new();
             payload.insert("fallback".into(), json!(true));
             payload.insert(
@@ -321,6 +338,11 @@ impl Tool for SearchTool {
             payload.insert(
                 "_hint".into(),
                 json!(empty_index_hint(&ctx.project_root, "full symbol search")),
+            );
+            verdict::apply_verdict(
+                &mut payload,
+                &signals,
+                detail_level.as_deref() == Some("minimal"),
             );
             return Ok(finalize_payload(payload, toon_requested));
         }
@@ -348,11 +370,19 @@ impl Tool for SearchTool {
         // ── get mode: exact lookup, no search ───────────────────────
         if effective_mode == "get" {
             let item = resolve_exact_lookup(&ctx.store, query)?;
+            let coverage = verdict::StoreCoverage::from_stats(conn, &stats);
+            let mut signals = verdict::base_signals(&coverage);
+            signals.match_count = usize::from(item.is_some());
             let mut payload = Map::new();
             payload.insert("mode".into(), json!("get"));
             if let Some(item) = item {
                 payload.insert("item".into(), item);
             }
+            verdict::apply_verdict(
+                &mut payload,
+                &signals,
+                detail_level.as_deref() == Some("minimal"),
+            );
             return Ok(finalize_payload(payload, toon_requested));
         }
 
@@ -418,6 +448,7 @@ impl Tool for SearchTool {
 
         // ── Response assembly ────────────────────────────────────────
         let result_is_fuzzy = result.search_mode == "fuzzy";
+        let item_count = item_values.len();
         let mut payload = Map::with_capacity(8);
         payload.insert("items".into(), Value::Array(item_values));
         payload.insert("total".into(), Value::from(total));
@@ -470,6 +501,7 @@ impl Tool for SearchTool {
         }
 
         // ── Zero-item text fallback / negative evidence ──────────────
+        let mut fallback_text_used = false;
         if result_items_empty {
             let text_max = limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(0, 10) as usize;
             let (matches, total_matches) = search_text_fallback(
@@ -482,6 +514,7 @@ impl Tool for SearchTool {
                 1,
             )?;
             if !matches.is_empty() {
+                fallback_text_used = true;
                 payload.insert("fallback_text_matches".into(), Value::Array(matches));
                 payload.insert("fallback_total".into(), Value::from(total_matches));
                 payload.insert(
@@ -494,8 +527,8 @@ impl Tool for SearchTool {
                     "evidence".into(),
                     json!({
                         "scope": "full_index",
-                        "indexed_files": stats.files,
-                        "indexed_symbols": stats.symbols,
+                        "indexed_files": stats.total_files,
+                        "indexed_symbols": stats.total_symbols,
                         "query_expanded": query_expanded,
                         "verdict": "not_found",
                         "suggestion": "No symbols matched this query, even after relaxed OR/prefix matching. Do not retry with similar terms; try fuzzy=true for typos or search_text for raw content matching.",
@@ -507,6 +540,7 @@ impl Tool for SearchTool {
         // ── Freshness + confidence metadata ──────────────────────────
         let has_items =
             matches!(payload.get("items"), Some(Value::Array(items)) if !items.is_empty());
+        let response_stale: Option<bool>;
         if has_items {
             let (summary, confidence, repo_freshness) = {
                 let Some(Value::Array(items)) = payload.get_mut("items") else {
@@ -530,6 +564,7 @@ impl Tool for SearchTool {
                     compute_retrieval_confidence(&scores, top_name, top_fqn, query, &summary);
                 (summary, confidence, repo_freshness)
             };
+            response_stale = Some(summary.repo_is_stale);
             if let Some(Value::Object(meta)) = payload.get_mut("_meta") {
                 apply_freshness_meta(meta, &summary, repo_freshness, confidence);
             } else {
@@ -537,7 +572,24 @@ impl Tool for SearchTool {
                 apply_freshness_meta(&mut meta, &summary, repo_freshness, confidence);
                 payload.insert("_meta".into(), Value::Object(meta));
             }
+        } else {
+            // Zero-item path: repo-level staleness still matters to the verdict
+            // so an empty result on a stale index is not reported as confident
+            // absence.
+            response_stale = compute_repo_freshness(&ctx.store, &ctx.project_root)
+                .and_then(|repo| repo.get("repo_is_stale").and_then(Value::as_bool));
         }
+        let coverage = verdict::StoreCoverage::from_stats(conn, &stats);
+        let mut verdict_signals = verdict::base_signals(&coverage);
+        verdict_signals.match_count = item_count;
+        verdict_signals.truncated = total > offset.unwrap_or(0) as usize + item_count;
+        verdict_signals.stale = response_stale;
+        verdict_signals.fallback_scan = fallback_text_used;
+        verdict::apply_verdict(
+            &mut payload,
+            &verdict_signals,
+            detail_level.as_deref() == Some("minimal"),
+        );
 
         Ok(finalize_payload(payload, toon_requested))
     }
@@ -1759,20 +1811,25 @@ fn run_named_search_mode(
     query: &str,
     mode: &str,
     limit: Option<i64>,
-) -> Result<(Vec<Value>, usize)> {
+) -> Result<(Vec<Value>, usize, bool)> {
+    // Fetch one candidate beyond the caller's cap so a capped result set is
+    // observable even though each retriever trims to its own `limit`.
+    let effective_limit = requested_named_limit(limit);
+    let fetch_limit = effective_limit.saturating_add(1);
     let raw: Vec<NamedRaw> = match mode {
-        "lexical" => named_lexical(store, query, limit)?,
+        "lexical" => named_lexical(store, query, Some(fetch_limit as i64))?,
         "semantic" => Vec::new(),
-        "hybrid" => named_hybrid(store, query, limit)?,
-        "summary" => named_summary(store, query, limit)?,
-        "feeling_lucky" => named_feeling_lucky(store, query, limit)?,
-        "graph_completion" => named_graph_completion(store, query, limit)?,
+        "hybrid" => named_hybrid(store, query, Some(fetch_limit as i64))?,
+        "summary" => named_summary(store, query, Some(fetch_limit as i64))?,
+        "feeling_lucky" => named_feeling_lucky(store, query, Some(fetch_limit as i64))?,
+        "graph_completion" => named_graph_completion(store, query, Some(fetch_limit as i64))?,
         other => {
             return Err(TraceError::InvalidInput(format!(
                 "unknown retriever: {other}"
             )))
         }
     };
+    let capped = raw.len() > effective_limit;
 
     // Resolve symbols/files in batches instead of two queries per hit.
     let conn = store.connection();
@@ -1843,12 +1900,15 @@ fn run_named_search_mode(
         }
         items.push(Value::Object(map));
     }
+    items.truncate(effective_limit);
     let total = items.len();
-    Ok((items, total))
+    Ok((items, total, capped))
 }
 
 fn requested_named_limit(limit: Option<i64>) -> usize {
-    limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(1, 500) as usize
+    // Internal callers may ask for one extra candidate beyond the public max
+    // (500) to detect a capped named-retriever result set.
+    limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(1, 501) as usize
 }
 
 fn named_fts_filters(text: &str) -> store_search::FtsFilters {
@@ -2536,7 +2596,7 @@ fn apply_freshness_meta(
     }
 }
 
-fn compute_repo_freshness(store: &Store, root: &Path) -> Option<Value> {
+pub(crate) fn compute_repo_freshness(store: &Store, root: &Path) -> Option<Value> {
     let indexed = store_search::get_repo_metadata(store.connection(), "index_head_sha")?;
     let output =
         run_git_head_fast(root).or_else(|| run_git_head(root, Duration::from_millis(1000)))?;

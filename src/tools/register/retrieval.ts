@@ -28,8 +28,11 @@ export interface NormalizedItem {
 }
 
 export type NamedSearchModeResult =
-  | { ok: true; mode: string; items: NormalizedItem[]; total: number }
+  | { ok: true; mode: string; items: NormalizedItem[]; total: number; truncated: boolean }
   | { ok: false; mode: string; available: readonly string[] };
+
+/** Default top-K used by every named retriever when `limit` is omitted. */
+const DEFAULT_NAMED_LIMIT = 20;
 
 /**
  * Shared dispatch for the named-retriever search modes (TRA-200), reached
@@ -52,10 +55,15 @@ export async function runNamedSearchMode(
   // The retrievers do not share a single query-input shape: most consume `text`,
   // but the graph-completion retriever reads `query`. Pass both so any retriever
   // gets the field it expects without the dispatcher needing per-mode branches.
+  // Fetch one candidate beyond the caller's cap: every retriever trims its
+  // answer to `limit`, so without the extra row a capped result set is
+  // indistinguishable from a complete one.
+  const effectiveLimit = limit ?? DEFAULT_NAMED_LIMIT;
+  const fetchLimit = effectiveLimit + 1;
   const items = (await runRetriever(retriever, {
     text: query,
     query,
-    limit,
+    limit: fetchLimit,
   } as unknown as Parameters<typeof runRetriever>[1])) as AnyResult[];
   // Third convergence point for the module-body guard (TRA-985 review): named
   // retrievers early-return here without passing through `search()` or the
@@ -68,7 +76,9 @@ export async function runNamedSearchMode(
     .map((it) => normalize(it, ctx))
     // A row that would not resolve has no name to judge, so it is kept.
     .filter((it) => !(dropModuleBodies && it.name !== null && isModuleBodyName(it.name)));
-  return { ok: true, mode, items: normalized, total: normalized.length };
+  const truncated = items.length > effectiveLimit;
+  const capped = normalized.slice(0, effectiveLimit);
+  return { ok: true, mode, items: capped, total: capped.length, truncated };
 }
 
 /**

@@ -12,7 +12,9 @@
       "fresh": 4,
       "repo_is_stale": false,
       "stale_index": 0
-    }
+    },
+    "reasons": [],
+    "verdict": "found"
   },
   "detail_level": "minimal",
   "items": [

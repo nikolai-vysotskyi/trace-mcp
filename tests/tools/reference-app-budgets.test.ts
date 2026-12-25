@@ -344,16 +344,17 @@ describe('reference-app payload budgets and search recall', () => {
       expect(total).toBeLessThanOrEqual(12_800);
     });
 
-    it('single get_symbol and get_outline drop per-call metadata', async () => {
+    it('single get_symbol and get_outline drop advisory metadata', async () => {
       const symbol = await callNav('get_symbol', { fqn: 'Lcd' });
-      expect(symbol.payload._meta).toBeUndefined();
+      expect(symbol.payload._meta).toMatchObject({ verdict: 'found', reasons: [] });
+      expect(typeof symbol.payload._meta.coverage).toBe('object');
       expect(symbol.payload._hints).toBeUndefined();
       expect(symbol.payload._freshness).toBe('fresh');
       expect(typeof symbol.payload.source).toBe('string');
       expect(symbol.text.length).toBeLessThanOrEqual(1_600);
 
       const outline = await callNav('get_outline', { path: 'src/main.js' });
-      expect(outline.payload._meta).toBeUndefined();
+      expect(outline.payload._meta).toMatchObject({ verdict: 'found', reasons: [] });
       expect(outline.payload._freshness).toBe('fresh');
       for (const row of outline.payload.symbols as Array<Record<string, unknown>>) {
         expect(row.symbolId).toBeDefined();

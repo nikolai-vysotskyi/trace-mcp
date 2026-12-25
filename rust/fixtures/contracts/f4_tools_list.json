@@ -227,7 +227,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only.",
+    "description": "Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only. `_meta.verdict` says found|absent|partial|degraded.",
     "inputSchema": {
       "properties": {
         "detail_level": {

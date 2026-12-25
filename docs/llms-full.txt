@@ -127,6 +127,97 @@ Tools are registered dynamically based on detected frameworks — you only see t
 | `get_outline` | All symbols in a file — signatures only, no bodies |
 | `find_usages` | Find all places that reference a symbol or file (imports, calls, renders, dispatches) |
 
+### Retrieval verdicts
+
+`search`, `get_symbol`, `get_outline` and `find_usages` return the same additive
+`_meta` fields on every response, including lookup errors (`get_symbol`,
+`get_outline`, `find_usages` keep `isError: true` and their existing error
+shape). Existing keys are unchanged.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `_meta.verdict` | `"found" \| "absent" \| "partial" \| "degraded"` | Can this response be trusted as a complete answer? |
+| `_meta.reasons` | string[] | Machine-readable cause codes from the table below, deduped in canonical order |
+| `_meta.coverage` | object (omitted under `detail_level: "minimal"`) | Index signals that qualify the verdict |
+
+Verdict meanings:
+
+- **`found`** — one or more results. A listed `index_stale` or `index_partial` caveat does not change the verdict.
+- **`absent`** — confidently no match: zero results on a complete index with no trust caveat. `reasons` is always `["no_match"]`.
+- **`partial`** — results are present but capped (`results_truncated` by `limit` or `max_lines`).
+- **`degraded`** — the answer cannot be trusted as complete: the index is empty, partial, or stale for a zero result, a fallback scan ran, the target is not indexed or unsupported, a lookup was ambiguous, or call-edge coverage is inadequate.
+
+Precedence is `degraded` > `partial` > `found` / `absent`. A hard degradation
+condition always yields `degraded`, even with results. `index_partial` and
+`index_stale` are caveats: with results they are listed but keep `found` /
+`partial`; with zero results they degrade the absence claim instead of
+reporting `no_match`.
+
+Reason codes:
+
+| Code | Observed condition | Kinds |
+|---|---|---|
+| `no_match` | Zero results on a healthy index with no caveat | any tool |
+| `index_empty` | Index has 0 indexed files (zero-index fallback or miss) | any tool |
+| `index_partial` | Files with `partial`/`error` status, or the index hit `security.max_files` | any tool |
+| `index_stale` | Queried file or repo changed after indexing | any tool |
+| `not_indexed` | Queried file exists on disk but is not in the index | `get_symbol`, `get_outline`, `find_usages` |
+| `unsupported_language` | Indexed file has no parser/outline support | `get_outline` |
+| `symbol_ambiguous` | Lookup input matches multiple symbols | `get_symbol` |
+| `no_call_edges` | Target language has no `calls`/`references` edges in the index | `find_usages` zero result |
+| `sparse_call_edges` | Target language has fewer than 20 call edges (too few to measure) | `find_usages` zero result |
+| `low_edge_resolution` | Fewer than 50% of the target language's call edges resolve | `find_usages` zero result |
+| `resolver_gap_suspected` | Symbol is indexed with no incoming edges, but its name appears more than twice in text | `find_usages` zero result |
+| `fallback_scan` | A zero-index or text fallback scan produced this response | `search`, `get_outline` fallback |
+| `results_truncated` | Response was capped by `limit`, `offset` remainder, or `max_lines` | `search`, `find_usages`, `get_symbol` |
+
+`coverage` fields:
+
+| Field | Meaning |
+|---|---|
+| `indexed_files`, `indexed_symbols` | Store counters at response time (always present) |
+| `stale` | `true`/`false` when staleness is known (per-file for lookups, repo-level for search); omitted when unavailable |
+| `partial_files`, `error_files` | Counts, present only when greater than 0 |
+| `index_truncated` | `{ found, limit }` when the last full index hit the max-files cap |
+| `fallback_scan` | `true` when a zero-index or text fallback scan ran |
+
+`empty_result_note` on a zero-result `find_usages` response keeps its existing
+text. Its cause is now also emitted as the matching `_meta.reasons` code
+(`not_indexed`, `index_stale`, `no_call_edges`, `sparse_call_edges`, or
+`low_edge_resolution`), so the note and verdict cannot contradict each other.
+
+Under `detail_level: "minimal"` (`search`, `get_outline`, `find_usages`)
+`_meta` keeps `verdict` and `reasons` only and omits `coverage`; other
+pre-existing `_meta` keys (for example `freshness`) remain unchanged.
+`get_symbol` has no `detail_level` parameter. `output_format: "toon"` encodes
+the same fields in compact form and `markdown` behaves as JSON for these tools.
+
+Example (`search` on a healthy index):
+
+```json
+{
+  "_meta": {
+    "verdict": "found",
+    "reasons": [],
+    "coverage": { "indexed_files": 128, "indexed_symbols": 642, "stale": false }
+  }
+}
+```
+
+Example (zero references on a TypeScript index with sparse call edges):
+
+```json
+{
+  "total": 0,
+  "empty_result_note": "Only 3 typescript call edges indexed — too few to read this zero as proof of no callers.",
+  "_meta": {
+    "verdict": "degraded",
+    "reasons": ["sparse_call_edges"],
+    "coverage": { "indexed_files": 128, "indexed_symbols": 642, "stale": false }
+  }
+}
+```
+
 ## Framework intelligence
 
 | Tool | What it does | When available |
@@ -1282,7 +1373,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-11-08</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/tools-reference.html">MCP Tools Reference — code-intelligence tools by task and framework</a></h3>
 <p class="article-card-desc">The trace-mcp MCP tools you reach for most, grouped by task: navigation, refactoring, impact analysis, security and framework-aware queries.</p>
