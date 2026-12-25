@@ -192,7 +192,7 @@ trace-mcp ships with an optional Electron desktop app (`packages/app`) that give
   <img src="docs/images/app-dark-projects.webp#gh-dark-mode-only" alt="trace-mcp app — Workspace dashboard listing indexed projects with their file, symbol and coverage metrics, dark appearance" width="820" height="512" loading="lazy" />
 </p>
 
-**Projects & clients.** The menu window lists indexed projects with live status (`Ready` / indexing / error) and re-index / remove controls. The **MCP Clients** tab reflects the full **42-client registry**: it detects installed clients, offers one-click **Connect** / **Update** / **Disconnect** for the 35 automatic clients (global + project or global-only), writes Trae's project file (`.trae/mcp.json`) while showing manual steps for its global setup, and offers **Set up manually…** snippets for the remaining manual clients (JetBrains AI Assistant, Warp, Aider, OpenHands, Gemini CLI, Docker Agent). Automatic entries include enforcement level (Base / Standard / Max — CLAUDE.md only, + hooks, + tweakcc & agent-behavior rules; Max-tier features are Claude Code–specific). Orchestrator integrates through `ao connector`, so every new agent session it starts receives trace-mcp. Full matrix and per-client guides: [all 42 supported clients](https://trace-mcp.com/clients/).
+**Projects & clients.** The menu window lists indexed projects with live status (`Ready` / indexing / error) and re-index / remove controls. The **MCP Clients** tab reflects the full **47-client registry**: it detects installed clients, offers one-click **Connect** / **Update** / **Disconnect** for the 40 automatic clients (global + project or global-only), writes Trae's project file (`.trae/mcp.json`) while showing manual steps for its global setup, and offers **Set up manually…** snippets for the remaining manual clients (JetBrains AI Assistant, Warp, Aider, OpenHands, Gemini CLI, Docker Agent). Automatic entries include enforcement level (Base / Standard / Max — CLAUDE.md only, + hooks, + tweakcc & agent-behavior rules; Max-tier features are Claude Code–specific). Orchestrator integrates through `ao connector`, so every new agent session it starts receives trace-mcp. Full matrix and per-client guides: [all 47 supported clients](https://trace-mcp.com/clients/).
 
 <p align="center">
   <img src="docs/images/app-overview.webp#gh-light-mode-only" alt="trace-mcp app — project Overview with index status, file and symbol counts, and dependency coverage" width="820" height="512" loading="lazy" />
@@ -366,13 +366,13 @@ benchmark_project  # runs against the current project
 | OpenCode | `trace init` — auto-registers the MCP server and native guard hooks | [OpenCode guide](https://trace-mcp.com/clients/opencode.html) |
 | Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
 
-Also detected and wired by `trace init` or the desktop app — **42 supported MCP clients in total**, with 35 auto-wired (23 global + project, 12 global-only) and 7 requiring a manual step:
+Also detected and wired by `trace init` or the desktop app — **47 supported MCP clients in total**, with 40 auto-wired (27 global + project, 13 global-only) and 7 requiring a manual step:
 
-- **Global + project (23):** Claude Code, Claw Code, Cursor, Windsurf, Continue, Junie, Codex, AMP, Factory Droid, Zed, OpenCode, Qwen Code, Kiro, Auggie, Devin CLI, OMP, Pi, Roo Code, Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Crush.
-- **Global only (12):** Claude Desktop, Hermes Agent, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Orchestrator, GitHub Copilot CLI, Command Code, Goose, Muse Code.
+- **Global + project (27):** Claude Code, Claw Code, Cursor, Windsurf, Continue, Junie, Codex, AMP, Factory Droid, Zed, OpenCode, Qwen Code, Kiro, Auggie, Devin CLI, OMP, Pi, Roo Code, Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Crush, Mastra Code, Open Interpreter, Codewhale, Autohand Code.
+- **Global only (13):** Claude Desktop, Hermes Agent, Cline, KiloCode, Antigravity, MiniMax Code, Kimi Code CLI, Orchestrator, GitHub Copilot CLI, Command Code, Goose, Muse Code, Memcode.
 - **Manual (7):** Trae (project `.trae/mcp.json` is auto-wired; global setup is manual), JetBrains AI Assistant, Warp, Aider, OpenHands, Gemini CLI, Docker Agent.
 
-Any other MCP-capable harness works by pointing it at `trace-mcp serve` over stdio or HTTP. Per-client guides, exact config paths, formats and setup steps for all 42 clients: **[all supported MCP clients](https://trace-mcp.com/clients/)** · [Supported MCP clients](https://trace-mcp.com/configuration.html#supported-mcp-clients) · [client guides](https://trace-mcp.com/clients/claude-code.html).
+Any other MCP-capable harness works by pointing it at `trace-mcp serve` over stdio or HTTP. Per-client guides, exact config paths, formats and setup steps for all 47 clients: **[all supported MCP clients](https://trace-mcp.com/clients/)** · [Supported MCP clients](https://trace-mcp.com/configuration.html#supported-mcp-clients) · [client guides](https://trace-mcp.com/clients/claude-code.html).
 
 ---
 
