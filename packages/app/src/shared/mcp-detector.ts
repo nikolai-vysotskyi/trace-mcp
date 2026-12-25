@@ -84,9 +84,12 @@ function probeTraceEntry(format: McpClientFormat, raw: string): boolean {
       return /^mcp_servers\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
     case 'goose-yaml':
       return /^extensions\s*:\s*$[\s\S]*?^\s+trace(?:-mcp)?\s*:/m.test(raw);
+    case 'muse-json': {
+      const parsed = parseJson(raw);
+      return hasServerKey(parsed?.mcpServers) || hasServerKey(parsed?.mcp_servers);
+    }
     case 'mcp-servers':
     case 'factory-json':
-    case 'muse-json':
     default: {
       const parsed = parseJson(raw);
       return hasServerKey(parsed?.mcpServers);

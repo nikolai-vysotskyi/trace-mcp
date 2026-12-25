@@ -427,7 +427,7 @@ export const MCP_CLIENT_SPECS: ReadonlyArray<McpClientSpec> = [
     name: 'opencode',
     label: 'OpenCode', // i18n-exempt
     description:
-      'OpenCode CLI. Uses JSONC opencode.json(c) with an mcp map; the writer handles both the v1 mcp.<name> shape and the v2 mcp.servers.<name> shape in place.',
+      'OpenCode CLI. Uses JSONC opencode.json(c) with an mcp map; the writer handles both the v1 mcp.<name> shape and the v2 mcp.servers.<name> shape in place.', // i18n-exempt
     format: 'opencode-json',
     pickup: 'restart-session',
     noCwd: true,
@@ -549,8 +549,17 @@ export const MCP_CLIENT_SPECS: ReadonlyArray<McpClientSpec> = [
       'Roo Code VS Code extension (Cline fork). Reads mcp_settings.json from VS Code globalStorage (rooveterinaryinc.roo-cline) or .roo/mcp.json in a project.',
     format: 'mcp-servers',
     pickup: 'reload-window',
-    globalPath: (ctx) =>
-      vscodeGlobalStorage(ctx, 'rooveterinaryinc.roo-cline', 'mcp_settings.json'),
+    globalPath: (ctx) => {
+      const dir = ctx.join(
+        vscodeUserDir(ctx),
+        'globalStorage',
+        'rooveterinaryinc.roo-cline',
+        'settings',
+      );
+      const documented = ctx.join(dir, 'cline_mcp_settings.json');
+      const alternate = ctx.join(dir, 'mcp_settings.json');
+      return preferExisting(ctx, [documented, alternate], documented);
+    },
     projectPath: projectPath('.roo', 'mcp.json'),
   },
   {
