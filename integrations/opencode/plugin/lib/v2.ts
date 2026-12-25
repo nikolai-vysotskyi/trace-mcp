@@ -90,6 +90,34 @@ function toolArgs(input: unknown): Record<string, unknown> {
   return {};
 }
 
+/** Flatten an execute.after event's result/error into text for guard inspection. */
+function resultText(event: any): string {
+  if (!event) return '';
+  const result = event.result;
+  if (typeof result === 'string') return result;
+  if (result && typeof result === 'object') {
+    const parts: string[] = [];
+    if (typeof result.output === 'string') parts.push(result.output);
+    if (Array.isArray(result.content)) {
+      for (const part of result.content) {
+        if (typeof part === 'string') parts.push(part);
+        else if (part && typeof part.text === 'string') parts.push(part.text);
+      }
+    }
+    if (typeof result.text === 'string') parts.push(result.text);
+    if (parts.length > 0) return parts.join('\n');
+    try {
+      return JSON.stringify(result);
+    } catch {
+      return '';
+    }
+  }
+  const error = event.error;
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && typeof error.message === 'string') return error.message;
+  return '';
+}
+
 function promptText(prompt: unknown): string {
   if (typeof prompt === 'string') return prompt;
   if (prompt && typeof prompt === 'object') {
@@ -219,7 +247,7 @@ export async function setupTraceMcpV2(
         pendingWarnings.delete(key);
         appendWarningToResult(event, warning);
       }
-      engine.afterTool(sessionID, event?.tool ?? '', toolArgs(event?.input));
+      engine.afterTool(sessionID, event?.tool ?? '', toolArgs(event?.input), resultText(event));
     } catch {
       /* post-hook is best-effort */
     }

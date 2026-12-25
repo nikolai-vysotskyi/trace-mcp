@@ -13,15 +13,19 @@ export type HintAdapter = 'v1' | 'v2';
 
 /** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
 export const ROUTING_HINT =
-  'trace-mcp connected (MCP `trace`). In execute, code changes: FIRST tools.trace.get_task_context({task, mode:"pack"}), then ONE tools.trace.verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; fix failures only, max pack.maxAttempts, no register_edit. Never read .env — use get_env_vars.';
+  'trace-mcp connected. In execute: code FIRST tools.trace.get_task_context({task,mode:"pack",token_budget:8000}), then ONE tools.trace.verify_patch({pack_id,patch,apply_on_pass:true}) with ALL new files from pack.files; fix failures (max pack.maxAttempts); ok:true→STOP, 2-line summary. Never read .env—use get_env_vars.';
 
 /** Compact system-level routing reminder for v1 flat trace_ tools. */
 export const ROUTING_HINT_V1 =
-  'trace-mcp connected (MCP `trace`). Code changes: FIRST trace_get_task_context({task, mode:"pack"}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; fix failures only, max pack.maxAttempts, no register_edit. Never read .env — use trace_get_env_vars.';
+  'trace-mcp connected. Code changes: FIRST trace_get_task_context({task,mode:"pack",token_budget:8000}), then ONE trace_verify_patch({pack_id,patch,apply_on_pass:true}) with ALL new files from pack.files; fix failures (max pack.maxAttempts); ok:true→STOP, 2-line summary. Never read .env—use trace_get_env_vars.';
+
+/** Shown after a successful applied verify_patch: the task is done, stop spending tokens. */
+export const DONE_HINT =
+  '[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.';
 
 const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
-  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task: user text, mode:"pack"}), then ONE verify_patch({pack_id, patch, apply_on_pass:true}) call with ALL new files from pack.files + full patch; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures. In execute use tools.trace.<tool>(args).',
-  v1: '[trace-mcp] Code changes: FIRST trace_get_task_context({task: user text, mode:"pack"}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) call with ALL new files from pack.files + full patch; no project_map/outline/search/read/grep/shell first, no register_edit; retry only reported failures.',
+  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task:user text, mode:"pack", token_budget:8000}), then ONE verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; no project_map/outline/search/read/grep/shell first; ok:true→STOP (2-line summary, no tests/edits). In execute: tools.trace.<tool>.',
+  v1: '[trace-mcp] Code changes: FIRST trace_get_task_context({task:user text, mode:"pack", token_budget:8000}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; no project_map/outline/search/read/grep/shell first; ok:true→STOP (2-line summary, no tests/edits).',
 };
 
 const RELATIONSHIP_FIRST_SUFFIX: Record<HintAdapter, string> = {

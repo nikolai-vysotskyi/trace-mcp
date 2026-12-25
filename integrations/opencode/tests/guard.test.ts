@@ -37,8 +37,17 @@ function makeGuard(overrides: Record<string, unknown> = {}, root = ROOT) {
 }
 
 describe('guard: read gating', () => {
-  it('allows navigationMin-1 code reads, then routes to trace-mcp', () => {
+  it('routes the first code read to trace-mcp by default (hard routing)', () => {
     const { read } = makeGuard();
+    const denied = read();
+    assert.equal(denied.action, 'deny');
+    assert.equal(denied.category, 'read');
+    assert.match(denied.message ?? '', /get_task_context/);
+    assert.match(denied.message ?? '', /get_outline/);
+  });
+
+  it('allows navigationMin-1 code reads with a custom streak, then routes', () => {
+    const { read } = makeGuard({ navigationMin: 3 });
     assert.equal(read().action, 'allow');
     assert.equal(read().action, 'allow');
     const denied = read();
@@ -168,7 +177,7 @@ describe('guard: prompt routing and streak reset', () => {
   });
 
   it('a new ordinary prompt resets the navigation streak', () => {
-    const { guard, read } = makeGuard();
+    const { guard, read } = makeGuard({ navigationMin: 3 });
     read();
     read();
     assert.equal(read().action, 'deny');
@@ -178,8 +187,18 @@ describe('guard: prompt routing and streak reset', () => {
 });
 
 describe('guard: grep, glob, list and bash', () => {
-  it('gates grep on code after the streak, allows non-code globs', () => {
-    const { guard } = makeGuard();
+  it('routes code grep by default and allows non-code includes', () => {
+    const hard = makeGuard();
+    const first = hard.guard.beforeTool('s1', 'grep', { pattern: 'handler', path: 'src' });
+    assert.equal(first.action, 'deny');
+    assert.equal(first.category, 'grep');
+    assert.match(first.message ?? '', /find_usages/);
+    assert.equal(
+      hard.guard.beforeTool('s1', 'grep', { pattern: 'foo', include: '*.md' }).action,
+      'allow',
+    );
+
+    const { guard } = makeGuard({ navigationMin: 3 });
     const grep = () => guard.beforeTool('s1', 'grep', { pattern: 'handler', path: 'src' });
     assert.equal(grep().action, 'allow');
     assert.equal(grep().action, 'allow');
@@ -187,10 +206,6 @@ describe('guard: grep, glob, list and bash', () => {
     assert.equal(denied.action, 'deny');
     assert.equal(denied.category, 'grep');
     assert.match(denied.message ?? '', /find_usages/);
-    assert.equal(
-      guard.beforeTool('s1', 'grep', { pattern: 'foo', include: '*.md' }).action,
-      'allow',
-    );
   });
 
   it('gates glob after the streak but allows non-code patterns', () => {
@@ -250,16 +265,33 @@ describe('guard: grep, glob, list and bash', () => {
     assert.equal(denied.category, 'list');
   });
 
-  it('gates code-exploration bash after the streak and allows builds/tests', () => {
+  it('routes code-exploration bash before any consultation and allows builds/tests', () => {
     const { guard, trace } = makeGuard();
     assert.equal(guard.beforeTool('s1', 'bash', { command: 'npm test' }).action, 'allow');
+    assert.equal(guard.beforeTool('s1', 'bash', { command: 'git status' }).action, 'allow');
+    assert.equal(guard.beforeTool('s1', 'bash', { command: 'ls -la' }).action, 'allow');
     assert.equal(guard.beforeTool('s1', 'bash', { command: 'cat README.md' }).action, 'allow');
-    // streak now armed (2 attempts of 3): next two exploration commands pass, then deny
+
+    // First read/search of source is routed to get_task_context.
+    const denied = guard.beforeTool('s1', 'bash', { command: 'cat src/app.ts' });
+    assert.equal(denied.action, 'deny');
+    assert.equal(denied.category, 'bash');
+    assert.match(denied.message ?? '', /get_task_context/);
+    const lsSrc = guard.beforeTool('s2', 'bash', { command: 'ls src' });
+    assert.equal(lsSrc.action, 'deny');
+    const gitShow = guard.beforeTool('s3', 'bash', { command: 'git show HEAD:src/app.ts' });
+    assert.equal(gitShow.action, 'deny');
+
+    // A trace consultation does not unlock shell reads of source.
+    trace('trace_search', { query: 'app' });
+    assert.equal(guard.beforeTool('s1', 'bash', { command: 'cat src/app.ts' }).action, 'deny');
+  });
+
+  it('gates code-exploration bash after a custom streak once consulted', () => {
+    const { guard, trace } = makeGuard({ navigationMin: 3 });
+    trace('trace_search', { query: 'app' });
     assert.equal(guard.beforeTool('s1', 'bash', { command: 'cat src/app.ts' }).action, 'allow');
     assert.equal(guard.beforeTool('s1', 'bash', { command: 'grep -rn foo src/' }).action, 'allow');
-    // 4th navigation attempt (npm test + README are not navigation? README cat IS grep-cat
-    // only for code/source; README.md has neither -> no nav) -> 3rd nav is cat src/app.ts,
-    // let's assert further exploration is denied.
     const denied = guard.beforeTool('s1', 'bash', { command: 'git diff src/app.ts' });
     assert.equal(denied.action, 'deny');
     assert.equal(denied.category, 'bash');
@@ -299,7 +331,8 @@ describe('guard: one-shot pack + verify_patch flow', () => {
     const initial = read();
     assert.equal(initial.action, 'deny');
     assert.equal(initial.category, 'read');
-    assert.match(initial.message ?? '', /Use trace-mcp for code reading — call get_outline first/);
+    assert.match(initial.message ?? '', /Use trace-mcp for code reading — FIRST get_task_context/);
+    assert.match(initial.message ?? '', /get_outline/);
 
     const pack = trace('get_task_context', { task: 'add a helper', mode: 'pack' });
     assert.equal(pack.action, 'allow');
@@ -385,19 +418,252 @@ describe('guard: one-shot pack + verify_patch flow', () => {
     assert.equal(read().action, 'allow');
   });
 
-  it('.env stays blocked after a pack and heredoc writes are not flagged', () => {
+  it('.env stays blocked after a pack and source shell writes route to verify_patch', () => {
     const { guard, read, trace } = makeGuard({ navigationMin: 0 });
     trace('get_task_context', { task: 'add a helper', mode: 'pack' });
     const env = read('s1', { filePath: path.join(ROOT, '.env') });
     assert.equal(env.action, 'deny');
     assert.equal(env.category, 'env');
     assert.match(env.message ?? '', /get_env_vars/);
+    const heredoc = guard.beforeTool('s1', 'bash', {
+      command: "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
+    });
+    assert.equal(heredoc.action, 'deny');
+    assert.equal(heredoc.category, 'bash');
+    assert.match(heredoc.message ?? '', /verify_patch/);
+    // Non-code redirection stays allowed.
     assert.equal(
-      guard.beforeTool('s1', 'bash', {
-        command: "cat > src/app.ts <<'EOF'\nconst x = 1;\nEOF",
-      }).action,
+      guard.beforeTool('s1', 'bash', { command: 'git status > /tmp/status.txt' }).action,
       'allow',
     );
+  });
+});
+
+describe('guard: hard routing for edits and post-apply stop', () => {
+  it('routes native code writes to verify_patch; non-code writes stay allowed', () => {
+    const { guard, trace } = makeGuard();
+    const write = (filePath: string) => guard.beforeTool('s1', 'write', { filePath, content: 'x' });
+
+    // Before any consultation: direct to the one-shot pack flow.
+    const beforePack = write(CODE);
+    assert.equal(beforePack.action, 'deny');
+    assert.equal(beforePack.category, 'edit');
+    assert.match(beforePack.message ?? '', /get_task_context/);
+    assert.match(beforePack.message ?? '', /verify_patch/);
+
+    // Non-code files (docs, config) are never gated.
+    assert.equal(write(path.join(ROOT, 'README.md')).action, 'allow');
+    assert.equal(write(path.join(ROOT, 'package.json')).action, 'allow');
+
+    // After a pack, native edit is still routed to verify_patch.
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const afterPack = write(CODE);
+    assert.equal(afterPack.action, 'deny');
+    assert.equal(afterPack.category, 'edit');
+    assert.match(afterPack.message ?? '', /trace-mcp verify_patch/);
+    assert.match(afterPack.message ?? '', /not native write\/edit/);
+    // `edit` with the OpenCode argument shape (path/oldString/newString).
+    const edit = guard.beforeTool('s1', 'edit', { path: CODE, oldString: 'a', newString: 'b' });
+    assert.equal(edit.action, 'deny');
+  });
+
+  it('gates patch/apply_patch payloads and extracts their target paths', () => {
+    const { guard, trace } = makeGuard();
+    const applyPatch = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(applyPatch.action, 'deny');
+    assert.equal(applyPatch.category, 'edit');
+    assert.match(applyPatch.message ?? '', /src\/app\.ts/);
+
+    const patchText = guard.beforeTool('s1', 'patch', {
+      patchText: '--- a/src/app.ts\n+++ b/src/app.ts\n@@\n-a\n+b\n',
+    });
+    assert.equal(patchText.action, 'deny');
+    assert.equal(patchText.category, 'edit');
+
+    // Unparseable patch payloads are gated rather than silently allowed.
+    const opaque = guard.beforeTool('s1', 'patch', { unknown: 'payload' });
+    assert.equal(opaque.action, 'deny');
+    assert.equal(opaque.category, 'edit');
+    assert.match(opaque.message ?? '', /source patch/);
+
+    // Non-code patch payloads stay allowed.
+    const readme = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: README.md\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(readme.action, 'allow');
+
+    // After a pack the same patch is still routed to verify_patch.
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const afterPack = guard.beforeTool('s1', 'apply_patch', {
+      input: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+    });
+    assert.equal(afterPack.action, 'deny');
+    assert.equal(afterPack.category, 'edit');
+  });
+
+  it('excludes only directories inside the repo, not build-like workspace ancestors', () => {
+    const root = '/Users/me/build/app';
+    const code = `${root}/src/main.ts`;
+    const { guard, trace } = makeGuard({}, root);
+    const read = (filePath: string) => guard.beforeTool('s1', 'read', { path: filePath });
+    const write = (filePath: string) =>
+      guard.beforeTool('s1', 'write', { path: filePath, content: 'x' });
+
+    // An ancestor named `build` must not make repo source read/write exempt.
+    const readDenied = read(code);
+    assert.equal(readDenied.action, 'deny');
+    assert.equal(readDenied.category, 'read');
+    const writeDenied = write(code);
+    assert.equal(writeDenied.action, 'deny');
+    assert.equal(writeDenied.category, 'edit');
+    const listed = guard.beforeTool('s1', 'list', { path: `${root}/src` });
+    assert.equal(listed.action, 'deny');
+    assert.equal(
+      guard.beforeTool('s1', 'grep', { pattern: 'x', path: `${root}/src` }).action,
+      'deny',
+    );
+    assert.equal(
+      guard.beforeTool('s1', 'glob', { pattern: '**/*.ts', path: `${root}/src` }).action,
+      'deny',
+    );
+
+    // Real excluded dirs inside the repo stay allowed.
+    assert.equal(read(`${root}/dist/out.js`).action, 'allow');
+    assert.equal(read(`${root}/node_modules/pkg/index.js`).action, 'allow');
+    assert.equal(write(`${root}/dist/out.js`).action, 'allow');
+
+    // Fresh guard for shell/post-pack paths (the five denials above trip auto-degrade).
+    const second = makeGuard({}, root);
+    assert.equal(second.guard.beforeTool('s1', 'bash', { command: `cat ${code}` }).action, 'deny');
+    assert.equal(
+      second.guard.beforeTool('s1', 'bash', { command: `echo x > ${code}` }).action,
+      'deny',
+    );
+
+    // After a pack, source writes in a build-rooted workspace still route to verify_patch.
+    second.trace('get_task_context', { task: 'edit main', mode: 'pack' });
+    const afterPack = second.guard.beforeTool('s1', 'write', { path: code, content: 'x' });
+    assert.equal(afterPack.action, 'deny');
+    assert.equal(afterPack.category, 'edit');
+  });
+
+  it('auto-degrade also passes exploratory shell commands (trace tooling unavailable)', () => {
+    const { guard } = makeGuard({ navigationMin: 1, autoDegradeDenies: 2 });
+    const cmd = { command: 'cat src/app.ts' };
+    assert.equal(guard.beforeTool('s1', 'bash', cmd).action, 'deny');
+    assert.equal(guard.beforeTool('s1', 'bash', cmd).action, 'deny');
+    const degraded = guard.beforeTool('s1', 'bash', cmd);
+    assert.equal(degraded.action, 'allow');
+    assert.equal(degraded.category, 'auto-degrade');
+    // Subsequent exploratory shell calls stay allowed through the window.
+    const after = guard.beforeTool('s1', 'bash', { command: 'grep -rn foo src/' });
+    assert.equal(after.action, 'allow');
+    assert.equal(after.category, 'auto-degrade');
+    // .env protection still blocks during auto-degrade.
+    const env = guard.beforeTool('s1', 'bash', { command: 'cat .env' });
+    assert.equal(env.action, 'deny');
+    assert.equal(env.category, 'env');
+  });
+
+  it('auto-degrades native code edits after repeated denials (trace tooling unavailable escape)', () => {
+    const { guard, trace } = makeGuard({ autoDegradeDenies: 3 });
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const write = () => guard.beforeTool('s1', 'write', { path: CODE, content: 'x' });
+    assert.equal(write().action, 'deny');
+    assert.equal(write().action, 'deny');
+    const degraded = write();
+    assert.equal(degraded.action, 'allow');
+    assert.equal(degraded.category, 'auto-degrade');
+    assert.match(degraded.message ?? '', /Auto-degraded/);
+  });
+
+  it('stops after verify_patch applies: native and trace calls are blocked until the next prompt', () => {
+    const { guard, read, trace } = makeGuard();
+    trace('get_task_context', { task: 'add a helper', mode: 'pack' });
+    const verify = guard.beforeTool('s1', 'verify_patch', {
+      pack_id: 'abc',
+      patch: { files: { 'src/app.ts': 'export const a = 2;\n' } },
+      apply_on_pass: true,
+    });
+    assert.equal(verify.action, 'allow');
+    // Not applied yet: pack reads still pass.
+    assert.equal(read().action, 'allow');
+
+    guard.afterTool(
+      's1',
+      'verify_patch',
+      { pack_id: 'abc', patch: { files: { 'src/app.ts': 'x' } }, apply_on_pass: true },
+      JSON.stringify({ ok: true, applied: true, next: 'done' }),
+    );
+    assert.equal(guard.snapshot('s1')?.verifyApplied, true);
+    assert.match(guard.consumeGuidance('s1').join('\n'), /verify_patch already applied/);
+
+    const postRead = read();
+    assert.equal(postRead.action, 'deny');
+    assert.equal(postRead.category, 'post-apply');
+    assert.match(postRead.message ?? '', /STOP/);
+    const postWrite = guard.beforeTool('s1', 'write', { path: CODE, content: 'x' });
+    assert.equal(postWrite.action, 'deny');
+    assert.equal(postWrite.category, 'post-apply');
+    const postExecute = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.get_task_context({ task: "x", mode: "pack" });',
+    });
+    assert.equal(postExecute.action, 'deny');
+    assert.equal(postExecute.category, 'post-apply');
+    const postTrace = guard.beforeTool('s1', 'trace_get_task_context', { task: 'x' });
+    assert.equal(postTrace.action, 'deny');
+
+    // A corrective verify_patch (e.g. replacing a probe patch) is still allowed.
+    const corrective = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.verify_patch({ pack_id: "abc", patch: { files: { "src/app.ts": "export const a = 3;\\n" } }, apply_on_pass: true });',
+    });
+    assert.equal(corrective.action, 'allow');
+    const correctiveDirect = guard.beforeTool('s1', 'verify_patch', {
+      pack_id: 'abc',
+      patch: { files: {} },
+      apply_on_pass: true,
+    });
+    assert.equal(correctiveDirect.action, 'allow');
+
+    // A new user prompt starts a new task and re-arms the guard.
+    guard.onPrompt('s1', 'now change the title');
+    assert.equal(guard.snapshot('s1')?.verifyApplied, false);
+    assert.equal(
+      guard.beforeTool('s1', 'trace_get_task_context', { task: 'x', mode: 'pack' }).action,
+      'allow',
+    );
+  });
+
+  it('detects a successful verify_patch returned through Code Mode execute', () => {
+    const { guard } = makeGuard();
+    guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.get_task_context({ task: "add", mode: "pack" });',
+    });
+    const code =
+      'return await tools.trace.verify_patch({ pack_id: "p", patch: { files: {} }, apply_on_pass: true });';
+    guard.afterTool(
+      's1',
+      'execute',
+      { code },
+      '{"ok":true,"packId":"p","attempt":1,"applied":true,"next":"done"}',
+    );
+    assert.equal(guard.snapshot('s1')?.verifyApplied, true);
+    const post = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(post.action, 'deny');
+    assert.equal(post.category, 'post-apply');
+  });
+
+  it('failed verify_patch results do not trigger the post-apply stop', () => {
+    const { guard } = makeGuard();
+    guard.afterTool(
+      's1',
+      'verify_patch',
+      { pack_id: 'p', patch: { files: {} }, apply_on_pass: true },
+      '{"ok":false,"applied":false,"errors":[{"message":"x"}]}',
+    );
+    assert.equal(guard.snapshot('s1')?.verifyApplied, false);
   });
 });
 

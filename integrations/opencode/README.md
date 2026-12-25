@@ -6,12 +6,12 @@ A real OpenCode integration for [trace-mcp](https://github.com/nikolai-vysotskyi
   (`trace-mcp serve --preset minimal`) — no manual config editing.
 - **Routes code exploration to trace tools** with an instructions file and an
   OpenCode skill (`trace-mcp`), plus one-shot session/user-prompt hints.
-- **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** via
-  OpenCode plugin hooks: after a short navigation streak (default 3 attempts in
-  5 minutes, or immediately for relationship questions), native source
-  exploration is steered to `trace_get_outline`, `trace_search`,
-  `trace_find_usages`, `trace_get_change_impact`, etc. `.env` reads are always
-  routed to `trace_get_env_vars`.
+- **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** and
+  native `write` / `edit` via OpenCode plugin hooks: the first source-code
+  read, search or exploration is routed to `get_task_context({ mode: "pack" })`
+  (or `get_outline`), source writes are routed to one `verify_patch` call, and
+  after a successful apply the guard blocks further tool calls (STOP). `.env`
+  reads are always routed to `trace_get_env_vars`.
 - **Guides compaction** (`experimental.session.compacting`): preserves
   trace-mcp findings and appends the server's live session snapshot.
 - **Installs / verifies / uninstalls** with a zero-dependency script.
@@ -114,10 +114,12 @@ in `execute` scripts (including bracket syntax) and recursively inside `batch`
 calls and `Promise.allSettled([...])`.
 
 For code changes the assets teach a one-shot delegated flow: FIRST
-`get_task_context({ task, mode: "pack" })`, then ONE `verify_patch({ pack_id,
-patch, apply_on_pass: true })` call in the next response with the complete
-change, retrying only compact failures up to `pack.maxAttempts` (default 3);
-no `register_edit`, no exploratory read/edit/shell loops, no shell tests.
+`get_task_context({ task, mode: "pack", token_budget: 8000 })`, then ONE
+`verify_patch({ pack_id, patch, apply_on_pass: true })` call in the next
+response with the complete change (all new files), retrying only compact
+failures up to `pack.maxAttempts` (default 3); on `ok: true` + `applied: true`
+the agent stops with a short summary. No `register_edit`, no incremental
+read/edit/shell loops, no shell tests, no shell redirection writes to source.
 Comprehension questions answer from the pack; `truncated: true` or a
 missing-file error permits targeted follow-up; older servers without
 `verify_patch` fall back to normal trace routing.
@@ -149,7 +151,7 @@ installer writes it) or, for v1, in the `[path, options]` tuple:
   "options": {
     "preset": "minimal",
     "guard": "strict",
-    "guardOptions": { "navigationMin": 3, "autoDegradeDenies": 5, "stateHintTurns": 30 },
+    "guardOptions": { "navigationMin": 1, "autoDegradeDenies": 5, "stateHintTurns": 30 },
     "injectRoutingHint": true,
     "injectFirstPromptHint": true,
     "compactionGuidance": true
@@ -164,17 +166,26 @@ The guard scope: trace tools record a consultation (and consulted files).
 pack covers its files so follow-up reads are not blocked, and the guard never
 forces `register_edit`. Native `read`/`grep`/`glob`/`list`/`bash` are allowed
 for non-code files, targeted reads (`offset`/`limit`), out-of-repo paths,
-builds/tests/git status (heredoc bodies are ignored when classifying shell
-commands); code exploration passes a short streak then is blocked with a
-message naming the trace tool to call. `.env` access is always blocked, even
-after a pack. Compaction reuses the live
-`~/.trace-mcp/sessions/<hash>-snapshot.json` when fresher than 10 minutes.
+builds/tests/git status, root listings and non-code shell reads (heredoc bodies
+are ignored when classifying shell commands). With the default
+`navigationMin: 1`, the first source read, search, source-dir listing, source
+exploration command or shell redirection into a source file is blocked with a
+message naming `get_task_context` / `verify_patch`; raise `navigationMin` to
+allow a short streak. Native `write`/`edit` of source (or `.html`/`.css`) files
+is always routed to `verify_patch`; non-code writes stay allowed. After
+`verify_patch` returns `ok: true` + `applied: true` (detected from the tool
+result, including Code Mode `execute`), further native and trace tool calls are
+blocked with a STOP hint until the next user prompt. `.env` access is always
+blocked, even after a pack. Repeated edit denials auto-degrade to native editing
+for 5 minutes (escape hatch when trace tooling is unavailable). Compaction
+reuses the live `~/.trace-mcp/sessions/<hash>-snapshot.json` when fresher than
+10 minutes.
 
 ### Guard modes & environment variables
 
 | Variable | Effect |
 |---|---|
-| `TRACE_MCP_OPENCODE_GUARD=strict` (default) | Block native code exploration after the streak; message is returned to the model. Auto-degrades for 5 minutes after 5 denials with no consultation. |
+| `TRACE_MCP_OPENCODE_GUARD=strict` (default) | Block native code exploration/reads/writes until trace routing (and further tool calls after a successful apply); message is returned to the model. Auto-degrades for 5 minutes after 5 denials with no consultation (and after 5 repeated edit denials). |
 | `TRACE_MCP_OPENCODE_GUARD=advisory` (alias `coach`) | Never blocks; guidance is queued to the next system prompt and appended to the tool result. |
 | `TRACE_MCP_OPENCODE_GUARD=off` | Guard is disabled entirely. |
 | `TRACE_MCP_PRESET=<name>` | Preset used when registering the MCP server (default `minimal`). |

@@ -4,8 +4,9 @@
  *
  * The rules mirror the Claude Code guard hook (`hooks/trace-mcp-guard.sh`):
  * non-code files and targeted reads are always allowed, `.env` files are
- * always routed through `get_env_vars`, and code exploration is allowed for a
- * short streak before the guard starts steering it to trace-mcp tools.
+ * always routed through `get_env_vars`, and code exploration/mutation is
+ * steered to trace-mcp tools (hard-routed by default; `navigationMin` can
+ * restore a streak).
  */
 
 /** Source extensions the guard protects (mirrors CODE_EXT_RE in the hook). */
@@ -340,6 +341,124 @@ export function isNonCodePath(filePath: string): boolean {
   const p = String(filePath ?? '');
   if (!p) return false;
   return NONCODE_EXT_RE.test(p);
+}
+
+/** Web source files that count as code changes (even though reads may be allowed). */
+const WEB_SOURCE_EXT_RE = /\.(html?|css|scss|sass|less)$/i;
+
+/** True when a write/edit target is source or web code (gated for one-shot edits). */
+export function isCodeWritePath(filePath: string): boolean {
+  const p = String(filePath ?? '');
+  if (!p) return false;
+  return CODE_EXT_RE.test(p) || WEB_SOURCE_EXT_RE.test(p);
+}
+
+const READ_CMD_RE = /(^|[;&|(\n]\s*)(find|tree|cat|head|tail|less|more|grep|rg|sed|awk|bat)\b/i;
+const LS_DIR_RE = /(^|[;&|(\n]\s*)ls\b/i;
+const GIT_READ_RE = /(^|[;&|(\n]\s*)git\s+(show|blame|diff|grep)\b/i;
+const GIT_LOG_PATCH_RE = /(^|[;&|(\n]\s*)git\s+log\b[^;&|\n]*\s(?:-p|--patch)\b/i;
+const GIT_FILES_RE = /(^|[;&|(\n]\s*)git\s+ls-files\b/i;
+
+/** Read-only output filters that only consume a previous pipeline stage. */
+const PIPE_FILTER_CMD_RE =
+  /^(?:head|tail|grep|rg|wc|sort|uniq|less|more|cat|sed|awk|cut|tr|column|nl|bat)\b/i;
+
+interface ShellPiece {
+  sep: string;
+  text: string;
+}
+
+/** Split a shell command at top-level operators, keeping each separator. */
+function splitShellPieces(command: string): ShellPiece[] {
+  const pieces: ShellPiece[] = [];
+  let cur = '';
+  let sep = '';
+  let quote: '"' | "'" | null = null;
+  const push = () => {
+    if (cur.trim()) {
+      pieces.push({ sep, text: cur.trim() });
+      sep = '';
+    }
+    cur = '';
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) {
+        cur += command[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      cur += ch + command[++i];
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    const redirectAmp = ch === '&' && (command[i - 1] === '>' || command[i + 1] === '>');
+    if (!redirectAmp && (ch === '\n' || ch === ';' || ch === '&' || ch === '|')) {
+      push();
+      let op = ch;
+      if ((ch === '&' || ch === '|') && command[i + 1] === ch) op += command[++i];
+      sep = op;
+      continue;
+    }
+    cur += ch;
+  }
+  push();
+  return pieces;
+}
+
+/**
+ * Drop output-filter stages piped from a safe build/test runner, e.g.
+ * `npx vitest run src/app.test.ts 2>&1 | tail -30`. Source reads that are not
+ * downstream of a runner (`cat src/app.ts | head`) are left untouched.
+ */
+export function stripRunnerOutputPipes(command: string): string {
+  const text = String(command ?? '');
+  if (!text.includes('|')) return text;
+  const pieces = splitShellPieces(text);
+  const kept: ShellPiece[] = [];
+  let chainSafe = false;
+  for (const piece of pieces) {
+    const isPipe = piece.sep === '|';
+    if (!isPipe) chainSafe = SAFE_BASH_RE.test(piece.text);
+    else if (chainSafe && PIPE_FILTER_CMD_RE.test(piece.text)) continue;
+    kept.push(piece);
+  }
+  if (kept.length === pieces.length) return text;
+  let out = '';
+  for (const piece of kept) {
+    if (!out) out = piece.text;
+    else out += piece.sep ? ` ${piece.sep} ${piece.text}` : ` ${piece.text}`;
+  }
+  return out;
+}
+
+/**
+ * Shell command that reads or searches source code and should wait for the
+ * first trace consultation. Non-code reads (README, package.json), benign
+ * commands (`git status`, `ls -la` at the repo root) and output filters piped
+ * from safe build/test runners stay allowed.
+ */
+export function isExploratoryShell(command: string, root?: string): boolean {
+  const cmd = stripRunnerOutputPipes(stripHeredocBodies(String(command ?? '')));
+  if (!cmd.trim()) return false;
+  if (EXCLUDE_DIR_RE.test(stripRootPrefix(cmd, root))) return false;
+  if (GIT_FILES_RE.test(cmd) || GIT_LOG_PATCH_RE.test(cmd)) return true;
+  if (LS_DIR_RE.test(cmd) && SOURCE_DIR_RE.test(cmd) && !CODE_EXT_ANYWHERE_RE.test(cmd)) {
+    return true;
+  }
+  if (!READ_CMD_RE.test(cmd) && !GIT_READ_RE.test(cmd)) return false;
+  if (!CODE_EXT_ANYWHERE_RE.test(cmd) && !SOURCE_DIR_RE.test(cmd)) return false;
+  if (SAFE_ROOT_RE.test(cmd) && !CODE_EXT_ANYWHERE_RE.test(cmd)) return false;
+  return true;
 }
 
 export function looksLikeRelationshipQuestion(prompt: string): boolean {
@@ -883,6 +1002,7 @@ export type BashViolation =
   | 'grep-cat'
   | 'stdin-redirect'
   | 'ast-grep'
+  | 'shell-write'
   | null;
 
 export interface BashClassification {
@@ -1052,17 +1172,51 @@ function stripOutputRedirects(command: string): string {
 }
 
 /**
+ * Drop the workspace root prefix so EXCLUDE_DIR_RE only sees directories
+ * inside the repo (an ancestor named `build` or `dist` must not exclude it).
+ */
+function stripRootPrefix(text: string, root?: string): string {
+  if (!root) return text;
+  const r = stripTrailingSlashes(String(root).replace(/\\/g, '/'));
+  if (!r) return text;
+  return text.split(`${r}/`).join('');
+}
+
+/** True when a shell command redirects stdout into a source file in the repo. */
+export function writesSourceViaShell(command: string, root?: string): boolean {
+  const cmd = stripHeredocBodies(String(command ?? ''));
+  if (!cmd.trim()) return false;
+  for (const m of cmd.matchAll(/>>?\s*(?:"([^"]+)"|'([^']+)'|([^\s|;&<>]+))/g)) {
+    const target = (m[1] ?? m[2] ?? m[3] ?? '').replace(/^['"]|['"]$/g, '');
+    if (!target) continue;
+    if (/^(\/tmp|\/var\/folders|\/dev\/null)/.test(target)) continue;
+    const rel = root ? toProjectRelative(target, root) : target;
+    if (EXCLUDE_DIR_RE.test(rel)) continue;
+    if (isCodeWritePath(target)) return true;
+  }
+  return false;
+}
+
+/**
  * Classify a shell command. Only code-exploration shapes are flagged; builds,
  * tests, git status and system commands stay allowed.
  */
-export function classifyBash(command: string): BashClassification {
+export function classifyBash(command: string, root?: string): BashClassification {
   const raw = String(command ?? '');
   const cmd = stripHeredocBodies(raw);
   if (!cmd.trim()) return { violation: null, files: [] };
+  const relCmd = stripRootPrefix(cmd, root);
 
   // The always-block .env rule sees heredoc bodies too: `bash <<'EOF'; cat .env`.
   if (splitShellTokens(raw).some((tok) => isSensitiveEnvToken(tok))) {
     return { violation: 'env', reason: 'accesses .env files', files: [] };
+  }
+  if (writesSourceViaShell(raw, root)) {
+    return {
+      violation: 'shell-write',
+      reason: 'writes source files via shell redirection',
+      files: [],
+    };
   }
   if (/(^|[ |;&\n])git +stash( |\n|$)/.test(cmd)) return { violation: null, files: [] };
   if (/(^|[ |;&\n])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|\n|$| )/.test(cmd)) {
@@ -1095,31 +1249,33 @@ export function classifyBash(command: string): BashClassification {
   if (
     /(^|[ |;&\n]|xargs +)(ls|find)( |\n|$)/.test(cmd) &&
     SOURCE_DIR_RE.test(cmd) &&
-    !EXCLUDE_DIR_RE.test(cmd) &&
+    !EXCLUDE_DIR_RE.test(relCmd) &&
     !SAFE_ROOT_RE.test(cmd)
   ) {
     return { violation: 'ls-find', reason: 'lists source directories via ls/find', files: [] };
   }
-  if (isSafeBashCommand(cmd)) return { violation: null, files: [] };
-  const readView = stripOutputRedirects(cmd);
+  const filtered = stripRunnerOutputPipes(cmd);
+  if (isSafeBashCommand(filtered)) return { violation: null, files: [] };
+  const readView = stripOutputRedirects(filtered);
+  const relFiltered = stripRootPrefix(filtered, root);
   if (
     /(^|[ |;&\n]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |\n|$)/.test(
-      cmd,
+      filtered,
     ) &&
-    !EXCLUDE_DIR_RE.test(cmd) &&
-    !SAFE_ROOT_RE.test(cmd) &&
+    !EXCLUDE_DIR_RE.test(relFiltered) &&
+    !SAFE_ROOT_RE.test(filtered) &&
     (CODE_EXT_ANYWHERE_RE.test(readView) || SOURCE_DIR_RE.test(readView))
   ) {
     return {
       violation: 'grep-cat',
       reason: 'searches or prints source files via shell',
-      files: extractPathsFromCommand(cmd),
+      files: extractPathsFromCommand(filtered),
     };
   }
   if (/< +[^ ]+/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return { violation: 'stdin-redirect', reason: 'reads source via shell redirect', files: [] };
   }
-  if (/(^|[ |;&\n])(ast-grep|sg|semgrep)( |\n|$)/.test(cmd) && !EXCLUDE_DIR_RE.test(cmd)) {
+  if (/(^|[ |;&\n])(ast-grep|sg|semgrep)( |\n|$)/.test(cmd) && !EXCLUDE_DIR_RE.test(relCmd)) {
     return { violation: 'ast-grep', reason: 'runs a code search CLI over source', files: [] };
   }
   return { violation: null, files: [] };

@@ -7,12 +7,12 @@ description: Code navigation, impact, and one-shot delegated edits via trace-mcp
 
 ## Default one-shot flow (code changes)
 
-1. FIRST `get_task_context({ "task": "<user task text>", "mode": "pack" })`. Never start with project_map/outline/search/get_symbol/read/grep/shell.
-2. Read the pack (`packId`, allowed `files` with content, `checks`, `maxAttempts`, `patchContract`). Next response: complete change in ONE `verify_patch({ "pack_id": "<packId>", "patch": { "files": {"path":"full content"}, "edits": [{"file","old","new"}] }, "apply_on_pass": true })` call with ALL new files from `pack.files` (every `status:"new"`).
+1. FIRST `get_task_context({ "task": "<user task text>", "mode": "pack", "token_budget": 8000 })`. Never start with project_map/outline/search/get_symbol/read/grep/shell.
+2. Read the pack (`packId`, allowed `files` with content, `checks`, `maxAttempts`, `patchContract`). Next response: complete change in ONE `verify_patch({ "pack_id": "<packId>", "patch": { "files": {"path":"full content"}, "edits": [{"file","old","new"}] }, "apply_on_pass": true })` call with ALL new files from `pack.files`. Build file content there; no signature lookups.
 3. `ok:false`: fix only reported check failures, retry `verify_patch` (max `pack.maxAttempts`, default 3). `error` (validation/stale): fix patch. Fetch a file/symbol only if `truncated:true` or error says missing file.
-4. End with a brief summary. Do NOT edit incrementally, run tests/lint in shell, call `register_edit`, or re-read after a passing apply.
+4. `ok:true` + `applied:true` (`next:"done"`): STOP immediately and reply with a 2-line summary. No tests, lint, shell, edits, re-reads, self-review. Never edit incrementally or call `register_edit`.
 
-**Comprehension:** call pack mode and answer from it; `search`/`get_symbol` only if needed. No verify.
+**Comprehension:** call pack mode and answer from it; follow up only if a requested fact is missing. No verify. Be terse; write the patch directly.
 **Greenfield/empty repo:** pack proposes allowed files (default `index.html`/`style.css`/`app.js`); ONE `verify_patch` call must include ALL new files from `pack.files` with `apply_on_pass: true`.
 **Fallback (no `verify_patch`):** `get_task_context` -> `get_outline` -> `get_symbol`/`search`; `batch` for parallel calls; `get_project_map` (`summary_only:true`) only if empty; `register_edit` optional only if querying the index again (watcher auto-reindexes).
 
