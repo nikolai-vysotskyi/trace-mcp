@@ -56,6 +56,8 @@ interface Summary {
   tone: string;
   /** Long-form detail for the cases where one line cannot carry it. */
   title?: string;
+  /** A muted secondary line, e.g. the updater channel is not configured. */
+  note?: string;
   /** A shell command the user must run themselves — offered as a copy item. */
   command?: string;
   /** The duplicate install to reveal in Finder — offered as a menu item. */
@@ -73,21 +75,23 @@ function updateSummary(
   daemonChecking: boolean,
 ): Summary {
   if (checking || daemonChecking) return { text: t('update:headerChecking'), tone: 'is-busy' };
+  const note = update.updateChannelUnavailable ? t('update:channelNotConfigured') : undefined;
   // The app row's own error keeps first claim on the line — unchanged from
   // before the daemon row existed.
-  if (update.error) return { text: update.error, tone: 'is-warn', title: update.error };
+  if (update.error) return { text: update.error, tone: 'is-warn', title: update.error, note };
   const appBehind = update.available;
   const daemonBehind = daemonUpdate.available;
   if (appBehind && daemonBehind) {
-    return { text: t('update:headerBothAvailable'), tone: 'is-info' };
+    return { text: t('update:headerBothAvailable'), tone: 'is-info', note };
   }
   if (appBehind) {
-    return { text: t('update:headerAvailable', { version: update.latest }), tone: 'is-info' };
+    return { text: t('update:headerAvailable', { version: update.latest }), tone: 'is-info', note };
   }
   if (daemonBehind) {
     return {
       text: t('update:headerDaemonAvailable', { version: daemonUpdate.latest }),
       tone: 'is-info',
+      note,
     };
   }
   /* This root is current, but the npm root the launcher shim points into is
@@ -111,6 +115,7 @@ function updateSummary(
   return {
     text: t('update:headerUpToDate', { when: formatAgo(update.lastChecked) }),
     tone: 'is-ok',
+    note,
   };
 }
 
@@ -227,6 +232,7 @@ export function AppMenu({
                 {summary.text}
               </span>
             </div>
+            {summary.note && <div className="status-note">{summary.note}</div>}
           </div>
           {/* The one case where the header states a problem the app cannot fix
               for the user: give them the fix rather than a sentence about it. */}

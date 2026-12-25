@@ -51,7 +51,12 @@ import { JsonEditor } from '../components/JsonEditor';
 import { useDaemon } from '../hooks/useDaemon';
 import { type Appearance, appearanceOptions } from '../theme.js';
 import type { EngineStatus } from '../../shared/engine-types.js';
-import { formatAgo, type DaemonUpdateCheck, type UpdateCheck } from '../update-check.js';
+import {
+  formatAgo,
+  normalizeUpdateState,
+  type DaemonUpdateCheck,
+  type UpdateCheck,
+} from '../update-check.js';
 import {
   CONFIG_SCHEMA,
   computeDiff,
@@ -1758,6 +1763,7 @@ function UpdateRow({
   version,
   status,
   statusTitle,
+  note,
   warn,
   checking,
   updating,
@@ -1772,6 +1778,8 @@ function UpdateRow({
   status: string;
   /** The untruncated text behind `status` — a multi-line npm error, typically. */
   statusTitle?: string;
+  /** Muted secondary line (e.g. the updater channel is not configured). */
+  note?: string;
   warn: boolean;
   checking: boolean;
   updating: boolean;
@@ -1803,6 +1811,11 @@ function UpdateRow({
           >
             {checking ? t('update:headerChecking') : status}
           </div>
+          {note && (
+            <div className="text-[11px] leading-[13px]" style={{ color: 'var(--label-secondary)' }}>
+              {note}
+            </div>
+          )}
         </div>
         <Button
           variant="icon"
@@ -1850,7 +1863,7 @@ function UpdatesCard({
   update: UpdateCheck;
   daemonUpdate: DaemonUpdateCheck;
 }) {
-  const app = update.state;
+  const app = normalizeUpdateState(update.state);
   /* npm and electron-updater both fail in paragraphs — `npm error code EACCES`
      plus three more lines. An 11px row shows the first line and hands the rest
      to the tooltip; the copyable command underneath carries the next step. */
@@ -1865,6 +1878,7 @@ function UpdatesCard({
         : app.available
           ? t('update:cardAvailableTitle', { version: app.latest })
           : t('update:headerUpToDate', { when: formatAgo(app.lastChecked) });
+  const appNote = app.updateChannelUnavailable ? t('update:channelNotConfigured') : undefined;
 
   const daemon = daemonUpdate.state;
   const daemonStatus = daemon.error
@@ -1881,6 +1895,7 @@ function UpdatesCard({
           version={app.current}
           status={appStatus}
           statusTitle={app.error}
+          note={appNote}
           warn={Boolean(app.error)}
           checking={update.checking}
           // Main serializes the npm-fallback install behind one in-flight
