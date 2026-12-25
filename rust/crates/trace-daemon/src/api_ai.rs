@@ -3450,4 +3450,77 @@ mod tests {
         let titles: Vec<&str> = decisions.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(titles, vec!["Plugin registry default set"]);
     }
+
+    #[test]
+    fn benchmark_lab_standard_file_arm_parses_rust_pack_context_sections() {
+        let tmp = trace_testkit::TempDir::new("bench-pack");
+        trace_testkit::write_file(
+            tmp.path(),
+            "src/ai/ask-shared.ts",
+            "export function gatherContext(): string {\n  return 'context';\n}\n",
+        );
+        trace_testkit::write_file(
+            tmp.path(),
+            "src/indexer/pipeline.ts",
+            "export class IndexingPipeline {\n  run(): number {\n    return 1;\n  }\n}\n",
+        );
+        let options = trace_index::IndexOptions::new(tmp.path(), tmp.db_path());
+        let report = trace_index::index_repository(&options).unwrap();
+        assert_eq!(report.files_failed, 0, "{:?}", report.errors);
+        let server = trace_mcp::Server::new(tmp.path(), tmp.db_path()).unwrap();
+
+        let fixture = load_lab_fixtures()
+            .into_iter()
+            .find(|f| f.id == "05-context-ask-shared")
+            .expect("embedded fixture 05");
+        let drive = drive_standard(&server, &fixture, 10).unwrap();
+        assert_eq!(drive.calls, 1);
+        assert!(drive.note.is_none(), "unexpected note: {:?}", drive.note);
+        assert_eq!(
+            drive.retrieved_ids.first().map(String::as_str),
+            Some("src/ai/ask-shared.ts"),
+            "{:?}",
+            drive.retrieved_ids
+        );
+        assert!(
+            drive.text.contains("### src/ai/ask-shared.ts"),
+            "{}",
+            drive.text
+        );
+        assert!(drive.text.contains("## Source Code"), "{}", drive.text);
+
+        let root = tmp.path().to_string_lossy().into_owned();
+        let run = run_lab(
+            &root,
+            &tmp.db_path(),
+            Some(vec!["standard".to_string()]),
+            Some(vec![
+                "05-context-ask-shared".to_string(),
+                "06-context-pipeline".to_string(),
+            ]),
+        )
+        .unwrap();
+        let results = run["results"].as_array().expect("results array");
+        assert_eq!(results.len(), 2);
+        for result in results {
+            let standard = &result["arms"]["standard"];
+            assert_eq!(
+                standard["success"], true,
+                "{}: {}",
+                result["fixture_id"], standard
+            );
+            assert!(
+                standard.get("note").is_none(),
+                "{}: {}",
+                result["fixture_id"],
+                standard
+            );
+            assert!(
+                standard["tokens"].as_i64().unwrap_or(0) > 0,
+                "{}: {}",
+                result["fixture_id"],
+                standard
+            );
+        }
+    }
 }
