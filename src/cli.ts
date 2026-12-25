@@ -176,6 +176,9 @@ async function softGcSweep(): Promise<void> {
       apply: true,
       sessionTtlDays: 7,
       onlyCategories: ['session_expired', 'orphan_missing_root'],
+      // The missing-root policy (kill switch + unmounted volumes) outranks
+      // this hourly sweep; `sweepMissingRoots(7)` below owns the grace path.
+      respectMissingRootPolicy: true,
     });
     const deletedCount = summary.deleted.length;
     if (deletedCount > 0) {

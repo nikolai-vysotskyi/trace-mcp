@@ -172,6 +172,47 @@ describe('registry health (#168)', () => {
       expect(registry.sweepMissingRoots(7)).toEqual({ removed: [], newlyMissing: [] });
       expect(registry.listProjects()).toHaveLength(1);
     });
+
+    it.skipIf(process.platform === 'win32')(
+      'preserves a missing root on an unmounted volume past the grace period',
+      () => {
+        const root = path.join('/Volumes', `trace-mcp-unmounted-${process.pid}`, 'project');
+        fs.mkdirSync(path.dirname(REGISTRY_PATH), { recursive: true });
+        fs.writeFileSync(
+          REGISTRY_PATH,
+          JSON.stringify({
+            version: 1,
+            projects: {
+              [root]: {
+                name: 'project',
+                root,
+                dbPath: path.join(tmpHome, 'unmounted-volume.db'),
+                addedAt: new Date().toISOString(),
+                // Long past the 7-day grace — the drive being absent still
+                // means the row (and its DB) must survive.
+                missingRootSince: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+              },
+            },
+          }),
+        );
+
+        const result = registry.sweepMissingRoots(7);
+        expect(result.removed).toEqual([]);
+        expect(registry.listProjects().map((p) => p.root)).toEqual([root]);
+      },
+    );
+
+    it('keeps missing rows when prune_missing_projects is disabled', () => {
+      const gone = makeProjectDir('gamma');
+      registry.registerProject(gone);
+      fs.rmSync(gone, { recursive: true, force: true });
+      vi.stubEnv('TRACE_MCP_PRUNE_MISSING_PROJECTS', '0');
+
+      const result = registry.sweepMissingRoots(7);
+      expect(result.removed).toEqual([]);
+      expect(registry.listProjects().map((e) => e.root)).toEqual([gone]);
+      vi.unstubAllEnvs();
+    });
   });
 
   // #209: an umbrella root registered alongside its child repos double-indexed
