@@ -709,6 +709,13 @@ impl DaemonNormalizer {
         parent_key: Option<&str>,
     ) -> Value {
         if let Some(key) = key_hint {
+            // `/health` reports the running binary's Cargo version. The TS
+            // golden was captured at 3.48.1 and the Rust binary tracks the
+            // release version, so compare it as a token; dedicated integration
+            // tests assert /health reports CARGO_PKG_VERSION.
+            if parent_key.is_none() && key == "version" && matches!(value, Value::String(_)) {
+                return Value::String("<VERSION>".to_string());
+            }
             if TIMESTAMP_KEYS.contains(&key) {
                 match value {
                     Value::Null => return Value::Null,
@@ -1779,7 +1786,7 @@ pub fn execute_daemon_rest(options: &DaemonRestOptions) -> Result<DaemonRestRepo
             manifest.seed.files.len()
         ),
         normalization: format!(
-            "{} path replacement(s); timestamp keys ({}), volatile number keys ({}), ISO timestamps, UUIDs, 4-decimal float quantization",
+            "{} path replacement(s); timestamp keys ({}), volatile number keys ({}), ISO timestamps, UUIDs, top-level version, 4-decimal float quantization",
             normalizer.replacements.len(),
             TIMESTAMP_KEYS.len(),
             VOLATILE_NUMBER_KEYS.len()
@@ -1869,6 +1876,7 @@ mod tests {
         let normalizer = DaemonNormalizer::new(&ws);
         let repo = Workspace::path_string(&ws.repo_dir);
         let input = json!({
+            "version": "3.48.1",
             "root": repo,
             "connectedAt": "2026-12-23T10:00:00.000Z",
             "startedAt": 0,
@@ -1876,9 +1884,11 @@ mod tests {
             "heap": {"used": 12345, "usedRatio": 0.123456789},
             "decisions": [{"created_at": 1767225600000i64}],
             "id": "11111111-1111-4111-8111-111111111111",
-            "nested": {"text": format!("{repo}/src/app.ts")}
+            "nested": {"text": format!("{repo}/src/app.ts"), "version": "1.2.3"}
         });
         let normalized = normalizer.normalize_value(&input, None, None);
+        assert_eq!(normalized["version"], "<VERSION>");
+        assert_eq!(normalized["nested"]["version"], "1.2.3");
         assert_eq!(normalized["root"], "<PROJECT_ROOT>");
         assert_eq!(normalized["connectedAt"], "<TIMESTAMP>");
         assert_eq!(normalized["startedAt"], 0);

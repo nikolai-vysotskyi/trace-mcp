@@ -12,7 +12,7 @@ Full design, compatibility matrix, work packages and porting order:
 
 ```
 rust/
-  Cargo.toml                  # workspace (version 3.48.1, resolver 2)
+  Cargo.toml                  # workspace (version synced by release-please, resolver 2)
   Cargo.lock                  # committed for reproducible builds
   crates/
     trace-core/               # types, symbol ids, config/data-dir rules, errors

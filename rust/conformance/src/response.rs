@@ -2,7 +2,7 @@
 
 //! JSON-RPC response inspection helpers shared by replay and differential.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 /// Parsed view of a JSON-RPC response envelope.
 #[derive(Debug, Clone)]
@@ -131,6 +131,24 @@ pub fn strip_baseline_volatile(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// Wrap a `serverInfo` result for cross-version comparison, replacing its
+/// `version` string with `<VERSION>`.
+///
+/// Recorded TS fixtures were captured at the reference release (3.48.1), while
+/// the Rust binary reports the Cargo workspace version that release-please
+/// bumps for each release. The actual Rust version is captured separately in
+/// `report.rust_version` and asserted against `CARGO_PKG_VERSION`; every other
+/// `serverInfo` field stays strict contract.
+pub fn comparable_server_info(result: &Value) -> Value {
+    let mut server_info = result.get("serverInfo").cloned().unwrap_or(Value::Null);
+    if let Some(object) = server_info.as_object_mut() {
+        if object.get("version").is_some_and(Value::is_string) {
+            object.insert("version".into(), Value::String("<VERSION>".into()));
+        }
+    }
+    json!({ "serverInfo": server_info })
 }
 
 /// Stable hash input combining outcome and payload.

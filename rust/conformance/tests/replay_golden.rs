@@ -85,7 +85,10 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
             "expected {tool} to be advertised"
         );
     }
-    assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
+    assert_eq!(
+        report.rust_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
 
     // Every standard-surface golden tool is now advertised by Rust.
     let unsupported = &report.summary.unsupported_tools;

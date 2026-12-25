@@ -23,8 +23,8 @@ use crate::paths::{
 };
 use crate::replay::{read_json, write_pretty_json, FixtureSummary, GateResult};
 use crate::response::{
-    analyze_response, check_envelope, outcome_hash_value, payload_error_code,
-    strip_baseline_volatile,
+    analyze_response, check_envelope, comparable_server_info, outcome_hash_value,
+    payload_error_code, strip_baseline_volatile,
 };
 
 pub const REPORT_SCHEMA: &str = "trace-mcp.differential-report.v1";
@@ -815,9 +815,12 @@ fn build_report(
                 "protocolVersion mismatch: TS {expected_protocol}, Rust {actual_protocol}"
             ));
         }
+        // Mask serverInfo.version for cross-version comparison: the recorded TS
+        // fixture is pinned to 3.48.1 while Rust reports the release version
+        // (captured in `report.rust_version` and asserted against CARGO_PKG).
         let server_info = compare_values(
-            &json!({ "serverInfo": expected_result.get("serverInfo").cloned().unwrap_or(Value::Null) }),
-            &json!({ "serverInfo": actual_result.get("serverInfo").cloned().unwrap_or(Value::Null) }),
+            &comparable_server_info(&expected_result),
+            &comparable_server_info(&actual_result),
             ctx,
             40,
         );

@@ -37,7 +37,7 @@
         "json": {
           "status": "ok",
           "transport": "http",
-          "version": "3.48.1",
+          "version": "<VERSION>",
           "dataDir": "<TRACE_MCP_HOME>",
           "uptime": "<NUMBER>",
           "pid": "<NUMBER>",
