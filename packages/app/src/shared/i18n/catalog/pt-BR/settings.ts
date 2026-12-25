@@ -27,6 +27,34 @@ export const settings = {
   'app.language': 'Idioma',
   'appearance.theme': 'Tema',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'Motor',
+  'engine.choice': 'Motor',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint':
+    'Rust é o motor padrão e recomendado. Node.js / TypeScript é o fallback legado.',
+  'engine.effective': 'Motor efetivo',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (legado)',
+  'engine.source': 'Selecionado por',
+  'engine.sourceEnv': 'Ambiente',
+  'engine.sourceNoRust': 'Ambiente (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'Padrão',
+  'engine.binary': 'Binário do Rust',
+  'engine.binaryAvailable': 'Disponível',
+  'engine.binaryUnusable': 'Encontrado, não utilizável',
+  'engine.binaryMissing': 'Não encontrado',
+  'engine.envOverride':
+    '{{variable}} está definida e substitui este controle. Remova-a para escolher o motor aqui.',
+  'engine.fallback': 'Nenhum binário Rust utilizável — usando Node.js como fallback.',
+  'engine.restarting': 'Reiniciando o daemon…',
+  'engine.switched': 'Alterado para {{engine}}.',
+  'engine.nextStart': 'As sessões MCP conectadas aplicam a mudança na próxima inicialização.',
+  'engine.saveFailed': 'Não foi possível atualizar a configuração do motor.',
+  'engine.loading': 'Verificando o motor…',
+
   'empty.loading': 'Carregando configurações…',
   'empty.unreadableTitle': 'Não foi possível ler as configurações',
   'empty.unreadableBody':

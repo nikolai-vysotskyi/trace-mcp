@@ -50,7 +50,7 @@ Options:
   --json                   Print one JSON object
   --dry-run                Show planned connector commands without running them
   --preset <name>          Set ${'TRACE_MCP_PRESET'} via connector --env (${MANIFEST.presets.all.join(', ')})
-  --engine <auto|ts|rust>  Force the launcher engine via connector --env
+  --engine <auto|ts|rust>  Force the launcher engine via connector --env (auto = alias for rust; default: rust)
   --project <id>           Only these projects get the connector (repeatable)
   --exclude-project <id>   All projects except these get it (repeatable)
   --name <display>         Connector display name (default: ${CONNECTOR_KEY})

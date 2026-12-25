@@ -31,6 +31,34 @@ export const settings = {
   'app.language': 'Sprache',
   'appearance.theme': 'Erscheinungsbild',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'Engine',
+  'engine.choice': 'Engine',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint':
+    'Rust ist die Standard- und empfohlene Engine. Node.js / TypeScript ist der veraltete Fallback.',
+  'engine.effective': 'Effektive Engine',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (veraltet)',
+  'engine.source': 'Ausgewählt durch',
+  'engine.sourceEnv': 'Umgebung',
+  'engine.sourceNoRust': 'Umgebung (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'Standard',
+  'engine.binary': 'Rust-Binary',
+  'engine.binaryAvailable': 'Verfügbar',
+  'engine.binaryUnusable': 'Gefunden, nicht nutzbar',
+  'engine.binaryMissing': 'Nicht gefunden',
+  'engine.envOverride':
+    '{{variable}} ist gesetzt und überschreibt dieses Steuerelement. Entferne die Variable, um die Engine hier zu wählen.',
+  'engine.fallback': 'Kein nutzbares Rust-Binary — Rückfall auf Node.js.',
+  'engine.restarting': 'Daemon wird neu gestartet…',
+  'engine.switched': 'Auf {{engine}} umgestellt.',
+  'engine.nextStart': 'Verbundene MCP-Sitzungen übernehmen die Änderung beim nächsten Start.',
+  'engine.saveFailed': 'Die Engine-Einstellung konnte nicht aktualisiert werden.',
+  'engine.loading': 'Engine wird geprüft…',
+
   /* ── Daemon-down and loading states ────────────────────────────────── */
   'empty.loading': 'Einstellungen werden geladen…',
   'empty.unreadableTitle': 'Die Einstellungen konnten nicht gelesen werden',

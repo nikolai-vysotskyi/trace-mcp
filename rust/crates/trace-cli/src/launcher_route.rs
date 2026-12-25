@@ -96,7 +96,7 @@ fn engine_source(env: &ClientEnv, cfg: &LauncherConfig) -> &'static str {
     if env_engine.is_some() {
         return "env";
     }
-    if cfg.parsed_engine().is_some() {
+    if cfg.has_persisted_engine() {
         return "launcher.env";
     }
     "default"
@@ -131,7 +131,7 @@ pub fn decide_route(
             fallback: false,
             reason: None,
         },
-        Engine::Rust => match usable {
+        Engine::Rust | Engine::Auto => match usable {
             Some(bin) => RoutePlan {
                 requested,
                 effective: Engine::Rust,
@@ -144,25 +144,14 @@ pub fn decide_route(
                 effective: Engine::Ts,
                 rust_bin: None,
                 fallback: true,
-                reason: Some(
-                    "rust requested but no usable Rust binary — falling back to ts".into(),
-                ),
-            },
-        },
-        Engine::Auto => match usable {
-            Some(bin) => RoutePlan {
-                requested,
-                effective: Engine::Rust,
-                rust_bin: Some(bin),
-                fallback: false,
-                reason: None,
-            },
-            None => RoutePlan {
-                requested,
-                effective: Engine::Ts,
-                rust_bin: None,
-                fallback: false,
-                reason: Some("auto: no usable Rust binary — using ts".into()),
+                reason: Some(format!(
+                    "{}: no usable Rust binary — falling back to ts",
+                    if requested == Engine::Auto {
+                        "auto"
+                    } else {
+                        "rust requested"
+                    }
+                )),
             },
         },
     }
@@ -793,9 +782,11 @@ mod tests {
         assert_eq!(plan.rust_bin.as_deref(), Some(rust_bin.as_path()));
         assert!(!plan.fallback);
 
-        // auto + missing Rust → ts
+        // auto + missing Rust → ts fallback (alias behaves like rust)
         let plan = decide_route(&env, &cfg(Some("auto"), None), &args, None);
+        assert_eq!(plan.requested, Engine::Auto);
         assert_eq!(plan.effective, Engine::Ts);
+        assert!(plan.fallback);
         assert!(plan
             .reason
             .as_deref()
@@ -841,10 +832,14 @@ mod tests {
         let plan = decide_route(&env, &cfg(Some("rust"), Some(&rust_str)), &args, None);
         assert_eq!(plan.effective, Engine::Rust);
 
-        // default (no engine key) → ts
+        // default (no engine key) → rust when usable, ts fallback otherwise
         let plan = decide_route(&env, &cfg(None, Some(&rust_str)), &args, None);
-        assert_eq!(plan.requested, Engine::Ts);
+        assert_eq!(plan.requested, Engine::Rust);
+        assert_eq!(plan.effective, Engine::Rust);
+        let plan = decide_route(&env, &cfg(None, None), &args, None);
+        assert_eq!(plan.requested, Engine::Rust);
         assert_eq!(plan.effective, Engine::Ts);
+        assert!(plan.fallback);
 
         // TRACE_MCP_RUST_BIN wins over persisted rust_cli
         let override_bin = tmp.path().join("override-bin");

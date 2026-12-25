@@ -42,7 +42,7 @@
   },
   "engines": {
     "supported": ["auto", "ts", "rust"],
-    "default": "ts",
+    "default": "rust",
     "envOverrides": ["TRACE_MCP_ENGINE", "TRACE_ENGINE", "TRACE_MCP_NO_RUST", "TRACE_MCP_RUST_BIN"]
   },
   "skill": {

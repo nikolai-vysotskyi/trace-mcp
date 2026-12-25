@@ -217,6 +217,56 @@ describe('launcher.env and engine resolution', () => {
     assert.equal(noRust.source, 'TRACE_MCP_NO_RUST');
   });
 
+  it('defaults to rust and falls back to ts when no binary is usable', () => {
+    const missing = resolveEngine({ home, env: {}, platform: 'darwin' });
+    assert.equal(missing.configured, 'rust');
+    assert.equal(missing.source, 'default');
+    assert.equal(missing.effective, 'ts');
+    assert.equal(missing.fallback, true);
+    assert.match(missing.note, /no usable Rust binary/);
+
+    // A default (no engine key) install resolves to rust when the binary
+    // recorded in launcher.env exists.
+    const rustBin = writeFile(path.join(home, 'bin', 'trace-mcp'), '#!/bin/sh\n');
+    writeFile(
+      path.join(home, '.trace', 'launcher.env'),
+      `TRACE_MCP_RUST_CLI="${rustBin}"\n`,
+      0o600,
+    );
+    const resolved = resolveEngine({ home, env: {}, platform: 'darwin' });
+    assert.equal(resolved.configured, 'rust');
+    assert.equal(resolved.source, 'default');
+    assert.equal(resolved.effective, 'rust');
+    assert.equal(resolved.fallback, false);
+    assert.equal(resolved.rustBin.path, rustBin);
+
+    // Persisted ts remains an opt-out even with a usable binary present.
+    writeFile(
+      path.join(home, '.trace', 'launcher.env'),
+      `TRACE_MCP_ENGINE="ts"\nTRACE_MCP_RUST_CLI="${rustBin}"\n`,
+      0o600,
+    );
+    const optedOut = resolveEngine({ home, env: {}, platform: 'darwin' });
+    assert.equal(optedOut.configured, 'ts');
+    assert.equal(optedOut.effective, 'ts');
+    assert.equal(optedOut.fallback, false);
+  });
+
+  it('treats a present-but-invalid persisted engine value as ts, never arming rust', () => {
+    const rustBin = writeFile(path.join(home, 'bin', 'trace-mcp'), '#!/bin/sh\n');
+    writeFile(
+      path.join(home, '.trace', 'launcher.env'),
+      `TRACE_MCP_ENGINE="node"\nTRACE_MCP_RUST_CLI="${rustBin}"\n`,
+      0o600,
+    );
+    const invalid = resolveEngine({ home, env: {}, platform: 'darwin' });
+    assert.equal(invalid.configured, 'ts');
+    assert.equal(invalid.source, 'launcher.env');
+    assert.equal(invalid.effective, 'ts');
+    assert.equal(invalid.fallback, false);
+    assert.match(invalid.note, /invalid persisted engine value "node" treated as ts/);
+  });
+
   it('reports fallback when rust is requested without a usable binary', () => {
     const missing = path.join(home, 'missing-trace-mcp');
     const resolved = resolveEngine({

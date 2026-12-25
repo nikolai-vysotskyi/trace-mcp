@@ -176,18 +176,18 @@ describe('generated control-plane files', () => {
 
   it('appends engine keys only when the payload shipped a native launcher', () => {
     const extras = {
-      engine: 'auto',
+      engine: 'rust',
       rustCli: '/Applications/trace-mcp.app/Contents/Resources/server/bin/trace-mcp',
       rustVersion: '3.7.0',
-      launcherVersion: '0.7.0',
+      launcherVersion: '0.7.1',
     };
     const content = launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0', extras);
-    expect(content).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(content).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(content).toMatch(
       /^TRACE_MCP_RUST_CLI="\/Applications\/trace-mcp\.app\/Contents\/Resources\/server\/bin\/trace-mcp"$/m,
     );
     expect(content).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
-    expect(content).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    expect(content).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
     // The default (no extras) stays the legacy TS-only shape.
     expect(launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0')).not.toContain(
       'TRACE_MCP_ENGINE',
@@ -375,7 +375,7 @@ describe('ensureDaemonInstalled', () => {
       expect(sidecar).toMatchObject({
         schema: 1,
         kind: 'trace-mcp-launcher',
-        version: '0.7.0',
+        version: '0.7.1',
         sha256: createHash('sha256').update(payloadLauncher).digest('hex'),
       });
       expect(sidecar.target).toMatch(/^darwin-/);
@@ -383,12 +383,149 @@ describe('ensureDaemonInstalled', () => {
         0o600,
       );
       const raw = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
-      expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
       expect(raw).toContain(
         `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
       );
       expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
-      expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
+
+      // A persisted legacy `auto` from an older install is migrated to `rust`
+      // when takeover rewrites the control plane and the payload carries a
+      // usable binary.
+      fs.writeFileSync(
+        path.join(home, 'launcher.env'),
+        raw
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="rust"', 'TRACE_MCP_ENGINE="auto"'),
+      );
+      await run('3.7.0');
+      const migrated = fs.readFileSync(path.join(home, 'launcher.env'), 'utf-8');
+      expect(migrated).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+      expect(migrated).toContain(
+        `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
+      );
+    },
+  );
+
+  function writePayloadEngine(): { launcherBin: string; payloadRust: string } {
+    const launcherBin = path.join(resources, 'server', 'bin', 'trace-mcp-launcher');
+    fs.mkdirSync(path.dirname(launcherBin), { recursive: true });
+    fs.writeFileSync(launcherBin, 'native-launcher-from-app-payload');
+    fs.chmodSync(launcherBin, 0o755);
+    const payloadRust = path.join(resources, 'server', 'bin', 'trace-mcp');
+    fs.writeFileSync(payloadRust, 'rust-engine');
+    fs.chmodSync(payloadRust, 0o755);
+    return { launcherBin, payloadRust };
+  }
+
+  it.runIf(process.platform === 'darwin')(
+    'migrates persisted auto and a key-free launcher.env to rust when the app updates',
+    async () => {
+      const { payloadRust } = writePayloadEngine();
+      const envPath = path.join(home, 'launcher.env');
+      const rustCliLine = `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`;
+
+      await run('3.7.0');
+      const fresh = fs.readFileSync(envPath, 'utf-8');
+      expect(fresh).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+      expect(fresh).toContain(rustCliLine);
+
+      // Older app install persisted the legacy alias `auto`.
+      fs.writeFileSync(
+        envPath,
+        fresh
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="rust"', 'TRACE_MCP_ENGINE="auto"'),
+      );
+      await run('3.7.0');
+      const fromAuto = fs.readFileSync(envPath, 'utf-8');
+      expect(fromAuto).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(fromAuto).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+      expect(fromAuto).not.toContain('TRACE_MCP_ENGINE="auto"');
+      expect(fromAuto).toContain(rustCliLine);
+
+      // TS-era launcher.env with no engine key at all.
+      fs.writeFileSync(
+        envPath,
+        fresh
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .split('\n')
+          .filter((l) => !/^TRACE_MCP_(ENGINE|RUST_CLI|RUST_VERSION)=/.test(l))
+          .join('\n'),
+      );
+      await run('3.7.0');
+      const fromAbsent = fs.readFileSync(envPath, 'utf-8');
+      expect(fromAbsent).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(fromAbsent).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+      expect(fromAbsent).toContain(rustCliLine);
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'preserves a persisted ts opt-out across an app update',
+    async () => {
+      const { payloadRust } = writePayloadEngine();
+      const envPath = path.join(home, 'launcher.env');
+      await run('3.7.0');
+      const fresh = fs.readFileSync(envPath, 'utf-8');
+      // User opted out (e.g. via Settings → Engine) and then the app updates.
+      fs.writeFileSync(
+        envPath,
+        fresh
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="rust"', 'TRACE_MCP_ENGINE="ts"'),
+      );
+      await run('3.7.0');
+      const after = fs.readFileSync(envPath, 'utf-8');
+      expect(after).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(after).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(after).not.toContain('TRACE_MCP_ENGINE="rust"');
+      expect(after).not.toContain('TRACE_MCP_RUST_CLI');
+      expect(after).not.toContain('TRACE_MCP_RUST_VERSION');
+      expect(after).not.toContain(payloadRust);
+
+      // A present-but-invalid persisted value keeps the safe ts fallback too.
+      fs.writeFileSync(
+        envPath,
+        after
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="ts"', 'TRACE_MCP_ENGINE="node"'),
+      );
+      await run('3.7.0');
+      const corrupted = fs.readFileSync(envPath, 'utf-8');
+      expect(corrupted).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(corrupted).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(corrupted).not.toContain('TRACE_MCP_RUST_CLI');
+    },
+  );
+
+  it.runIf(process.platform === 'darwin')(
+    'writes no engine key (ts fallback) when the payload has no Rust binary',
+    async () => {
+      const launcherBin = path.join(resources, 'server', 'bin', 'trace-mcp-launcher');
+      fs.mkdirSync(path.dirname(launcherBin), { recursive: true });
+      fs.writeFileSync(launcherBin, 'native-launcher-from-app-payload');
+      fs.chmodSync(launcherBin, 0o755);
+      const envPath = path.join(home, 'launcher.env');
+
+      await run('3.7.0');
+      const fresh = fs.readFileSync(envPath, 'utf-8');
+      expect(fresh).not.toContain('TRACE_MCP_ENGINE');
+      expect(fresh).not.toContain('TRACE_MCP_RUST_CLI');
+
+      // A persisted `auto` from an older install must not be armed without a
+      // usable binary: it converges to the key-free TS fallback shape.
+      fs.writeFileSync(
+        envPath,
+        `${fresh
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')}TRACE_MCP_ENGINE="auto"\n`,
+      );
+      await run('3.7.0');
+      const after = fs.readFileSync(envPath, 'utf-8');
+      expect(after).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(after).not.toContain('TRACE_MCP_ENGINE');
+      expect(after).not.toContain('TRACE_MCP_RUST_CLI');
     },
   );
 

@@ -115,9 +115,13 @@ export const MIRROR_HOOK_VERSION = '0.3.0';
 // 0.6.16 (TRA-1266): multi-version node resolution across nvm/Herd trees, pnpm global roots, and unmanaged binary drift detection
 // 0.6.17: route server invocations to the Rust engine when TRACE_MCP_ENGINE resolves to rust/auto
 // with a usable binary, mirroring the native launcher so dist/proxy.js stays TS-fallback-only.
-export const LAUNCHER_VERSION = '0.6.17';
+// 0.6.18: Rust default for server invocations, absent engine key → rust, present-but-invalid → ts,
+// and the auto no-usable-binary fallback is logged like rust.
+export const LAUNCHER_VERSION = '0.6.18';
 // Native `trace-mcp-launcher` binary version recorded in the ownership
 // sidecar (`bin/.trace-mcp-launcher.json`). Independent of the shell shim
 // header version above: the native build is an installed binary, not a
 // script, so its identity comes from the sidecar's sha256.
-export const NATIVE_LAUNCHER_VERSION = '0.7.0';
+// 0.7.1: Rust default engine routing (auto alias, invalid persisted → ts);
+// bumped so `trace init`/`upgrade` replace an older native launcher.
+export const NATIVE_LAUNCHER_VERSION = '0.7.1';

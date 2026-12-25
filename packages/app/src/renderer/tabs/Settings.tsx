@@ -50,6 +50,7 @@ import {
 import { JsonEditor } from '../components/JsonEditor';
 import { useDaemon } from '../hooks/useDaemon';
 import { type Appearance, appearanceOptions } from '../theme.js';
+import type { EngineStatus } from '../../shared/engine-types.js';
 import { formatAgo, type DaemonUpdateCheck, type UpdateCheck } from '../update-check.js';
 import {
   CONFIG_SCHEMA,
@@ -1508,6 +1509,195 @@ function AppPrefsCard({
   );
 }
 
+/* ═══ EngineCard ══════════════════════════════════════════════════════
+   The launcher resolves the engine at process start (env → launcher.env →
+   default rust), so switching writes only TRACE_MCP_ENGINE in launcher.env
+   and restarts the app's daemon through the existing restartDaemon IPC.
+   Connected MCP clients are separate processes; they pick the change up on
+   their next start, which the footer says outright. */
+function engineSourceLabel(source: EngineStatus['source']): string {
+  switch (source) {
+    case 'env':
+      return t('settings:engine.sourceEnv');
+    case 'TRACE_MCP_NO_RUST':
+      return t('settings:engine.sourceNoRust');
+    case 'launcher.env':
+      return t('settings:engine.sourceLauncherEnv');
+    default:
+      return t('settings:engine.sourceDefault');
+  }
+}
+
+function EngineCard() {
+  const [status, setStatus] = useState<EngineStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<'idle' | 'switched' | 'error'>('idle');
+  const [applied, setApplied] = useState<'rust' | 'ts' | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const api = window.electronAPI;
+    if (!api?.getEngineStatus) return;
+    api
+      .getEngineStatus()
+      .then((next) => {
+        if (active) setStatus(next);
+      })
+      .catch(() => {
+        /* Keep the loading label; the rest of Settings still works. */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const choose = useCallback(
+    async (next: 'rust' | 'ts') => {
+      const api = window.electronAPI;
+      if (!api?.setEngine) return;
+      setBusy(true);
+      setMessage('idle');
+      try {
+        const result = await api.setEngine(next);
+        if (!result.ok) {
+          if (result.status) setStatus(result.status);
+          setMessage('error');
+          return;
+        }
+        if (result.status) setStatus(result.status);
+        setApplied(next);
+        setMessage('switched');
+        await api.restartDaemon?.();
+      } catch {
+        setMessage('error');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const selected: 'rust' | 'ts' = status
+    ? status.configured === 'ts'
+      ? 'ts'
+      : 'rust'
+    : 'rust';
+  const locked = !status || busy || Boolean(status.envOverride);
+  const binary = status?.rustBinary;
+  const binaryLabel = !status
+    ? t('settings:engine.loading')
+    : binary?.usable
+      ? t('settings:engine.binaryAvailable')
+      : binary?.exists
+        ? t('settings:engine.binaryUnusable')
+        : t('settings:engine.binaryMissing');
+  const hasNote = Boolean(status?.envOverride || status?.fallback) || message !== 'idle';
+
+  return (
+    <Section title={t('settings:engine.title')}>
+      <Card>
+        <PrefRow label={t('settings:engine.choice')}>
+          <SegmentedControl
+            options={[
+              {
+                value: 'rust',
+                label: t('settings:engine.rust'),
+                title: t('settings:engine.rust'),
+                disabled: locked,
+              },
+              {
+                value: 'ts',
+                label: t('settings:engine.ts'),
+                title: t('settings:engine.ts'),
+                disabled: locked,
+              },
+            ]}
+            value={selected}
+            onChange={(next) => {
+              if (next !== selected && !locked) void choose(next);
+            }}
+            aria-label={t('settings:engine.choice')}
+          />
+        </PrefRow>
+        <div
+          className="px-3 py-2 text-[11px] leading-[13px]"
+          style={{ color: 'var(--label-secondary)', borderBottom: rowBorder(false) }}
+        >
+          {t('settings:engine.hint')}
+        </div>
+        <PrefRow label={t('settings:engine.effective')}>
+          <span className="text-[13px] leading-4" style={{ color: 'var(--label)' }}>
+            {status
+              ? status.effective === 'rust'
+                ? t('settings:engine.effectiveRust')
+                : t('settings:engine.effectiveTs')
+              : '—'}
+          </span>
+        </PrefRow>
+        <PrefRow label={t('settings:engine.source')}>
+          <span className="text-[13px] leading-4" style={{ color: 'var(--label)' }}>
+            {status ? engineSourceLabel(status.source) : '—'}
+          </span>
+        </PrefRow>
+        <PrefRow label={t('settings:engine.binary')} last={!hasNote}>
+          <span
+            className="text-[13px] leading-4"
+            title={binary?.path ?? undefined}
+            style={{ color: 'var(--label)' }}
+          >
+            {binaryLabel}
+          </span>
+        </PrefRow>
+        {status?.envOverride && (
+          <div
+            role="status"
+            className="px-3 py-2 text-[11px] leading-[13px]"
+            style={{ color: 'var(--label-secondary)', borderBottom: rowBorder(false) }}
+          >
+            {t('settings:engine.envOverride', { variable: status.envOverride.variable })}
+          </div>
+        )}
+        {status?.fallback && (
+          <div
+            role="status"
+            className="px-3 py-2 text-[11px] leading-[13px]"
+            style={{ color: 'var(--label-secondary)', borderBottom: rowBorder(false) }}
+          >
+            {t('settings:engine.fallback')}
+          </div>
+        )}
+        {message === 'error' && (
+          <div
+            role="alert"
+            className="px-3 py-2 text-[11px] leading-[13px]"
+            style={{ color: 'var(--status-red)', borderBottom: rowBorder(false) }}
+          >
+            {t('settings:engine.saveFailed')}
+          </div>
+        )}
+        {message === 'switched' && applied && (
+          <div
+            role="status"
+            className="px-3 py-2 text-[11px] leading-[13px]"
+            style={{ color: 'var(--label-secondary)', borderBottom: rowBorder(false) }}
+          >
+            {busy
+              ? t('settings:engine.restarting')
+              : t('settings:engine.switched', {
+                  engine: t(
+                    applied === 'rust' ? 'settings:engine.rust' : 'settings:engine.ts',
+                  ),
+                })}
+          </div>
+        )}
+        <div className="px-3 py-2 text-[11px] leading-[13px]" style={{ color: 'var(--label-secondary)' }}>
+          {t('settings:engine.nextStart')}
+        </div>
+      </Card>
+    </Section>
+  );
+}
+
 /* ═══ UpdatesCard ═════════════════════════════════════════════════════
    The app bundle and the daemon are updated through different mechanisms
    (electron-updater / an npm fallback, versus an npm install the daemon
@@ -1823,6 +2013,7 @@ export function Settings({
               onChange={onAppearanceChange}
               onOpenSetupWizard={onOpenSetupWizard}
             />
+            <EngineCard />
           </div>
           <div className="flex-1 flex items-center justify-center">
           {/* A finished fetch that produced nothing is not still loading. The
@@ -2020,6 +2211,15 @@ export function Settings({
                   onOpenSetupWizard={onOpenSetupWizard}
                 />
               )}
+
+              {(!q ||
+                t('settings:engine.title').toLowerCase().includes(q) ||
+                t('settings:engine.hint').toLowerCase().includes(q) ||
+                t('settings:engine.effective').toLowerCase().includes(q) ||
+                t('settings:engine.source').toLowerCase().includes(q) ||
+                t('settings:engine.binary').toLowerCase().includes(q) ||
+                t('settings:engine.rust').toLowerCase().includes(q) ||
+                t('settings:engine.ts').toLowerCase().includes(q)) && <EngineCard />}
 
               <SectionList
                 sections={filtered}

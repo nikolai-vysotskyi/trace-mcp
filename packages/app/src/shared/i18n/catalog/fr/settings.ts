@@ -27,6 +27,35 @@ export const settings = {
   'app.language': 'Langue',
   'appearance.theme': 'Thème',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'Moteur',
+  'engine.choice': 'Moteur',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint':
+    'Rust est le moteur par défaut et recommandé. Node.js / TypeScript est le repli hérité.',
+  'engine.effective': 'Moteur effectif',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (hérité)',
+  'engine.source': 'Sélectionné par',
+  'engine.sourceEnv': 'Environnement',
+  'engine.sourceNoRust': 'Environnement (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'Par défaut',
+  'engine.binary': 'Binaire Rust',
+  'engine.binaryAvailable': 'Disponible',
+  'engine.binaryUnusable': 'Trouvé, inutilisable',
+  'engine.binaryMissing': 'Introuvable',
+  'engine.envOverride':
+    '{{variable}} est définie et remplace ce contrôle. Retirez-la pour choisir le moteur ici.',
+  'engine.fallback': 'Aucun binaire Rust utilisable — repli sur Node.js.',
+  'engine.restarting': 'Redémarrage du daemon…',
+  'engine.switched': 'Passé à {{engine}}.',
+  'engine.nextStart':
+    'Les sessions MCP connectées prendront le changement en compte à leur prochain démarrage.',
+  'engine.saveFailed': 'Impossible de mettre à jour le paramètre du moteur.',
+  'engine.loading': 'Vérification du moteur…',
+
   'empty.loading': 'Chargement des réglages…',
   'empty.unreadableTitle': 'Impossible de lire les réglages',
   'empty.unreadableBody':

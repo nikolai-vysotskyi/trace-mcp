@@ -25,9 +25,13 @@ use crate::fsutil::{
 };
 
 /// Header version of the embedded POSIX/Windows shim assets.
-pub const LAUNCHER_VERSION: &str = "0.6.17";
+/// 0.6.18: resolver distinguishes an absent engine key (default rust) from a
+/// present-but-invalid value (ts fallback), logs the auto fallback, and
+/// defaults server invocations to the Rust engine.
+pub const LAUNCHER_VERSION: &str = "0.6.18";
 /// Ownership-metadata version expected by the native `trace-mcp-launcher`.
-pub const NATIVE_LAUNCHER_VERSION: &str = "0.7.0";
+/// 0.7.1: Rust default engine routing (`auto` as alias, invalid persisted → ts).
+pub const NATIVE_LAUNCHER_VERSION: &str = "0.7.1";
 /// Durable migration marker in the new home (mirrors `LEGACY_MIGRATION_MARKER`).
 pub const LEGACY_MIGRATION_MARKER: &str = ".migrated-from-trace-mcp";
 /// Mirrors `src/init/launcher.ts::MAX_PKG_ROOTS`.
@@ -41,9 +45,11 @@ const LAUNCHER_PS1: &str = include_str!("../../../../hooks/trace-mcp-launcher.ps
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
-    #[default]
     Ts,
+    #[default]
     Rust,
+    /// Compatibility alias for `Rust` (same resolution: Rust when a usable
+    /// binary exists, ts fallback otherwise).
     Auto,
 }
 
@@ -98,6 +104,28 @@ impl LauncherConfig {
     }
     pub fn parsed_engine(&self) -> Option<Engine> {
         self.engine.as_deref().and_then(Engine::parse)
+    }
+
+    /// Persisted engine choice for resolution and migration paths.
+    ///
+    /// Distinguishes an **absent** (or empty) key — `None`, so callers apply
+    /// the `rust` default — from a **present-but-invalid** value such as
+    /// `TS`/`node`, which keeps the documented safe `ts` fallback instead of
+    /// arming the Rust engine from a hand-edited or corrupted launcher.env.
+    pub fn persisted_engine(&self) -> Option<Engine> {
+        let raw = self.engine.as_deref().map(str::trim)?;
+        if raw.is_empty() {
+            return None;
+        }
+        Some(Engine::parse(raw).unwrap_or(Engine::Ts))
+    }
+
+    /// True when launcher.env carries a non-empty engine key, valid or not.
+    pub fn has_persisted_engine(&self) -> bool {
+        self.engine
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|raw| !raw.is_empty())
     }
 }
 
@@ -387,7 +415,9 @@ pub fn write_launcher_config(env: &ClientEnv, cfg: &LauncherConfig) -> Result<()
 
 /// Highest-precedence engine selection:
 /// `TRACE_MCP_NO_RUST=1` → ts; env `TRACE_MCP_ENGINE`/`TRACE_ENGINE`;
-/// persisted `launcher.env` engine; default ts. Invalid values treat as ts.
+/// persisted `launcher.env` engine; default rust (`auto` is a compatibility
+/// alias for rust). Invalid env or persisted values treat as ts; an absent
+/// engine key takes the rust default.
 pub fn resolve_engine(env: &ClientEnv, cfg: &LauncherConfig) -> Engine {
     if env.var("TRACE_MCP_NO_RUST").map(str::trim) == Some("1") {
         return Engine::Ts;
@@ -399,7 +429,7 @@ pub fn resolve_engine(env: &ClientEnv, cfg: &LauncherConfig) -> Engine {
     if let Some(raw) = env_raw {
         return Engine::parse(raw).unwrap_or(Engine::Ts);
     }
-    cfg.parsed_engine().unwrap_or(Engine::Ts)
+    cfg.persisted_engine().unwrap_or(Engine::Rust)
 }
 
 /// Rust binary path for diagnostics/execution: `TRACE_MCP_RUST_BIN` always
@@ -1304,7 +1334,7 @@ fn atomic_copy_binary(dest: &Path, src: &Path) -> std::io::Result<()> {
 /// its ownership sidecar (`schema: 1`, `kind: trace-mcp-launcher`, version
 /// `NATIVE_LAUNCHER_VERSION`, target, sha256, installedAt).
 ///
-/// Replaces a launcher we own (including the v0.6.17 shell shim) and leaves
+/// Replaces a launcher we own (including an older shell shim) and leaves
 /// foreign files untouched.
 pub fn install_native_launcher(
     env: &ClientEnv,
@@ -1630,7 +1660,7 @@ pub fn setup_launcher(
     let existing = read_launcher_config(env);
 
     // Preserve engine selection / rust keys unless explicitly changed.
-    let engine = opts.engine.or_else(|| existing.parsed_engine());
+    let engine = opts.engine.or_else(|| existing.persisted_engine());
     if engine == Some(Engine::Rust) {
         let rust_cli = opts
             .rust_cli
@@ -2093,10 +2123,45 @@ mod tests {
             ),
             Engine::Ts
         );
-        // Default ts when nothing set.
+        // Default rust when nothing set (`auto` remains a compatibility alias).
         assert_eq!(
             resolve_engine(&base, &LauncherConfig::default()),
-            Engine::Ts
+            Engine::Rust
+        );
+        assert_eq!(
+            resolve_engine(
+                &base,
+                &LauncherConfig {
+                    engine: Some("auto".into()),
+                    ..Default::default()
+                }
+            ),
+            Engine::Auto
+        );
+        // A present-but-invalid persisted value keeps the documented ts
+        // fallback; only an absent/empty key takes the rust default.
+        for invalid in ["node", "TS", "bogus"] {
+            assert_eq!(
+                resolve_engine(
+                    &base,
+                    &LauncherConfig {
+                        engine: Some(invalid.into()),
+                        ..Default::default()
+                    }
+                ),
+                Engine::Ts,
+                "invalid persisted value {invalid:?}"
+            );
+        }
+        assert_eq!(
+            resolve_engine(
+                &base,
+                &LauncherConfig {
+                    engine: Some("   ".into()),
+                    ..Default::default()
+                }
+            ),
+            Engine::Rust
         );
         // TRACE_MCP_* wins over TRACE_* on env too.
         assert_eq!(
@@ -2184,9 +2249,9 @@ mod tests {
         assert_eq!(step.action, "created", "{step:?}");
         let path = launcher_path(&env);
         assert!(path.is_file());
-        assert!(fs::read_to_string(&path)
-            .unwrap()
-            .starts_with("#!/bin/bash\n# trace-mcp-launcher v0.6.17"));
+        assert!(fs::read_to_string(&path).unwrap().starts_with(&format!(
+            "#!/bin/bash\n# trace-mcp-launcher v{LAUNCHER_VERSION}"
+        )));
         assert_eq!(
             read_installed_launcher_version(&env).as_deref(),
             Some(LAUNCHER_VERSION)
@@ -2196,13 +2261,19 @@ mod tests {
         // Second install skips.
         let step = install_launcher(&env, false, false);
         assert_eq!(step.action, "already_configured");
-        assert_eq!(step.detail.as_deref(), Some("launcher v0.6.17"));
+        assert_eq!(
+            step.detail.as_deref(),
+            Some(format!("launcher v{LAUNCHER_VERSION}").as_str())
+        );
         // Dry-run upgrade report when forced.
         let step = install_launcher(&env, true, true);
         assert_eq!(step.action, "updated");
         assert_eq!(
             step.detail.as_deref(),
-            Some("Would upgrade launcher v0.6.17 → v0.6.17")
+            Some(
+                format!("Would upgrade launcher v{LAUNCHER_VERSION} → v{LAUNCHER_VERSION}")
+                    .as_str()
+            )
         );
     }
 
@@ -2681,7 +2752,7 @@ mod tests {
 
         let upgraded = install_launcher(&env_native, false, false);
         assert_eq!(upgraded.action, "updated", "detail={:?}", upgraded.detail);
-        assert!(upgraded.detail.unwrap().contains("0.7.0"));
+        assert!(upgraded.detail.unwrap().contains(NATIVE_LAUNCHER_VERSION));
         assert_eq!(fs::read(&launcher).unwrap(), bytes);
         assert_ne!(
             fs::metadata(&launcher).unwrap().permissions().mode() & 0o777,

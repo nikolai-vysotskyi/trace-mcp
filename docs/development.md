@@ -2,7 +2,7 @@
 title: "Contributing to trace-mcp — local setup, build, and test"
 description: "How to set up trace-mcp for local development: install, build, run the test suite, and the conventions to follow before opening a PR."
 category: guides
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Development
@@ -61,6 +61,23 @@ pnpm run build
 | `pnpm run serve` | Start MCP server (dev) |
 | `node scripts/capture-screenshots.mjs` | Regenerate every docs/site screenshot from a seeded demo state |
 | `pnpm --filter trace-mcp-app run check:i18n` | Fail on a user-facing string left inline in an extracted surface |
+
+### Engine selection (Rust default, Node.js legacy)
+
+The launcher defaults to the Rust engine (`TRACE_MCP_ENGINE=rust`; `auto` is a
+compatibility alias) and falls back to Node.js when no usable Rust binary is
+present. The legacy Node.js/TypeScript engine is an explicit opt-in through
+`TRACE_MCP_ENGINE=ts` / `TRACE_MCP_NO_RUST=1` or the desktop app's
+**Settings → Engine** screen (which writes `~/.trace/launcher.env`).
+Precedence across `scripts/postinstall-control-plane.mjs`,
+`integrations/orchestrator/lib.mjs`, `rust/crates/trace-cli/src/launcher.rs`
+and the app's main-process `engine-settings.ts` is: `TRACE_MCP_NO_RUST` → env
+`TRACE_MCP_ENGINE`/`TRACE_ENGINE` → `launcher.env` → `rust`.
+
+The launcher still execs Node `dist/cli.js` for every non-server CLI
+subcommand; only server invocations (`serve`, `serve-http`, preset forms, no
+arguments) go to Rust. The full list and the precedence table live in
+[Configuration — Engine selection](configuration.md#engine-selection).
 
 ## Code style — Biome
 
@@ -259,7 +276,7 @@ Consequences worth knowing before touching this:
   renderer imports is bundled by Vite and therefore belongs in
   `devDependencies` — that is what keeps the packaged `node_modules` small.
 
-### App server payload: full TS default, opt-in slim Rust payload
+### App server payload: full TS payload by default, opt-in slim Rust payload
 
 `packages/app/scripts/stage-server.mjs` runs from electron-builder's
 `beforePack` hook and writes the app's staged server-payload directory (shipped

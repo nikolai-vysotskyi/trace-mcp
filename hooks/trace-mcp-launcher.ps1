@@ -1,4 +1,4 @@
-# trace-mcp-launcher v0.6.17 (Windows)
+# trace-mcp-launcher v0.6.18 (Windows)
 # Stable shim backend: resolves node + cli.js at runtime from launcher.env,
 # with a probe fallback for nvm-windows/nvs/Volta/system installs.
 # Managed by trace-mcp - do not edit by hand. Re-run `trace-mcp init` to refresh.
@@ -404,6 +404,9 @@ function Resolve-Engine {
         return 'ts'
     }
     $persisted = Get-TrimmedValue $CfgEngine
+    # Absent/empty persisted key takes the rust default; a present-but-invalid
+    # value (e.g. a hand-edited 'TS' or 'node') keeps the safe ts fallback.
+    if (-not $persisted) { return 'rust' }
     if ($persisted -ceq 'ts' -or $persisted -ceq 'rust' -or $persisted -ceq 'auto') { return $persisted }
     return 'ts'
 }
@@ -517,8 +520,8 @@ if (Test-ServerInvocation $args) {
                 Write-LauncherLog ("WARN: rust exec failed - falling back to ts bin={0} argc={1} error={2}" -f $RustBin, $args.Count, $_.Exception.Message)
             }
             if ($rustExited) { exit $rustExitCode }
-        } elseif ($ResolvedEngine -eq 'rust') {
-            Write-LauncherLog ("route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary - falling back to ts argc={0}" -f $args.Count)
+        } else {
+            Write-LauncherLog ("route: engine={0} effective=ts rust_bin=- reason=no usable Rust binary - falling back to ts argc={1}" -f $ResolvedEngine, $args.Count)
         }
     }
 }

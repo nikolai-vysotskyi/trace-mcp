@@ -27,6 +27,33 @@ export const settings = {
   'app.language': '言語',
   'appearance.theme': 'テーマ',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'エンジン',
+  'engine.choice': 'エンジン',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint': 'Rust が既定かつ推奨のエンジンです。Node.js / TypeScript は従来のフォールバックです。',
+  'engine.effective': '有効なエンジン',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js（従来）',
+  'engine.source': '選択元',
+  'engine.sourceEnv': '環境変数',
+  'engine.sourceNoRust': '環境変数 (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': '既定',
+  'engine.binary': 'Rust バイナリ',
+  'engine.binaryAvailable': '利用可能',
+  'engine.binaryUnusable': '検出されたが利用不可',
+  'engine.binaryMissing': '見つかりません',
+  'engine.envOverride':
+    '{{variable}} が設定されているため、このコントロールは上書きされます。ここでエンジンを選ぶには解除してください。',
+  'engine.fallback': '利用可能な Rust バイナリがないため、Node.js にフォールバックします。',
+  'engine.restarting': 'デーモンを再起動しています…',
+  'engine.switched': '{{engine}} に切り替えました。',
+  'engine.nextStart': '接続中の MCP セッションは次回起動時に変更を反映します。',
+  'engine.saveFailed': 'エンジン設定を更新できませんでした。',
+  'engine.loading': 'エンジンを確認しています…',
+
   'empty.loading': '設定を読み込み中…',
   'empty.unreadableTitle': '設定を読み込めませんでした',
   'empty.unreadableBody':

@@ -294,18 +294,19 @@ fn launcher_install_step(paths: &Paths, dry_run: bool) -> Value {
     };
     let existing = launcher::read_launcher_config(&env);
     let native_available = launcher::find_native_launcher_binary(&env).is_some();
-    // Preserve a persisted engine choice (`ts` opt-out stays `ts`). A fresh
-    // install with the native launcher and a usable Rust binary defaults to
-    // `auto`, mirroring the npm postinstall selection.
-    let engine = existing
-        .parsed_engine()
-        .or_else(|| native_available.then_some(Engine::Auto));
-    let active = engine.is_some();
     let rust_cli = existing
         .rust_cli
         .as_deref()
         .map(PathBuf::from)
         .or_else(|| exe.filter(|p| launcher::is_usable_binary(p)));
+    // Preserve a persisted engine choice (`ts` opt-out stays `ts`). A fresh
+    // install with the native launcher and a usable Rust binary defaults to
+    // `rust`, mirroring the npm postinstall selection (`auto` is accepted as
+    // a compatibility alias but not written).
+    let engine = existing.persisted_engine().or_else(|| {
+        (native_available && rust_cli.as_ref().is_some_and(|p| p.is_file())).then_some(Engine::Rust)
+    });
+    let active = engine.is_some();
     let rust_version = existing
         .rust_version
         .clone()

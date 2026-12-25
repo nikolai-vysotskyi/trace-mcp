@@ -259,6 +259,25 @@ fn env_precedence_ts_no_rust_invalid_and_non_server_delegate_to_ts() {
 }
 
 #[test]
+fn invalid_persisted_engine_falls_back_to_ts_even_with_usable_rust() {
+    let fx = Fixture::new("route-invalid-persisted");
+    let rust = fx.rust_stub.to_string_lossy().into_owned();
+    fx.write_env_file(Some("node"), Some(&rust));
+    let out = fx.run(&["serve"], &[]);
+    assert!(out.status.success());
+    assert!(
+        fx.capture_has("kind=node"),
+        "invalid persisted engine must not arm rust: {:?}",
+        fx.capture_map()
+    );
+    let log = fx.log();
+    assert!(
+        log.contains("route: engine=ts effective=ts source=launcher.env"),
+        "log: {log}"
+    );
+}
+
+#[test]
 fn plain_serve_uses_proxy_fast_path_when_daemon_port_is_open() {
     let fx = Fixture::new("route-proxy");
     fx.write_env_file(Some("ts"), None);
@@ -309,7 +328,7 @@ fn launcher_status_and_path_are_handled_natively_without_node_or_rust() {
         String::from_utf8_lossy(&out.stderr)
     );
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(json["engine"], "ts");
+    assert_eq!(json["engine"], "rust");
     assert_eq!(json["effectiveEngine"], "ts");
     assert_eq!(json["native"], false);
     assert_eq!(json["kind"], "missing");

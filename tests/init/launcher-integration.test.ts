@@ -2166,6 +2166,11 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
 
       expect(out.status).toBe(0);
       expect(out.stdout.trim()).toBe(`NODE_ARGS:${proxy} serve`);
+      // The auto fallback is logged like rust, naming the resolved engine.
+      const log = fs.readFileSync(path.join(traceHome, 'launcher.log'), 'utf-8');
+      expect(log).toMatch(
+        /route: engine=auto effective=ts rust_bin=- reason=no usable Rust binary/,
+      );
     });
 
     it('falls back to TS and logs why when rust is requested with no usable binary', async () => {
@@ -2245,6 +2250,27 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
       // Matches Engine::parse(raw).unwrap_or(Engine::Ts): an invalid env value
       // resolves to ts and does not fall through to launcher.env's rust.
       expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+    });
+
+    it('treats a present-but-invalid persisted engine value as ts even with a usable binary', async () => {
+      const { home, traceHome, node, cli } = setupFakeHome();
+      const rust = plantRustBin(home);
+      writeEngineConfig(traceHome, node, cli, [
+        'TRACE_MCP_ENGINE="node"',
+        `TRACE_MCP_RUST_CLI="${rust}"`,
+      ]);
+      const port = await deadPort();
+
+      const out = await runLauncherAsync(
+        { HOME: home, TRACE_MCP_HOME: traceHome, TRACE_MCP_DAEMON_PORT: String(port) },
+        ['serve'],
+      );
+      expect(out.status).toBe(0);
+      // An absent engine key defaults to rust, but a corrupt persisted value
+      // keeps the safe ts fallback and never arms the Rust binary.
+      expect(out.stdout.trim()).toBe(`NODE_ARGS:${cli} serve`);
+      const log = fs.readFileSync(path.join(traceHome, 'launcher.log'), 'utf-8');
+      expect(log).not.toMatch(/exec\(rust\)/);
     });
 
     it('honors the short TRACE_ENGINE / TRACE_RUST_CLI spellings', async () => {
@@ -2361,7 +2387,7 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
         'TRACE_MCP_ENGINE="auto"',
         `TRACE_MCP_RUST_CLI="${missingRust}"`,
         'TRACE_MCP_RUST_VERSION="3.48.1"',
-        'TRACE_MCP_LAUNCHER_VERSION="0.7.0"',
+        'TRACE_MCP_LAUNCHER_VERSION="0.7.1"',
       ]);
 
       const { status, stdout } = runLauncher({ HOME: home, TRACE_MCP_HOME: traceHome }, ['serve']);
@@ -2372,7 +2398,7 @@ describe.skipIf(process.platform === 'win32')('app-only install (no npm prefix)'
       expect(cfg).toContain('TRACE_MCP_ENGINE="auto"');
       expect(cfg).toContain(`TRACE_MCP_RUST_CLI="${missingRust}"`);
       expect(cfg).toContain('TRACE_MCP_RUST_VERSION="3.48.1"');
-      expect(cfg).toContain('TRACE_MCP_LAUNCHER_VERSION="0.7.0"');
+      expect(cfg).toContain('TRACE_MCP_LAUNCHER_VERSION="0.7.1"');
     });
   });
 

@@ -666,7 +666,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-23</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/development.html">Contributing to trace-mcp — local setup, build, and test</a></h3>
 <p class="article-card-desc">How to set up trace-mcp for local development: install, build, run the test suite, and the conventions to follow before opening a PR.</p>
@@ -795,7 +795,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/architecture.html">Architecture — indexing pipeline, storage, and MCP server internals</a></h3>
 <p class="article-card-desc">How trace-mcp indexes a codebase into a queryable graph: tree-sitter parsing, SQLite + FTS5 storage, optional LSP enrichment, and the MCP server on top.</p>

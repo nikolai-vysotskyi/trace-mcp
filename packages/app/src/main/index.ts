@@ -190,6 +190,7 @@ ipcMain.handle('open-in-ide', async (_event, bundlePath: string, filePath: strin
 
 import { DaemonClient } from './api-client';
 import { type DaemonSetupState, ensureDaemonInstalled, execCli } from './daemon-install';
+import { readEngineStatus, setEngineChoice } from './engine-settings';
 import {
   type DaemonCommandResult,
   isDaemonProcessAlive,
@@ -301,6 +302,15 @@ ipcMain.handle('restart-daemon', async () => {
   if (result.ok) return result;
   return { ok: false, error: localizeDaemonCommandError(result) };
 });
+
+// IPC: Settings → Engine. Reads the same precedence the launcher uses
+// (NO_RUST → env → launcher.env → default rust) and writes only the persisted
+// TRACE_MCP_ENGINE line. The renderer calls restart-daemon after a write so
+// the running daemon picks up the new engine.
+ipcMain.handle('engine:status', () => readEngineStatus());
+ipcMain.handle('engine:set', (_event, engine: unknown) =>
+  setEngineChoice(engine as 'rust' | 'ts'),
+);
 
 // Daemon setup (TRA-438). The app installs its own daemon on first launch and
 // repairs it after a version change, so the DMG needs no npm and no Node. The
