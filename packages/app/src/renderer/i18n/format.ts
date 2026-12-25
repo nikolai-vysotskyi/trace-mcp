@@ -33,6 +33,13 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
   ).format(value);
 }
 
+/** "1.2M", "48.3K", "912" — a dashboard number, never a raw 1204831. */
+export function compactNumber(value: number): string {
+  if (value >= 1_000_000) return `${formatNumber(Math.round(value / 100_000) / 10)}M`;
+  if (value >= 10_000) return `${formatNumber(Math.round(value / 1_000))}K`;
+  return formatNumber(value);
+}
+
 export function formatDate(value: number | Date, options?: Intl.DateTimeFormatOptions): string {
   const locale = currentLocale();
   const opts: Intl.DateTimeFormatOptions = options ?? { dateStyle: 'medium' };

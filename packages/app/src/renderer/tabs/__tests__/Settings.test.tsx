@@ -217,3 +217,52 @@ it('carries no emoji icon on any schema section', () => {
     expect('icon' in section).toBe(false);
   }
 });
+
+/* Discoverability: a section row says what is inside it before it is opened,
+   instead of leaving the reader to guess from a one-word label. */
+it('shows a one-line explanation under each settings section row', () => {
+  renderSettings();
+  expect(screen.getAllByText('Auto-update and top-level settings').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Local latency logging and the anonymous usage ping').length).toBeGreaterThan(0);
+});
+
+/* Telemetry was in the daemon's config schema but had no settings section at
+   all, so the privacy switches could only be changed by editing JSON. */
+it('opens an explanation of the backend-supported telemetry settings', async () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: /^Telemetry and privacy/ }));
+  expect(screen.getByRole('heading', { name: 'Telemetry and privacy', level: 2 })).toBeTruthy();
+  expect(screen.getByText('Local latency logging')).toBeTruthy();
+  expect(screen.getByText('Anonymous usage ping')).toBeTruthy();
+  expect(screen.getByText('Latency rows to keep')).toBeTruthy();
+  expect(
+    screen.getByText('Save tool-call latency to a local SQLite file for analyze_perf. Off by default.'),
+  ).toBeTruthy();
+});
+
+it('explains tool exposure fields that previously had only a label', async () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: /^Tool exposure/ }));
+  expect(screen.getByText('Client profile')).toBeTruthy();
+  expect(screen.getByText('Agent behavior rules')).toBeTruthy();
+  expect(screen.getByText('Default response format')).toBeTruthy();
+  expect(screen.getByText('Default detail level')).toBeTruthy();
+  expect(
+    screen.getByText('json is standard; compact packs rows; auto uses compact when it saves at least 15%.'),
+  ).toBeTruthy();
+});
+
+/* An unset key is at its default. Showing "off" for a default-true flag (or
+   "Not set" for a default preset) made untouched sections look disabled. */
+it('shows the effective daemon default on untouched toggles and selects', async () => {
+  renderSettings();
+  fireEvent.click(screen.getByRole('button', { name: /^Tool exposure/ }));
+  expect(screen.getByRole('switch', { name: 'Meta fields' }).getAttribute('aria-checked')).toBe('true');
+  const preset = screen.getByRole('button', { name: 'Preset: minimal' });
+  expect(preset.textContent).toContain('Default: minimal');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Patch verification/ }));
+  expect(screen.getByRole('switch', { name: 'Enabled' }).getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByRole('spinbutton', { name: 'Max attempts' })).toBeTruthy();
+});

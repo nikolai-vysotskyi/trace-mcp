@@ -126,7 +126,7 @@ const SECTION_GROUPS: { title: string; keys: string[] }[] = [
   { title: 'settings:group.quality', keys: ['security', 'quality_gates', 'verify', 'ignore'] },
   { title: 'settings:group.infrastructure', keys: ['runtime', 'topology', 'lsp'] },
   { title: 'settings:group.development', keys: ['tools', 'frameworks'] },
-  { title: 'settings:group.monitoring', keys: ['logging', 'watch'] },
+  { title: 'settings:group.monitoring', keys: ['logging', 'telemetry', 'watch'] },
 ];
 
 /* ═══ Layout primitives ═══════════════════════════════════════════════
@@ -257,16 +257,25 @@ function FieldControl({
   ) : null;
 
   switch (field.type) {
-    case 'boolean':
-      return <Toggle on={!!value} onChange={(v) => onChange(v)} label={t(field.label)} />;
-    case 'select':
+    case 'boolean': {
+      /* An unset key IS at its default — the daemon applies the default when
+         it is absent. `!!undefined` rendered "off" for defaults that are true
+         (meta fields, gitignore, verify), so the switch disagreed with the
+         daemon before anyone touched it. */
+      const on = value === undefined || value === null ? !!field.defaultValue : !!value;
+      return <Toggle on={on} onChange={(v) => onChange(v)} label={t(field.label)} />;
+    }
+    case 'select': {
+      const current = value === undefined || value === null || value === '' ? undefined : value;
+      const defaultShown = current === undefined && field.defaultValue !== undefined;
+      const shown = current !== undefined ? String(current) : defaultShown ? String(field.defaultValue) : '';
       return (
         <button
           type="button"
           onClick={onOpenPicker}
           aria-label={
-            (value as string)
-              ? t('settings:field.aria', { label: t(field.label), value: value as string })
+            shown
+              ? t('settings:field.aria', { label: t(field.label), value: shown })
               : t('settings:field.ariaUnset', { label: t(field.label) })
           }
           style={{
@@ -282,10 +291,11 @@ function FieldControl({
             color: 'var(--label-secondary)',
           }}
         >
-          {(value as string) || t('settings:notSet')}
+          {defaultShown ? t('settings:field.default', { value: shown }) : shown || t('settings:notSet')}
           <ChevronRight />
         </button>
       );
+    }
     case 'number':
       return (
         <div>
@@ -853,8 +863,18 @@ function SectionList({
           textAlign: 'left',
         }}
       >
-        <span className="flex-1 text-[13px] leading-4" style={{ color: 'var(--label)' }}>
-          {t(section.label)}
+        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+          <span className="text-[13px] leading-4" style={{ color: 'var(--label)' }}>
+            {t(section.label)}
+          </span>
+          {section.description && (
+            <span
+              className="text-[11px] leading-[13px] truncate"
+              style={{ color: 'var(--label-secondary)' }}
+            >
+              {t(section.description)}
+            </span>
+          )}
         </span>
         {errors > 0 ? (
           <Badge tone="red">{t('settings:issues', { count: errors })}</Badge>
@@ -955,7 +975,11 @@ function SectionDetail({
   onOpenPicker: (p: PickerInfo) => void;
 }) {
   const modified = countModifiedFields(section, data);
-  const visible = section.fields.filter((f) => isFieldVisible(f, data));
+  /* showIf must see the effective value: a key that is absent is at its
+     default, so a default-true master switch (verify, gitignore, auto-update)
+     must not hide its own child settings before anyone touches it. */
+  const effective = { ...getSectionDefaults(section), ...data };
+  const visible = section.fields.filter((f) => isFieldVisible(f, effective));
 
   return (
     <>

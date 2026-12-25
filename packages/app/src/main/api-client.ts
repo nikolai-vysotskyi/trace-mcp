@@ -47,6 +47,38 @@ export interface SettingsResponse {
   daemon: DaemonInfo;
 }
 
+/** Value block the daemon adds to GET /api/savings for the desktop app. */
+export interface SavingsValueBlock {
+  measured_tokens_saved: number;
+  estimated_tokens_saved: number;
+  calls_saved: number;
+  packs_used: number;
+  packs_verified: number;
+  verify_passed: number;
+  verify_failed: number;
+  verify_attempts: number;
+  per_tool: Array<{
+    tool: string;
+    calls: number;
+    tokens_saved: number;
+    share_pct: number;
+  }>;
+}
+
+/** The subset of the savings report the main process needs. */
+export interface SavingsReportSummary {
+  enough_data: boolean;
+  calls: number;
+  tokens_saved: number;
+  reduction_pct: number;
+  usd_saved?: number;
+  price_model: string;
+  price_per_mtok_usd: number;
+  model_source?: string;
+  as_of?: string;
+  value?: SavingsValueBlock;
+}
+
 // ── SSE event types ─────────────────────────────────────────────────
 
 export type SSEEvent =
@@ -132,6 +164,11 @@ export class DaemonClient {
       '/api/settings',
       settings,
     );
+  }
+
+  // GET /api/savings — measured value metrics for the Savings screen
+  async getSavingsReport(): Promise<SavingsReportSummary> {
+    return this.get<SavingsReportSummary>('/api/savings');
   }
 
   // GET /api/events — SSE stream
