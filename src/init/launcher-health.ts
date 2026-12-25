@@ -21,6 +21,7 @@ import {
   getConfigPath,
   LEGACY_MCP_KEY,
   MCP_KEY,
+  parseTomlStringValue,
 } from './mcp-client.js';
 import type { DetectedMcpClient } from './types.js';
 
@@ -81,10 +82,18 @@ function commandsFromToml(raw: string): string[] {
     let name: string | undefined;
     let command: string | undefined;
     for (const line of block) {
-      const mName = line.match(/^name\s*=\s*["']([^"']*)["']/);
-      if (mName) name = mName[1];
-      const mCmd = line.match(/^command\s*=\s*["']([^"']+)["']/);
-      if (mCmd) command = mCmd[1];
+      const mName = line.match(/^name\s*=\s*(.+)$/);
+      if (mName) {
+        const parsed = parseTomlStringValue(mName[1]!);
+        if (parsed !== null) name = parsed;
+      }
+      // The Vibe writer escapes values as TOML basic strings (JSON.stringify),
+      // so a Windows path arrives as "C:\\Users\\..." and has to be decoded.
+      const mCmd = line.match(/^command\s*=\s*(.+)$/);
+      if (mCmd) {
+        const parsed = parseTomlStringValue(mCmd[1]!);
+        if (parsed) command = parsed;
+      }
     }
     if (command && (name === MCP_KEY || name === LEGACY_MCP_KEY)) out.push(command);
     block = null;

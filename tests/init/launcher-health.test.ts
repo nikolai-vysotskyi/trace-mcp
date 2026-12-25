@@ -185,11 +185,13 @@ describe('checkRegisteredLaunchers', () => {
           '    type: stdio',
           '    name: trace',
           '    enabled: true',
-          `    cmd: "${cmd}"`,
+          // JSON.stringify quotes/escapes the Windows path so the YAML stays
+          // valid (a raw double-quoted `C:\Users\...` is an invalid YAML escape).
+          `    cmd: ${JSON.stringify(cmd)}`,
           '    args: [serve]',
           '  trace-mcp:',
           '    type: stdio',
-          `    cmd: "${legacy}"`,
+          `    cmd: ${JSON.stringify(legacy)}`,
           '',
         ].join('\n'),
       ),
@@ -215,13 +217,13 @@ describe('checkRegisteredLaunchers', () => {
           '[[mcp_servers]]',
           'name = "trace"',
           'transport = "stdio"',
-          `command = '${cmd}'`,
+          `command = ${JSON.stringify(cmd)}`,
           'args = ["serve"]',
           '',
           '[[mcp_servers]]',
           'name = "trace-mcp"',
           'transport = "stdio"',
-          `command = "${legacy}"`,
+          `command = ${JSON.stringify(legacy)}`,
           '',
         ].join('\n'),
       ),
@@ -229,6 +231,24 @@ describe('checkRegisteredLaunchers', () => {
     expect(checks.map((c) => c.path)).toContain(cmd);
     expect(checks.map((c) => c.path)).toContain(legacy);
     expect(checks.map((c) => c.path)).not.toContain('unrelated');
+  });
+
+  it('decodes TOML-escaped Windows command paths in Vibe blocks', () => {
+    const windowsCmd = 'C:\\Users\\runner\\trace\\bin\\trace.cmd';
+    const checks = checkRegisteredLaunchers(
+      raw(
+        'windows-vibe.toml',
+        [
+          '[[mcp_servers]]',
+          'name = "trace"',
+          'transport = "stdio"',
+          `command = ${JSON.stringify(windowsCmd)}`,
+          'args = ["serve"]',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(checks.map((c) => c.path)).toContain(windowsCmd);
   });
 
   it('reads OpenCode v1 and OpenCode/MiMo v2 nested mcp.servers commands', () => {

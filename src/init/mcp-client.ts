@@ -2037,12 +2037,95 @@ function removeMuseJsonEntries(configPath: string, dryRun?: boolean): 'removed' 
 // Mistral Vibe TOML writer ([[mcp_servers]] array-of-tables)
 // ---------------------------------------------------------------------------
 
+/**
+ * Decode a TOML string literal the writers emit — basic strings (`"..."`, as
+ * produced by JSON.stringify) and literal strings (`'...'`). Windows paths are
+ * escaped in basic strings (`C:\\Users\\...`) and must be decoded back to the
+ * single-backslash path so status/health comparisons see the real path.
+ * Returns null when the value is not a quoted string. A string with invalid
+ * escapes falls back to its raw body so hand-edited/legacy files still read.
+ */
+export function parseTomlStringValue(raw: string): string | null {
+  const value = raw.trim();
+  if (value.startsWith("'")) {
+    const end = value.indexOf("'", 1);
+    return end === -1 ? null : value.slice(1, end);
+  }
+  if (!value.startsWith('"')) return null;
+  let out = '';
+  let valid = true;
+  for (let i = 1; i < value.length; i++) {
+    const ch = value[i]!;
+    if (ch === '"') return valid ? out : value.slice(1, i);
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const esc = value[i + 1];
+    if (esc === undefined) return null;
+    let decoded: string | null = null;
+    let extra = 1; // characters consumed after the backslash
+    switch (esc) {
+      case 'b':
+        decoded = '\b';
+        break;
+      case 't':
+        decoded = '\t';
+        break;
+      case 'n':
+        decoded = '\n';
+        break;
+      case 'f':
+        decoded = '\f';
+        break;
+      case 'r':
+        decoded = '\r';
+        break;
+      case '"':
+        decoded = '"';
+        break;
+      case '\\':
+        decoded = '\\';
+        break;
+      case 'u':
+      case 'U': {
+        const len = esc === 'u' ? 4 : 8;
+        const hex = value.slice(i + 2, i + 2 + len);
+        if (hex.length === len && /^[0-9a-fA-F]+$/.test(hex)) {
+          const cp = Number.parseInt(hex, 16);
+          if (cp <= 0x10ffff) {
+            decoded = String.fromCodePoint(cp);
+            extra = 1 + len;
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    if (decoded === null) {
+      valid = false;
+      out += '\\';
+      continue;
+    }
+    out += decoded;
+    i += extra;
+  }
+  return null;
+}
+
 interface VibeMcpBlock {
   name: string | null;
   transport?: string;
   command?: string;
   args?: string[];
   cwd?: string;
+}
+
+function vibeBlockString(line: string, key: string): string | undefined {
+  const m = line.match(new RegExp(`^${key}\\s*=\\s*(.+)$`));
+  if (!m) return undefined;
+  return parseTomlStringValue(m[1]!) ?? undefined;
 }
 
 function parseVibeTomlBlocks(content: string): VibeMcpBlock[] {
@@ -2068,38 +2151,33 @@ function parseVibeTomlBlocks(content: string): VibeMcpBlock[] {
       continue;
     }
     if (!current || !line || line.startsWith('#')) continue;
-    const mName = line.match(/^name\s*=\s*["']([^"']*)["']/);
-    if (mName) {
-      current.name = mName[1];
+    const name = vibeBlockString(line, 'name');
+    if (name !== undefined) {
+      current.name = name;
       continue;
     }
-    const mTransport = line.match(/^transport\s*=\s*["']([^"']*)["']/);
-    if (mTransport) {
-      current.transport = mTransport[1];
+    const transport = vibeBlockString(line, 'transport');
+    if (transport !== undefined) {
+      current.transport = transport;
       continue;
     }
-    const mCommand = line.match(/^command\s*=\s*["']([^"']*)["']/);
-    if (mCommand) {
-      current.command = mCommand[1];
+    const command = vibeBlockString(line, 'command');
+    if (command !== undefined) {
+      current.command = command;
       continue;
     }
-    const mCwd = line.match(/^cwd\s*=\s*["']([^"']*)["']/);
-    if (mCwd) {
-      current.cwd = mCwd[1];
+    const cwd = vibeBlockString(line, 'cwd');
+    if (cwd !== undefined) {
+      current.cwd = cwd;
       continue;
     }
     const mArgs = line.match(/^args\s*=\s*\[(.*)\]/);
     if (mArgs) {
-      current.args = mArgs[1]
+      current.args = mArgs[1]!
         .split(',')
         .map((item) => item.trim())
         .filter(Boolean)
-        .map((item) =>
-          (item.startsWith('"') && item.endsWith('"')) ||
-          (item.startsWith("'") && item.endsWith("'"))
-            ? item.slice(1, -1)
-            : item,
-        );
+        .map((item) => parseTomlStringValue(item) ?? item);
     }
   }
   pushCurrent();
