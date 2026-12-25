@@ -119,7 +119,7 @@ updated: 2026-12-25
         "position": 12,
         "name": "TokenSave Alternative: trace-mcp vs TokenSave for AI agents",
         "url": "https://trace-mcp.com/vs/tokensave.html",
-        "description": "TokenSave offers 86 MCP tools in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
+        "description": "TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
       },
       {
         "@type": "ListItem",
@@ -463,7 +463,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <time class="article-card-date">2026-12-24</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/tokensave.html">TokenSave Alternative: trace-mcp vs TokenSave for AI agents</a></h3>
-<p class="article-card-desc">TokenSave offers 86 MCP tools in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis.</p>
+<p class="article-card-desc">TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis.</p>
 </div>
 
 <div class="article-card">
@@ -514,7 +514,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/code-review-graph.html">code-review-graph Alternative: trace-mcp vs code-review-graph</a></h3>
 <p class="article-card-desc">code-review-graph builds an incremental SQLite graph; trace-mcp adds framework awareness, refactoring, security and memory. Head-to-head comparison.</p>
@@ -617,7 +617,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-20</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/perf/response-tokens/">Tool response token cost</a></h3>
 <p class="article-card-desc">What trace-mcp tool responses cost in tokens, per tool, weighted by real call volume — including the ones that cost more than the reads they replace.</p>
@@ -639,7 +639,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-24</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/reduce-claude-code-token-usage.html">How to Reduce Claude Code Token Usage — 7 measured tactics</a></h3>
 <p class="article-card-desc">Seven ways to cut token usage in Claude Code, ordered by measured impact: stop full-file reads, trim your MCP tool surface, pick the output format.</p>
@@ -679,7 +679,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">FRAMEWORKS</span>
-<time class="article-card-date">2026-10-26</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/supported-frameworks.html">Supported Languages &amp; Frameworks — 81 languages, 91 framework integrations</a></h3>
 <p class="article-card-desc">Full list of languages and frameworks trace-mcp understands out of the box — web frameworks, ORMs, UI libraries, and tooling, across 81 languages.</p>
@@ -840,7 +840,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">CONCEPTS</span>
-<time class="article-card-date">2026-12-20</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/privacy.html">Privacy — what trace-mcp sends, and how to turn it off</a></h3>
 <p class="article-card-desc">Everything trace-mcp sends off your machine: one anonymous daily ping, its complete field list, both opt-outs, and how to delete the local state it keeps.</p>

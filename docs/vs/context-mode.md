@@ -49,15 +49,15 @@ updated: 2026-12-24
           "name": "Does Context Mode build a code graph or symbol index?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Reading its source on August 30, 2026 at commit 8a35367 (v1.0.169), its runtime dependency list is eight packages — the MCP SDK, better-sqlite3, zod, two HTML-to-Markdown converters, a prompt library and a colour library — with no tree-sitter and no other parser. Its eleven MCP tools are execution, indexing, search, fetch, stats, doctor, upgrade, purge and insight. None of them resolves a symbol, an import edge or a call edge."
+            "text": "No. Reading its source on August 30, 2026 at commit 8a35367 (v1.0.169), its runtime dependency list is eight packages — the MCP SDK, better-sqlite3, zod, two HTML-to-Markdown converters, a prompt library and a colour library — with no tree-sitter and no other parser. Its current README lists nine MCP tools (eleven at the August 30 source read), covering execution, indexing, search, fetch, stats, doctor, upgrade, purge and insight. None of them resolves a symbol, an import edge or a call edge."
           }
         },
         {
           "@type": "Question",
-          "name": "What does Context Mode's 98% reduction number actually measure?",
+          "name": "What does Context Mode's 99.4% reduction number actually measure?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "The byte size of a tool's raw output against the byte size of the summary its ctx_execute_file path returns, over 14 fixtures captured from real tools — Playwright snapshots, GitHub API responses, an nginx access log, an analytics CSV. Its own BENCHMARK.md subtotal is 315 KB raw to 5.5 KB, and the fixtures and harness are committed to the repository. It is not an end-to-end measurement of an agent completing tasks, and the project says so itself: its FTS5 retrieval path, measured in the same file, saves 44-93% rather than 98%."
+            "text": "The byte size of tool output kept out of the context window, over 36 rows of at least 10 KB of raw output (median of 5 runs; benchmark build 2.0.0-next.23, 2026-11-01) — Context7 docs, Playwright snapshots, GitHub issue lists, vitest and tsc output, an nginx access log, a 500-row CSV. It measures output bytes, not tokens and not task success, and the set deliberately includes only large outputs where the fixed overhead pays; the fixtures and harness are committed to the repository. The earlier 98% figure came from an older build."
           }
         },
         {
@@ -97,8 +97,8 @@ If your agent is drowning in tool output, Context Mode is aimed at your problem 
 | **GitHub stars** | {{ site.data.competitors.trace_mcp.stars }} | {{ site.data.competitors.context_mode.stars }} |
 | Licence | MIT | Elastic License 2.0 (source-available, not OSI) |
 | Written in | TypeScript | TypeScript |
-| MCP tools defined | {{ site.data.counts.tools }} | 11 |
-| MCP tools advertised (default) | 19 (~4.8K tok) | 11 — all of them |
+| MCP tools defined | {{ site.data.counts.tools }} | 9 (current README; 11 at the August read) |
+| MCP tools advertised (default) | 19 (~4.8K tok) | 9 — all of them (11 at the August read) |
 | Parses source code (AST) | ✓ tree-sitter, {{ site.data.counts.languages }} languages | ✗ no parser in its dependency tree |
 | Symbol index | ✓ | ✗ |
 | Cross-file dependency graph | ✓ directed edge graph | ✗ |
@@ -115,21 +115,21 @@ If your agent is drowning in tool output, Context Mode is aimed at your problem 
 | Cross-session memory | ✓ decisions bound to symbol IDs | ✓ session events, deleted unless `--continue` |
 | Client coverage | any MCP client | 17 hosts, but session continuity varies by host |
 | Runs fully local, no API key | ✓ | ✓ |
-| Published measurement | per-repo `get_real_savings` | ✓ 21 fixtures, harness in repo |
+| Published measurement | per-repo `get_real_savings` | ✓ 36 output rows ≥10 KB, harness in repo |
 
-Verified on August 30, 2026 against Context Mode's source at commit `8a35367`, matching `package.json` version `1.0.169`. Tool, parser and storage claims come from the source; host-coverage and self-stated limits come from its README, quoted below.
+Verified on August 30, 2026 against Context Mode's source at commit `8a35367`, matching `package.json` version `1.0.169`; surface counts and benchmark refreshed December 25, 2026 from its current README and docs (npm 2.2.24; README benchmark build 2.0.0-next.23, 2026-11-01). Tool, parser and storage claims come from the source; host-coverage and self-stated limits come from its README, quoted below.
 
 ## What Context Mode actually is, from its source
 
 Four things are worth stating precisely, because the marketing word "context" covers both products and hides how differently they work.
 
-**Eleven tools, all advertised.** `ctx_execute`, `ctx_execute_file`, `ctx_index`, `ctx_search`, `ctx_fetch_and_index`, `ctx_batch_execute`, `ctx_stats`, `ctx_doctor`, `ctx_upgrade`, `ctx_purge`, `ctx_insight`. There is no preset system and no deferred loading; the one mode that hides them is the embedded-plugin path, where the host registers the same eleven natively instead.
+**Nine tools in the current README, all advertised (eleven at our August 30 source read).** The August read found `ctx_execute`, `ctx_execute_file`, `ctx_index`, `ctx_search`, `ctx_fetch_and_index`, `ctx_batch_execute`, `ctx_stats`, `ctx_doctor`, `ctx_upgrade`, `ctx_purge`, `ctx_insight`; the current README lists nine. There is no preset system and no deferred loading either way; the one mode that hides them is the embedded-plugin path, where the host registers the same tools natively instead.
 
 **"12 languages" is not the same axis as our language count.** Context Mode's list — JavaScript, TypeScript, Python, shell, Ruby, Go, Rust, PHP, Perl, R, Elixir, C# — is the set of runtimes it can *shell out to* in order to run a script you wrote. trace-mcp's {{ site.data.counts.languages }} is the set of grammars it can *parse* to build a graph. Reading the two numbers as comparable is the single easiest mistake to make about these tools, and it is worth not making it in either direction.
 
 **The "sandbox" is hardening, not isolation.** A scratch temp directory, a timeout, and a large denylist of environment variables that enable injection (`LD_PRELOAD`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `RUBYOPT`, `BASH_ENV` and roughly seventy in all, each annotated with its rationale). No container, no seccomp, no VM. The project says this itself rather than leaving you to find it: its README states that the execution tools "run arbitrary code and still inherit the process's filesystem access, so the boundary guard is a defense-in-depth layer for the *file-read* tool, not a full OS sandbox — treat approving any execution tool as approving arbitrary code, and keep host-level sandboxing enabled." Its MCP annotations agree: `ctx_execute` is marked `destructiveHint: true` and `openWorldHint: true`.
 
-**The benchmark is real, narrow, and honestly bounded.** `BENCHMARK.md` reports 21 scenarios over fixtures captured from actual tool output — Context7 docs, Playwright page snapshots, GitHub issue lists, vitest and tsc output, an nginx log, a 500-row analytics CSV — with the fixtures and the harness committed. The headline "315 KB becomes 5.4 KB, 98% reduction" is the subtotal of the 14 `ctx_execute_file` scenarios (its own table says 5.5 KB). The same file reports the FTS5 retrieval path at 44-93%, and labels the overall figure 96%. It measures output bytes, not task success — but it names its fixtures and ships them, which is more than most claims in this field do.
+**The benchmark is real, narrow, and honestly bounded.** The current benchmark (`2.0.0-next.23`, 2026-11-01, median of 5 runs) reports **99.4% of output bytes kept out** across **36 rows of at least 10 KB raw output** — Context7 docs, Playwright page snapshots, GitHub issue lists, vitest and tsc output, an nginx log, a 500-row analytics CSV — with the fixtures and the harness committed. The set deliberately holds only large outputs, where the fixed overhead pays, and 4 B/token is an explicit estimate. The headline 99.4% is **bytes**, not tokens and not task success; the earlier 98% figure came from an older build, and the FTS5 retrieval path in the same documents reads lower. It names its fixtures and ships them, which is more than most claims in this field do.
 
 ## When to pick Context Mode
 
@@ -141,13 +141,13 @@ Four things are worth stating precisely, because the marketing word "context" co
 ## When to pick trace-mcp
 
 - **The expensive question is structural.** "What breaks if I change this signature", "who calls this", "which template does this controller render". Those are graph queries. Context Mode has no graph to query — it would help your agent write a script that greps, and a grep is not a resolved edge.
-- **You want the work that comes after understanding.** Rename across a repo, move a symbol with its imports, an AST codemod, taint analysis, SARIF for CI, verified dead-code removal. None of that exists in Context Mode's eleven tools.
+- **You want the work that comes after understanding.** Rename across a repo, move a symbol with its imports, an AST codemod, taint analysis, SARIF for CI, verified dead-code removal. None of that exists in Context Mode's tools.
 - **Your memory needs to be about code, not about the session.** trace-mcp's decisions bind to symbol IDs and are checked for staleness before recall, so a decision about a function that has since changed does not get replayed as if it still held. Context Mode's session store is an event journal about the conversation, and it is wiped on a fresh start unless you pass `--continue`.
 - **Licence class matters where you work.** MIT against ELv2 is a policy question at many companies, and it gets decided before anyone reads a feature table.
 
 ## Where we are not being smug
 
-**Their advertised surface is smaller than ours and always fully loaded.** Eleven tools against our 19 at roughly 4.8K tokens at session start. If you run both servers, you pay both — that is a real cost of the "run them together" recommendation on this page, and you should weigh it rather than take the recommendation on faith.
+**Their advertised surface is smaller than ours and always fully loaded.** Nine tools in its current README (eleven at our August read) against our 19 at roughly 4.8K tokens at session start. If you run both servers, you pay both — that is a real cost of the "run them together" recommendation on this page, and you should weigh it rather than take the recommendation on faith.
 
 **Their measurement covers the session; ours covers one task in it.** We now have a benchmark with named fixtures — the [PR review context benchmark](/pr-context-benchmark.html), a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} open-source repositories nobody here maintains, re-runnable from the repo. It measures assembling code-review context, not a whole working session, so it does not answer the question Context Mode's numbers answer. For general use we quote {{ site.data.response_tokens.reduction_pct }}%, measured on {{ site.data.response_tokens.calls_weighted }} real tool calls from one machine against an estimated baseline — still our own instrumentation, not a benchmark, and it replaced an earlier aggregate we [disproved ourselves](/reduce-claude-code-token-usage.html#the-number-moved-on-5-september-2026-and-here-is-why).
 
@@ -163,10 +163,10 @@ If you maintain Context Mode and something here is wrong, [open an issue](https:
 Mostly no. It compresses what tools return; we make questions about code cheap to ask. Different halves of the same bill, and they compose in one client.
 
 **Does Context Mode build a code graph or symbol index?**
-No. At commit `8a35367` its eight runtime dependencies contain no tree-sitter and no other parser, and none of its eleven tools resolves a symbol, an import edge or a call edge.
+No. At commit `8a35367` its eight runtime dependencies contain no tree-sitter and no other parser, and none of its tools resolves a symbol, an import edge or a call edge.
 
-**What does the 98% reduction number actually measure?**
-Raw output bytes against summary bytes, over 14 committed fixtures, on the `ctx_execute_file` path only. Its own file reports 44-93% for FTS5 retrieval and 96% overall. It is not a task-success benchmark, and it does not claim to be.
+**What does the 99.4% reduction number actually measure?**
+Raw output bytes kept out of context, over 36 committed rows of ≥10 KB raw output, median of 5 runs on benchmark build 2.0.0-next.23 (2026-11-01). It is not a token measurement and not a task-success benchmark, and it does not claim to be.
 
 **Is Context Mode open source?**
 Source-available under the Elastic License 2.0, which GitHub reports as NOASSERTION. ELv2 forbids offering the software as a managed service. trace-mcp is MIT.

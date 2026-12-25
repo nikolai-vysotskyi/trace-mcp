@@ -2,7 +2,7 @@
 title: "How to Reduce Claude Code Token Usage — 7 measured tactics"
 description: "Seven ways to cut token usage in Claude Code, ordered by measured impact: stop full-file reads, trim your MCP tool surface, pick the output format."
 category: guides
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # How to reduce Claude Code token usage

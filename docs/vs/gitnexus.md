@@ -113,7 +113,9 @@ Pick GitNexus if you need an interactive visual web graph UI, want in-memory Lei
 | Session memory | ✓ Symbol-bound decision knowledge graph with staleness checks | ✗ |
 | Web UI visualization | ✗ (terminal & agent-focused) | ✓ Interactive Cytoscape/graphology web UI (`gitnexus-web`) |
 
-Verified on September 11, 2026 against GitNexus repository at `main` (v1.6.11, {{ site.data.competitors.gitnexus.stars }} stars). Monorepo structure from `package.json`, tool definitions from `gitnexus/src/mcp/tools.ts`, ingestion pipeline from `gitnexus/src/core/ingestion/pipeline.ts`, Leiden community clustering from `gitnexus/src/core/ingestion/community-processor.ts`, and storage bindings from `gitnexus/src/core/lbug/`.
+Verified on September 11, 2026 against GitNexus repository at `main` (v1.6.11, {{ site.data.competitors.gitnexus.stars }} stars); star count and published benchmark refreshed December 25, 2026. Monorepo structure from `package.json`, tool definitions from `gitnexus/src/mcp/tools.ts`, ingestion pipeline from `gitnexus/src/core/ingestion/pipeline.ts`, Leiden community clustering from `gitnexus/src/core/ingestion/community-processor.ts`, and storage bindings from `gitnexus/src/core/lbug/`.
+
+**Published benchmark (vendor-run, not independently reproduced).** Akon Labs' DeepSWE benchmark (3,471 trials, GPT-5.6-terra) reports **68.4% pass versus 37.0% for a bare agent**, at $0.6008 vs $0.6631 per trial, with 21,077 vs 22,252 output tokens. It is a task-success result and the strongest published answer-level number from a direct graph peer — but it was run by the vendor, has not been replicated here, and does not change the licence position above.
 
 ## Key architectural differences
 

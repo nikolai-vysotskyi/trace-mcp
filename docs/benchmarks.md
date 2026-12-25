@@ -293,6 +293,8 @@ that checks files, answers and syntax rather than executing the app.
 
 ## Comparison with Zodchi's published numbers
 
+**Zodchi is a different kind of product, and the difference matters when reading the percentages.** It is not a code-retrieval graph or MCP server: it turns a selected task into a constrained "task envelope" (goal, allowed files, checks), sends that to a model through a gateway, applies the patch in a separate copy, runs the project's checks (up to three attempts) and returns a verified patch or verified failure. Its published −91.6% mean over 45 model×effort cells is therefore a **workflow/gateway** effect on one code-generation task family, not evidence about retrieval; it compares a full agent harness with Zodchi's pipeline, so the savings conflate context restriction, task scripting, harness, tool surface and prompt framing. It is vendor-run, cells hold 3–5 runs, confidence intervals are wide at high effort (some lower bounds negative), and it has not been independently reproduced. Where a *retrieval* tool is the comparison, its numbers are not interchangeable with jCodeMunch's grep-top-3 benchmark, code-review-graph's whole-codebase number or ours.
+
 ### What Zodchi measures
 
 Per the Zodchi site and its `codex-gateway-2026-12-20` benchmark branch

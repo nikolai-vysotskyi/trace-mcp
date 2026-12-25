@@ -41,7 +41,7 @@ updated: 2026-12-24
           "name": "What is the core difference between jCodeMunch and trace-mcp?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "jCodeMunch is a Python-based AST code exploration MCP server designed to cut token costs using tree-sitter parsing and a 3-tool Counter front door. trace-mcp is a TypeScript/Node.js native intelligence engine providing a persistent 5-tier code graph, semantic framework edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring tools, and OWASP Top-10 taint analysis under an MIT license."
+            "text": "jCodeMunch is a Python-based AST code exploration MCP server designed to cut token costs using tree-sitter parsing and a 3–6 meta-tool front door (The Counter is three: order, menu, route; the README also lists guide, announce_model and set_tool_tier). trace-mcp is a TypeScript/Node.js native intelligence engine providing a persistent 5-tier code graph, semantic framework edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring tools, and OWASP Top-10 taint analysis under an MIT license."
           }
         },
         {
@@ -57,7 +57,7 @@ updated: 2026-12-24
           "name": "How do their MCP tool surfaces compare?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "jCodeMunch defines roughly 90 tools and fronts them on fresh installs through The Counter (3 meta-tools: order, menu, route), requiring an extra dispatch step to run commands. trace-mcp advertises 19 tools on its default minimal preset (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
+            "text": "jCodeMunch defines roughly 90 tools and fronts them through a 3–6 meta-tool surface: the Counter (order, menu, route) on a fresh install, plus guide, announce_model and set_tool_tier in the current README, with a tool_surface counter mode collapsing to three. trace-mcp advertises 19 tools on its default minimal preset (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
           }
         },
         {
@@ -81,7 +81,7 @@ updated: 2026-12-24
           "name": "Is trace-mcp a drop-in replacement for jCodeMunch?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (19 default-preset tools versus the 3-tool Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
+            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (19 default-preset tools versus the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
           }
         },
         {
@@ -106,9 +106,9 @@ updated: 2026-12-24
 }
 </script>
 
-**TL;DR.** As a jCodeMunch alternative for commercial work, trace-mcp is MIT while jCodeMunch's commercial license bans for-profit use without a paid tier. jCodeMunch is a Python AST code-exploration MCP server: symbol extraction across 70+ languages behind a 3-tool "Counter" front door (`order`, `menu`, `route`), plus agent config auditing and git provenance narratives. What decides it is licensing, semantic depth, and refactoring safety: jCodeMunch's Dual-Use License bars commercial use and redistribution, its framework routes are regex matches rather than graph edges, and its refactoring drafts text replacements instead of AST-verified transforms. trace-mcp is MIT-licensed, runs from `npx -y trace-mcp`, and pairs framework-aware edges with atomic refactoring and taint analysis.
+**TL;DR.** As a jCodeMunch alternative for commercial work, trace-mcp is MIT while jCodeMunch's commercial license bans for-profit use without a paid tier. jCodeMunch is a Python AST code-exploration MCP server: symbol extraction across 81 languages behind a 3–6 meta-tool front door (The Counter is `order`, `menu`, `route`; the current README adds guide/announce/tier tools), plus agent config auditing, git provenance narratives, a 96.3%-vs-grep-top-3 token benchmark and a CI replay gate. What decides it is licensing, semantic depth, and refactoring safety: jCodeMunch's Dual-Use License bars commercial use and redistribution, its framework routes are regex matches rather than graph edges, and its refactoring drafts text replacements instead of AST-verified transforms. trace-mcp is MIT-licensed, runs from `npx -y trace-mcp`, and pairs framework-aware edges with atomic refactoring and taint analysis.
 
-Pick jCodeMunch for personal non-commercial projects where the 3-tool surface and git narratives matter. Pick trace-mcp for commercial licensing, framework-aware graphs, verified refactoring, and zero-setup npm distribution.
+Pick jCodeMunch for personal non-commercial projects where the small front door and git narratives matter. Pick trace-mcp for commercial licensing, framework-aware graphs, verified refactoring, and zero-setup npm distribution.
 
 > **Bottom line for `alternative` searchers:**
 > - Commercial use needs a paid jCodeMunch license; trace-mcp is MIT with zero fees.
@@ -124,11 +124,12 @@ Pick jCodeMunch for personal non-commercial projects where the 3-tool surface an
 | Written in | TypeScript (Node.js) | Python (>=3.10, uv) |
 | Installation / Distribution | `npx -y trace-mcp@latest` (npm registry) | `uv tool install` / git clone (public registry distribution barred) |
 | Underlying storage | Embedded SQLite + FTS5 + local ONNX | SQLite WAL (`symbols`, `files`, `runtime_*`) |
-| Languages (AST parsing) | **{{ site.data.counts.languages }}** (tree-sitter WASM) | 70+ (`tree-sitter-language-pack` <1.0.0) |
+| Languages (AST parsing) | **{{ site.data.counts.languages }}** (tree-sitter WASM) | 81 (`tree-sitter-language-pack` <1.0.0) |
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ~13 context profiles (regex route matching) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ (text regex matches, no graph edges) |
 | MCP tools defined | {{ site.data.counts.tools }} | ~90 tools |
-| Default advertised tools | 19 (~4.8K tok, task presets) | **3** via Counter (`order`, `menu`, `route`) or ~90 full |
+| Default advertised tools | 19 (~4.8K tok, task presets) | **3–6 meta-tools** (Counter `order`, `menu`, `route`; + guide/announce/tier) or ~90 full |
+| Published benchmark | PR review context: median {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens, judged blind (see below) | 96.3% fewer tokens/lookup vs grep-top-3 (15 queries, tiktoken cl100k_base); excludes answer quality, latency, task completion |
 | Tool dispatch model | Direct MCP tool invocation with presets | Meta-dispatch verb (`order(action, args)`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Multi-tier ladder (`dispatch` → `lsp` → `ast` → text heuristic fallback) |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | Candidate text blocks (`plan_refactoring`) |
@@ -137,7 +138,7 @@ Pick jCodeMunch for personal non-commercial projects where the 3-tool surface an
 | Git archaeology | Commit diff history + change tracking | ✓ `get_symbol_provenance` + `get_delivery_metrics` |
 | Session memory | ✓ code-linked decision graph with staleness checks | SQLite index persistence |
 
-Verified on September 7, 2026 against jCodeMunch's repository at `main` (v1.108.317, commit `cf4e96a`, {{ site.data.competitors.jcodemunch.stars }} stars). Tool definitions from `src/jcodemunch_mcp/tools/`, storage architecture from `src/jcodemunch_mcp/storage/sqlite_store.py`, licensing from `LICENSE`.
+Verified on September 7, 2026 against jCodeMunch's repository at `main` (v1.108.317, commit `cf4e96a`, {{ site.data.competitors.jcodemunch.stars }} stars); surface, benchmark and licensing facts refreshed December 25, 2026 (v1.108.562). Tool definitions from `src/jcodemunch_mcp/tools/`, storage architecture from `src/jcodemunch_mcp/storage/sqlite_store.py`, licensing from `LICENSE`.
 
 ## Key architectural differences
 
@@ -169,17 +170,23 @@ When an AI agent asks "what endpoints are impacted if I change this authenticati
 
 As MCP servers grow in capability, advertising dozens of tools overwhelms the model's system prompt context and degrades tool selection accuracy (dispatch dilution). Both projects acknowledge this challenge but solve it differently.
 
-jCodeMunch introduces **"The Counter"** (`counter.py`): on new installations, the server advertises only 3 meta-tools:
+jCodeMunch ships **"The Counter"** (`counter.py`) as three meta-tools, and the current README leads with a six-tool front door: `menu`, `order`, `route`, plus `jcodemunch_guide`, `announce_model` and `set_tool_tier`. A `tool_surface: "counter"` mode collapses it back to the three Counter tools:
 - `order(action, args)`: Executes any underlying tool action by name.
 - `menu(query, tier)`: Searches and browses available tools in the catalog.
 - `route(task, execute)`: Matches natural language intent to tool actions.
 
-While The Counter reduces resident schema tokens, it introduces significant friction into the agent loop. Running an action through `order` requires an extra turn of indirection and passes parameters inside generic unstructured objects, bypassing the client's native tool schema validation and increasing argument hallucination rates.
+While the front door reduces resident schema tokens, the dispatch path introduces friction into the agent loop. Running an action through `order` requires an extra turn of indirection and passes parameters inside generic unstructured objects, bypassing the client's native tool schema validation and increasing argument hallucination rates.
 
 trace-mcp addresses context cost through **Adaptive Task Presets**:
 - Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
 - Task-specific presets curate tools for the active workflow: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the current preset remains immediately accessible dynamically via `load_tools` without restarting the server or adding meta-dispatch indirection.
+
+## What jCodeMunch measures — and what it excludes
+
+jCodeMunch publishes the field's most careful **token-cost** benchmark: **96.3% fewer tokens per lookup than grep-top-3** (40.1× pooled; 15 queries on three pinned repositories; tiktoken `cl100k_base`) while its own `METHODOLOGY.md` states it measures neither answer quality, latency, nor end-to-end task completion. Its baseline opens the top three whole files, and a third-party `sverklo-bench` (n=120, JS-heavy corpus, read through jCodeMunch's FIELD.md rather than primary) puts it first on definition lookup and last on references and file dependencies (F1 0.32). It also ships MUNCH compact output with `format=auto` at a ≥15% byte-savings threshold (median 45.5% bytes across six tools), runs a replay quality gate in CI (pinned expected-ID fixtures, nDCG/MRR/Recall, failing on a >2% relative drop), and its anonymous savings counter is disclosed and opt-out. We do not repeat the unsubstantiated claim about undisclosed telemetry; what is documented is the disclosed, opt-out counter and a one-time tiktoken file download.
+
+Two of those are places its engineering discipline is ahead of ours: the replay gate is wired to CI (our `benchmarks/replay/` harness exists but no workflow runs it) and compact output applies automatically (our TOON encoding is opt-in on five tools). Our differentiator stays the **baseline-versus-tool, answer-level** quality benchmark with a published miss, which jCodeMunch explicitly does not attempt.
 
 ### 4. Call Graph Architecture: Precomputed Graph Edges vs. Query-Time Resolution Ladders
 
@@ -214,7 +221,7 @@ trace-mcp provides a complete suite of **AST-native refactoring write tools**:
 ## When to choose jCodeMunch
 
 - **Non-commercial personal projects**: You are an individual open-source enthusiast or student working solely on hobby projects where commercial license restrictions do not apply.
-- **You prefer a minimal 3-tool dispatch entry point**: You want to experiment with `order`/`menu`/`route` meta-tools to keep top-level schema definitions under 3 tools.
+- **You prefer a small meta-tool dispatch entry point**: You want to experiment with the Counter's `order`/`menu`/`route` meta-tools (or the six-tool front door) to keep top-level schema definitions small.
 - **Agent config file auditing**: You want `audit_agent_config` to inspect your `CLAUDE.md`, `.cursorrules`, or `copilot-instructions.md` for dead symbol references and token bloat.
 - **Git archaeology insights**: You want `get_symbol_provenance` to generate commit narratives explaining how a specific function evolved over time.
 
@@ -231,7 +238,7 @@ trace-mcp provides a complete suite of **AST-native refactoring write tools**:
 
 ### Is trace-mcp a drop-in replacement for jCodeMunch?
 
-No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (19 default-preset tools vs the 3-tool Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
+No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (19 default-preset tools vs the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
 
 ### Can I use jCodeMunch for commercial work?
 

@@ -1,6 +1,6 @@
 ---
 title: "TokenSave Alternative: trace-mcp vs TokenSave for AI agents"
-description: "TokenSave offers 86 MCP tools in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
+description: "TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
 category: vs-comparisons
 updated: 2026-12-24
 ---
@@ -41,7 +41,7 @@ updated: 2026-12-24
           "name": "What is the core difference between TokenSave and trace-mcp?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "TokenSave is a Rust-based MCP server providing 86 code-intelligence tools over an embedded libSQL database with tree-sitter AST parsing across 50+ languages. trace-mcp is a Node.js/TypeScript code intelligence engine providing a persistent 5-tier code graph, deep semantic edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring write tools, and OWASP Top-10 taint analysis."
+            "text": "TokenSave is a Rust-based MCP server providing a symbol graph over an embedded libSQL database with tree-sitter AST parsing across 50+ languages, and lists 11 core tools plus a meta-tool by default. trace-mcp is a Node.js/TypeScript code intelligence engine providing a persistent 5-tier code graph, deep semantic edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring write tools, and OWASP Top-10 taint analysis."
           }
         },
         {
@@ -49,7 +49,7 @@ updated: 2026-12-24
           "name": "How do their MCP tool surfaces compare?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "TokenSave defines 86 tools and advertises all 85+ tools by default on standard MCP hosts, consuming ~12-15K tokens of schema listing on tools/list before the agent begins work (only 5 tools carry anthropic/alwaysLoad). trace-mcp ships a default minimal preset of 19 tools (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without bloating the prompt."
+            "text": "TokenSave's current README lists 11 core tools plus a tokensave_more meta-tool by default, with deferred schema loading where the host supports it (its earlier 85+ advertised-tools reading is stale). trace-mcp ships a default minimal preset of 19 tools (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without bloating the prompt."
           }
         },
         {
@@ -82,9 +82,9 @@ updated: 2026-12-24
 }
 </script>
 
-**TL;DR.** TokenSave is a Rust-based code intelligence MCP server that indexes code into an embedded libSQL (SQLite) database with tree-sitter parsers across 50+ languages. It features 86 specialized MCP tools, subprocess-isolated grammar extraction, multi-branch indexing, git blame integration, and text replacement editing primitives.
+**TL;DR.** TokenSave is a Rust-based code intelligence MCP server that indexes code into an embedded libSQL (SQLite) database with tree-sitter parsers across 50+ languages. Its current README lists 11 core tools plus a meta-tool by default, with subprocess-isolated grammar extraction, multi-branch indexing, git blame integration, and text replacement editing primitives. It is now developed at `tokensave-dev/tokensave-cli`; readings that quote "86 tools / 85+ advertised" come from the older repository.
 
-The core architectural differences center on advertised prompt overhead, framework awareness, refactoring safety, and security. TokenSave advertises all 85+ tools by default on standard MCP hosts, consuming significant schema tokens on every session start, whereas trace-mcp ships a 19-tool `minimal` preset and dynamically escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
+The core architectural differences center on prompt surface, framework awareness, refactoring safety, and security. TokenSave's default surface is smaller than the older 85-tool figure suggested — 11 core tools plus `tokensave_more` — while trace-mcp ships a 19-tool `minimal` preset and escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
 
 Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ languages (including shaders, Basic dialects, and mainframe languages) with multi-branch database isolation. Pick trace-mcp if you develop web applications in modern frameworks, require compiler-calibrated 5-tier call graphs, need safe AST refactoring write tools, and want zero-setup distribution via npm.
 
@@ -100,9 +100,9 @@ Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ langua
 | Languages (AST parsing) | **{{ site.data.counts.languages }}** (tree-sitter WASM) | 50+ (tree-sitter native, lite/medium/full tiers) |
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ✗ (syntax AST only, no framework semantics) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ |
-| MCP tools defined | {{ site.data.counts.tools }} | 86 tools |
-| Default advertised tools | **19** (~4.8K tok, task presets) | **85+** advertised on standard hosts (~12-15K tok schema) |
-| Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 5 tools marked `anthropic/alwaysLoad`; 85+ returned on `tools/list` |
+| MCP tools defined | {{ site.data.counts.tools }} | 80+ tools (11 core + `tokensave_more` listed by default) |
+| Default advertised tools | **19** (~4.8K tok, task presets) | **11 core + `tokensave_more`** (current README) |
+| Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 11 core + `tokensave_more`; deferred schema loading where the host supports it |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Graph traversal (`callers`, `callees`, `call_chain`) over AST call sites |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | String replacement primitives (`str_replace`, `multi_str_replace`, `insert_at`) |
 | Security scanning | ✓ OWASP Top-10 taint analysis, SARIF 2.1.0 | ✗ (`tokensave_unsafe_patterns` syntactic grep only) |
@@ -110,18 +110,17 @@ Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ langua
 | Extraction crash safety | WASM sandbox (memory-safe, crash-isolated by runtime) | Subprocess worker pool (`extraction_worker.rs`) |
 | Multi-branch indexing | Git-aware commit/file tracking in unified SQLite WAL | Opt-in separate libSQL database per git branch |
 
-Verified on September 8, 2026 against TokenSave's repository at `master` (v7.11.1, {{ site.data.competitors.tokensave.stars }} stars). Tool definitions from `src/mcp/tools/definitions.rs`, server dispatch from `src/mcp/server.rs`, memory architecture from `src/tokensave/memory.rs`, storage and extraction from `src/db/` and `src/extraction/`.
+Verified on September 8, 2026 against TokenSave's repository at `master` (v7.11.1, {{ site.data.competitors.tokensave.stars }} stars); surface counts refreshed December 25, 2026 against the current README at `tokensave-dev/tokensave-cli` (benchmark v7.19.1, 2026-12-06). Tool definitions from `src/mcp/tools/definitions.rs`, server dispatch from `src/mcp/server.rs`, memory architecture from `src/tokensave/memory.rs`, storage and extraction from `src/db/` and `src/extraction/`.
 
 ## Key architectural differences
 
-### 1. Tool Surface Management: 86 Advertised Tools vs. 19-Tool Minimal Preset
+### 1. Tool Surface Management: 11 Core Tools + Meta-Tool vs. 19-Tool Minimal Preset
 
 The number of tools an MCP server exposes directly impacts agent performance. Every tool definition consumes prompt tokens in the initial `tools/list` response, and large tool lists increase parameter hallucination and tool mis-selection rates (dispatch dilution).
 
-TokenSave defines 86 MCP tools in `get_tool_definitions()`. In Anthropic-specific environments supporting the deferred-loading proposal (`_meta: { "anthropic/alwaysLoad": true }`), TokenSave tags 5 tools (`tokensave_search`, `tokensave_context`, `tokensave_callees`, `tokensave_impact`, `tokensave_status`). However, on all standard MCP hosts (including Claude Code, Codex CLI, Cursor, Antigravity, OpenCode, and Zed), the `tools/list` endpoint returns all 85+ tool definitions unconditionally. TokenSave's own source comments in `src/mcp/server.rs` record this reality:
-> *"The original metric only counted the tool's own answer text, so overhead that's very real to the model — 80+ tool schemas, the call itself, warning banners — was invisible."*
+TokenSave's current README (at `tokensave-dev/tokensave-cli`, benchmark v7.19.1, December 2026) lists **11 core tools plus `tokensave_more`** by default, with deferred schema loading where the host supports it. Our September 8, 2026 source read of v7.11.1 counted 86 tools defined and 85+ returned on `tools/list` (five tagged `anthropic/alwaysLoad`); those figures are stale and this page no longer compares against them. The remaining surface question is structural: TokenSave's meta-tool is a single escape hatch, while trace-mcp's presets curate the working set per task and `load_tools` returns full schemas for anything deferred.
 
-To balance this, TokenSave implements session debt accounting (`settle_session_debt`), charging the schema overhead against future token savings over multiple turns.
+Its published retrieval savings — **96.0–98.5%** across 4 pinned repositories (TokenSave CLI, FastAPI, ripgrep, Vue; v7.19.1, 2026-12-06) — are measured against the **full content of every file** the context comes from, not grep-top-3, and its own docs state it does not run an agent or check answers. Its separate end-to-end agent pilot (December 20–24, 2026; n=20 per arm) publishes every arm, confidence intervals and failures, including a Sonnet cell that is worse (cost ×1.10, input tokens ×1.56) beside big winners — the honest half of its benchmark story.
 
 trace-mcp addresses context overhead architecturally through **Adaptive Task Presets**:
 - **19-tool `minimal` default**: Advertised by default (~4.8K tokens), providing search, navigation, outlines, and change impact without prompt bloat.
