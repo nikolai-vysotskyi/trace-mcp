@@ -1,19 +1,30 @@
-// Golden retrieval queries used by the Phase 5 replay harness.
+// Golden retrieval queries used by the replay gate (scripts/replay-eval.ts).
 //
 // Each entry pairs a query (typically a symbol name or distinctive identifier)
 // with `expected_match_substrings` — substring matches against returned
 // symbol_ids. Substring rather than exact ID keeps fixtures stable across
-// renames and refactors.
+// renames and refactors. The harness indexes the repo with the project config
+// plus `tests/fixtures/**/*` and `rust/fixtures/languages/**/*`, so this file
+// spans TypeScript sources plus 22 fixture languages (Python, PHP, Ruby, Go,
+// Rust, Java, Kotlin, C, C++, C#, Swift, Scala, Dart, Elixir, Haskell, Perl,
+// SQL, HTML, EJS, Astro, Svelte, Vue).
 //
-// Naming conventions tend to dominate FTS scoring: queries that contain a
-// camelCased symbol token reliably surface the symbol. Multi-word natural-
-// language queries are intentionally NOT used here — they exercise the
-// (separate) semantic-search path and require an embedding provider, which
-// CI may not have. Test those via integration tests instead.
+// All queries are lexical (FTS5): the replay harness forces `semantic: "off"`
+// and never configures an embedding provider, so the gate stays deterministic
+// and network-free. Multi-word natural-language queries are out of scope here
+// (they exercise the semantic path and need an embedding provider).
+//
+// Most expected substrings anchor a unique symbol_id (path::Name#kind). Three
+// queries are deliberately ambiguous — COUNTER, validate and Scoped — and pin
+// a specific target that currently ranks below a higher-scoring same-word
+// symbol in another language: they protect ranking order, not just presence.
 //
 // Add an entry whenever you ship a retrieval feature whose top hit you want
-// to protect against regression.
+// to protect against regression. Keep queries unique and every
+// `expected_match_substrings` non-empty — tests/scripts/replay-eval.test.ts
+// validates both rules.
 [
+  // ── TypeScript sources ──────────────────────────────────────────────
   {
     "query": "SavingsTracker",
     "expected_match_substrings": ["SavingsTracker", "savings.ts"]
@@ -45,5 +56,221 @@
   {
     "query": "checkEmbeddingDrift",
     "expected_match_substrings": ["checkEmbeddingDrift", "embedding-drift"]
+  },
+  {
+    "query": "IndexingPipeline",
+    "expected_match_substrings": ["src/indexer/pipeline.ts::IndexingPipeline#class"]
+  },
+  {
+    "query": "DecisionStore",
+    "expected_match_substrings": ["src/memory/decision-store.ts::DecisionStore#class"]
+  },
+  {
+    "query": "buildSearchCacheKey",
+    "expected_match_substrings": ["src/scoring/search-cache.ts::buildSearchCacheKey#function"]
+  },
+  {
+    "query": "normalizeGitRemote",
+    "expected_match_substrings": ["src/global.ts::normalizeGitRemote#function"]
+  },
+
+  // ── TypeScript fixture apps ─────────────────────────────────────────
+  {
+    "query": "userRouter",
+    "expected_match_substrings": [
+      "tests/fixtures/express-basic/src/routes/users.ts::userRouter#variable"
+    ]
+  },
+  {
+    "query": "fetchExternal",
+    "expected_match_substrings": [
+      "tests/fixtures/neverthrow-app/src/service.ts::fetchExternal#function"
+    ]
+  },
+  {
+    "query": "ChatGateway",
+    "expected_match_substrings": [
+      "tests/fixtures/issue-126-129/src/chat/chat.gateway.ts::ChatGateway#class"
+    ]
+  },
+  {
+    "query": "useUsers",
+    "expected_match_substrings": [
+      "tests/fixtures/vue3-composition/src/composables/useUsers.ts::useUsers#function"
+    ]
+  },
+
+  // ── Python ──────────────────────────────────────────────────────────
+  {
+    "query": "StandaloneApplication",
+    "expected_match_substrings": [
+      "tests/fixtures/gunicorn-app/custom_app.py::StandaloneApplication#class"
+    ]
+  },
+  {
+    "query": "start_etl",
+    "expected_match_substrings": ["tests/fixtures/boto3-app/glue_service.py::start_etl#function"]
+  },
+
+  // ── PHP ─────────────────────────────────────────────────────────────
+  {
+    "query": "ProductImporter",
+    "expected_match_substrings": [
+      "tests/fixtures/filament-v3/app/Filament/Imports/ProductImporter.php::ProductImporter#class"
+    ]
+  },
+  {
+    "query": "DashboardController",
+    "expected_match_substrings": ["DashboardController#class"]
+  },
+  {
+    "query": "scopeActive",
+    "expected_match_substrings": [
+      "tests/fixtures/laravel-10/app/Models/User.php::User::scopeActive#method"
+    ]
+  },
+
+  // ── Ruby ────────────────────────────────────────────────────────────
+  {
+    "query": "Searchable",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/ruby/app/models/user.rb::Concerns::Searchable#namespace"
+    ]
+  },
+
+  // ── Go ──────────────────────────────────────────────────────────────
+  {
+    "query": "FullName",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/go/pkg/models/user.go::User::FullName#method"
+    ]
+  },
+
+  // ── Rust ────────────────────────────────────────────────────────────
+  {
+    "query": "COUNTER",
+    "expected_match_substrings": ["rust/fixtures/languages/rust/service.rs::COUNTER#variable"]
+  },
+  {
+    "query": "validate",
+    "expected_match_substrings": ["rust/fixtures/languages/rust/lib.rs::Config::validate#method"]
+  },
+  {
+    "query": "Status",
+    "expected_match_substrings": ["Status#enum"]
+  },
+
+  // ── Java ────────────────────────────────────────────────────────────
+  {
+    "query": "ApiController",
+    "expected_match_substrings": ["ApiController#class"]
+  },
+
+  // ── Kotlin ──────────────────────────────────────────────────────────
+  {
+    "query": "DatabasePool",
+    "expected_match_substrings": ["DatabasePool#class"]
+  },
+
+  // ── C ───────────────────────────────────────────────────────────────
+  {
+    "query": "MAX_SIZE",
+    "expected_match_substrings": ["rust/fixtures/languages/c/main.c::MAX_SIZE#constant"]
+  },
+
+  // ── C++ ─────────────────────────────────────────────────────────────
+  {
+    "query": "Widget",
+    "expected_match_substrings": ["rust/fixtures/languages/cpp/main.cpp::ui::Widget::show#method"]
+  },
+
+  // ── C# ──────────────────────────────────────────────────────────────
+  {
+    "query": "CountAsync",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/csharp/src/Program.cs::User::CountAsync#method"
+    ]
+  },
+  {
+    "query": "Scoped",
+    "expected_match_substrings": ["rust/fixtures/languages/csharp/src/Program.cs::Scoped#class"]
+  },
+
+  // ── Swift ───────────────────────────────────────────────────────────
+  {
+    "query": "Vehicle",
+    "expected_match_substrings": ["Vehicle#class"]
+  },
+
+  // ── Scala ───────────────────────────────────────────────────────────
+  {
+    "query": "intOrd",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/scala/src/main/scala/App.scala::intOrd#constant"
+    ]
+  },
+
+  // ── Dart ────────────────────────────────────────────────────────────
+  {
+    "query": "StringExt",
+    "expected_match_substrings": ["rust/fixtures/languages/dart/lib/main.dart::StringExt#class"]
+  },
+
+  // ── Elixir ──────────────────────────────────────────────────────────
+  {
+    "query": "validate_name",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/elixir/lib/app.ex::MyApp.App.validate_name#function"
+    ]
+  },
+
+  // ── Haskell ─────────────────────────────────────────────────────────
+  {
+    "query": "UserId",
+    "expected_match_substrings": ["rust/fixtures/languages/haskell/src/Main.hs::UserId#type"]
+  },
+
+  // ── Perl ────────────────────────────────────────────────────────────
+  {
+    "query": "process_data",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/perl/lib/Module.pm::process_data#function"
+    ]
+  },
+
+  // ── SQL ─────────────────────────────────────────────────────────────
+  {
+    "query": "trg_users_audit",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/sql/schema.sql::trg_users_audit#function"
+    ]
+  },
+
+  // ── Web templates / components ──────────────────────────────────────
+  {
+    "query": "form:email",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/html/public/index.html::form:email#variable"
+    ]
+  },
+  {
+    "query": "formatDate",
+    "expected_match_substrings": ["rust/fixtures/languages/ejs/views/page.ejs::formatDate#function"]
+  },
+  {
+    "query": "PageProps",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/astro/src/pages/index.astro::PageProps#interface"
+    ]
+  },
+  {
+    "query": "increment",
+    "expected_match_substrings": [
+      "rust/fixtures/languages/svelte/src/components/Counter.svelte::increment#function"
+    ]
+  },
+  {
+    "query": "UserList",
+    "expected_match_substrings": ["UserList#class"]
   }
 ]

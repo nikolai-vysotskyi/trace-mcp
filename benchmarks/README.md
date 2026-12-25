@@ -22,8 +22,33 @@ are manual. Anything marked **Needs API key** is not run in CI.
 | [`token-economy/`](token-economy/README.md) | Fixed tool surface, per-tool response tokens, TOON vs JSON, compact schemas, determinism/cache-prefix stability, response budgets/truncation (TS + Rust MCP servers on a 46-file fixture) | `pnpm run build && (cd rust && cargo build -p trace-cli)` then `pnpm exec tsx benchmarks/token-economy/run.ts run --out /tmp/token-economy.json`; `check`, `compare`, `table`; tests `pnpm exec vitest run tests/token-economy-harness.test.ts tests/token-economy-baseline.test.ts` | **No** (exact `gpt-tokenizer`; real stdio servers) | Harness/baseline unit tests in CI; full run manual | **2026-12-23** (`d9ff20a7`): TS minimal surface **9,067** tokens (29 tools), full **39,604** (163 tools), router **1,958**; basket totals TS **30,881** / Rust **26,363** | [`baseline.json`](token-economy/baseline.json), [`thresholds.json`](token-economy/thresholds.json), [`docs/quality/token-economy-benchmark.md`](../docs/quality/token-economy-benchmark.md) |
 | [`response-tokens/`](response-tokens/frame.json) | Measured token cost of each tool's actual response, weighted by a real call-volume snapshot (25 tools, ~97% of calls) | `pnpm run build && npx tsx scripts/bench-response-tokens.ts [repoPath]`, then `npx tsx scripts/gen-response-tokens-data.ts`; frame generator `node scripts/gen-response-token-frame.mjs` | **No** (built server + label index; baseline side is an estimate) | Frame test in CI; full measurement manual | **2026-09-21** (`3.31.0`/`76996eb9`; volume read 2026-09-05): 9,040,411 measured vs 27,734,800 baseline → **67.4% fewer** net (68.3% credited; 66.5% including overhead); baseline is estimated | [`call-volume.json`](response-tokens/call-volume.json), [`frame.json`](response-tokens/frame.json), [`tail-snapshot.json`](response-tokens/tail-snapshot.json), [`docs/perf/response-tokens.md`](../docs/perf/response-tokens.md) |
 | [`pr-context/`](pr-context/results.json) | PR-review context input tokens/cost over 60 PRs in 6 repos, plus LLM-judged review quality | `npx tsx scripts/bench-pr-context.ts` (clones PR refs; `--limit` smoke); quality: `npx tsx scripts/bench-pr-quality.ts` | Token/cost run: **no LLM** but network/git to clone PRs; quality run: **yes** (Claude CLI / API key) | Script/threshold tests in CI; full runs manual | **2026-12-22** (`3.48.1`/`e5ae1038`): median **13,595 → 1,732** input tokens per PR (**−86.9%**), 0 overflow, 60 PRs. **Quality (2026-09-07)**: understood 65.0% baseline vs 66.7% trace; median output 4,000.5 vs 3,775.5 | [`results.json`](pr-context/results.json), [`quality.json`](pr-context/quality.json), [`symbol-detail.json`](pr-context/symbol-detail.json), [`dataset.json`](pr-context/dataset.json) |
-| [`replay/`](replay/queries.jsonc) | Golden retrieval quality (nDCG@10, MRR, recall@k) for symbol queries | `pnpm replay:check` (update baseline with `pnpm replay:update-baseline`) | **No** | No (manual; needs an index) | **2026-04-30**: nDCG@10 **1.0000**, MRR **1.0000**, recall@k **1.0000** | [`baseline.json`](replay/baseline.json), [`queries.jsonc`](replay/queries.jsonc) |
+| [`replay/`](replay/queries.jsonc) | Golden retrieval quality (nDCG@10, MRR, Recall@10) for 44 lexical queries across 23 languages | `pnpm replay:check` (update baseline with `pnpm replay:update-baseline`; isolated temp home, no daemon/network) | **No** | Yes (`.github/workflows/replay.yml`) | **2026-12-25**: nDCG@10 **0.9703**, MRR **0.9602**, Recall@10 **1.0000** (3 deliberately ambiguous pins rank > 1) | [`baseline.json`](replay/baseline.json), [`queries.jsonc`](replay/queries.jsonc) |
 | [`quality/`](quality/README.md) | Deterministic groundedness/evidence recall, citation validity, P@k/MRR, output tokens and latency for TS + Rust engines on 20 tasks (self-repo snapshot) | `npx tsx benchmarks/quality/run.ts --snapshot HEAD --out benchmarks/quality/baseline.json`; tests `npx vitest run benchmarks/quality/quality-benchmark.test.ts` | **No** (no LLM judge; mechanical ground truth) | Unit/smoke test in CI; full baseline manual (needs build) | **2026-12-23** (`5602c1d6`): TS 20/20 evidence recall **96.3%**, grounded 100%, citation 100%, p50 8.3 ms; Rust 20/20 evidence recall **79.4%**, p50 1.7 ms | [`baseline.json`](quality/baseline.json), [`dataset.json`](quality/dataset.json), [`docs/quality/quality-benchmark.md`](../docs/quality/quality-benchmark.md) |
+
+### Retrieval replay gate
+
+`pnpm replay:check` runs `scripts/replay-eval.ts`. Every invocation creates a
+fresh temporary `TRACE_MCP_HOME`, indexes the repo with `.trace-mcp.json` plus
+`tests/fixtures/**/*` and `rust/fixtures/languages/**/*` (no daemon), and runs
+`search` with `semantic: "off"` (no embedding provider or network).
+
+`queries.jsonc` holds 44 unique pinned lexical queries — TypeScript sources and
+fixture apps plus 22 fixture languages (Python, PHP, Ruby, Go, Rust, Java,
+Kotlin, C, C++, C#, Swift, Scala, Dart, Elixir, Haskell, Perl, SQL, HTML, EJS,
+Astro, Svelte, Vue). Each is scored by substring against returned symbol_ids.
+Most anchor a unique symbol; `COUNTER`, `validate` and `Scoped` deliberately pin
+a target that currently ranks below a higher-scoring same-word symbol, so the
+baseline is not flat 1.0.
+
+`baseline.json` records aggregate nDCG@10, MRR, Recall@10, query count, package
+version, commit and generation time. The gate fails when any aggregate metric
+drops more than **2% relative** to that baseline. Refresh it only on a deliberate
+retrieval change with `pnpm replay:update-baseline`.
+
+`.github/workflows/replay.yml` runs the gate on PRs, master pushes,
+`merge_group` and manual dispatch. It is separate from `eval.yml` (the CLI
+`eval run --dataset default --check-baseline` baseline) and does not change
+`ci.yml`'s `ci-gate` aggregation.
 
 ## Decision gates and corpus studies (no API needed unless marked)
 

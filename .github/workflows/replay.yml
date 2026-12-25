@@ -1,0 +1,65 @@
+name: Replay
+
+# Golden-retrieval replay gate.
+#
+# Distinct from `eval.yml` (which runs the broader CLI dataset baseline,
+# `trace-mcp eval run --dataset default --check-baseline`, on merge_group,
+# master pushes, weekly schedule, or the `eval` label):
+#
+#   - This workflow runs `pnpm replay:check`: ~44 pinned lexical queries over
+#     the repo's own index (TypeScript sources + multi-language fixtures),
+#     scored nDCG@10 / MRR / Recall@10 against benchmarks/replay/baseline.json.
+#     It fails when any aggregate metric drops more than 2% relative.
+#   - Deterministic and cheap per push: the harness indexes into its own
+#     temporary TRACE_MCP_HOME, runs with TRACE_MCP_NO_DAEMON=1 and
+#     `semantic: "off"`, so there is no daemon, no embeddings, and no network.
+#   - It is a separate workflow, so it does not alter `ci.yml`'s `ci-gate`
+#     aggregation (scripts/ci/aggregate-gate.mjs only reads ci.yml's `needs`).
+on:
+  push:
+    branches: [master]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Keep install side-effect free (same guards as ci.yml) and never spawn or
+  # adopt a live daemon from CI.
+  TRACE_MCP_NO_POSTINSTALL: '1'
+  TRACE_MCP_NO_AUTO_UPDATE: '1'
+  TRACE_MCP_NO_DAEMON: '1'
+  TRACE_MCP_TELEMETRY: 'off'
+
+concurrency:
+  group: replay-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  replay:
+    name: Retrieval replay gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run replay gate
+        run: pnpm run replay:check
