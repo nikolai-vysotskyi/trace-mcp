@@ -277,6 +277,70 @@ describe('OpenCode v2 and MiMo Code', () => {
     expect(statusOf('opencode').status).toBe('missing');
   });
 
+  it('migrates a leftover v1 mcp.trace on a v2 file instead of reporting up_to_date', () => {
+    const target = path.join(fakeHome, '.config', 'opencode', 'opencode.json');
+    write(
+      target,
+      JSON.stringify({
+        mcp: {
+          trace: { type: 'local', command: ['/old/trace', 'serve'], enabled: true },
+          servers: { exa: { type: 'remote', url: 'https://x' } },
+        },
+      }),
+    );
+    expect(statusOf('opencode').status).toBe('stale');
+    const [step] = configureMcpClients(['opencode'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.mcp.trace).toBeUndefined();
+    expect(parsed.mcp.servers.trace).toEqual({
+      type: 'local',
+      command: [getLauncherPath(), 'serve'],
+      enabled: true,
+    });
+    expect(parsed.mcp.servers.exa).toEqual({ type: 'remote', url: 'https://x' });
+    expect(statusOf('opencode').status).toBe('up_to_date');
+  });
+
+  it('rewrites when both v2 trace and a stray v1 mcp.trace exist', () => {
+    const target = path.join(fakeHome, '.config', 'opencode', 'opencode.json');
+    const entry = { type: 'local', command: [getLauncherPath(), 'serve'], enabled: true };
+    write(target, JSON.stringify({ mcp: { trace: entry, servers: { trace: entry } } }));
+    const status = statusOf('opencode');
+    expect(status.status).toBe('stale');
+    expect(status.staleReason).toBe('legacy-key');
+    const [step] = configureMcpClients(['opencode'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.mcp.trace).toBeUndefined();
+    expect(parsed.mcp.servers.trace).toEqual(entry);
+    expect(statusOf('opencode').status).toBe('up_to_date');
+  });
+
+  it('mimo-code: migrates a v1-only entry in a file that already has mcp.servers', () => {
+    const target = path.join(fakeHome, '.config', 'mimocode', 'mimocode.jsonc');
+    write(
+      target,
+      JSON.stringify({
+        mcp: {
+          trace: { type: 'local', command: ['/old', 'serve'], enabled: true },
+          servers: { other: { type: 'local', command: ['node'], enabled: true } },
+        },
+      }),
+    );
+    expect(statusOf('mimo-code').status).toBe('stale');
+    const [step] = configureMcpClients(['mimo-code'], projectRoot, { scope: 'global' });
+    expect(step.action).toBe('updated');
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf-8'));
+    expect(parsed.mcp.trace).toBeUndefined();
+    expect(parsed.mcp.servers.trace).toEqual({
+      type: 'local',
+      command: [getLauncherPath(), 'serve'],
+      enabled: true,
+    });
+    expect(parsed.mcp.servers.other).toBeDefined();
+  });
+
   it('removes both v1 and v2 keys from a mixed file', () => {
     const target = path.join(fakeHome, '.config', 'opencode', 'opencode.json');
     write(

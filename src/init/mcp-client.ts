@@ -1500,14 +1500,21 @@ function opencodeV2Servers(mcp: Record<string, unknown>): Record<string, unknown
 function lookupOpenCodeEntry(content: Record<string, unknown> | null): OpenCodeEntryLookup {
   const mcp = content?.mcp as Record<string, unknown> | undefined;
   if (!mcp || typeof mcp !== 'object') return { legacy: false, hasAny: false };
-  const servers = opencodeV2Servers(mcp);
   const valid = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object');
-  const legacy = LEGACY_MCP_KEY in mcp || Boolean(servers && LEGACY_MCP_KEY in servers);
-  const current = valid(servers?.[MCP_KEY])
-    ? (servers?.[MCP_KEY] as Record<string, unknown>)
-    : valid(mcp[MCP_KEY])
-      ? (mcp[MCP_KEY] as Record<string, unknown>)
+  const servers = opencodeV2Servers(mcp);
+  if (servers) {
+    // v2 layout: only `mcp.servers.<key>` counts. A direct `mcp.<key>` is a
+    // leftover v1 entry the writer removes, so it forces the write path
+    // instead of letting the matcher short-circuit and leave it behind.
+    const strayV1 = MCP_KEY in mcp || LEGACY_MCP_KEY in mcp;
+    const legacy = strayV1 || LEGACY_MCP_KEY in servers;
+    const current = valid(servers[MCP_KEY])
+      ? (servers[MCP_KEY] as Record<string, unknown>)
       : undefined;
+    return { current, legacy, hasAny: Boolean(current) || legacy };
+  }
+  const legacy = LEGACY_MCP_KEY in mcp;
+  const current = valid(mcp[MCP_KEY]) ? (mcp[MCP_KEY] as Record<string, unknown>) : undefined;
   return { current, legacy, hasAny: Boolean(current) || legacy };
 }
 
