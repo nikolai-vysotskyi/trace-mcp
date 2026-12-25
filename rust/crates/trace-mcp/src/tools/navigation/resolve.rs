@@ -352,7 +352,7 @@ pub fn slice_utf16_source_fast(text: &str, start: i64, end: i64) -> String {
     utf16_slice_fast(text, start as usize, end as usize)
 }
 
-fn utf16_slice_fast(text: &str, start: usize, end: usize) -> String {
+pub(crate) fn utf16_slice_fast(text: &str, start: usize, end: usize) -> String {
     if end <= start {
         return String::new();
     }

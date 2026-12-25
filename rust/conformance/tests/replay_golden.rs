@@ -53,7 +53,7 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     // The standard preset advertises the registered tools on its surface
     // (navigation + memory + framework/advanced + core/projects/git +
     // analysis/quality/refactoring + WP-G meta-tools).
-    assert_eq!(report.summary.rust_tools.len(), 60);
+    assert_eq!(report.summary.rust_tools.len(), 62);
     assert_eq!(
         report
             .summary
@@ -77,6 +77,8 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
         "check_quality_gates",
         "apply_codemod",
         "verify_patch",
+        "get_feature_context",
+        "suggest_queries",
     ] {
         assert!(
             report.summary.rust_tools.iter().any(|name| name == tool),
@@ -85,13 +87,13 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
     }
     assert_eq!(report.rust_version.as_deref(), Some("3.48.1"));
 
-    // Unported tools in the golden surface remain explicitly unsupported.
+    // Every standard-surface golden tool is now advertised by Rust.
     let unsupported = &report.summary.unsupported_tools;
-    assert_eq!(unsupported.len(), 2);
+    assert!(unsupported.is_empty());
     for tool in ["get_feature_context", "suggest_queries"] {
         assert!(
-            unsupported.iter().any(|name| name == tool),
-            "expected {tool} to be listed as unsupported"
+            !unsupported.iter().any(|name| name == tool),
+            "expected {tool} to be supported"
         );
     }
     for tool in [
@@ -131,11 +133,10 @@ fn golden_wire_replay_matches_baseline_and_reports_gaps() {
             "expected gap category {category} in {gaps:?}"
         );
     }
-    // tools/list exchanges where the recorded golden fixture names a tool the
-    // Rust surface no longer advertises (standard: get_feature_context /
-    // suggest_queries; minimal: register_edit after verify_patch replaced it).
-    // The five exchanges are the standard and minimal tools/list captures.
-    assert_eq!(gaps.get("unsupported_tools"), Some(&5));
+    // Remaining tools/list exchanges where the recorded golden fixture names a
+    // tool the Rust surface does not advertise: the minimal-preset captures
+    // list register_edit where Rust ships verify_patch.
+    assert_eq!(gaps.get("unsupported_tools"), Some(&3));
 
     // Baseline snapshot records the same unsupported surface and exchange
     // count, and is free of machine-specific paths.

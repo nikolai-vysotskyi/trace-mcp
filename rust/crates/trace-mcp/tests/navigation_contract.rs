@@ -642,7 +642,7 @@ fn get_context_bundle_metadata_only_json_and_markdown_content() {
     assert!(callers
         .iter()
         .any(|c| c["symbol_id"] == "src/orders.ts::OrderService::checkout#method"));
-    assert_eq!(payload["_meta"]["confidence"], json!(0.8));
+    assert_eq!(payload["_meta"]["confidence"], json!(0.97));
     assert!(payload["totalTokens"].as_i64().unwrap() <= 4000);
     assert_eq!(payload["coverage"]["primary"]["requested"], 1);
     assert_eq!(payload["coverage"]["primary"]["full"], 1);
@@ -2011,4 +2011,206 @@ fn get_change_impact_bundle_recalls_observation_pages() {
         .as_str()
         .unwrap()
         .contains("exceeds observation size 3"));
+}
+
+// ── suggest_queries / get_feature_context ──────────────────────────────────
+
+#[test]
+fn suggest_queries_reports_stats_languages_pagerank_and_examples() {
+    let (_tmp, server) = index_and_server("nav-suggest");
+    let (is_error, payload) = call_tool(&server, "suggest_queries", json!({}));
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["stats"]["files"], 6);
+    assert!(payload["stats"]["symbols"].as_i64().unwrap() > 0);
+    for key in [
+        "files",
+        "symbols",
+        "edges",
+        "routes",
+        "resource_routes",
+        "test_fixture_routes",
+        "components",
+    ] {
+        assert!(
+            payload["stats"].get(key).is_some_and(Value::is_number),
+            "stats.{key} must be numeric: {payload}"
+        );
+    }
+    let languages = payload["languages"].as_array().unwrap();
+    assert!(languages.iter().any(|l| l["language"] == "typescript"));
+    assert!(languages.iter().any(|l| l["language"] == "php"));
+    let kinds = payload["symbol_kinds"].as_array().unwrap();
+    assert!(kinds.iter().any(|k| k["kind"] == "class"));
+    assert!(kinds.iter().all(|k| k["count"].as_i64().unwrap() > 0));
+    let top_files = payload["top_imported_files"].as_array().unwrap();
+    let orders = top_files
+        .iter()
+        .find(|f| f["path"] == "src/orders.ts")
+        .expect("src/orders.ts is imported by src/api.ts");
+    assert_eq!(orders["importers"], 1);
+    let top_syms = payload["top_symbols"].as_array().unwrap();
+    assert!(!top_syms.is_empty(), "pagerank should surface symbols");
+    for sym in top_syms {
+        assert!(sym["symbol_id"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(sym["name"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(sym["kind"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(!sym["file"].as_str().unwrap().is_empty());
+        assert!(sym["pagerank"].as_f64().unwrap() > 0.0);
+    }
+    let examples = payload["example_queries"].as_array().unwrap();
+    let tools: Vec<&str> = examples
+        .iter()
+        .map(|e| e["tool"].as_str().unwrap())
+        .collect();
+    assert!(tools.contains(&"get_symbol"));
+    assert!(tools.contains(&"get_change_impact"));
+    assert!(tools.contains(&"get_outline"));
+    assert!(tools.contains(&"get_feature_context"));
+    assert!(tools.contains(&"search"));
+}
+
+#[test]
+fn get_feature_context_ranks_assembles_and_degrades_with_evidence() {
+    let (tmp, server) = index_and_server("nav-feature-context");
+
+    let (is_error, payload) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "login password" }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["description"], "login password");
+    let items = payload["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    let top = &items[0];
+    assert_eq!(top["symbolId"], "src/auth.ts::AuthService::login#method");
+    assert_eq!(top["name"], "login");
+    assert_eq!(top["kind"], "method");
+    assert_eq!(top["filePath"], "src/auth.ts");
+    assert_eq!(top["file"], "src/auth.ts");
+    assert_eq!(top["_freshness"], "fresh");
+    assert!(top["fqn"].as_str().unwrap().ends_with("AuthService.login"));
+    assert!(top["content"]
+        .as_str()
+        .unwrap()
+        .contains("login(email: string, password: string): boolean"));
+    assert!(top["score"].as_f64().unwrap() > 0.0);
+    assert!(payload["totalTokens"].as_i64().unwrap() > 0);
+    assert_eq!(payload["truncated"], false);
+    assert_eq!(
+        payload["_meta"]["freshness"]["fresh"].as_i64().unwrap(),
+        items.len() as i64
+    );
+    assert!(payload["_meta"]["confidence"].as_f64().is_some());
+    assert!(payload["_meta"]["confidence_signals"]["freshness"].is_number());
+    // TS `queryMentionsName`: the description mentions the top symbol `login`.
+    assert_eq!(
+        payload["_meta"]["confidence_signals"]["identity_match"],
+        json!(0.85)
+    );
+
+    // detail_level=minimal compacts items to {name, file, content, tokens}.
+    let (is_error, minimal) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "login password", "detail_level": "minimal" }),
+    );
+    assert!(!is_error, "{minimal}");
+    assert_eq!(minimal["detail_level"], "minimal");
+    let m0 = &minimal["items"][0];
+    assert_eq!(m0["name"], "login");
+    assert_eq!(m0["file"], "src/auth.ts");
+    assert!(m0.get("symbolId").is_none());
+    assert!(m0.get("score").is_none());
+    assert!(m0.get("fqn").is_none());
+    assert!(m0.get("filePath").is_none());
+    assert!(m0.get("signature").is_none());
+    assert!(m0["_freshness"].is_string());
+    assert!(minimal.get("_freshness").is_none());
+
+    // A tight budget caps totalTokens and reports truncation.
+    let (is_error, tight) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({
+            "description": "auth sign normalize order checkout discount format money clamp password login",
+            "token_budget": 100
+        }),
+    );
+    assert!(!is_error, "{tight}");
+    assert!(tight["totalTokens"].as_i64().unwrap() <= 100);
+    assert_eq!(tight["truncated"], true);
+
+    // Empty result carries verdict evidence instead of _meta.
+    let (is_error, empty) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "zzzznonexistentqqq" }),
+    );
+    assert!(!is_error, "{empty}");
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["totalTokens"], 0);
+    assert_eq!(empty["truncated"], false);
+    assert_eq!(empty["evidence"]["scope"], "full_index");
+    assert_eq!(empty["evidence"]["indexed_files"], 6);
+    assert!(empty["evidence"]["indexed_symbols"].as_i64().unwrap() > 0);
+    assert_eq!(empty["evidence"]["query_expanded"], false);
+    assert_eq!(empty["evidence"]["verdict"], "not_found");
+    assert_eq!(
+        empty["evidence"]["suggestion"],
+        "No code matched this feature description. Try more specific technical terms or symbol names."
+    );
+    assert!(empty.get("_meta").is_none());
+
+    // Stopword-only descriptions yield the same negative evidence.
+    let (is_error, stopwords) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "the and of" }),
+    );
+    assert!(!is_error, "{stopwords}");
+    assert_eq!(stopwords["items"], json!([]));
+    assert_eq!(stopwords["evidence"]["verdict"], "not_found");
+
+    // Markdown drops structured items and renders headings (TS parity maps
+    // none of the current keys, so bodies stay empty).
+    let (is_error, md) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "login password", "output_format": "markdown" }),
+    );
+    assert!(!is_error, "{md}");
+    assert_eq!(md["format"], "markdown");
+    assert!(md.get("items").is_none());
+    assert!(md["_meta"]["freshness"]["fresh"].as_i64().is_some());
+    let content = md["content"].as_str().unwrap();
+    assert!(content.starts_with("# Feature context: login password"));
+    assert!(content.contains("## Matches"));
+    assert!(content.contains("### `login` — src/auth.ts"));
+    assert!(!content.contains("```"));
+
+    // TS serializes via `jh`/`j`, which drops null-valued keys: a symbol
+    // without an FQN must omit `fqn` instead of emitting `fqn: null`.
+    {
+        let store = Store::open(tmp.db_path()).unwrap();
+        store
+            .connection()
+            .execute(
+                "UPDATE symbols SET fqn = NULL WHERE symbol_id = 'src/auth.ts::AuthService::login#method'",
+                [],
+            )
+            .unwrap();
+    }
+    let (is_error, stripped) = call_tool(
+        &server,
+        "get_feature_context",
+        json!({ "description": "login password" }),
+    );
+    assert!(!is_error, "{stripped}");
+    let top = &stripped["items"][0];
+    assert_eq!(top["name"], "login");
+    assert!(
+        top.get("fqn").is_none(),
+        "null fqn must be stripped from feature-context items: {top}"
+    );
 }

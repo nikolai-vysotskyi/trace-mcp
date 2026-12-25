@@ -77,7 +77,7 @@ impl Tool for GetOutlineTool {
                 "output_format": {
                     "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
                     "type": "string",
-                    "enum": ["json", "markdown", "toon"]
+                    "enum": ["json", "markdown", "toon", "auto"]
                 }
             },
             "required": ["path"]
@@ -108,7 +108,7 @@ impl Tool for GetOutlineTool {
         let min_loc = common::optional_int(args, "min_loc_for_nesting", 10, 10000)?.unwrap_or(100);
         let output_format = common::optional_str_raw(args, "output_format", 32)?;
         if let Some(fmt) = &output_format {
-            if !matches!(fmt.as_str(), "json" | "markdown" | "toon") {
+            if !matches!(fmt.as_str(), "json" | "markdown" | "toon" | "auto") {
                 return Err(TraceError::InvalidInput(format!(
                     "invalid output_format: {fmt}"
                 )));

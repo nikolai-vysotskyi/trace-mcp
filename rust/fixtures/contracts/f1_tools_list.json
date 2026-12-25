@@ -284,8 +284,8 @@
             "type": "integer"
           },
           "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
+            "enum": ["json", "markdown", "toon", "auto"],
             "type": "string"
           },
           "since_days": {
@@ -322,8 +322,8 @@
             "type": "integer"
           },
           "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
+            "enum": ["json", "markdown", "toon", "auto"],
             "type": "string"
           },
           "since_days": {
@@ -774,8 +774,8 @@
             "type": "integer"
           },
           "output_format": {
-            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
-            "enum": ["json", "markdown", "toon"],
+            "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
+            "enum": ["json", "markdown", "toon", "auto"],
             "type": "string"
           },
           "sort_by": {

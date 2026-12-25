@@ -51,7 +51,7 @@ const SEARCH_MODE_NAMES: [&str; 6] = [
 ];
 const SEMANTIC_MODES: [&str; 4] = ["auto", "on", "off", "only"];
 const DETAIL_LEVELS: [&str; 3] = ["minimal", "default", "full"];
-const OUTPUT_FORMATS: [&str; 3] = ["json", "markdown", "toon"];
+const OUTPUT_FORMATS: [&str; 4] = ["json", "markdown", "toon", "auto"];
 
 const TIERED_HIGH: usize = 3;
 const TIERED_MEDIUM: usize = 7;
@@ -187,8 +187,8 @@ impl Tool for SearchTool {
                 },
                 "output_format": {
                     "type": "string",
-                    "enum": ["json", "markdown", "toon"],
-                    "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here."
+                    "enum": ["json", "markdown", "toon", "auto"],
+                    "description": "\"json\" (default), \"toon\" (lossless, 30-60% fewer tokens), or \"auto\" (TOON when ≥15% smaller). \"markdown\" behaves as json here."
                 }
             },
             "required": ["query"]
@@ -197,6 +197,22 @@ impl Tool for SearchTool {
 
     fn supports_toon(&self) -> bool {
         true
+    }
+
+    /// `search` suppresses `_hints` for `output_format: "toon"`; TS's `auto`
+    /// TOON candidate is encoded from that same hintless payload while its
+    /// JSON candidate goes through `jh` with hints. Strip the hints from the
+    /// TOON side so the 85% comparison matches TS byte-for-byte.
+    fn auto_toon_payload(&self, payload: &Value) -> Option<Value> {
+        let Value::Object(map) = payload else {
+            return None;
+        };
+        if !map.contains_key("_hints") {
+            return None;
+        }
+        let mut candidate = map.clone();
+        candidate.remove("_hints");
+        Some(Value::Object(candidate))
     }
 
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {

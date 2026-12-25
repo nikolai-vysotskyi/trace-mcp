@@ -165,6 +165,10 @@ impl Tool for FamilyTool {
             .unwrap_or_else(|| json!({"type": "object", "properties": {}}))
     }
 
+    fn supports_toon(&self) -> bool {
+        matches!(self.name, "query_decisions" | "analyze_perf")
+    }
+
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         let payload = dispatch(ctx, self.name, args)?;
         Ok(strip_nulls(&payload))

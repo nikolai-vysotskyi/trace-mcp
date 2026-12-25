@@ -54,9 +54,9 @@ impl Tool for GetChangedSymbolsTool {
                     "maximum": 10
                 },
                 "output_format": {
-                    "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+                    "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
                     "type": "string",
-                    "enum": ["json", "markdown", "toon"]
+                    "enum": ["json", "markdown", "toon", "auto"]
                 }
             }
         })
@@ -89,7 +89,7 @@ impl Tool for GetChangedSymbolsTool {
         let max_blast_depth = common::optional_int(args, "max_blast_depth", 1, 10)?.unwrap_or(3);
         let output_format = common::optional_str_raw(args, "output_format", 32)?;
         if let Some(fmt) = &output_format {
-            if !matches!(fmt.as_str(), "json" | "markdown" | "toon") {
+            if !matches!(fmt.as_str(), "json" | "markdown" | "toon" | "auto") {
                 return Err(TraceError::InvalidInput(format!(
                     "invalid output_format: {fmt}"
                 )));

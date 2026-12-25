@@ -43,7 +43,7 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     assert_eq!(report.initialize.status, "pass");
     assert!(report.initialize.categories.is_empty());
     assert_eq!(report.tools_list.status, "gap");
-    assert_eq!(report.tools_list.shared_tools.len(), 54);
+    assert_eq!(report.tools_list.shared_tools.len(), 56);
     for shared in [
         "get_outline",
         "get_symbol",
@@ -59,13 +59,15 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
         "check_quality_gates",
         "apply_codemod",
         "remove_dead_code",
+        "get_feature_context",
+        "suggest_queries",
     ] {
         assert!(
             report.tools_list.shared_tools.iter().any(|t| t == shared),
             "expected shared tool {shared}"
         );
     }
-    assert_eq!(report.tools_list.ts_only_tools.len(), 2);
+    assert!(report.tools_list.ts_only_tools.is_empty());
     // WP-G applies the standard preset, so only registered standard-surface
     // tools outside the TS fixture remain Rust-only.
     assert_eq!(report.tools_list.rust_only_tools.len(), 6);
@@ -124,8 +126,8 @@ fn differential_recorded_ts_matches_baseline_and_reports_divergences() {
     }
 
     assert_eq!(baseline.summary.total_calls, 8);
-    assert_eq!(baseline.shared_tools.len(), 54);
-    assert_eq!(baseline.ts_only_tools.len(), 2);
+    assert_eq!(baseline.shared_tools.len(), 56);
+    assert!(baseline.ts_only_tools.is_empty());
     assert_eq!(baseline.rust_only_tools.len(), 6);
     let baseline_json = serde_json::to_string(&baseline).unwrap();
     assert!(!baseline_json.contains("/private/var/folders"));
