@@ -3152,12 +3152,9 @@ program
           updateProjectSecurityJsonc(clearRoot, patch);
           updateLocalProjectSecurityJsonc(clearRoot, patch);
         } catch (e) {
+          logger.error({ err: e, projectRoot: clearRoot }, 'Failed to save project limits');
           res.writeHead(500, { 'Content-Type': 'application/json' });
-          res.end(
-            JSON.stringify({
-              error: `Failed to save project limits: ${e instanceof Error ? e.message : String(e)}`,
-            }),
-          );
+          res.end(JSON.stringify({ error: 'Failed to save project limits' }));
           return;
         }
         getQuarantineStore().clear(clearRoot);
@@ -3180,16 +3177,21 @@ program
             managed = await projectManager.addProject(clearRoot);
             subscribeToProjectProgress(clearRoot);
           } catch (e) {
-            const message = e instanceof Error ? e.message : String(e);
-            const limitError =
-              e instanceof ProjectLimitExceededError || e instanceof ProjectQuarantinedError;
-            res.writeHead(limitError ? 422 : 500, { 'Content-Type': 'application/json' });
-            res.end(
-              JSON.stringify({
-                error: message,
-                ...(limitError ? { quarantined: true } : {}),
-              }),
+            if (e instanceof ProjectLimitExceededError || e instanceof ProjectQuarantinedError) {
+              const message =
+                e instanceof ProjectLimitExceededError
+                  ? `Project "${e.root}" still exceeds indexing limits: ${e.breach.message}`
+                  : `Project "${e.root}" is quarantined: ${e.entry.message}`;
+              res.writeHead(422, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: message, quarantined: true }));
+              return;
+            }
+            logger.error(
+              { err: e, projectRoot: clearRoot },
+              'Failed to add project after raising limit',
             );
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Failed to add project' }));
             return;
           }
         }
