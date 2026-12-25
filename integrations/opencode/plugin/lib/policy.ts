@@ -4,8 +4,9 @@
  *
  * The rules mirror the Claude Code guard hook (`hooks/trace-mcp-guard.sh`):
  * non-code files and targeted reads are always allowed, `.env` files are
- * always routed through `get_env_vars`, and code exploration is allowed for a
- * short streak before the guard starts steering it to trace-mcp tools.
+ * always routed through `get_env_vars`, and code exploration/mutation is
+ * steered to trace-mcp tools (hard-routed by default; `navigationMin` can
+ * restore a streak).
  */
 
 /** Source extensions the guard protects (mirrors CODE_EXT_RE in the hook). */
@@ -340,6 +341,41 @@ export function isNonCodePath(filePath: string): boolean {
   const p = String(filePath ?? '');
   if (!p) return false;
   return NONCODE_EXT_RE.test(p);
+}
+
+/** Web source files that count as code changes (even though reads may be allowed). */
+const WEB_SOURCE_EXT_RE = /\.(html?|css|scss|sass|less)$/i;
+
+/** True when a write/edit target is source or web code (gated for one-shot edits). */
+export function isCodeWritePath(filePath: string): boolean {
+  const p = String(filePath ?? '');
+  if (!p) return false;
+  return CODE_EXT_RE.test(p) || WEB_SOURCE_EXT_RE.test(p);
+}
+
+const READ_CMD_RE = /(^|[;&|(\n]\s*)(find|tree|cat|head|tail|less|more|grep|rg|sed|awk|bat)\b/i;
+const LS_DIR_RE = /(^|[;&|(\n]\s*)ls\b/i;
+const GIT_READ_RE = /(^|[;&|(\n]\s*)git\s+(show|blame|diff|grep)\b/i;
+const GIT_LOG_PATCH_RE = /(^|[;&|(\n]\s*)git\s+log\b[^;&|\n]*\s(?:-p|--patch)\b/i;
+const GIT_FILES_RE = /(^|[;&|(\n]\s*)git\s+ls-files\b/i;
+
+/**
+ * Shell command that reads or searches source code and should wait for the
+ * first trace consultation. Non-code reads (README, package.json) and benign
+ * commands (`git status`, `ls -la` at the repo root) stay allowed.
+ */
+export function isExploratoryShell(command: string): boolean {
+  const cmd = stripHeredocBodies(String(command ?? ''));
+  if (!cmd.trim()) return false;
+  if (EXCLUDE_DIR_RE.test(cmd)) return false;
+  if (GIT_FILES_RE.test(cmd) || GIT_LOG_PATCH_RE.test(cmd)) return true;
+  if (LS_DIR_RE.test(cmd) && SOURCE_DIR_RE.test(cmd) && !CODE_EXT_ANYWHERE_RE.test(cmd)) {
+    return true;
+  }
+  if (!READ_CMD_RE.test(cmd) && !GIT_READ_RE.test(cmd)) return false;
+  if (!CODE_EXT_ANYWHERE_RE.test(cmd) && !SOURCE_DIR_RE.test(cmd)) return false;
+  if (SAFE_ROOT_RE.test(cmd) && !CODE_EXT_ANYWHERE_RE.test(cmd)) return false;
+  return true;
 }
 
 export function looksLikeRelationshipQuestion(prompt: string): boolean {
@@ -883,6 +919,7 @@ export type BashViolation =
   | 'grep-cat'
   | 'stdin-redirect'
   | 'ast-grep'
+  | 'shell-write'
   | null;
 
 export interface BashClassification {
@@ -1051,6 +1088,20 @@ function stripOutputRedirects(command: string): string {
   return command.replace(/(^|[^<0-9])>>?\s*(?:"[^"]*"|'[^']*'|[^\s|;&]+)/g, '$1 ');
 }
 
+/** True when a shell command redirects stdout into a source file in the repo. */
+export function writesSourceViaShell(command: string): boolean {
+  const cmd = stripHeredocBodies(String(command ?? ''));
+  if (!cmd.trim()) return false;
+  for (const m of cmd.matchAll(/>>?\s*(?:"([^"]+)"|'([^']+)'|([^\s|;&<>]+))/g)) {
+    const target = (m[1] ?? m[2] ?? m[3] ?? '').replace(/^['"]|['"]$/g, '');
+    if (!target) continue;
+    if (/^(\/tmp|\/var\/folders|\/dev\/null)/.test(target)) continue;
+    if (EXCLUDE_DIR_RE.test(target)) continue;
+    if (isCodeWritePath(target)) return true;
+  }
+  return false;
+}
+
 /**
  * Classify a shell command. Only code-exploration shapes are flagged; builds,
  * tests, git status and system commands stay allowed.
@@ -1063,6 +1114,13 @@ export function classifyBash(command: string): BashClassification {
   // The always-block .env rule sees heredoc bodies too: `bash <<'EOF'; cat .env`.
   if (splitShellTokens(raw).some((tok) => isSensitiveEnvToken(tok))) {
     return { violation: 'env', reason: 'accesses .env files', files: [] };
+  }
+  if (writesSourceViaShell(raw)) {
+    return {
+      violation: 'shell-write',
+      reason: 'writes source files via shell redirection',
+      files: [],
+    };
   }
   if (/(^|[ |;&\n])git +stash( |\n|$)/.test(cmd)) return { violation: null, files: [] };
   if (/(^|[ |;&\n])git +show +(--[a-zA-Z=-]+ +)*stash@\{[0-9]+\}(:|\n|$| )/.test(cmd)) {

@@ -172,7 +172,12 @@ export async function createTraceMcpPlugin(
             output.output = `${output.output}\n\n[trace-mcp guard] ${warning}`;
           }
         }
-        engine.afterTool(sessionID, input?.tool ?? '', input?.args ?? {});
+        engine.afterTool(
+          sessionID,
+          input?.tool ?? '',
+          input?.args ?? {},
+          typeof output?.output === 'string' ? output.output : '',
+        );
       } catch {
         /* post-hook is best-effort */
       }

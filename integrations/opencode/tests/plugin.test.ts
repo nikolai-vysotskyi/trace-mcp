@@ -132,9 +132,22 @@ describe('classic plugin: prompt and system hints', () => {
 });
 
 describe('classic plugin: tool guard', () => {
-  it('allows two code reads and blocks the third with get_outline guidance', async () => {
+  it('routes the first code read and code write to get_task_context / verify_patch by default', async () => {
     const env = tempEnv();
     const hooks = await makeHooks(env);
+    const file = path.join(env.repo, 'src', 'app.ts');
+    await assert.rejects(before(hooks, 's1', 'read', { path: file }, 'c1'), /get_task_context/);
+    await assert.rejects(
+      before(hooks, 's1', 'write', { path: file, content: 'x' }, 'w1'),
+      /verify_patch/,
+    );
+    // Non-code writes stay allowed.
+    await before(hooks, 's1', 'write', { path: path.join(env.repo, 'README.md') }, 'w2');
+  });
+
+  it('allows navigationMin-1 code reads and blocks the next with get_outline guidance', async () => {
+    const env = tempEnv();
+    const hooks = await makeHooks(env, { guardOptions: { navigationMin: 3 } });
     const file = path.join(env.repo, 'src', 'app.ts');
     await before(hooks, 's1', 'read', { filePath: file }, 'c1');
     await before(hooks, 's1', 'read', { filePath: file }, 'c2');

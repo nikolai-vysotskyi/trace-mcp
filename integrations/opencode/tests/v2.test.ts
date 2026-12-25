@@ -153,7 +153,7 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
 });
 
 describe('v2 plugin: tool guard', () => {
-  it('blocks the third native code read and allows after a trace tool consultation', async () => {
+  it('routes the first native code read and allows after a trace tool consultation', async () => {
     const h = makeV2Harness({ options: { guardOptions: {} } });
     await h.ready;
     const file = path.join(h.repo, 'src', 'app.ts');
@@ -165,12 +165,47 @@ describe('v2 plugin: tool guard', () => {
         input,
         status: 'pending',
       });
-    assert.doesNotThrow(() => before('read', { path: file }, 'c1'));
-    assert.doesNotThrow(() => before('read', { path: file }, 'c2'));
-    assert.throws(() => before('read', { path: file }, 'c3'), /get_outline/);
+    assert.throws(() => before('read', { path: file }, 'c1'), /get_task_context/);
     // consultation unlocks the file
     assert.doesNotThrow(() => before('trace_get_outline', { path: 'src/app.ts' }, 't1'));
-    assert.doesNotThrow(() => before('read', { path: file }, 'c4'));
+    assert.doesNotThrow(() => before('read', { path: file }, 'c2'));
+  });
+
+  it('stops follow-up tool calls after a successful verify_patch', async () => {
+    const h = makeV2Harness({ options: { guardOptions: {} } });
+    await h.ready;
+    const code =
+      'const p = await tools.trace.get_task_context({ task: "add", mode: "pack" });\n' +
+      'return await tools.trace.verify_patch({ pack_id: p.packId, patch: { files: {} }, apply_on_pass: true });';
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'execute',
+        sessionID: 's1',
+        id: 'p1',
+        input: { code },
+      }),
+    );
+    h.hooks['tool:execute.after']({
+      tool: 'execute',
+      sessionID: 's1',
+      id: 'p1',
+      input: { code },
+      status: 'completed',
+      result: { output: '{"ok":true,"applied":true,"next":"done"}' },
+    });
+    assert.throws(
+      () =>
+        h.hooks['tool:execute.before']({
+          tool: 'read',
+          sessionID: 's1',
+          id: 'r1',
+          input: { path: path.join(h.repo, 'src', 'app.ts') },
+        }),
+      /STOP/,
+    );
+    const ctx = { sessionID: 's1', system: [] as any[] };
+    h.hooks['session:context'](ctx);
+    assert.match(ctx.system.map((p: any) => p.text).join('\n'), /verify_patch already applied/);
   });
 
   it('records Code Mode execute trace calls and unlocks a later native read', async () => {
