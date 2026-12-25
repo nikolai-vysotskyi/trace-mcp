@@ -1,7 +1,10 @@
 {
-  "ndcg_at_k": 1,
-  "mrr": 1,
+  "ndcg_at_k": 0.970284910573098,
+  "mrr": 0.9602272727272727,
   "recall_at_k": 1,
   "k": 10,
-  "generated_at": "2026-04-30T05:50:37.064Z"
+  "query_count": 44,
+  "commit": "a24a5ccd881b2cdfaf9edc510013e10afff5d678",
+  "version": "3.48.1",
+  "generated_at": "2026-12-25T01:18:29.005Z"
 }
