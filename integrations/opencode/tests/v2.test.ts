@@ -203,6 +203,17 @@ describe('v2 plugin: tool guard', () => {
         }),
       /STOP/,
     );
+    // A corrective verify_patch is allowed after a passing apply.
+    assert.doesNotThrow(() =>
+      h.hooks['tool:execute.before']({
+        tool: 'execute',
+        sessionID: 's1',
+        id: 'p2',
+        input: {
+          code: 'return await tools.trace.verify_patch({ pack_id: "p", patch: { files: {} }, apply_on_pass: true });',
+        },
+      }),
+    );
     const ctx = { sessionID: 's1', system: [] as any[] };
     h.hooks['session:context'](ctx);
     assert.match(ctx.system.map((p: any) => p.text).join('\n'), /verify_patch already applied/);

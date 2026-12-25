@@ -51,6 +51,7 @@ describe('prompt-asset budgets', () => {
     assert.match(text, /style\.css/);
     assert.match(text, /app\.js/);
     assert.match(text, /Fallback \(no `verify_patch`\)/);
+    assert.match(text, /no placeholder patches/);
     assert.match(text, /get_outline/);
     assert.match(text, /get_env_vars/);
   });

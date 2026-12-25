@@ -10,7 +10,7 @@ Code Mode: `tools.trace.<tool>(...)` in `execute`; v1: flat `trace_*`.
 4. `ok:true`+`applied:true` (`next:"done"`): STOP, 2-line summary. No tests, lint, shell, edits, or re-reads.
 
 **Comprehension:** pack; answer from it; follow up only if a fact is missing.
-**Greenfield:** ONE `verify_patch` with ALL new files (`index.html`/`style.css`/`app.js`).
+**Greenfield:** ONE `verify_patch` with ALL new files (`index.html`/`style.css`/`app.js`); no placeholder patches.
 **Fallback (no `verify_patch`):** `get_task_context` -> `get_outline` -> `get_symbol`/`search`; `batch`; no `register_edit`.
 
-Be terse; write the patch. Native only for non-code (`.md`,`.json`,`.yaml`,config) or targeted slices. Never read `.env` — use `get_env_vars`.
+Be terse. Native only for non-code (`.md`,`.json`,`.yaml`,config) or targeted slices. Never read `.env` — use `get_env_vars`.

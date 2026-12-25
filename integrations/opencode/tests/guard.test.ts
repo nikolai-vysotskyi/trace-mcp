@@ -515,6 +515,18 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     const postTrace = guard.beforeTool('s1', 'trace_get_task_context', { task: 'x' });
     assert.equal(postTrace.action, 'deny');
 
+    // A corrective verify_patch (e.g. replacing a probe patch) is still allowed.
+    const corrective = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.verify_patch({ pack_id: "abc", patch: { files: { "src/app.ts": "export const a = 3;\\n" } }, apply_on_pass: true });',
+    });
+    assert.equal(corrective.action, 'allow');
+    const correctiveDirect = guard.beforeTool('s1', 'verify_patch', {
+      pack_id: 'abc',
+      patch: { files: {} },
+      apply_on_pass: true,
+    });
+    assert.equal(correctiveDirect.action, 'allow');
+
     // A new user prompt starts a new task and re-arms the guard.
     guard.onPrompt('s1', 'now change the title');
     assert.equal(guard.snapshot('s1')?.verifyApplied, false);

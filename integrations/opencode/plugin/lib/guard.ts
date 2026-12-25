@@ -520,7 +520,12 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
       const trace = matchTraceTool(norm, options.serverNames);
       if (trace.matched) {
-        if (options.mode !== 'off' && s.verifyApplied) return doneDeny();
+        // After a passing apply only a corrective verify_patch is allowed:
+        // if the applied content was wrong (e.g. a probe patch), the agent can
+        // re-apply the real change instead of getting stuck with stubs.
+        if (options.mode !== 'off' && s.verifyApplied && (trace.bare ?? norm) !== 'verify_patch') {
+          return doneDeny();
+        }
         noteTraceConsultation(s, trace.bare ?? norm, args ?? {}, t);
         return {
           action: 'allow',
@@ -533,9 +538,14 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       // from the script as well; OpenCode 2.x also emits nested tool events
       // for each call, which the branch above already counts.
       if (norm === 'execute') {
-        if (options.mode !== 'off' && s.verifyApplied) return doneDeny();
         const code = argString(args ?? {}, 'code');
         const calls = code ? extractCodeModeTraceCalls(code, options.serverNames) : [];
+        if (options.mode !== 'off' && s.verifyApplied) {
+          const corrective =
+            calls.some((call) => call.tool === 'verify_patch') ||
+            /verify_patch\s*\(/.test(code ?? '');
+          if (!corrective) return doneDeny();
+        }
         if (calls.length > 0) {
           for (const call of calls) {
             noteTraceConsultation(s, call.tool, call.args, t);
