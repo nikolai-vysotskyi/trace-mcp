@@ -24,6 +24,8 @@
   url: /pr-context-benchmark.html
 - title: Token benchmarks — one-shot runner
   url: /benchmarks.html
+- title: Headless one-shot runner
+  url: /configuration.html#headless-one-shot-runner-trace-oneshot
 - title: Cut Claude Code token usage
   url: /reduce-claude-code-token-usage.html
 - title: Supported frameworks

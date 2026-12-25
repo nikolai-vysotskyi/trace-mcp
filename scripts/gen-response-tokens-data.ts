@@ -92,6 +92,12 @@ const baselineTokens = sum((r) => r.baseline_tokens);
 const measuredTokens = sum((r) => r.measured_tokens);
 const creditedTokens = sum((r) => Math.max(0, r.baseline_tokens - r.measured_tokens));
 const pct = (n: number) => Number(((n / baselineTokens) * 100).toFixed(1));
+// Calls the harness actually priced, overhead included. `calls_weighted` alone
+// counts only the 23 baseline rows (90.0% of the store); the preregistration's
+// coverage bar is over all measured tools, so report that number explicitly and
+// let the surfaces name which one they mean.
+const callsMeasured = sum((r) => r.calls) + sumOverhead((r) => r.calls);
+const coveragePct = Number(((callsMeasured / volume.calls_store_total) * 100).toFixed(1));
 
 const out = {
   _comment:
@@ -116,6 +122,10 @@ const out = {
   overhead_calls: sumOverhead((r) => r.calls),
   overhead_tokens: sumOverhead((r) => r.measured_tokens),
   calls_store_total: volume.calls_store_total,
+  // Coverage of the store by every harness-measured tool (both tables), so the
+  // surfaces stop typing 97.2% and the 23-row subset cannot be mistaken for it.
+  calls_measured: callsMeasured,
+  coverage_pct: coveragePct,
   baseline_tokens: baselineTokens,
   measured_tokens: measuredTokens,
   reduction_pct: pct(baselineTokens - measuredTokens),

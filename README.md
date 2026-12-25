@@ -72,6 +72,8 @@ trace add                  # index the repo you are in
 
 Cheaper is not the same as better, so the same 60 pull requests were reviewed twice and scored blind. The trace-mcp arm **understood the change in 67%** of them against **65%** for naive file loading, at **0.80** false positives per PR against **0.58**. [Quality half of the benchmark →](https://trace-mcp.com/perf/prereg-pr-quality/)
 
+<sub>Quality arm measured 2026-09-07 on the earlier prompt set at build 3.23.2; not re-run against this run's repacked context — see the [scope note](https://trace-mcp.com/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review).</sub>
+
 <p align="center">
   <img src="docs/images/app-graph.webp" alt="trace-mcp app — GPU graph explorer visualizing symbol connections, light appearance" width="820" height="512" loading="lazy" />
   <br/>
@@ -108,7 +110,9 @@ Two tasks — greenfield Nokia 3310 and an existing Laravel repo ("Scenario C") 
 trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json
 ```
 
-One task pack, one model call, one `verify_patch`; retries only on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort`, `--files`, `--no-apply` and `--json` are available. [Runner details and reproduction](https://trace-mcp.com/benchmarks.html#reproduction).
+One task pack, one model call, one `verify_patch`; retries only on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort`, `--files`, `--no-apply` and `--json` are available. It reads the project's **existing index** and does not auto-index — run `trace add` or `trace index .` first.
+
+**It sends the task text and the packed code it selects to the configured model endpoint** (OpenCode Go by default) — a loopback endpoint stays local, anything else needs outbound-LLM consent: `trace-mcp consent grant <provider>` or `TRACE_MCP_AI_CONSENT=1`. See [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls) and the [runner reference](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot). [Runner details and reproduction](https://trace-mcp.com/benchmarks.html#reproduction).
 
 ---
 
@@ -188,7 +192,7 @@ trace-mcp ships with an optional Electron desktop app (`packages/app`) that give
   <img src="docs/images/app-dark-projects.webp#gh-dark-mode-only" alt="trace-mcp app — Workspace dashboard listing indexed projects with their file, symbol and coverage metrics, dark appearance" width="820" height="512" loading="lazy" />
 </p>
 
-**Projects & clients.** The menu window lists indexed projects with live status (`Ready` / indexing / error) and re-index / remove controls. The **MCP Clients** tab detects installed clients (Claude Code, Claw Code, Claude Desktop, Cursor, Windsurf, Continue, Junie, JetBrains AI, Codex, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, Kimi Code CLI, OpenCode, Orchestrator / AO) and wires trace-mcp into them with one click, including enforcement level (Base / Standard / Max — CLAUDE.md only, + hooks, + tweakcc & agent-behavior rules; Max-tier features are Claude Code–specific). Orchestrator integrates through `ao connector`, so every new agent session it starts receives trace-mcp. Warp and JetBrains AI require manual paste in the IDE because their config storage is GUI-only.
+**Projects & clients.** The menu window lists indexed projects with live status (`Ready` / indexing / error) and re-index / remove controls. The **MCP Clients** tab detects installed clients (Claude Code, Claw Code, Claude Desktop, Cursor, Windsurf, Continue, Junie, JetBrains AI Assistant, Codex, Hermes Agent, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, Kimi Code CLI, OpenCode, Orchestrator / AO) and wires trace-mcp into them with one click, including enforcement level (Base / Standard / Max — CLAUDE.md only, + hooks, + tweakcc & agent-behavior rules; Max-tier features are Claude Code–specific). Orchestrator integrates through `ao connector`, so every new agent session it starts receives trace-mcp. Warp and JetBrains AI require manual paste in the IDE because their config storage is GUI-only.
 
 <p align="center">
   <img src="docs/images/app-overview.webp#gh-light-mode-only" alt="trace-mcp app — project Overview with index status, file and symbol counts, and dependency coverage" width="820" height="512" loading="lazy" />
@@ -243,7 +247,7 @@ AI agents burn tokens recomputing what they already discovered last turn — re-
 | **Targeted research / planning queries** (composite tasks that replace ~10 sequential operations) | up to ~40× on individual calls — *synthetic estimate* |
 | Non-code workloads (raw text, unstructured data) | Out of scope today |
 
-**The 67.4% is the honest number to plan against, and the reason it moved is not that the product got faster.** We used to print "~40–50% on average". That figure descended from a counter that scored each call *before the tool ran* — `RAW_COST_ESTIMATES[tool] × 0.15`, a constant with no variance — which we found and fixed ourselves in [#915](https://github.com/nikolai-vysotskyi/trace-mcp/pull/915). The honest replacements read 29.3%, then 21.1%, then 21.0% as coverage grew to **97.2%** of recorded calls. Then we found that three tools carrying 76% of the weight were each priced from **one sample**, and that four defensible ways of choosing those samples price the same build at 21.0%, 30.7%, 56.0% and 67.4%. So the sampling frame is now generated, frozen and committed *before* the run that uses it, with every claim about how it was built re-checked against the repository in CI ([preregistration](https://trace-mcp.com/perf/prereg-response-tokens/)). 67.4% is what the registered frame measures; **read the jump from 21% as a change of frame, not a change of product**. It weights real `o200k_base` counts of real responses by 18,329 recorded calls from one machine ([per-tool table](https://trace-mcp.com/perf/response-tokens/), generated into `docs/_data/response_tokens.json`). Three caveats travel with it: the baseline half — what a `Read`/`Grep` would have cost instead — is **still a hand-written estimate**; **four of the twenty-three tools measured return more tokens than they replace**, and the old counter booked a saving for them anyway; and two more tools (`register_edit`, `reindex`) replace no file read at all, so they are now credited zero and counted as overhead — with them on the spend side the all-in figure is **66.5%**. The peaks below (up to 99% on individual structured calls) are a synthetic estimate, per-call, not per-session.
+**The 67.4% is the honest number to plan against, and the reason it moved is not that the product got faster.** We used to print "~40–50% on average". That figure descended from a counter that scored each call *before the tool ran* — `RAW_COST_ESTIMATES[tool] × 0.15`, a constant with no variance — which we found and fixed ourselves in [#915](https://github.com/nikolai-vysotskyi/trace-mcp/pull/915). The honest replacements read 29.3%, then 21.1%, then 21.0% as coverage grew to **97.2%** of recorded calls. Then we found that three tools carrying 76% of the weight were each priced from **one sample**, and that four defensible ways of choosing those samples price the same build at 21.0%, 30.7%, 56.0% and 67.4%. So the sampling frame is now generated, frozen and committed *before* the run that uses it, with every claim about how it was built re-checked against the repository in CI ([preregistration](https://trace-mcp.com/perf/prereg-response-tokens/)). 67.4% is what the registered frame measures; **read the jump from 21% as a change of frame, not a change of product**. It weights real `o200k_base` counts of real responses by 18,329 recorded calls from one machine ([per-tool table](https://trace-mcp.com/perf/response-tokens/), generated into `docs/_data/response_tokens.json`). Three caveats travel with it: the baseline half — what a `Read`/`Grep` would have cost instead — is **still a hand-written estimate**; **four of the twenty-three tools with a baseline (25 measured) return more tokens than they replace**, and the old counter booked a saving for them anyway; and two more tools (`register_edit`, `reindex`) replace no file read at all, so they are now credited zero and counted as overhead — with them on the spend side the all-in figure is **66.5%**. The peaks below (up to 99% on individual structured calls) are a synthetic estimate, per-call, not per-session.
 
 Measured at trace-mcp 3.31.0 (`76996eb9`) on 21 September 2026. Its [preregistration](https://trace-mcp.com/perf/prereg-response-tokens/) publishes it as the first **pass** of the 25% bar we declared before measuring — and says in the same breath that the pass came from registering a sampling frame, not from shipping a faster product. The prediction written before that run named an interval the result landed above; it was wrong and it stays on the page.
 
@@ -331,6 +335,7 @@ benchmark_project  # runs against the current project
 - **[Decision memory](#decision-memory)** — mine sessions for decisions, link them to symbols/files, auto-surface in impact analysis
 - **[Multi-service subprojects](#subprojects)** — link graphs across services via API contracts; cross-service impact + service-scoped decisions
 - **[CI/PR change impact reports](#cipr-change-impact-reports)** — automated blast radius, risk scoring, test-gap detection, architecture violations on every PR
+- **[One-shot runner](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot)** — `trace-mcp oneshot --task "…"` builds one deterministic task pack from an existing index, makes one model call and runs `verify_patch`; it sends the task text and packed code to the configured endpoint (consent-gated unless local) — [measured token cost](https://trace-mcp.com/benchmarks.html)
 
 ### Supported stack
 
@@ -361,7 +366,9 @@ benchmark_project  # runs against the current project
 | OpenCode | `trace init` — auto-registers the MCP server and native guard hooks | [OpenCode guide](https://trace-mcp.com/clients/opencode.html) |
 | Orchestrator (AO) | `ao connector` | [Orchestrator guide](https://trace-mcp.com/clients/orchestrator.html) |
 
-Also detected and wired by `trace init` or the desktop app: Claude Desktop, Claw Code, Cursor, Windsurf, Continue, Junie, JetBrains AI, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, and Kimi Code CLI. Any other MCP-compatible client works over stdio or HTTP. Full list: [Configuration](https://trace-mcp.com/configuration.html).
+Also detected and wired by `trace init` or the desktop app (21 clients in total): Claude Desktop, Claw Code, Cursor, Windsurf, Continue, Junie, JetBrains AI Assistant, Hermes Agent, AMP, Warp, Factory Droid, Cline, KiloCode, Antigravity, MiniMax Code, Zed, and Kimi Code CLI. **20+ MCP clients work out of the box**, and any other MCP-capable harness — Qwen Code, GitHub Copilot CLI, OpenCode v2, Grok, Goose, Kiro, and the rest — works by pointing it at `trace-mcp serve` over stdio or HTTP. Full list and config paths: [Supported MCP clients](https://trace-mcp.com/configuration.html#supported-mcp-clients) · [client guides](https://trace-mcp.com/clients/claude-code.html).
+
+<!-- TODO(docs/clients/index.md): replace the hand-list above with the client-guides matrix from worker 174's docs/clients/index.md after it merges. Until then this list is the 21 clients in configuration.md § Supported MCP clients plus the manually configured harnesses from the client research. -->
 
 ---
 
@@ -373,7 +380,7 @@ Also detected and wired by `trace init` or the desktop app: Claude Desktop, Claw
 npx trace-mcp benchmark .
 ```
 
-Indexes the project, runs 11 structured task benchmarks (symbol lookup, impact analysis, call graph, type hierarchy, …), and prints estimated per-task token cost — without trace vs. with. You'll see exactly where your agent recomputes work it could reuse. It is a synthetic estimate computed from your index, not a record of real tool calls (see the Methodology block under “Token reduction” above); for measured savings from your own sessions use `trace-mcp analytics savings`.
+Reads your **existing project index** (`trace add` / `trace index .` first if the project isn't registered yet) and runs 11 structured task benchmarks (symbol lookup, impact analysis, call graph, type hierarchy, …), printing estimated per-task token cost — without trace vs. with. You'll see exactly where your agent recomputes work it could reuse. It is a synthetic estimate computed from your index, not a record of real tool calls (see the Methodology block under “Token reduction” above); for measured savings from your own sessions use `trace-mcp analytics savings`.
 
 **Then wire it into your AI agent:**
 
@@ -451,6 +458,7 @@ trace-mcp runs entirely on your machine. Nothing about your source code is uploa
 - **Indexing happens locally.** The MCP server is a Node process you run yourself — stdio or `http://127.0.0.1:3741`.
 - **Index lives in `~/.trace/`** (falling back to `~/.trace-mcp/` if that's what you already have), never inside your project and never uploaded. Your repo directory stays clean unless you opt into `.traceignore` or `.trace/.config.json`.
 - **Semantic search is offline by default** — bundled ONNX embeddings, no API keys, no outbound calls. Switch to Ollama (local) or OpenAI (opt-in) via config.
+- **Outbound model calls are opt-in and consent-gated** — `trace oneshot` sends your task text plus the packed code it selects to the model endpoint you configure; a remote endpoint requires `trace-mcp consent grant <provider>` (or `TRACE_MCP_AI_CONSENT=1`) first. Ask and LLM summarisation use a provider you supply. Details: [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls).
 - **No telemetry about your code, queries, or usage.** The only thing that ever leaves your machine is described below and on the [privacy page](https://trace-mcp.com/privacy.html) — nothing else is phoned home.
 - **What your AI client sees is governed by your AI client.** trace-mcp returns graph results over MCP; how Claude Code / Cursor / Codex / Windsurf forward them to a model is up to that client's privacy model.
 - **The daemon trusts loopback and nothing else.** `serve-http` is unauthenticated by design: a caller on `127.0.0.1` is already you. A non-loopback `--host` is therefore refused unless you pass `--allow-remote` and front the port with your own auth — see [Configuration](https://trace-mcp.com/configuration.html#http-daemon--one-warm-index-shared-across-many-projects).
@@ -639,7 +647,7 @@ Full docs live at **[trace-mcp.com](https://trace-mcp.com/)** (same content as `
 |---|---|
 | [Supported frameworks](https://trace-mcp.com/supported-frameworks.html) | Complete list of languages, frameworks, ORMs, UI libraries, and what each extracts |
 | [Tools reference](https://trace-mcp.com/tools-reference.html) | All 183 MCP tools with descriptions and usage examples |
-| [Migrating from 1.x](https://trace-mcp.com/tools-reference.html) | The seven tools retired in 2.0 (`get_dead_exports`, `get_session_resume`, …) and the call that replaces each |
+| [Migrating from 1.x](https://trace-mcp.com/tools-reference.html#migrating-from-1x--retired-tools) | The seven tools retired in 2.0 (`get_dead_exports`, `get_session_resume`, …) and the call that replaces each |
 | [Configuration](https://trace-mcp.com/configuration.html) | Config options, AI setup, environment variables, security settings |
 | [Architecture](https://trace-mcp.com/architecture.html) | How indexing works, plugin system, project structure, tech stack |
 | [Decision memory](https://trace-mcp.com/decision-memory.html) | Decision knowledge graph, session mining, cross-session search, wake-up context |

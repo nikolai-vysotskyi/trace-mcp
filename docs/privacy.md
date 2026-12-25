@@ -104,4 +104,15 @@ To remove a single project's index instead, use `trace-mcp remove <path>` — de
 
 trace-mcp returns graph results over MCP. What your client (Claude Code, Cursor, Codex, Windsurf) then forwards to a model, and under whose privacy policy, is governed by that client, not by us.
 
-Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it.
+Outbound calls to a remote LLM provider — used by a few optional features — require explicit consent first: `trace-mcp consent grant <provider>`. Nothing calls a remote provider without it. See [One-shot runner and other outbound model calls](#one-shot-runner-and-other-outbound-model-calls) for what `trace oneshot` sends and how to revoke consent.
+
+## One-shot runner and other outbound model calls
+
+`trace oneshot` is an opt-in command, but when you run it, it is the feature that sends project content off the machine by design: it builds a deterministic task pack from your **existing** project index (it does not index for you — run `trace add` or `trace index .` first), then sends **the task text and the task pack** — selected file contents and symbols, as JSON — to an OpenAI-compatible chat-completions endpoint. The default endpoint is `https://opencode.ai/inference/go/openai/v1`.
+
+- **What is sent:** the task prompt, the task pack (the file content/snippets the pack selected within its token budget), and on a retry after a failed verification a compact feedback block. The request carries `User-Agent: trace-mcp/<version>`; OpenCode Go endpoints also receive a stable per-run `x-opencode-session` header, overridable with `TRACE_MCP_ONESHOT_SESSION_ID`. The API key is sent only to that endpoint and is never printed or logged. Only pack-selected code leaves the machine — your index database, other paths, tool-call history and savings totals do not.
+- **Local endpoints stay local.** A loopback or private-network `--base-url` is treated as local and needs no consent.
+- **Consent and revocation.** Any other endpoint is gated by the same outbound-LLM consent as the other remote providers. Grant it with `trace-mcp consent grant <provider>` — for the default endpoint that is `opencode.ai`, for a custom endpoint the hostname, and well-known hosts map to names such as `openai` — or set `TRACE_MCP_AI_CONSENT=1` for the current process only. Revoke with `trace-mcp consent revoke <provider>`; `trace-mcp consent list` shows what is granted. Without a grant, `trace oneshot` refuses before sending anything.
+- **Credentials:** `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`, or the variable named by `--api-key-env`. Nothing is sent without a key.
+
+The same consent gate covers the other optional outbound paths — an OpenAI/Ollama provider you configure for Ask or LLM summarisation — and nothing else in trace-mcp calls a remote model. `trace oneshot` can run fully locally with `TRACE_MCP_NO_DAEMON=1` and a loopback model server; see [Configuration](configuration.md#headless-one-shot-runner-trace-oneshot).
