@@ -424,6 +424,68 @@ fn raise_limit_recovers_registered_quarantined_project() {
 }
 
 #[test]
+fn raise_limit_keeps_explicit_per_project_limit_for_project_under_home() {
+    let tmp = TempDir::new("quarantine-raise-home");
+    let base = tmp.root().to_path_buf();
+    let home = base.join("home");
+    let data_dir = home.join(".trace");
+    let root = home.join("big");
+    fs::create_dir_all(&root).unwrap();
+    for index in 0..60 {
+        fs::write(root.join(format!("f{index:05}.txt")), b"x").unwrap();
+    }
+    let root_str = root.to_string_lossy().into_owned();
+    fs::create_dir_all(&data_dir).unwrap();
+    // Reproduces the rc.11 bug: the global config lives at $HOME/.trace and
+    // the project is under $HOME, so its top-level `security: {}` must not be
+    // mistaken for a project-local override that clobbers the 50 max_files.
+    let global = json!({
+        "security": {},
+        "projects": { root_str.clone(): { "security": { "max_files": 50 } } }
+    });
+    fs::write(
+        data_dir.join(".config.json"),
+        serde_json::to_string_pretty(&global).unwrap(),
+    )
+    .unwrap();
+    write_registry(&data_dir, &[root.as_path()]);
+
+    let mut cfg = config_for(&data_dir, true);
+    cfg.home_dir = home.clone();
+    let daemon = Daemon::start(cfg).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_health_ok(addr);
+    let quarantined = wait_project_status(addr, &root_str, "error");
+    assert!(
+        quarantined["error"].as_str().unwrap().contains("max_files"),
+        "{quarantined}"
+    );
+
+    let target = project_query("/api/projects/raise-limit", &root_str);
+    let raised = http_json_auth(addr, &data_dir, "POST", &target, None);
+    assert_eq!(raised.status, 202, "{}", raised.text());
+    let body = raised.json();
+    assert_eq!(
+        body["limits"]["max_files"], 100_000,
+        "raise-limit must raise from the explicit 50 override: {body}"
+    );
+    let global_after: Value = trace_config::jsonc::parse_value(
+        &fs::read_to_string(data_dir.join(".config.json")).expect("global config"),
+    )
+    .expect("global jsonc");
+    assert_eq!(
+        global_after["projects"][&root_str]["security"]["max_files"], 100_000,
+        "{global_after}"
+    );
+    assert_eq!(
+        global_after["security"],
+        json!({}),
+        "top-level global security must stay untouched: {global_after}"
+    );
+    daemon.shutdown("test-cleanup");
+}
+
+#[test]
 fn raise_limit_recovers_rejected_add_and_registers_it() {
     let tmp = TempDir::new("quarantine-raise-rejected");
     let base = tmp.root().to_path_buf();

@@ -49,7 +49,7 @@ fn now_ms() -> i64 {
 }
 
 fn paths_for(state: &Arc<State>) -> Paths {
-    Paths::with_home(state.config.data_dir.clone())
+    Paths::with_home_and_user_home(state.config.data_dir.clone(), state.config.home_dir.clone())
 }
 
 fn lock_mutex<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

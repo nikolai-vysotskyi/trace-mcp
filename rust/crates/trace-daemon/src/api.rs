@@ -1095,7 +1095,10 @@ fn handle_raise_limit(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
             5,
         );
     }
-    let paths = trace_config::paths::Paths::with_home(state.config.data_dir.clone());
+    let paths = trace_config::paths::Paths::with_home_and_user_home(
+        state.config.data_dir.clone(),
+        state.config.home_dir.clone(),
+    );
     let config = match trace_config::config::load_config(&paths, Some(Path::new(&root))) {
         Ok(config) => config,
         Err(err) => {
@@ -1150,8 +1153,11 @@ fn handle_raise_limit(state: &Arc<State>, request: &HttpRequest) -> HttpResponse
             &json!({"error": format!("Failed to save project limits: {err}")}),
         );
     }
-    if let Err(err) = trace_config::config::update_local_project_security(Path::new(&root), &patch)
-    {
+    if let Err(err) = trace_config::config::update_local_project_security_with_paths(
+        &paths,
+        Path::new(&root),
+        &patch,
+    ) {
         return HttpResponse::json(
             500,
             &json!({"error": format!("Failed to save local project limits: {err}")}),

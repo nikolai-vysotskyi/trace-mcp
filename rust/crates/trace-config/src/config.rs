@@ -13,7 +13,10 @@ use super::jsonc::{
     self, insert_nested_prop_if_missing, insert_root_prop_if_missing, set_project_section,
 };
 use super::lock::acquire_named_lock;
-use super::paths::{atomic_write_string, ensure_global_dirs, read_to_string_if_exists, Paths};
+use super::paths::{
+    atomic_write_string, canonical_compare_path, ensure_global_dirs, is_global_config_candidate,
+    local_config_home, paths_global_config_documents, read_to_string_if_exists, Paths,
+};
 
 pub const DEFAULT_MAX_FILE_SIZE_BYTES: u64 = 1_048_576;
 /// Advisory default file-count threshold for one root. A root above this but
@@ -286,12 +289,40 @@ fn load_place_value(path: &Path) -> Result<Option<Map<String, Value>>, String> {
 /// Walk up from `search_from` looking for a local config document, in the
 /// exact cosmiconfig `searchPlaces` order. `package.json` requires a
 /// `"trace-mcp"` property to count.
+///
+/// The walk stops before the user's home directory (cosmiconfig's default
+/// `stopDir = os.homedir()`) and skips global config documents explicitly, so
+/// `~/.trace/.config.json` / `~/.trace.json` are never mistaken for a
+/// project-local override when a project lives under `$HOME`.
 pub fn discover_local_config(search_from: &Path) -> Result<Map<String, Value>, String> {
-    let mut dir: PathBuf = trace_core::normalize_abs(search_from);
+    let (home, globals) = default_local_config_context();
+    discover_local_config_in(search_from, &home, &globals)
+}
+
+fn default_local_config_context() -> (PathBuf, Vec<PathBuf>) {
+    let paths = Paths::with_home(trace_core::data_dir());
+    (
+        local_config_home(&paths),
+        paths_global_config_documents(&paths),
+    )
+}
+
+fn discover_local_config_in(
+    search_from: &Path,
+    home: &Path,
+    global_configs: &[PathBuf],
+) -> Result<Map<String, Value>, String> {
+    let mut dir = canonical_compare_path(search_from);
     loop {
+        if dir == home {
+            return Ok(Map::new());
+        }
         for place in SEARCH_PLACES {
             let candidate = dir.join(place);
             if !candidate.is_file() {
+                continue;
+            }
+            if is_global_config_candidate(&candidate, global_configs) {
                 continue;
             }
             if *place == "package.json" {
@@ -311,8 +342,8 @@ pub fn discover_local_config(search_from: &Path) -> Result<Map<String, Value>, S
             }
         }
         match dir.parent() {
-            Some(parent) => dir = parent.to_path_buf(),
-            None => return Ok(Map::new()),
+            Some(parent) if parent != dir => dir = parent.to_path_buf(),
+            _ => return Ok(Map::new()),
         }
     }
 }
@@ -710,7 +741,11 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
     }
 
     let local_raw = search_from
-        .map(|from| discover_local_config(from).unwrap_or_default())
+        .map(|from| {
+            let home = local_config_home(paths);
+            let globals = paths_global_config_documents(paths);
+            discover_local_config_in(from, &home, &globals).unwrap_or_default()
+        })
         .unwrap_or_default();
 
     for (k, v) in projects_section {
@@ -1026,12 +1061,22 @@ pub fn update_project_security(
 
 /// Locate the active local project config file (`searchFrom` upward),
 /// mirroring [`discover_local_config`]: `(file, is_package_json)`.
-fn find_active_local_config(search_from: &Path) -> Option<(PathBuf, bool)> {
-    let mut dir: PathBuf = trace_core::normalize_abs(search_from);
+fn find_active_local_config_in(
+    search_from: &Path,
+    home: &Path,
+    global_configs: &[PathBuf],
+) -> Option<(PathBuf, bool)> {
+    let mut dir = canonical_compare_path(search_from);
     loop {
+        if dir == home {
+            return None;
+        }
         for place in SEARCH_PLACES {
             let candidate = dir.join(place);
             if !candidate.is_file() {
+                continue;
+            }
+            if is_global_config_candidate(&candidate, global_configs) {
                 continue;
             }
             if *place == "package.json" {
@@ -1068,7 +1113,31 @@ pub fn update_local_project_security(
     project_root: &Path,
     patch: &Map<String, Value>,
 ) -> Result<bool, String> {
-    let Some((file, is_package)) = find_active_local_config(project_root) else {
+    let (home, globals) = default_local_config_context();
+    update_local_project_security_in(project_root, &home, &globals, patch)
+}
+
+/// [`update_local_project_security`] with an explicit [`Paths`], so callers
+/// using an isolated state home (the daemon, tests) skip the matching global
+/// config document and stop at its user-home boundary.
+pub fn update_local_project_security_with_paths(
+    paths: &Paths,
+    project_root: &Path,
+    patch: &Map<String, Value>,
+) -> Result<bool, String> {
+    let home = local_config_home(paths);
+    let globals = paths_global_config_documents(paths);
+    update_local_project_security_in(project_root, &home, &globals, patch)
+}
+
+fn update_local_project_security_in(
+    project_root: &Path,
+    home: &Path,
+    global_configs: &[PathBuf],
+    patch: &Map<String, Value>,
+) -> Result<bool, String> {
+    let Some((file, is_package)) = find_active_local_config_in(project_root, home, global_configs)
+    else {
         return Ok(false);
     };
     let text = fs::read_to_string(&file).map_err(|e| e.to_string())?;
@@ -2664,6 +2733,168 @@ mod tests {
         );
         let err = load_config(&paths, Some(&project)).unwrap_err();
         assert!(err.contains("max_attempts"), "{err}");
+    }
+
+    #[test]
+    fn home_global_config_is_not_discovered_as_local_override() {
+        let tmp = TempDir::new("config-home-global-local");
+        let home = tmp.path().join("home");
+        let state_home = home.join(".trace");
+        let project = home.join("workspace").join("project");
+        std::fs::create_dir_all(&state_home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let project_key = trace_core::normalize_abs(&project)
+            .to_string_lossy()
+            .into_owned();
+        std::fs::write(
+            state_home.join(".config.json"),
+            json!({
+                "ignore": {
+                    "directories": ["global-ignored"],
+                    "patterns": ["global/**"]
+                },
+                "security": {},
+                "projects": {
+                    project_key: {
+                        "security": { "max_files": 40000 },
+                        "ignore": { "directories": ["project-ignored"] }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // A user-level `.trace.json` in $HOME must not be treated as a
+        // project-local config either (cosmiconfig stops at the home dir).
+        std::fs::write(
+            home.join(".trace.json"),
+            json!({
+                "security": { "max_files": 7 },
+                "ignore": { "directories": ["home-ignored"] }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
+        let home_dir = canonical_compare_path(&local_config_home(&paths));
+        let globals = paths_global_config_documents(&paths);
+
+        let config = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(config.security_max_files, 40_000);
+        assert!(config.security_max_files_configured);
+        assert_eq!(
+            config.ignore_directories,
+            vec!["project-ignored".to_string()]
+        );
+        assert!(config.ignore_patterns.is_empty());
+        assert_eq!(raised_file_limit(config.security_max_files), 400_000);
+
+        assert!(discover_local_config_in(&project, &home_dir, &globals)
+            .unwrap()
+            .is_empty());
+        assert!(find_active_local_config_in(&project, &home_dir, &globals).is_none());
+
+        // A real project-local config still overrides the project section.
+        std::fs::write(
+            project.join(".trace.json"),
+            json!({
+                "security": { "max_files": 500 },
+                "ignore": { "directories": ["local-ignored"] }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let local = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(local.security_max_files, 500);
+        assert_eq!(local.ignore_directories, vec!["local-ignored".to_string()]);
+        let discovered = discover_local_config_in(&project, &home_dir, &globals).unwrap();
+        assert_eq!(discovered["security"]["max_files"], 500);
+    }
+
+    #[test]
+    fn custom_state_home_ending_in_trace_still_stops_at_explicit_user_home() {
+        let tmp = TempDir::new("config-external-trace-home");
+        let home = tmp.path().join("home");
+        let state_home = tmp.path().join("external").join(".trace");
+        let project = home.join("workspace").join("project");
+        std::fs::create_dir_all(&state_home).unwrap();
+        std::fs::create_dir_all(home.join(".trace")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let project_key = trace_core::normalize_abs(&project)
+            .to_string_lossy()
+            .into_owned();
+        // Active global config lives outside the real user home and happens to
+        // end in `.trace`; the explicit user home must still drive the stopDir.
+        std::fs::write(
+            state_home.join(".config.json"),
+            json!({
+                "security": {},
+                "projects": {
+                    project_key: {
+                        "security": { "max_files": 40000 },
+                        "ignore": { "directories": ["project-ignored"] }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        // Leftover default global documents under the real home.
+        std::fs::write(
+            home.join(".trace").join(".config.json"),
+            json!({ "security": {}, "ignore": { "directories": ["leftover-ignored"] } })
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".trace.json"),
+            json!({
+                "security": { "max_files": 7 },
+                "ignore": { "directories": ["home-ignored"] }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
+        let config = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(config.security_max_files, 40_000);
+        assert_eq!(
+            config.ignore_directories,
+            vec!["project-ignored".to_string()]
+        );
+        let home_dir = canonical_compare_path(&local_config_home(&paths));
+        let globals = paths_global_config_documents(&paths);
+        assert!(discover_local_config_in(&project, &home_dir, &globals)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn project_outside_home_still_discovers_local_config() {
+        let tmp = TempDir::new("config-outside-home");
+        let home = tmp.path().join("home");
+        let state_home = home.join(".trace");
+        let project = tmp.path().join("outside").join("project");
+        std::fs::create_dir_all(&state_home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            state_home.join(".config.json"),
+            json!({ "security": {}, "include": ["global/**"] }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".trace-mcp.json"),
+            json!({ "security": { "max_files": 321 } }).to_string(),
+        )
+        .unwrap();
+
+        let paths = Paths::with_home_and_user_home(state_home, home.clone());
+        let config = load_config(&paths, Some(&project)).unwrap();
+        assert_eq!(config.security_max_files, 321);
+        assert!(config.security_max_files_configured);
+        assert_eq!(config.include, vec!["global/**".to_string()]);
     }
 
     fn as_object(value: Value) -> Map<String, Value> {

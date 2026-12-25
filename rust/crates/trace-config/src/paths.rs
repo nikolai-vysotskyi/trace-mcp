@@ -243,6 +243,49 @@ pub fn resolve_user_home() -> PathBuf {
     home
 }
 
+/// Canonicalise an existing path so symlinks and aliases like `/var` vs
+/// `/private/var` compare equal. Non-existent paths fall back to lexical
+/// normalization, which still absorbs trailing slashes and `..` segments.
+pub fn canonical_compare_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| trace_core::normalize_abs(path))
+}
+
+/// User home directory used as the stop boundary for project-local config
+/// discovery. Mirrors cosmiconfig's default `stopDir = os.homedir()`: files
+/// directly in the user's home (`~/.trace/.config.json`, `~/.trace.json`,
+/// `~/.trace-mcp.json`, ...) are global config, never a project-local config.
+///
+/// The user home is explicit on [`Paths`] (never inferred from the state-home
+/// basename), so a custom `TRACE_MCP_HOME=/Volumes/ext/.trace` still stops at
+/// the real user home.
+pub fn local_config_home(paths: &Paths) -> PathBuf {
+    canonical_compare_path(&paths.user_home)
+}
+
+/// Global config documents for `home` + the active state-home config. These
+/// must never be selected as a project-local override.
+pub fn global_config_documents(home: &Path, active_global_config: &Path) -> Vec<PathBuf> {
+    let home = canonical_compare_path(home);
+    vec![
+        canonical_compare_path(active_global_config),
+        canonical_compare_path(&home.join(".trace").join(".config.json")),
+        canonical_compare_path(&home.join(".trace-mcp").join(".config.json")),
+    ]
+}
+
+/// Global config documents for a [`Paths`] state home.
+pub fn paths_global_config_documents(paths: &Paths) -> Vec<PathBuf> {
+    global_config_documents(&local_config_home(paths), &paths.global_config_path)
+}
+
+/// True when `candidate` resolves to any of the global config documents.
+pub fn is_global_config_candidate(candidate: &Path, globals: &[PathBuf]) -> bool {
+    let candidate = canonical_compare_path(candidate);
+    globals
+        .iter()
+        .any(|global| canonical_compare_path(global) == candidate)
+}
+
 fn is_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
@@ -314,6 +357,9 @@ pub fn resolve_state_home() -> PathBuf {
 #[allow(dead_code)]
 pub struct Paths {
     pub home: PathBuf,
+    /// Explicit user home used for local-config discovery stop boundaries.
+    /// Defaults to [`resolve_user_home`]; isolated tests can pass a temp home.
+    pub user_home: PathBuf,
     pub index_dir: PathBuf,
     pub ephemeral_index_dir: PathBuf,
     pub registry_path: PathBuf,
@@ -340,13 +386,23 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// Deterministic paths rooted at an explicit home (unit tests / isolated
-    /// helpers). Production resolves via [`Paths::resolve`].
+    /// Deterministic paths rooted at an explicit state home (unit tests /
+    /// isolated helpers). The user-home stop boundary defaults to
+    /// [`resolve_user_home`]; use [`Paths::with_home_and_user_home`] to pin it.
+    /// Production resolves via [`Paths::resolve`].
     pub fn with_home(home: PathBuf) -> Self {
+        Self::with_home_and_user_home(home, resolve_user_home())
+    }
+
+    /// Like [`Paths::with_home`] with an explicit user home for local-config
+    /// discovery (for daemons pinned to a test home or isolated tests).
+    pub fn with_home_and_user_home(home: PathBuf, user_home: PathBuf) -> Self {
         let home = trace_core::normalize_abs(&home);
+        let user_home = trace_core::normalize_abs(&user_home);
         let index_dir = home.join("index");
         let ephemeral_index_dir = index_dir.join("ephemeral");
         Self {
+            user_home,
             index_dir: index_dir.clone(),
             ephemeral_index_dir,
             registry_path: home.join("registry.json"),
@@ -376,6 +432,7 @@ impl Paths {
 
     pub fn resolve() -> Self {
         let home = resolve_state_home();
+        let user_home = trace_core::normalize_abs(&resolve_user_home());
         let index_dir = home.join("index");
         let ephemeral_index_dir = index_dir.join("ephemeral");
         let port = std::env::var("TRACE_MCP_DAEMON_PORT")
@@ -390,6 +447,7 @@ impl Paths {
             .and_then(|n| u16::try_from(n).ok())
             .unwrap_or(3741);
         Self {
+            user_home,
             index_dir: index_dir.clone(),
             ephemeral_index_dir,
             registry_path: home.join("registry.json"),

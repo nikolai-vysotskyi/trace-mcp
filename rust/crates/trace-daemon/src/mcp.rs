@@ -866,8 +866,9 @@ fn create_session_response(
     }
 
     let modes = parse_session_modes(&request.query);
-    let options = crate::config::resolve_session_server_options(
+    let options = crate::config::resolve_session_server_options_with_home(
         &state.config.data_dir,
+        &state.config.home_dir,
         Path::new(&runtime.root),
         modes.full_surface,
         modes.preset.as_deref(),
