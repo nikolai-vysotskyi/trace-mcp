@@ -107,6 +107,18 @@ fn db_path_for(data_dir: &Path, root: &str) -> PathBuf {
     trace_daemon::registry::db_path_for(data_dir, root)
 }
 
+/// Pin an explicit `security.max_files` in `.config.json` so quarantine tests
+/// stay small and fast now that the advisory default is 100k / hard cap 1M.
+fn write_max_files_config(data_dir: &Path, max_files: usize) {
+    fs::create_dir_all(data_dir).unwrap();
+    let doc = json!({ "security": { "max_files": max_files } });
+    fs::write(
+        data_dir.join(".config.json"),
+        serde_json::to_string_pretty(&doc).unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn temp_roots_are_rejected_on_register_and_auto_project_load() {
     let tmp = TempDir::from_fixture("quarantine-temp", "daemon/repo");
@@ -191,12 +203,13 @@ fn oversized_root_is_quarantined_without_persisting_registration_or_config() {
     let base = tmp.root().to_path_buf();
     let root = base.join("huge");
     fs::create_dir_all(&root).unwrap();
-    // 10,050 files exceeds the default security.max_files (10,000).
-    for index in 0..10_050 {
+    // 60 files exceeds the explicit security.max_files (50).
+    for index in 0..60 {
         fs::write(root.join(format!("f{index:05}.txt")), b"").unwrap();
     }
     let root_str = root.to_string_lossy().into_owned();
     let data_dir = base.join("data");
+    write_max_files_config(&data_dir, 50);
     let db_path = db_path_for(&data_dir, &root_str);
 
     let cfg = config_for(&data_dir, true);
@@ -301,11 +314,12 @@ fn registered_oversized_root_is_quarantined_on_boot_without_db() {
     let base = tmp.root().to_path_buf();
     let root = base.join("huge");
     fs::create_dir_all(&root).unwrap();
-    for index in 0..10_050 {
+    for index in 0..60 {
         fs::write(root.join(format!("f{index:05}.txt")), b"").unwrap();
     }
     let root_str = root.to_string_lossy().into_owned();
     let data_dir = base.join("data");
+    write_max_files_config(&data_dir, 50);
     let db_path = db_path_for(&data_dir, &root_str);
     write_registry(&data_dir, &[root.as_path()]);
 
@@ -324,6 +338,158 @@ fn registered_oversized_root_is_quarantined_on_boot_without_db() {
     assert!(
         !db_path.exists(),
         "preflight must stop before opening the DB"
+    );
+    daemon.shutdown("test-cleanup");
+}
+
+#[test]
+fn raise_limit_recovers_registered_quarantined_project() {
+    let tmp = TempDir::new("quarantine-raise-limit");
+    let base = tmp.root().to_path_buf();
+    let root = base.join("big");
+    fs::create_dir_all(&root).unwrap();
+    for index in 0..60 {
+        fs::write(root.join(format!("f{index:05}.txt")), b"x").unwrap();
+    }
+    // A project-local override wins over the global section; raise-limit must
+    // update it too or the quarantine would immediately come back.
+    fs::write(
+        root.join(".trace.json"),
+        json!({ "security": { "max_files": 50 } }).to_string(),
+    )
+    .unwrap();
+    let root_str = root.to_string_lossy().into_owned();
+    let data_dir = base.join("data");
+    write_registry(&data_dir, &[root.as_path()]);
+
+    let daemon = Daemon::start(config_for(&data_dir, true)).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_health_ok(addr);
+
+    let quarantined = wait_project_status(addr, &root_str, "error");
+    assert!(
+        quarantined["error"].as_str().unwrap().contains("max_files"),
+        "{quarantined}"
+    );
+    assert_eq!(
+        quarantine_json(&data_dir)["entries"][&root_str]["reason"],
+        "oversized"
+    );
+
+    let target = project_query("/api/projects/raise-limit", &root_str);
+    let raised = http_json_auth(addr, &data_dir, "POST", &target, None);
+    assert_eq!(raised.status, 202, "{}", raised.text());
+    let body = raised.json();
+    assert_eq!(body["status"], "reindex_started", "{body}");
+    assert_eq!(body["limits"]["max_files"], 100_000, "{body}");
+
+    let mut ready = Value::Null;
+    wait_until(Duration::from_secs(10), || {
+        if let Some(entry) = project_entry(addr, &root_str) {
+            if entry["status"] == "ready" && entry["resident"] == true {
+                ready = entry;
+                return true;
+            }
+        }
+        false
+    });
+    assert_eq!(ready["resident"], true, "{ready}");
+    assert!(ready.get("error").is_none(), "{ready}");
+
+    let local: Value = serde_json::from_str(
+        &fs::read_to_string(root.join(".trace.json")).expect("local .trace.json"),
+    )
+    .expect("local json");
+    assert_eq!(local["security"]["max_files"], 100_000, "{local}");
+    assert!(
+        local["security"].get("max_total_bytes").is_none(),
+        "unbreached byte cap must stay unset: {local}"
+    );
+    let global: Value = trace_config::jsonc::parse_value(
+        &fs::read_to_string(data_dir.join(".config.json")).expect("global config"),
+    )
+    .expect("global jsonc");
+    assert_eq!(
+        global["projects"][&root_str]["security"]["max_files"], 100_000,
+        "{global}"
+    );
+    assert!(
+        quarantine_json(&data_dir)["entries"]
+            .as_object()
+            .unwrap()
+            .is_empty(),
+        "raise-limit must clear the quarantine"
+    );
+    daemon.shutdown("test-cleanup");
+}
+
+#[test]
+fn raise_limit_recovers_rejected_add_and_registers_it() {
+    let tmp = TempDir::new("quarantine-raise-rejected");
+    let base = tmp.root().to_path_buf();
+    let root = base.join("big");
+    fs::create_dir_all(&root).unwrap();
+    for index in 0..60 {
+        fs::write(root.join(format!("f{index:05}.txt")), b"x").unwrap();
+    }
+    fs::write(
+        root.join(".trace.json"),
+        json!({ "security": { "max_files": 50 } }).to_string(),
+    )
+    .unwrap();
+    let root_str = root.to_string_lossy().into_owned();
+    let data_dir = base.join("data");
+
+    let daemon = Daemon::start(config_for(&data_dir, true)).expect("start daemon");
+    let addr = daemon.local_addr();
+    wait_health_ok(addr);
+
+    // An add attempt is rejected and quarantined without persisting a row.
+    let added = http_json_auth(
+        addr,
+        &data_dir,
+        "POST",
+        "/api/projects",
+        Some(&json!({ "root": root_str })),
+    );
+    assert_eq!(added.status, 422, "{}", added.text());
+    assert!(project_entry(addr, &root_str).is_none());
+    assert_eq!(
+        quarantine_json(&data_dir)["entries"][&root_str]["reason"],
+        "oversized"
+    );
+
+    // One-click recovery adopts the root, registers it and loads it.
+    let target = project_query("/api/projects/raise-limit", &root_str);
+    let raised = http_json_auth(addr, &data_dir, "POST", &target, None);
+    assert_eq!(raised.status, 202, "{}", raised.text());
+    assert_eq!(raised.json()["limits"]["max_files"], 100_000);
+
+    let mut ready = Value::Null;
+    wait_until(Duration::from_secs(10), || {
+        if let Some(entry) = project_entry(addr, &root_str) {
+            if entry["status"] == "ready" && entry["resident"] == true {
+                ready = entry;
+                return true;
+            }
+        }
+        false
+    });
+    assert_eq!(ready["resident"], true, "{ready}");
+    let registry = fs::read_to_string(data_dir.join("registry.json")).unwrap_or_default();
+    assert!(
+        registry.contains(&root_str),
+        "raise-limit must register an adopted root: {registry}"
+    );
+    let local: Value = serde_json::from_str(&fs::read_to_string(root.join(".trace.json")).unwrap())
+        .expect("local json");
+    assert_eq!(local["security"]["max_files"], 100_000, "{local}");
+    assert!(
+        quarantine_json(&data_dir)["entries"]
+            .as_object()
+            .unwrap()
+            .is_empty(),
+        "raise-limit must clear the quarantine"
     );
     daemon.shutdown("test-cleanup");
 }

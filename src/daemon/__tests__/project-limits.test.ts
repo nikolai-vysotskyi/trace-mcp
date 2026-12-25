@@ -11,6 +11,8 @@ import {
   DEFAULT_IGNORED_DIRS,
   DEFAULT_MAX_FILES,
   DEFAULT_MAX_TOTAL_BYTES,
+  HARD_MAX_FILES,
+  HARD_MAX_TOTAL_BYTES,
   checkRepoLimits,
   projectLimitConfig,
 } from '../project-limits.js';
@@ -109,13 +111,70 @@ describe('checkRepoLimits', () => {
       /not a directory/,
     );
   });
+
+  it('warns instead of breaching when a root is above the advisory default but under the hard cap', async () => {
+    const root = tmpDir('limits-warning-');
+    for (let i = 0; i < 5; i++) write(root, `f${i}.ts`, 'x');
+
+    const result = await checkRepoLimits(root, {
+      ...projectLimitConfig(null),
+      limits: { maxFiles: 100, maxTotalBytes: 0 },
+      advisory: { maxFiles: 3, maxTotalBytes: 0 },
+    });
+    expect(result.breach).toBeNull();
+    expect(result.warning).toMatchObject({ kind: 'files', found: 5, limit: 3 });
+    expect(result.warning?.message).toContain('hard ceiling');
+  });
+
+  it('respects include patterns and exclude negations the indexer honors', async () => {
+    const root = tmpDir('limits-include-');
+    write(root, 'src/keep.ts', '1234');
+    write(root, 'src/skip.js', '1234');
+    write(root, 'vendor/ignored.ts', '1234');
+    write(root, 'docs/readme.md', '1234');
+    write(root, 'app/Model.php', '1234');
+
+    const result = await checkRepoLimits(root, {
+      ...projectLimitConfig({
+        include: ['src/**/*.ts', 'app/**/*.php'],
+        exclude: ['**/vendor/**'],
+      } as unknown as TraceMcpConfig),
+      limits: { maxFiles: 100, maxTotalBytes: 0 },
+    });
+    expect(result.breach).toBeNull();
+    expect(result.files).toBe(2);
+    expect(result.totalBytes).toBe(8);
+  });
+
+  it('does not count files .gitignore ignores when ignore.gitignore is enabled', async () => {
+    const root = tmpDir('limits-gitignore-');
+    write(root, '.gitignore', 'generated/\n');
+    write(root, 'src/keep.ts', '1234');
+    write(root, 'generated/big.ts', '1234');
+
+    const ignored = await checkRepoLimits(root, {
+      ...projectLimitConfig({} as unknown as TraceMcpConfig),
+      limits: { maxFiles: 100, maxTotalBytes: 0 },
+    });
+    expect(ignored.files).toBe(1);
+
+    const included = await checkRepoLimits(root, {
+      ...projectLimitConfig({ ignore: { gitignore: false } } as unknown as TraceMcpConfig),
+      limits: { maxFiles: 100, maxTotalBytes: 0 },
+    });
+    expect(included.files).toBe(2);
+  });
 });
 
 describe('projectLimitConfig', () => {
-  it('falls back to the built-in limits and directory skip list', () => {
+  it('falls back to the hard ceilings with advisory defaults and the built-in skip list', () => {
     const cfg = projectLimitConfig(null);
     expect(cfg.ignoredDirs).toEqual([...DEFAULT_IGNORED_DIRS]);
     expect(cfg.limits).toEqual({
+      maxFiles: HARD_MAX_FILES,
+      maxTotalBytes: HARD_MAX_TOTAL_BYTES,
+    });
+    expect(cfg.advisory).toEqual({
       maxFiles: DEFAULT_MAX_FILES,
       maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES,
     });
@@ -133,12 +192,25 @@ describe('projectLimitConfig', () => {
     expect(cfg.ignoredDirs).toContain('node_modules');
     expect(cfg.limits.maxFiles).toBe(42);
     expect(cfg.limits.maxTotalBytes).toBe(2_147_483_648);
+    expect(cfg.advisory).toEqual({ maxFiles: 0, maxTotalBytes: 0 });
     expect(cfg.maxFileBytes).toBe(77);
   });
 
-  it('keeps the 1 GiB default when max_total_bytes is unset', () => {
+  it('keeps the 8 GiB advisory default under the 64 GiB ceiling when max_total_bytes is unset', () => {
     const cfg = projectLimitConfig({ security: { max_files: 5 } } as unknown as TraceMcpConfig);
-    expect(cfg.limits.maxTotalBytes).toBe(DEFAULT_MAX_TOTAL_BYTES);
-    expect(cfg.limits.maxTotalBytes).toBe(1024 * 1024 * 1024);
+    expect(cfg.limits.maxFiles).toBe(5);
+    expect(cfg.limits.maxTotalBytes).toBe(HARD_MAX_TOTAL_BYTES);
+    expect(cfg.advisory?.maxFiles).toBe(0);
+    expect(cfg.advisory?.maxTotalBytes).toBe(DEFAULT_MAX_TOTAL_BYTES);
+    expect(DEFAULT_MAX_TOTAL_BYTES).toBe(8 * 1024 * 1024 * 1024);
+    expect(HARD_MAX_TOTAL_BYTES).toBe(64 * 1024 * 1024 * 1024);
+  });
+
+  it('disables a check when its explicit limit is 0', () => {
+    const cfg = projectLimitConfig({
+      security: { max_files: 0, max_total_bytes: 0 },
+    } as unknown as TraceMcpConfig);
+    expect(cfg.limits).toEqual({ maxFiles: 0, maxTotalBytes: 0 });
+    expect(cfg.advisory).toEqual({ maxFiles: 0, maxTotalBytes: 0 });
   });
 });

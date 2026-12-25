@@ -5,11 +5,12 @@
  * and semantics as the Rust daemon's `quarantine.rs`, so a data directory
  * stays readable if either daemon is used):
  *
- * - `oversized`: a root whose bounded preflight walk exceeded
- *   `security.max_files` or the total-bytes cap (`security.max_total_bytes`, default 1 GiB). It stays
- *   quarantined until an explicit `POST /api/projects`,
- *   `POST /api/projects/reindex`, explicit CLI `add`/`init`, or removal clears
- *   it.
+ * - `oversized`: a root whose bounded preflight walk exceeded a hard cap:
+ *   an explicit `security.max_files` / `security.max_total_bytes` override
+ *   (0 disables) or, when unset, the hard ceiling (1,000,000 files / 64 GiB).
+ *   It stays quarantined until an explicit `POST /api/projects`,
+ *   `POST /api/projects/reindex`, `POST /api/projects/raise-limit`, explicit
+ *   CLI `add`/`init`, or removal clears it.
  * - `heap_pressure`: roots that were resident/indexing when the daemon shut
  *   down under heap pressure. The next startup excludes them from eager load
  *   so a memory-heavy project cannot drive a restart loop. A normal

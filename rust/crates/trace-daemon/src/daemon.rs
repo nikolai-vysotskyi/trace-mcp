@@ -269,6 +269,8 @@ struct ProjectIndexConfig {
     ignored_dirs: Vec<String>,
     max_file_bytes: u64,
     limits: trace_index::RepoLimits,
+    /// Advisory thresholds (0 = explicit override, no warning).
+    advisory: trace_index::RepoLimits,
     /// Compiled include/exclude/ignore filter shared by preflight, indexing
     /// and the watcher.
     filter: Arc<trace_index::PathFilter>,
@@ -289,6 +291,10 @@ impl Default for ProjectIndexConfig {
                 .collect(),
             max_file_bytes: trace_config::config::DEFAULT_MAX_FILE_SIZE_BYTES,
             limits: trace_index::RepoLimits {
+                max_files: trace_config::config::HARD_MAX_FILES,
+                max_total_bytes: trace_config::config::HARD_MAX_TOTAL_BYTES,
+            },
+            advisory: trace_index::RepoLimits {
                 max_files: trace_config::config::DEFAULT_MAX_FILES,
                 max_total_bytes: trace_config::config::DEFAULT_MAX_TOTAL_BYTES,
             },
@@ -445,6 +451,9 @@ pub struct ProjectRuntime {
     /// (`persist: false` in TS). Not restored on restart; re-resolved from
     /// topology.db on the next MCP connect.
     pub read_mostly: bool,
+    /// Non-fatal preflight warning when the root exceeded an advisory default
+    /// but fit the effective hard cap.
+    warning: Mutex<Option<String>>,
 }
 
 impl ProjectRuntime {
@@ -461,6 +470,7 @@ impl ProjectRuntime {
             last_accessed_ms: AtomicU64::new(now_ms()),
             indexing_started_ms: AtomicU64::new(now_ms()),
             read_mostly,
+            warning: Mutex::new(None),
         }
     }
 
@@ -469,6 +479,18 @@ impl ProjectRuntime {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Advisory preflight warning for this runtime, if any.
+    pub fn warning(&self) -> Option<String> {
+        self.warning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn set_warning(&self, warning: Option<String>) {
+        *self.warning.lock().unwrap_or_else(|e| e.into_inner()) = warning;
     }
 
     fn status_and_revision(&self) -> (ProjectStatus, u64) {
@@ -1195,6 +1217,10 @@ impl State {
                         max_files: config.security_max_files,
                         max_total_bytes: config.security_max_total_bytes,
                     },
+                    advisory: trace_index::RepoLimits {
+                        max_files: config.advisory_max_files(),
+                        max_total_bytes: config.advisory_max_total_bytes(),
+                    },
                     filter: Arc::new(filter),
                     descendant_exclude_globs: descendant_exclude,
                 }
@@ -1234,21 +1260,31 @@ impl State {
     /// Bounded preflight walk: returns the first limit breach (`max_files` /
     /// total bytes) before any DB is opened or a watcher is started. `cancel`
     /// lets a project removal abort the walk over a huge root promptly.
+    pub(crate) fn preflight_limit_check(
+        &self,
+        root: &str,
+        cancel: Option<&trace_index::CancelToken>,
+    ) -> Result<trace_index::RepoLimitCheck, trace_core::TraceError> {
+        let cfg = self.index_config_for(root);
+        trace_index::check_repo_limits_with_filter_policy_cancel(
+            Path::new(root),
+            &cfg.ignored_dirs,
+            cfg.max_file_bytes,
+            trace_index::RepoLimitPolicy {
+                limits: cfg.limits,
+                advisory: cfg.advisory,
+            },
+            Some(cfg.filter.as_ref()),
+            cancel,
+        )
+    }
+
     pub(crate) fn preflight_limit_breach(
         &self,
         root: &str,
         cancel: Option<&trace_index::CancelToken>,
     ) -> Result<Option<trace_index::LimitBreach>, trace_core::TraceError> {
-        let cfg = self.index_config_for(root);
-        let check = trace_index::check_repo_limits_with_filter_cancel(
-            Path::new(root),
-            &cfg.ignored_dirs,
-            cfg.max_file_bytes,
-            cfg.limits,
-            Some(cfg.filter.as_ref()),
-            cancel,
-        )?;
-        Ok(check.breach)
+        Ok(self.preflight_limit_check(root, cancel)?.breach)
     }
 
     /// Normalised runtime key for `root`, resolving registry aliases.
@@ -1506,27 +1542,37 @@ impl State {
             return;
         }
         // Bounded preflight: quarantine oversized roots before opening their
-        // DB or starting a watcher, so a 10k+ file tree is never half-indexed
-        // and never retried on every boot.
-        match self.preflight_limit_breach(&runtime.root, Some(&runtime.cancel)) {
-            Ok(Some(breach)) => {
-                let message = breach.message();
-                eprintln!(
-                    "trace-daemon: quarantining oversized project {}: {message}",
-                    runtime.root
-                );
-                self.quarantine.quarantine(
-                    &runtime.root,
-                    crate::quarantine::QuarantineReason::Oversized,
-                    &message,
-                );
-                self.stop_project_watch(&runtime.root);
-                let status = format!("Project quarantined: {message}");
-                runtime.set_status(ProjectStatus::Error(status.clone()));
-                self.broadcast_project_status(&runtime.root, "error", Some(&status));
-                return;
+        // DB or starting a watcher; a root above an advisory default but under
+        // the hard ceiling indexes with a warning instead.
+        match self.preflight_limit_check(&runtime.root, Some(&runtime.cancel)) {
+            Ok(check) => {
+                if let Some(breach) = check.breach {
+                    let message = breach.message();
+                    eprintln!(
+                        "trace-daemon: quarantining oversized project {}: {message}",
+                        runtime.root
+                    );
+                    self.quarantine.quarantine(
+                        &runtime.root,
+                        crate::quarantine::QuarantineReason::Oversized,
+                        &message,
+                    );
+                    self.stop_project_watch(&runtime.root);
+                    runtime.set_warning(None);
+                    let status = format!("Project quarantined: {message}");
+                    runtime.set_status(ProjectStatus::Error(status.clone()));
+                    self.broadcast_project_status(&runtime.root, "error", Some(&status));
+                    return;
+                }
+                if let Some(warning) = check.warning {
+                    eprintln!(
+                        "trace-daemon: warning: {}: {}",
+                        runtime.root,
+                        warning.message()
+                    );
+                }
+                runtime.set_warning(check.warning.map(|w| w.message()));
             }
-            Ok(None) => {}
             Err(err) => {
                 let message = err.to_string();
                 eprintln!(
@@ -2191,25 +2237,28 @@ impl State {
         else {
             return;
         };
-        match self.preflight_limit_breach(&runtime.root, Some(&runtime.cancel)) {
-            Ok(Some(breach)) => {
-                let message = breach.message();
-                eprintln!(
-                    "trace-daemon: quarantining oversized project {} on reconcile: {message}",
-                    runtime.root
-                );
-                self.quarantine.quarantine(
-                    &runtime.root,
-                    crate::quarantine::QuarantineReason::Oversized,
-                    &message,
-                );
-                self.stop_project_watch(&runtime.root);
-                let status = format!("Project quarantined: {message}");
-                runtime.set_status(ProjectStatus::Error(status.clone()));
-                self.broadcast_project_status(&runtime.root, "error", Some(&status));
-                return;
+        match self.preflight_limit_check(&runtime.root, Some(&runtime.cancel)) {
+            Ok(check) => {
+                if let Some(breach) = check.breach {
+                    let message = breach.message();
+                    eprintln!(
+                        "trace-daemon: quarantining oversized project {} on reconcile: {message}",
+                        runtime.root
+                    );
+                    self.quarantine.quarantine(
+                        &runtime.root,
+                        crate::quarantine::QuarantineReason::Oversized,
+                        &message,
+                    );
+                    self.stop_project_watch(&runtime.root);
+                    runtime.set_warning(None);
+                    let status = format!("Project quarantined: {message}");
+                    runtime.set_status(ProjectStatus::Error(status.clone()));
+                    self.broadcast_project_status(&runtime.root, "error", Some(&status));
+                    return;
+                }
+                runtime.set_warning(check.warning.map(|w| w.message()));
             }
-            Ok(None) => {}
             Err(err) => {
                 let message = err.to_string();
                 runtime.set_status(ProjectStatus::Error(message.clone()));
@@ -3948,12 +3997,17 @@ mod tests {
         assert!(cfg.filter.allows_file("packages/a/src/keep.ts"));
         assert!(!cfg.filter.allows_file("packages/a/sub/owned.ts"));
         assert!(!cfg.filter.allows_file("other/lib.ts"));
+        assert_eq!(cfg.limits.max_files, trace_config::config::HARD_MAX_FILES);
         assert_eq!(
-            cfg.limits.max_files,
+            cfg.limits.max_total_bytes,
+            trace_config::config::HARD_MAX_TOTAL_BYTES
+        );
+        assert_eq!(
+            cfg.advisory.max_files,
             trace_config::config::DEFAULT_MAX_FILES
         );
         assert_eq!(
-            cfg.limits.max_total_bytes,
+            cfg.advisory.max_total_bytes,
             trace_config::config::DEFAULT_MAX_TOTAL_BYTES
         );
     }

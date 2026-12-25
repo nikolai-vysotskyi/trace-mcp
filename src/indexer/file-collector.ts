@@ -26,7 +26,7 @@ export interface FileCollectorParams {
    * (TRA-468). Same matcher, same stack, one behavior.
    */
   gitignore?: GitignoreMatcher | undefined;
-  /** Overridable for tests; defaults to 10_000 (IndexingPipeline.DEFAULT_MAX_FILES). */
+  // Overridable for tests; defaults to the unlimited default (0 = no cap).
   maxFiles: number;
   /**
    * Whether to log a warning when `maxFiles` is exceeded.
@@ -184,7 +184,7 @@ export async function collectFiles(params: FileCollectorParams): Promise<Collect
       for await (const entry of deepStream) {
         deepFound++;
         if (deepFound % 256 === 0) await yieldToEventLoopFair();
-        if (deepEntries.length < maxFiles) {
+        if (maxFiles <= 0 || deepEntries.length < maxFiles) {
           deepEntries.push(entry as string);
         } else {
           deepTruncated = true;
@@ -237,22 +237,23 @@ export async function collectFiles(params: FileCollectorParams): Promise<Collect
   // coverage reconcile drift loops.
   entries.sort((a, b) => a.localeCompare(b));
 
-  if (entries.length > maxFiles || deepTruncated) {
+  if ((maxFiles > 0 && entries.length > maxFiles) || deepTruncated) {
+    const limit = maxFiles > 0 ? maxFiles : entries.length;
     if (params.warnOnTruncate !== false) {
       logger.warn(
         {
           projectRoot: rootPath,
           found: deepTruncated ? deepFound : entries.length,
-          limit: maxFiles,
+          limit,
         },
         'File count exceeds limit — truncating. Increase security.max_files to index more.',
       );
     }
     return {
-      files: entries.slice(0, maxFiles),
+      files: maxFiles > 0 ? entries.slice(0, maxFiles) : entries,
       truncated: true,
       found: deepTruncated ? deepFound : entries.length,
-      limit: maxFiles,
+      limit,
     };
   }
 

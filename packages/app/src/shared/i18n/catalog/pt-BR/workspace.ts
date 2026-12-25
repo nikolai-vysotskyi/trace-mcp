@@ -106,6 +106,7 @@ export const workspace = {
 
   openProject: 'Abrir {{name}}',
   reindexProject: 'Reindexar {{name}}',
+  raiseLimitAndIndex: 'Aumentar limite e indexar',
   removeProjectFrom: 'Remover {{name}} do painel',
   reindex: 'Reindexar',
   copyPath: 'Copiar caminho',

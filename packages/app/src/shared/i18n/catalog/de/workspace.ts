@@ -106,6 +106,7 @@ export const workspace = {
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: '{{name}} öffnen',
   reindexProject: '{{name}} neu indexieren',
+  raiseLimitAndIndex: 'Limit erhöhen und indexieren',
   removeProjectFrom: '{{name}} aus dem Dashboard entfernen',
   reindex: 'Neu indexieren',
   copyPath: 'Pfad kopieren',

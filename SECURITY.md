@@ -76,9 +76,9 @@ To completely exclude `.env` files from indexing (including metadata extraction)
 
 ## File Count Limit
 
-* **Default maximum:** 10,000 files per indexing run (configurable via `security.max_files` in config).
-* When the limit is exceeded, files are truncated with a warning — prevents runaway indexing in extremely large repositories or monorepos.
-* Can be overridden for large projects that genuinely need more files indexed.
+* **Advisory default:** 100,000 files per indexing run (configurable via `security.max_files` in config). Above it, indexing continues under the hard ceiling with a warning.
+* **Hard ceiling:** 1,000,000 files when `security.max_files` is unset; an explicit `security.max_files` value is the hard cap, and `0` disables the check. A root over the hard cap is quarantined instead of half-indexed — prevents runaway indexing in extremely large repositories or monorepos.
+* Can be overridden per project, or raised from a quarantine with the app's one-click **Raise limit and index** action (`POST /api/projects/raise-limit`).
 
 ---
 
@@ -477,7 +477,7 @@ If you discover a security vulnerability, please report it responsibly:
 | `.gitignore` content gating | Always enabled | No |
 | Binary file detection | Null-byte scan (8 KB) | No |
 | File size limit | 1 MB | Yes (`security.max_file_size_bytes`) |
-| File count limit | 10,000 files | Yes (`security.max_files`) |
+| File count limit | 100,000 advisory / 1,000,000 hard | Yes (`security.max_files`; `0` disables) |
 | Artisan command whitelist | 3 read-only commands | No |
 | Secret pattern detection | 7 regex patterns | Yes (`security.secret_patterns`) |
 | SQLite WAL mode | Always enabled | No |

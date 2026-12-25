@@ -24,6 +24,7 @@ import {
 } from './global.js';
 import { logger } from './logger.js';
 import { isDangerousProjectRoot } from './dangerous-root.js';
+import { PROJECT_LOCAL_DIRNAME } from './shared/paths.js';
 import { isEphemeralProjectRoot, listProjects } from './registry.js';
 import { acquireLock, type LockHandle, LockError, releaseLock } from './utils/pid-lock.js';
 import { atomicWriteString } from './utils/atomic-write.js';
@@ -172,6 +173,134 @@ export function saveProjectConfigJsonc(projectRoot: string, config: Record<strin
       ...config,
     });
   });
+}
+
+/**
+ * Merge `patch` keys into a project's `security` section (`projects[<root>].security`),
+ * preserving sibling security keys, other section keys and comments. Backs the
+ * per-project "Raise limit and index" action.
+ */
+export function updateProjectSecurityJsonc(
+  projectRoot: string,
+  patch: Record<string, unknown>,
+): void {
+  ensureGlobalDirs();
+  withGlobalConfigLock(() => {
+    const existing = parse(readGlobalConfigText()) as
+      | { projects?: Record<string, Record<string, unknown>> }
+      | undefined;
+    const existingSection = existing?.projects?.[projectRoot] ?? {};
+    const existingSecurity =
+      existingSection.security && typeof existingSection.security === 'object'
+        ? (existingSection.security as Record<string, unknown>)
+        : {};
+    modifyGlobalConfigJsoncUnlocked(['projects', projectRoot], {
+      ...existingSection,
+      security: { ...existingSecurity, ...patch },
+    });
+  });
+}
+
+/** Local cosmiconfig search places, in the same order as `loadProjectConfigRaw`. */
+const LOCAL_PROJECT_CONFIG_PLACES = [
+  '.trace/.config.json',
+  '.trace.json',
+  `${PROJECT_LOCAL_DIRNAME}/.config.json`,
+  '.trace-mcp.json',
+  PROJECT_LOCAL_DIRNAME,
+  '.config/trace.json',
+  '.config/trace-mcp.json',
+  'package.json',
+] as const;
+
+function readJsoncFile(file: string): Record<string, unknown> | null {
+  try {
+    const parsed = parse(fs.readFileSync(file, 'utf-8')) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Locate the active local project config file, mirroring cosmiconfig's walk. */
+function findActiveLocalConfig(projectRoot: string): { file: string; prefix: string[] } | null {
+  let dir = path.resolve(projectRoot);
+  for (;;) {
+    for (const place of LOCAL_PROJECT_CONFIG_PLACES) {
+      const candidate = path.join(dir, place);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(candidate);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      if (place === 'package.json') {
+        const parsed = readJsoncFile(candidate);
+        const section = parsed?.['trace-mcp'];
+        if (section && typeof section === 'object' && !Array.isArray(section)) {
+          return { file: candidate, prefix: ['trace-mcp'] };
+        }
+        continue;
+      }
+      return { file: candidate, prefix: [] };
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/**
+ * Raise limits inside a project-local config (`.trace.json`,
+ * `.trace-mcp/.config.json`, package.json `trace-mcp`, ...) when it overrides
+ * `security.max_files` or `security.max_total_bytes` — otherwise the local
+ * file would keep winning over the global `projects[root].security` update.
+ * Returns true when the local file was edited.
+ */
+export function updateLocalProjectSecurityJsonc(
+  projectRoot: string,
+  patch: Record<string, unknown>,
+): boolean {
+  const found = findActiveLocalConfig(projectRoot);
+  if (!found) return false;
+  let text: string;
+  try {
+    text = fs.readFileSync(found.file, 'utf-8');
+  } catch {
+    return false;
+  }
+  const parsed = parse(text) as Record<string, unknown> | undefined;
+  let section: unknown = parsed;
+  for (const key of found.prefix) {
+    section =
+      section && typeof section === 'object' && !Array.isArray(section)
+        ? (section as Record<string, unknown>)[key]
+        : undefined;
+  }
+  const security =
+    section && typeof section === 'object' && !Array.isArray(section)
+      ? (section as Record<string, unknown>).security
+      : undefined;
+  if (!security || typeof security !== 'object' || Array.isArray(security)) return false;
+  const keys = Object.keys(patch).filter(
+    (key) => (security as Record<string, unknown>)[key] !== undefined,
+  );
+  if (keys.length === 0) return false;
+  let updated = text;
+  for (const key of keys) {
+    const edits = modify(updated, [...found.prefix, 'security', key], patch[key], FORMAT_OPTS);
+    if (edits.length > 0) updated = applyEdits(updated, edits);
+  }
+  if (updated === text) return false;
+  try {
+    atomicWriteString(found.file, updated);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Remove a per-project config section from the global config file (JSONC-safe). */

@@ -38,6 +38,7 @@ vi.mock('../useWorkspaceProjects', () => ({
     addProject: async () => {},
     removeProject: async () => {},
     reindexProject: async () => {},
+    raiseLimitProject: async () => {},
     reindexMany: async () => {},
     removeMany: async () => {},
     refresh: async () => {},

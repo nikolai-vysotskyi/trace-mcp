@@ -123,6 +123,7 @@ export const workspace = {
   // ── Row actions ─────────────────────────────────────────────────────────
   openProject: 'Open {{name}}',
   reindexProject: 'Re-index {{name}}',
+  raiseLimitAndIndex: 'Raise limit and index',
   removeProjectFrom: 'Remove {{name}} from the dashboard',
   reindex: 'Re-index',
   copyPath: 'Copy path',

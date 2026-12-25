@@ -50,6 +50,7 @@ export {
   pruneStaleProjects,
   resolveRegisteredAncestor,
   sweepEphemeralDbs,
+  updateLastIndexed,
 } from '../registry.js';
 export {
   findForbiddenSettingsChanges,
@@ -59,7 +60,16 @@ export {
   stripRedactedSettingsSecrets,
   validateConfigUpdate,
 } from '../config.js';
-export { saveGlobalSettingsJsonc } from '../config-jsonc.js';
+export {
+  saveGlobalSettingsJsonc,
+  updateLocalProjectSecurityJsonc,
+  updateProjectSecurityJsonc,
+} from '../config-jsonc.js';
+export {
+  raisedByteLimit,
+  raisedFileLimit,
+  resolveLimitPolicy,
+} from '../shared/limits.js';
 export {
   daemonTokenPath,
   ensureDaemonToken,
@@ -104,6 +114,7 @@ export {
 export { DecisionStore } from '../memory/decision-store.js';
 export { sweepOrphanedSessionDbs } from '../daemon/router/session-db.js';
 export { readIndexTruncation } from '../indexer/pipeline.js';
+export { IndexAbortedError } from '../indexer/index-abort.js';
 export { logger } from '../logger.js';
 export { ensureInitialized, warmUpGrammars } from '../parser/tree-sitter.js';
 export { checkBindHost, isLoopbackHost } from '../daemon/bind-host.js';

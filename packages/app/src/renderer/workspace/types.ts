@@ -98,6 +98,9 @@ export interface ProjectViewModel {
   /** Last error message from either source (daemon wins if both set). */
   error?: string;
 
+  /** Non-fatal preflight warning (large root indexed under the hard cap). */
+  warning?: string;
+
   /** Live indexing/embedding progress. Daemon-only. */
   progress?: ProgressSnapshot;
 
@@ -277,6 +280,7 @@ export function mergeIntoViewModel(
         liveStatus: p.status,
         progress: p.progress,
         error: p.error ?? existing.error,
+        warning: p.warning,
         inDaemon: true,
       });
     } else {
@@ -287,6 +291,7 @@ export function mergeIntoViewModel(
         displayStatus: liveCanonical,
         liveStatus: p.status,
         error: p.error,
+        warning: p.warning,
         progress: p.progress,
         lastIndexed: null,
         hasMetrics: false,
@@ -508,4 +513,15 @@ function basename(p: string): string {
   const trimmed = p.replace(/\/+$/, '');
   const idx = trimmed.lastIndexOf('/');
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+/**
+ * True when a project's daemon error is an indexing-limit / quarantine
+ * message that the "Raise limit and index" action can recover from.
+ */
+export function isProjectLimitError(error?: string): boolean {
+  if (!error) return false;
+  return /security\.max_files|security\.max_total_bytes|total-bytes cap|file count exceeds|repository size exceeds/i.test(
+    error,
+  );
 }

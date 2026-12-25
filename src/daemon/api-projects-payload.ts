@@ -28,6 +28,8 @@ export interface ApiProjectsResident {
   root: string;
   status: string;
   error?: string;
+  /** Non-fatal preflight notice (above advisory default, under hard cap). */
+  warning?: string;
 }
 
 export interface ApiProjectsRegistryEntry {
@@ -38,6 +40,8 @@ export interface ApiProjectsEntry {
   root: string;
   status: string;
   error?: string;
+  /** Non-fatal preflight notice (above advisory default, under hard cap). */
+  warning?: string;
   /**
    * Whether the project is currently resident in daemon memory.
    * `false` means "registered on disk, last-known status shown" — pair with
@@ -77,7 +81,13 @@ export function buildApiProjectsList(
           resident: false,
         };
       }
-      return { root: managed.root, status: managed.status, error: managed.error, resident: true };
+      return {
+        root: managed.root,
+        status: managed.status,
+        error: managed.error,
+        warning: managed.warning,
+        resident: true,
+      };
     }
     const blockReason = getBlockReason?.(entry.root);
     if (blockReason) {
@@ -94,6 +104,7 @@ export function buildApiProjectsList(
         root: managed.root,
         status: managed.status,
         error: managed.error,
+        warning: managed.warning,
         resident: true,
       });
     }
