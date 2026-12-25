@@ -61,4 +61,38 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'このバッテリーは trace-mcp 自身のコードベースを計測します。質問は trace-mcp のファイルとシンボルに関するもので、あなたのプロジェクトに関するものではありません。',
   publishedResults: '公開された結果を見る',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: '実行が選択されていません',
+  noSelectionSubtitle: '下の過去の実行を選ぶか、ベンチマークを実行してください。',
+  howMeasured: '測定方法',
+  methodExact:
+    'トークン数は正確です — 各モードが返したテキストを標準の GPT トークナイザーで数えており、文字数からの推定ではありません。',
+  methodBaseline:
+    'ベースラインはインデックスなしでディスクの生ファイルを読みます。プリセットは同梱の trace-mcp ツールを使います。サードパーティのサーバーは関与しません。',
+  methodSavings:
+    'トークン削減は両方のモードが回答した質問だけを比較します — 見逃した質問は削減として数えません。',
+  methodCost: 'コストはモードが返したトークン数にモデルの入力単価を掛けて計算します。',
+  tokensUnit: 'トークン',
+  notComparable: '比較不可',
+  statusAnswered: '回答済み',
+  statusMissed: '見逃し',
+  fileReads: 'ファイル読み取り',
+  missedDefault: '期待する回答が見つかりません',
+  missedQuestions: '見逃し: {{questions}}',
+  questionPromptSymbol: 'コードシンボル「{{query}}」を探す',
+  questionPromptFile: '「{{query}}」のファイルを探してコンテキストに含める',
+  questionPromptDecision: '「{{query}}」に一致する決定を思い出す',
+  questionsToggle: 'テストした {{count}} 問を見る',
+  headlineTool:
+    '{{arm}} は {{tokens}} トークンを返し（共通の質問ではファイル読み取りより {{ratio}} 倍少ない）、{{success}}/{{fixtures}} 問に回答しました。',
+  headlineToolNoBaseline:
+    '{{arm}} は {{tokens}} トークンを返し、{{success}}/{{fixtures}} 問に回答しました。',
+  headlineBaselineOnly: 'ファイル読み取りでは {{fixtures}} 問に {{tokens}} トークンを返しました。',
+  headlineNone: 'この実行ではどのモードも測定されませんでした。',
+  headlinePairedDetail:
+    '両方のモードが回答した {{count}} 問では {{armTokens}} 対 {{controlTokens}} トークンでした。',
+  costRowLabel: '${{price}}/M トークンでのコスト',
+  openFailed: 'その実行を開けませんでした',
+  exportFailed: '実行をエクスポートできませんでした',
 };

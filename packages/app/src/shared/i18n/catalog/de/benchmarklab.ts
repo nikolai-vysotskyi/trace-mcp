@@ -61,4 +61,39 @@ export const benchmarklab = {
   /* ── First-run clarity (UX audit) ── */
   scopeNote: 'Diese Testreihe misst trace-mcp am eigenen Code — die Fragen beziehen sich auf Dateien und Symbole von trace-mcp, nicht auf dein Projekt.',
   publishedResults: 'Veröffentlichte Ergebnisse ansehen',
+
+  /* ── Clearer, visual result presentation ── */
+  noSelectionTitle: 'Kein Lauf ausgewählt',
+  noSelectionSubtitle: 'Wählen Sie unten einen früheren Lauf oder starten Sie den Benchmark.',
+  howMeasured: 'So wird gemessen',
+  methodExact:
+    'Token-Zahlen sind exakt — der von jedem Modus zurückgegebene Text wird mit einem Standard-GPT-Tokenizer gezählt, nicht aus Zeichen geschätzt.',
+  methodBaseline:
+    'Die Baseline liest rohe Dateien direkt von der Platte ohne Index. Die Presets nutzen die ausgelieferten trace-mcp-Tools. Fremde Server sind nicht beteiligt.',
+  methodSavings:
+    'Die Token-Ersparnis vergleicht nur Fragen, die beide Modi beantwortet haben — eine verpasste Frage zählt nie als Ersparnis.',
+  methodCost:
+    'Die Kosten werden aus den zurückgegebenen Tokens eines Modus zum Eingabepreis des Modells berechnet.',
+  tokensUnit: 'Tokens',
+  notComparable: 'nicht vergleichbar',
+  statusAnswered: 'beantwortet',
+  statusMissed: 'verpasst',
+  fileReads: 'Datei-Lesevorgänge',
+  missedDefault: 'erwartete Antwort nicht gefunden',
+  missedQuestions: 'Verpasst: {{questions}}',
+  questionPromptSymbol: 'Codesymbol „{{query}}“ finden',
+  questionPromptFile: 'Datei für „{{query}}“ finden und in den Kontext aufnehmen',
+  questionPromptDecision: 'Passende Entscheidung zu „{{query}}“ abrufen',
+  questionsToggle: 'Die {{count}} getesteten Fragen ansehen',
+  headlineTool:
+    '{{arm}} lieferte {{tokens}} Tokens ({{ratio}}× weniger als Dateilesen bei gemeinsamen Fragen) — {{success}}/{{fixtures}} Fragen beantwortet.',
+  headlineToolNoBaseline:
+    '{{arm}} lieferte {{tokens}} Tokens — {{success}}/{{fixtures}} Fragen beantwortet.',
+  headlineBaselineOnly: 'Dateilesen lieferte {{tokens}} Tokens für {{fixtures}} Fragen.',
+  headlineNone: 'In diesem Lauf wurden keine Modi gemessen.',
+  headlinePairedDetail:
+    'Bei den {{count}} Fragen, die beide Modi beantwortet haben: {{armTokens}} gegenüber {{controlTokens}} Tokens.',
+  costRowLabel: 'Kosten bei ${{price}}/M Tokens',
+  openFailed: 'Dieser Lauf konnte nicht geöffnet werden',
+  exportFailed: 'Der Lauf konnte nicht exportiert werden',
 };
