@@ -777,13 +777,40 @@ is a `bash` + `jq` pipeline, so it is not available on Windows yet.
 
 | What | Where | Notes |
 |---|---|---|
-| MCP server entry | each detected client's native config | JSON, TOML, YAML, or an Orchestrator connector (`ao connector add trace -- <launcher> serve`) depending on the client — see [supported MCP clients](configuration.md#supported-mcp-clients) |
+| MCP server entry | each detected client's native config | JSON, JSONC, TOML, YAML, or an Orchestrator connector (`ao connector add trace -- <launcher> serve`) depending on the client — see [supported MCP clients](clients/index.md) for all 42 clients and their exact paths |
 | Tool routing block | `CLAUDE.md` / `AGENTS.md` | Only the block it generated; your own prose is not rewritten |
 | IDE rules file | `.cursor/rules/trace.mdc`, `.windsurfrules` | The Cursor and Windsurf equivalent of the routing block |
 | Lifecycle hooks | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd` | Inject decision memory across the session lifecycle instead of waiting for the agent to ask |
 | Reindex hook | `PostToolUse` on `Edit|Write|MultiEdit` | Keeps the graph current as the agent edits |
 | Precompact hook | `PreCompact` | Injects the session snapshot into the compacted context, so a compaction does not lose the thread |
 | Allowlist and matcher rewrites | `settings.json`, `settings.local.json` | Renaming `trace-mcp` → `trace` also renames the tool prefix a hook matcher or permission entry references |
+
+### Which clients get an MCP entry
+
+The client table lives in one place
+(`packages/app/src/shared/mcp-detector-registry.ts`) and drives `trace-mcp init`,
+`trace-mcp clients`, the desktop app's MCP Clients tab and the detector. The
+full per-client paths and formats are on the
+[supported MCP clients page](clients/index.md).
+
+- **Automatic clients** — trace-mcp writes the client's own config file and
+  removes both `trace` and the legacy `trace-mcp` key on Disconnect. This
+  includes Claude Code, Claw Code, Claude Desktop, Cursor, Windsurf, Continue,
+  Junie, Codex, Hermes Agent, AMP, Factory Droid, Cline, KiloCode, Antigravity,
+  MiniMax Code, Zed, Kimi Code CLI, OpenCode, Orchestrator, Qwen Code, GitHub
+  Copilot CLI, Kiro, Auggie, Devin CLI, OMP, Pi, Command Code, Roo Code,
+  Amazon Q Developer CLI, MiMo Code, Grok CLI, Mistral Vibe, Goose, Crush,
+  Muse Code, and Trae's project file (.trae/mcp.json).
+- **Manual-only clients** — JetBrains AI Assistant, Warp, Trae's global setup,
+  Aider, OpenHands, Gemini CLI (deprecated in favour of Antigravity, TRA-1931)
+  and Docker Agent have no writable config file trace-mcp can safely own. The
+  desktop app shows these rows with **Set up manually…** and a copyable command
+  or snippet; the CLI reports them as `unmanageable` and never invents a file
+  or pretends to have written one.
+- **Project vs global** — global entries carry no `cwd` (TRA-501); project
+  entries are written where the client's documented project file lives
+  (`.mcp.json`, `.cursor/mcp.json`, `.trae/mcp.json`, `.grok/config.toml`,
+  `.vibe/config.toml`, `.roo/mcp.json`, and so on).
 
 Three enforcement tiers pick how much of this you get: **Base** is the
 instruction block alone, **Standard** adds the guard hooks, **Max** adds the
@@ -1127,7 +1154,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-20</time>
+<time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/what-trace-init-installs.html">What trace init installs — guard hooks, Read/Bash mirrors and client config</a></h3>
 <p class="article-card-desc">What trace init writes to your machine and how to audit it: guard hooks, opt-in Read/Bash mirrors, the routing block, client config, tweakcc tiers.</p>
