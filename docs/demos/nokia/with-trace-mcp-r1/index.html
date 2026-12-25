@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nokia 3310 — Змейка, SMS и рингтон</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="phone">
+    <div class="earpiece"></div>
+    <div class="brand">NOKIA</div>
+
+    <div class="screen-bezel">
+      <canvas id="screen" width="84" height="48" aria-label="Экран Nokia 3310"></canvas>
+    </div>
+
+    <div class="nav-row">
+      <button class="key soft-key" data-key="soft-left" type="button">Меню</button>
+      <div class="rocker">
+        <button class="key rocker-key" data-key="up" type="button" aria-label="Вверх">▲</button>
+        <button class="key rocker-key" data-key="down" type="button" aria-label="Вниз">▼</button>
+      </div>
+      <button class="key soft-key" data-key="soft-right" type="button" aria-label="Назад">C</button>
+    </div>
+
+    <div class="keypad">
+      <button class="key num-key" data-key="1" type="button"><span class="digit">1</span><span class="letters">.,</span></button>
+      <button class="key num-key" data-key="2" type="button"><span class="digit">2</span><span class="letters">abc</span></button>
+      <button class="key num-key" data-key="3" type="button"><span class="digit">3</span><span class="letters">def</span></button>
+
+      <button class="key num-key" data-key="4" type="button"><span class="digit">4</span><span class="letters">ghi</span></button>
+      <button class="key num-key" data-key="5" type="button"><span class="digit">5</span><span class="letters">jkl</span></button>
+      <button class="key num-key" data-key="6" type="button"><span class="digit">6</span><span class="letters">mno</span></button>
+
+      <button class="key num-key" data-key="7" type="button"><span class="digit">7</span><span class="letters">pqrs</span></button>
+      <button class="key num-key" data-key="8" type="button"><span class="digit">8</span><span class="letters">tuv</span></button>
+      <button class="key num-key" data-key="9" type="button"><span class="digit">9</span><span class="letters">wxyz</span></button>
+
+      <button class="key num-key" data-key="*" type="button"><span class="digit">*</span><span class="letters">+</span></button>
+      <button class="key num-key" data-key="0" type="button"><span class="digit">0</span><span class="letters">␣</span></button>
+      <button class="key num-key" data-key="#" type="button"><span class="digit">#</span><span class="letters">⇧</span></button>
+    </div>
+  </div>
+
+  <aside class="hint">
+    <h1>NOKIA 3310</h1>
+    <p><b>Меню</b> — левая софт-клавиша (или <kbd>Enter</kbd>).<br>
+       Навигация — <kbd>▲</kbd> / <kbd>▼</kbd> или <kbd>2</kbd> / <kbd>8</kbd>.<br>
+       Назад — <kbd>C</kbd> (<kbd>Esc</kbd> или <kbd>Backspace</kbd>).</p>
+    <p><b>Змейка:</b> управление <kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <kbd>8</kbd> или стрелками,
+       старт — <kbd>5</kbd>.</p>
+    <p><b>SMS:</b> многократное нажатие цифры перебирает буквы, <kbd>#</kbd> меняет раскладку
+       (АБВ / ABC), <kbd>0</kbd> — пробел. Можно печатать прямо с клавиатуры.</p>
+    <p><b>Рингтон:</b> <kbd>5</kbd> — играть / стоп. На экране — спектр сигнала и текущая нота.</p>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>
