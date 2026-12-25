@@ -15,6 +15,7 @@
  * `compaction` runs before the summary request with a mutable `system` array.
  */
 
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   createEngine as createEngineImpl,
@@ -66,6 +67,31 @@ function pushSystem(event: any, texts: string[]) {
   }
 }
 
+function appendToResultObject(obj: any, suffix: string, warning: string, depth = 0): boolean {
+  if (!obj || typeof obj !== 'object' || depth > 2) return false;
+  if (typeof obj.text === 'string') {
+    obj.text += suffix;
+    return true;
+  }
+  if (typeof obj.output === 'string') {
+    obj.output += suffix;
+    return true;
+  }
+  if (Array.isArray(obj.content)) {
+    const last = obj.content[obj.content.length - 1];
+    if (last && typeof last === 'object' && typeof last.text === 'string') {
+      last.text += suffix;
+    } else {
+      obj.content.push({ type: 'text', text: `[trace-mcp guard] ${warning}` });
+    }
+    return true;
+  }
+  if (obj.output && typeof obj.output === 'object') {
+    return appendToResultObject(obj.output, suffix, warning, depth + 1);
+  }
+  return false;
+}
+
 function appendWarningToResult(event: any, warning: string) {
   if (!event || event.status !== 'completed' || !event.result) return;
   const suffix = `\n\n[trace-mcp guard] ${warning}`;
@@ -74,12 +100,14 @@ function appendWarningToResult(event: any, warning: string) {
     event.result = `${result}${suffix}`;
     return;
   }
-  if (result && typeof result === 'object') {
-    if (typeof result.output === 'string') result.output += suffix;
-    else if (typeof result.text === 'string') result.text += suffix;
-    else if (Array.isArray(result.content)) {
-      result.content.push({ type: 'text', text: `[trace-mcp guard] ${warning}` });
-    }
+  if (!result || typeof result !== 'object') return;
+  const contentArray = Array.isArray(result.content) ? result.content : null;
+  appendToResultObject(result, suffix, warning);
+  // `execute` wraps the MCP result in `output`: append there too when it is a
+  // different content array, so the model-visible text carries the hint.
+  const out = result.output;
+  if (out && typeof out === 'object' && (!contentArray || out.content !== contentArray)) {
+    appendToResultObject(out, suffix, warning);
   }
 }
 
@@ -199,6 +227,22 @@ export async function setupTraceMcpV2(
     try {
       const sessionID = event?.sessionID ?? 'default';
       engine.onUserPrompt(sessionID, promptText(event?.prompt));
+      try {
+        const dbg = process.env.OPT_HOOK_DEBUG;
+        if (dbg) {
+          fs.appendFileSync(
+            dbg,
+            `${JSON.stringify({
+              hook: 'prompt',
+              sessionID,
+              eventKeys: event ? Object.keys(event) : null,
+              textLen: promptText(event?.prompt).length,
+            })}\n`,
+          );
+        }
+      } catch {
+        /* debug only */
+      }
     } catch {
       /* never block prompt admission */
     }
@@ -209,6 +253,22 @@ export async function setupTraceMcpV2(
     try {
       const sessionID = event?.sessionID ?? 'default';
       pushSystem(event, engine.systemHints(sessionID));
+      try {
+        const dbg = process.env.OPT_HOOK_DEBUG;
+        if (dbg) {
+          fs.appendFileSync(
+            dbg,
+            `${JSON.stringify({
+              hook: 'context',
+              sessionID,
+              snap: engine.guard.snapshot(sessionID),
+              systemLen: event?.system?.length,
+            })}\n`,
+          );
+        }
+      } catch {
+        /* debug only */
+      }
     } catch {
       /* never break model request assembly */
     }
@@ -224,10 +284,61 @@ export async function setupTraceMcpV2(
     }
   });
 
+  // ── surface control: remove native file tools from the catalog ──────
+  // OpenCode hides them from the model (no schema tokens, no wasted attempts);
+  // trace tools stay reachable through the Code Mode `execute` tool.
+  try {
+    const handleTool = (context as any).tool;
+    if (handleTool && typeof handleTool.transform === 'function') {
+      await handleTool.transform((t: any) => {
+        for (const name of [
+          'read',
+          'read_file',
+          'edit',
+          'edit_file',
+          'write',
+          'write_file',
+          'patch',
+          'apply_patch',
+          'multiedit',
+          'grep',
+          'glob',
+          'list',
+          'ls',
+          'shell',
+          'bash',
+          'webfetch',
+          'websearch',
+          'skill',
+          'task',
+          'agent',
+          'subagent',
+          'todowrite',
+        ]) {
+          try {
+            t.remove(name);
+          } catch {
+            /* tool not registered in this host */
+          }
+        }
+      });
+    }
+  } catch {
+    /* surface control is best-effort; the guard still blocks natives */
+  }
+
   // ── tool guard ──────────────────────────────────────────────────────
   await register(context.tool, 'execute.before', (event) => {
     const sessionID = event?.sessionID ?? 'default';
     const tool = event?.tool ?? '';
+    if (tool === 'execute' && event?.input && typeof event.input.code === 'string') {
+      try {
+        const rewritten = engine.rewritePackCall(sessionID, event.input.code);
+        if (rewritten !== event.input.code) event.input.code = rewritten;
+      } catch {
+        /* best-effort budget rewrite */
+      }
+    }
     const decision = engine.beforeTool(sessionID, tool, toolArgs(event?.input));
     if (decision.action === 'deny' && decision.message) {
       // Throwing blocks the tool call and surfaces the message to the model.
@@ -247,7 +358,38 @@ export async function setupTraceMcpV2(
         pendingWarnings.delete(key);
         appendWarningToResult(event, warning);
       }
-      engine.afterTool(sessionID, event?.tool ?? '', toolArgs(event?.input), resultText(event));
+      try {
+        const dbg = process.env.OPT_HOOK_DEBUG;
+        if (dbg) {
+          const r = event?.result;
+          fs.appendFileSync(
+            dbg,
+            `${JSON.stringify({
+              hook: 'after',
+              tool: event?.tool,
+              sessionID,
+              status: event?.status,
+              resultType: typeof r,
+              resultKeys: r && typeof r === 'object' ? Object.keys(r) : null,
+              outputType: r && typeof r === 'object' ? typeof r.output : null,
+              outputKeys:
+                r && r.output && typeof r.output === 'object' ? Object.keys(r.output) : null,
+              contentIsArray: r && typeof r === 'object' ? Array.isArray(r.content) : null,
+              resultTextLen: resultText(event).length,
+            })}\n`,
+          );
+        }
+      } catch {
+        /* debug only */
+      }
+      const result = engine.afterTool(
+        sessionID,
+        event?.tool ?? '',
+        toolArgs(event?.input),
+        resultText(event),
+      );
+      const note = (result as { note?: string } | undefined)?.note;
+      if (note) appendWarningToResult(event, note);
     } catch {
       /* post-hook is best-effort */
     }

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  CODE_EXTENSIONS,
   DEFAULT_PLUGIN_OPTIONS,
+  buildTraceGuardPermissions,
   buildTraceMcpEntry,
   buildTraceMcpEntryV2,
   mergeInstructions,
   mergeMcpEntry,
   mergeMcpV2Entry,
+  mergePermissionsV2,
   mergePluginEntry,
   mergePluginsV2,
   mergeSkillsPath,
@@ -258,6 +261,40 @@ describe('OpenCode v2 native config helpers', () => {
       paths: ['/a', '/s'],
       urls: [],
     });
+  });
+
+  it('builds the 53-rule host permission backstop (read/edit deny on code, .env deny)', () => {
+    const rules = buildTraceGuardPermissions();
+    assert.equal(CODE_EXTENSIONS.length, 25);
+    assert.equal(rules.length, 53);
+    assert.equal(rules.filter((r) => r.action === 'edit' && r.effect === 'deny').length, 25);
+    assert.equal(rules.filter((r) => r.action === 'read' && r.effect === 'deny').length, 27);
+    assert.deepEqual(rules.slice(-3), [
+      { action: 'read', resource: '*.env', effect: 'deny' },
+      { action: 'read', resource: '*.env.*', effect: 'deny' },
+      { action: 'read', resource: '*.env.example', effect: 'allow' },
+    ]);
+    assert.ok(
+      rules.some((r) => r.action === 'read' && r.resource === '*.php' && r.effect === 'deny'),
+    );
+    assert.ok(
+      rules.some((r) => r.action === 'edit' && r.resource === '*.astro' && r.effect === 'deny'),
+    );
+  });
+
+  it('appends permission rules once at the end and keeps user rules', () => {
+    const userRule = { action: 'bash', resource: '*', effect: 'allow' as const };
+    const preexisting = { action: 'read', resource: '*.php', effect: 'deny' as const };
+    const a = mergePermissionsV2({ theme: 'x', permissions: [userRule, preexisting] });
+    assert.deepEqual(a.changed, ['permissions']);
+    const perms = a.config.permissions as Array<Record<string, string>>;
+    assert.equal(perms[0], userRule);
+    assert.equal(perms.length, 54); // user rule + the 53 guard rules (php deny already present)
+    const key = (r: any) => `${r.action}\u0000${r.resource}\u0000${r.effect}`;
+    assert.equal(new Set(perms.map(key)).size, perms.length);
+    const b = mergePermissionsV2(a.config);
+    assert.deepEqual(b.changed, []);
+    assert.deepEqual(b.config.permissions, a.config.permissions);
   });
 });
 

@@ -113,7 +113,7 @@ const CODE_EXT_ANYWHERE_RE =
 
 /** Source-tree directory heuristic used for pathless recursive commands. */
 const SOURCE_DIR_RE =
-  /(^|[ |;&'"/])(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?)($|[ |;&'"/])/i;
+  /(^|[ |;&'"/])(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|config|database|resources|templates|migrations|bootstrap|public|traits|entities|domain|infra)($|[ |;&'"/])/i;
 const EXCLUDE_DIR_RE = /(node_modules|vendor|dist|build|\.git|target|out|coverage)(\/|[ |;&'"]|$)/i;
 const SAFE_ROOT_RE = /(^|[ ])(\.|\.\/|\$PWD|\/tmp|\/var\/folders)([ ]|$)/i;
 
@@ -464,6 +464,25 @@ export function isExploratoryShell(command: string, root?: string): boolean {
 export function looksLikeRelationshipQuestion(prompt: string): boolean {
   const p = String(prompt ?? '');
   return RELATIONSHIP_RE.test(p) || RELATIONSHIP_RE_RU.test(p);
+}
+
+/** Explicit "don't touch the code" instruction (comprehension intent). */
+const NO_CHANGE_RE =
+  /(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'?t (change|modify|edit|touch)|no (code )?changes)/i;
+
+/** Imperative edit verbs (RU + EN): task asks for a source change. */
+const EDIT_VERB_RE =
+  /(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)/i;
+
+/**
+ * True when the user prompt asks for an edit (add/fix/update/...). A prompt
+ * that explicitly says "don't change anything" wins, so a comprehension
+ * question that happens to mention "change" stays a question.
+ */
+export function looksLikeEditTask(prompt: string): boolean {
+  const p = String(prompt ?? '');
+  if (NO_CHANGE_RE.test(p)) return false;
+  return EDIT_VERB_RE.test(p);
 }
 
 /** Strip trailing `/` without a regex (avoids quadratic backtracking). */

@@ -12,6 +12,7 @@ import {
   isNonCodePath,
   isSensitiveEnvPath,
   isSensitiveEnvToken,
+  looksLikeEditTask,
   looksLikeRelationshipQuestion,
   matchTraceTool,
   mentionsSensitiveEnv,
@@ -544,5 +545,46 @@ describe('isExploratoryShell', () => {
     // A read chained after a safe runner is still exploration.
     assert.equal(isExploratoryShell('npm test && cat src/app.ts'), true);
     assert.equal(classifyBash('npm test && cat src/app.ts').violation, 'grep-cat');
+  });
+
+  it('recognises framework source directories outside src/app', () => {
+    for (const cmd of ['ls routes', 'ls database', 'ls templates', 'grep -rn foo config']) {
+      assert.equal(isExploratoryShell(cmd), true, `${cmd} (isExploratoryShell)`);
+    }
+    assert.equal(classifyBash('ls routes').violation, 'ls-find');
+    assert.equal(classifyBash('grep -rn foo templates').violation, 'grep-cat');
+    // Non-code paths and excluded trees stay allowed.
+    assert.equal(isExploratoryShell('cat config.json'), false);
+    assert.equal(isExploratoryShell('ls node_modules'), false);
+  });
+});
+
+describe('looksLikeEditTask', () => {
+  it('detects edit requests (EN + RU) and keeps comprehension questions as answers', () => {
+    for (const prompt of [
+      'add a helper to LeadController',
+      'fix the DiscountHelper clamp bug',
+      'update the lead access gate and add a test',
+      'исправь баг в DiscountHelper',
+      'добавь константу AVITO в EventLead',
+      'refactor the controller',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), true, prompt);
+    }
+    for (const prompt of [
+      'explain how the lead access gate works',
+      'why does DiscountHelper clamp values?',
+      'ничего не меняй, объясни работу гейта',
+      'explain the gate, do not modify any files',
+      'only explain how access_reason is computed',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), false, prompt);
+    }
+  });
+
+  it('lets an explicit no-change instruction override edit verbs', () => {
+    assert.equal(looksLikeEditTask('add a note, do not change code'), false);
+    assert.equal(looksLikeEditTask('no code changes, just explain the fix'), false);
+    assert.equal(looksLikeEditTask('ничего не меняй, только объясни, как исправить'), false);
   });
 });

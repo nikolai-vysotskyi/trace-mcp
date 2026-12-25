@@ -598,7 +598,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
       JSON.stringify({ ok: true, applied: true, next: 'done' }),
     );
     assert.equal(guard.snapshot('s1')?.verifyApplied, true);
-    assert.match(guard.consumeGuidance('s1').join('\n'), /verify_patch already applied/);
+    assert.match(guard.consumeGuidance('s1').join('\n'), /verify_patch applied/);
 
     const postRead = read();
     assert.equal(postRead.action, 'deny');
@@ -664,6 +664,133 @@ describe('guard: hard routing for edits and post-apply stop', () => {
       '{"ok":false,"applied":false,"errors":[{"message":"x"}]}',
     );
     assert.equal(guard.snapshot('s1')?.verifyApplied, false);
+  });
+
+  it('persists the pack budget: 4000 for small edits, 8000 for comprehension and test/feature edits', () => {
+    const { guard } = makeGuard();
+    guard.onPrompt('s1', 'add a helper to src/app.ts');
+    assert.equal(guard.snapshot('s1')?.editIntent, true);
+    assert.equal(guard.snapshot('s1')?.packBudget, 4000);
+
+    guard.onPrompt('s1', 'add a feature test for the lead access gate');
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+
+    guard.onPrompt('s1', 'explain how the lead access gate works');
+    assert.equal(guard.snapshot('s1')?.editIntent, false);
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+
+    // Explicit no-change instructions win over edit verbs.
+    guard.onPrompt('s1', 'add a helper but do not change files, only explain');
+    assert.equal(guard.snapshot('s1')?.editIntent, false);
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+  });
+
+  it('stops comprehension sessions after a pack returns a packId', () => {
+    const { guard } = makeGuard({ stopAfterPack: true, navigationMin: 0 });
+    guard.onPrompt('s1', 'explain how the lead access gate works');
+    const packCode =
+      'return await tools.trace.get_task_context({ task: "explain", mode: "pack", token_budget: 8000 });';
+    assert.equal(guard.beforeTool('s1', 'execute', { code: packCode }).action, 'allow');
+    const noteResult = guard.afterTool(
+      's1',
+      'execute',
+      { code: packCode },
+      '{"packId":"abcdef123456"}',
+    );
+    assert.equal(guard.snapshot('s1')?.packDone, true);
+    assert.equal(guard.snapshot('s1')?.packKind, 'answer');
+    assert.match(noteResult.note ?? '', /Pack delivered\. Answer now from the pack/);
+    assert.match(
+      guard.consumeGuidance('s1').join('\n'),
+      /Pack delivered\. Answer now from the pack/,
+    );
+
+    const blockRead = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(blockRead.action, 'deny');
+    assert.equal(blockRead.category, 'post-apply');
+    assert.match(blockRead.message ?? '', /Pack already delivered for this question/);
+    assert.match(blockRead.message ?? '', /no more tool calls/);
+    const blockTrace = guard.beforeTool('s1', 'trace_get_symbol', { fqn: 'A' });
+    assert.equal(blockTrace.action, 'deny');
+    const blockExecute = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.get_symbol({ fqn: "A" });',
+    });
+    assert.equal(blockExecute.action, 'deny');
+    assert.match(blockExecute.message ?? '', /no more tool calls/);
+  });
+
+  it('keeps edit sessions flowing after a pack: only verify_patch is allowed', () => {
+    const { guard } = makeGuard({ stopAfterPack: true, navigationMin: 0 });
+    guard.onPrompt('s1', 'add a helper to src/app.ts');
+    const packCode =
+      'return await tools.trace.get_task_context({ task: "add", mode: "pack", token_budget: 4000 });';
+    assert.equal(guard.beforeTool('s1', 'execute', { code: packCode }).action, 'allow');
+    // Nested trace event and outer execute event both return the note; queued
+    // guidance is pushed once.
+    const nested = guard.afterTool(
+      's1',
+      'trace_get_task_context',
+      { task: 'add', mode: 'pack' },
+      '{"packId":"abcdef123456"}',
+    );
+    assert.match(nested.note ?? '', /verify_patch/);
+    assert.match(nested.note ?? '', /single-line `old` anchors/);
+    const outer = guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
+    assert.match(outer.note ?? '', /verify_patch/);
+    assert.equal(guard.consumeGuidance('s1').filter((g) => /Pack delivered/.test(g)).length, 1);
+    assert.equal(guard.snapshot('s1')?.packKind, 'patch');
+
+    const blockRead = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(blockRead.action, 'deny');
+    assert.match(blockRead.message ?? '', /Pack already delivered and sufficient/);
+    const blockSymbol = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.get_symbol({ fqn: "A" });',
+    });
+    assert.equal(blockSymbol.action, 'deny');
+    const verify = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.verify_patch({ pack_id: "abcdef123456", patch: { files: {} }, apply_on_pass: true });',
+    });
+    assert.equal(verify.action, 'allow');
+    const directVerify = guard.beforeTool('s1', 'verify_patch', {
+      pack_id: 'abcdef123456',
+      patch: { files: {} },
+      apply_on_pass: true,
+    });
+    assert.equal(directVerify.action, 'allow');
+  });
+
+  it('does not apply the post-pack stop when stopAfterPack is off (default)', () => {
+    const { guard } = makeGuard();
+    guard.onPrompt('s1', 'explain how the lead access gate works');
+    const packCode =
+      'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
+    guard.beforeTool('s1', 'execute', { code: packCode });
+    const res = guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
+    assert.equal(res.note, undefined);
+    assert.equal(guard.beforeTool('s1', 'trace_get_symbol', { fqn: 'A' }).action, 'allow');
+  });
+
+  it('denies targeted source reads when allowTargetedReads is false', () => {
+    const { read } = makeGuard({ navigationMin: 0, allowTargetedReads: false });
+    const targeted = read('s1', { filePath: CODE, offset: 10, limit: 20 });
+    assert.equal(targeted.action, 'deny');
+    assert.equal(targeted.category, 'read');
+    const legacy = makeGuard({ navigationMin: 0 });
+    assert.equal(legacy.read('s1', { filePath: CODE, offset: 10, limit: 20 }).action, 'allow');
+  });
+
+  it('recognises framework source trees outside src/app for listings and searches', () => {
+    const { guard } = makeGuard({ navigationMin: 1 });
+    const list = (dir: string) => guard.beforeTool('s1', 'list', { path: path.join(ROOT, dir) });
+    assert.equal(list('routes').action, 'deny');
+    assert.equal(list('database').action, 'deny');
+    assert.equal(list('resources').action, 'deny');
+    const wt = makeGuard({ navigationMin: 1 });
+    assert.equal(
+      wt.guard.beforeTool('s1', 'grep', { pattern: 'x', path: path.join(ROOT, 'templates') })
+        .action,
+      'deny',
+    );
   });
 });
 

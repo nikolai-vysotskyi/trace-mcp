@@ -64,6 +64,10 @@ export interface TraceMcpPluginOptions {
     autoDegradeDurationMs?: number;
     repeatReadLimit?: number;
     stateHintTurns?: number;
+    stopAfterPack?: boolean;
+    allowTargetedReads?: boolean;
+    packBudgetLarge?: number;
+    packBudgetSmall?: number;
   };
   /** Inject the compact routing hint via system prompt transform. */
   injectRoutingHint?: boolean;
@@ -407,4 +411,74 @@ export function resolvePluginOptions(
     preset: raw.preset || envPreset || DEFAULT_PLUGIN_OPTIONS.preset,
     guard,
   };
+}
+
+/** Code extensions the host `permissions` backstop must deny for read/edit. */
+export const CODE_EXTENSIONS = [
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'pyi',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'kts',
+  'rb',
+  'php',
+  'cs',
+  'cpp',
+  'c',
+  'h',
+  'hpp',
+  'swift',
+  'scala',
+  'vue',
+  'svelte',
+  'astro',
+];
+
+export interface PermissionRule {
+  action: string;
+  resource: string;
+  effect: 'allow' | 'deny' | 'ask';
+}
+
+/**
+ * Host-level permission backstop: deny native read/edit on source files while
+ * leaving non-code files, the shell escape hatch and every trace_* tool alone.
+ * Rules are shaped for OpenCode v2's `permissions` array; a later rule wins.
+ */
+export function buildTraceGuardPermissions(exts: string[] = CODE_EXTENSIONS): PermissionRule[] {
+  const rules: PermissionRule[] = [];
+  for (const action of ['read', 'edit']) {
+    for (const e of exts) rules.push({ action, resource: `*.${e}`, effect: 'deny' });
+  }
+  rules.push(
+    { action: 'read', resource: '*.env', effect: 'deny' },
+    { action: 'read', resource: '*.env.*', effect: 'deny' },
+    { action: 'read', resource: '*.env.example', effect: 'allow' },
+  );
+  return rules;
+}
+
+/** Append the guard permission rules once, at the END (last match wins). */
+export function mergePermissionsV2(
+  config: Record<string, unknown>,
+  rules: PermissionRule[] = buildTraceGuardPermissions(),
+): MergeResult<Record<string, unknown>> {
+  const out: Record<string, unknown> = { ...config };
+  const existing = Array.isArray(out.permissions) ? [...(out.permissions as unknown[])] : [];
+  const key = (r: any) => `${r?.action}\u0000${r?.resource}\u0000${r?.effect}`;
+  const have = new Set(existing.map(key));
+  const added = rules.filter((r) => !have.has(key(r)));
+  if (added.length > 0) {
+    out.permissions = [...existing, ...added];
+    return { config: out, changed: ['permissions'] };
+  }
+  return { config: out, changed: [] };
 }

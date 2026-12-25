@@ -24,6 +24,7 @@ function makeV2Harness(opts: HarnessOptions = {}) {
   const eventQueue: any[] = [];
   let wake: (() => void) | null = null;
   let aborted = false;
+  let toolTransform: ((t: any) => any) | null = null;
   const subscriptions: Array<{ types?: string[]; signal?: AbortSignal }> = [];
 
   const context: any = {
@@ -32,6 +33,10 @@ function makeV2Harness(opts: HarnessOptions = {}) {
     tool: {
       hook: async (name: string, cb: (e: any) => any) => {
         hooks[`tool:${name}`] = cb;
+        return { dispose: () => disposals.push(() => {}) };
+      },
+      transform: async (cb: (t: any) => any) => {
+        toolTransform = cb;
         return { dispose: () => disposals.push(() => {}) };
       },
     },
@@ -93,6 +98,9 @@ function makeV2Harness(opts: HarnessOptions = {}) {
     get aborted() {
       return aborted;
     },
+    get toolTransform() {
+      return toolTransform;
+    },
     disposals,
   };
 }
@@ -114,7 +122,7 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     assert.equal(h.aborted, true);
   });
 
-  it('prompt hook resets streak and context hook injects the routing hint', async () => {
+  it('prompt hook resets streak and context hook injects the slim routing hint', async () => {
     const h = makeV2Harness();
     await h.ready;
     h.hooks['session:prompt']({ sessionID: 's1', prompt: { text: 'add a helper' } });
@@ -122,20 +130,19 @@ describe('v2 plugin: hook registration and prompt/context hooks', () => {
     h.hooks['session:context'](event);
     const text = event.system.map((p: any) => p.text).join('\n');
     assert.equal(event.system[0].type, 'text');
-    assert.match(text, /trace-mcp connected/);
+    assert.match(text, /tools\.trace\./);
+    assert.match(text, /pack first/);
     assert.match(text, /get_task_context/);
     assert.match(text, /mode:"pack"/);
     assert.match(text, /verify_patch/);
-    assert.match(text, /no project_map\/outline\/search\/read\/grep\/shell first/);
-    assert.match(text, /tools\.trace\./);
+    assert.match(text, /question → answer from the pack/);
     assert.doesNotMatch(text, /trace_get_project_map/);
-    // The queued first-prompt hint is consumed once.
+    // The queued first-prompt hint is consumed once; the routing hint remains.
     const event2 = { sessionID: 's1', system: [] as any[] };
     h.hooks['session:context'](event2);
-    assert.doesNotMatch(
-      event2.system.map((p: any) => p.text).join('\n'),
-      /no project_map\/outline\/search\/read\/grep\/shell first/,
-    );
+    const text2 = event2.system.map((p: any) => p.text).join('\n');
+    assert.doesNotMatch(text2, /question → answer from the pack/);
+    assert.match(text2, /tools\.trace\./);
   });
 
   it('relationship prompts inject relationship guidance into the system array', async () => {
@@ -216,7 +223,171 @@ describe('v2 plugin: tool guard', () => {
     );
     const ctx = { sessionID: 's1', system: [] as any[] };
     h.hooks['session:context'](ctx);
-    assert.match(ctx.system.map((p: any) => p.text).join('\n'), /verify_patch already applied/);
+    assert.match(ctx.system.map((p: any) => p.text).join('\n'), /verify_patch applied/);
+  });
+
+  it('hides native file tools from the model catalog via context.tool.transform', async () => {
+    const h = makeV2Harness();
+    await h.ready;
+    assert.equal(typeof h.toolTransform, 'function');
+    const removed: string[] = [];
+    h.toolTransform!({ remove: (name: string) => removed.push(name) });
+    assert.equal(removed.length, 22);
+    for (const name of [
+      'read',
+      'read_file',
+      'edit',
+      'edit_file',
+      'write',
+      'write_file',
+      'patch',
+      'apply_patch',
+      'multiedit',
+      'grep',
+      'glob',
+      'list',
+      'ls',
+      'shell',
+      'bash',
+      'webfetch',
+      'websearch',
+      'skill',
+      'task',
+      'agent',
+      'subagent',
+      'todowrite',
+    ]) {
+      assert.ok(removed.includes(name), `${name} should be hidden`);
+    }
+    assert.ok(!removed.includes('execute'));
+  });
+
+  it('rewrites pack token_budget to 4000 for small edits and 8000 otherwise', async () => {
+    const run = async (prompt: string, code: string) => {
+      const h = makeV2Harness({ options: { guardOptions: {} } });
+      await h.ready;
+      h.hooks['session:prompt']({ sessionID: 's1', prompt: { text: prompt } });
+      const input = { code };
+      assert.doesNotThrow(() =>
+        h.hooks['tool:execute.before']({
+          tool: 'execute',
+          sessionID: 's1',
+          id: 'p1',
+          input,
+        }),
+      );
+      return input.code;
+    };
+    const packCode =
+      'const p = await tools.trace.get_task_context({ task: "t", mode: "pack", token_budget: 12000 });\n' +
+      'return p;';
+    // Single-file edit (no test/feature mention): 4000-token pack.
+    assert.match(await run('add a helper to src/app.ts', packCode), /token_budget: 4000/);
+    // Cross-file/test edit and comprehension keep the default 8000 budget.
+    assert.match(
+      await run('add a feature test for the lead access gate', packCode),
+      /token_budget: 8000/,
+    );
+    assert.match(
+      await run('explain how the lead access gate works', packCode),
+      /token_budget: 8000/,
+    );
+    // Non-pack scripts and scripts without token_budget stay untouched.
+    const outline =
+      'return await tools.trace.get_outline({ path: "src/app.ts", token_budget: 12000 });';
+    assert.equal(await run('add a helper to src/app.ts', outline), outline);
+    const noBudget = 'return await tools.trace.get_task_context({ task: "t", mode: "pack" });';
+    assert.equal(await run('add a helper to src/app.ts', noBudget), noBudget);
+  });
+
+  it('stops comprehension sessions after a pack and points edit sessions to verify_patch', async () => {
+    const packScript =
+      'return await tools.trace.get_task_context({ task: "t", mode: "pack", token_budget: 8000 });';
+    const nestedEvent = (result: string) => ({
+      tool: 'trace_get_task_context',
+      sessionID: 's1',
+      id: 'n1',
+      input: { task: 't', mode: 'pack' },
+      status: 'completed',
+      result: { output: result },
+    });
+    const outerEvent = (code: string, result: string) => ({
+      tool: 'execute',
+      sessionID: 's1',
+      id: 'p1',
+      input: { code },
+      status: 'completed',
+      result: {
+        output: { content: [{ type: 'text', text: result }] },
+        content: [{ type: 'text', text: result }],
+      },
+    });
+
+    // Comprehension task: pack -> answer, every further tool call is blocked.
+    const comp = makeV2Harness({ options: { guardOptions: { stopAfterPack: true } } });
+    await comp.ready;
+    comp.hooks['session:prompt']({
+      sessionID: 's1',
+      prompt: { text: 'explain how the gate works' },
+    });
+    const beforeComp = (tool: string, input: unknown, id: string) =>
+      comp.hooks['tool:execute.before']({ tool, sessionID: 's1', id, input });
+    assert.doesNotThrow(() => beforeComp('execute', { code: packScript }, 'p1'));
+    const nested = nestedEvent('{"packId":"abcdef123456"}');
+    comp.hooks['tool:execute.after'](nested);
+    assert.match(nested.result.output, /\[trace-mcp guard\]/);
+    assert.match(nested.result.output, /Pack delivered/);
+    const outer = outerEvent(packScript, '{"packId":"abcdef123456"}');
+    comp.hooks['tool:execute.after'](outer);
+    assert.match(outer.result.output.content[0].text, /Pack delivered/);
+    assert.match(outer.result.content[0].text, /Pack delivered/);
+    assert.throws(
+      () => beforeComp('read', { path: path.join(comp.repo, 'src', 'app.ts') }, 'r1'),
+      /Pack already delivered for this question/,
+    );
+    assert.throws(
+      () =>
+        beforeComp('execute', { code: 'return await tools.trace.get_symbol({ fqn: "a" });' }, 'e1'),
+      /Pack already delivered for this question/,
+    );
+    const ctx = { sessionID: 's1', system: [] as any[] };
+    comp.hooks['session:context'](ctx);
+    assert.match(
+      ctx.system.map((p: any) => p.text).join('\n'),
+      /Pack already delivered for this question/,
+    );
+
+    // Edit task: a corrective verify_patch is allowed after the pack, other calls are blocked.
+    const edit = makeV2Harness({ options: { guardOptions: { stopAfterPack: true } } });
+    await edit.ready;
+    edit.hooks['session:prompt']({
+      sessionID: 's1',
+      prompt: { text: 'add a helper to src/app.ts' },
+    });
+    const beforeEdit = (tool: string, input: unknown, id: string) =>
+      edit.hooks['tool:execute.before']({ tool, sessionID: 's1', id, input });
+    assert.doesNotThrow(() => beforeEdit('execute', { code: packScript }, 'p1'));
+    const editOuter = outerEvent(packScript, '{"packId":"abcdef123456"}');
+    edit.hooks['tool:execute.after'](editOuter);
+    assert.match(editOuter.result.output.content[0].text, /verify_patch/);
+    assert.throws(
+      () => beforeEdit('read', { path: path.join(edit.repo, 'src', 'app.ts') }, 'r1'),
+      /Pack already delivered and sufficient/,
+    );
+    assert.throws(
+      () =>
+        beforeEdit('execute', { code: 'return await tools.trace.get_symbol({ fqn: "a" });' }, 'e1'),
+      /Pack already delivered and sufficient/,
+    );
+    assert.doesNotThrow(() =>
+      beforeEdit(
+        'execute',
+        {
+          code: 'return await tools.trace.verify_patch({ pack_id: "abcdef123456", patch: { files: {} }, apply_on_pass: true });',
+        },
+        'v1',
+      ),
+    );
   });
 
   it('records Code Mode execute trace calls and unlocks a later native read', async () => {

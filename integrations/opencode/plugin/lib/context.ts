@@ -11,9 +11,19 @@ import { looksLikeRelationshipQuestion } from './policy.ts';
 
 export type HintAdapter = 'v1' | 'v2';
 
-/** Compact system-level routing reminder for v2 Code Mode (~75 tokens). */
+/** Compact system-level routing reminder for v2 Code Mode. */
+export const PACK_ANSWER_HINT =
+  '[trace-mcp guard] Pack delivered. Answer now from the pack; no more tool calls.';
+export const PACK_PATCH_HINT =
+  '[trace-mcp guard] Pack delivered - it contains every editable line (truncated summaries strip comments, so use single-line `old` anchors there). Native read/edit/grep/glob/shell are disabled. Now call ONE tools.trace.verify_patch({pack_id, patch:{edits:[{file,old,new}]} or {files:{path:"full content"}}, apply_on_pass:true}); no other tool calls. verify_patch runs php -l and reports mismatches.';
+export const ANSWER_NOW_MESSAGE =
+  '[trace-mcp guard] Pack already delivered for this question. Answer now from the pack; no more tool calls.';
+export const PATCH_NOW_MESSAGE =
+  '[trace-mcp guard] Pack already delivered and sufficient (for truncated summaries use single-line `old` anchors). Native tools are disabled. Call ONE tools.trace.verify_patch({pack_id, patch:{edits or files}, apply_on_pass:true}) now; no other tools.';
+
+/** Compact system-level routing reminder for v2 Code Mode. */
 export const ROUTING_HINT =
-  'trace-mcp connected. In execute: code FIRST tools.trace.get_task_context({task,mode:"pack",token_budget:8000}), then ONE tools.trace.verify_patch({pack_id,patch,apply_on_pass:true}) with ALL new files from pack.files; fix failures (max pack.maxAttempts); ok:true→STOP, 2-line summary. Never read .env—use get_env_vars.';
+  'trace-mcp: in execute use tools.trace.*; pack first, then ONE verify_patch; ok:true→STOP.';
 
 /** Compact system-level routing reminder for v1 flat trace_ tools. */
 export const ROUTING_HINT_V1 =
@@ -21,11 +31,11 @@ export const ROUTING_HINT_V1 =
 
 /** Shown after a successful applied verify_patch: the task is done, stop spending tokens. */
 export const DONE_HINT =
-  '[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.';
+  '[trace-mcp guard] verify_patch applied. STOP: 2-line summary; no more tools.';
 
 const FIRST_PROMPT_BASE: Record<HintAdapter, string> = {
-  v2: '[trace-mcp] Code changes: FIRST call get_task_context({task:user text, mode:"pack", token_budget:8000}), then ONE verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; no project_map/outline/search/read/grep/shell first; ok:true→STOP (2-line summary, no tests/edits). In execute: tools.trace.<tool>.',
-  v1: '[trace-mcp] Code changes: FIRST trace_get_task_context({task:user text, mode:"pack", token_budget:8000}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) with ALL new files from pack.files; no project_map/outline/search/read/grep/shell first; ok:true→STOP (2-line summary, no tests/edits).',
+  v2: '[trace-mcp] FIRST in execute: tools.trace.get_task_context({task:<task>, mode:"pack", token_budget:8000}). Then: edit task → ONE tools.trace.verify_patch({pack_id, patch:{files?/edits?}, apply_on_pass:true}) with ALL changes (no other calls); question → answer from the pack. ok:true→STOP.',
+  v1: '[trace-mcp] FIRST trace_get_task_context({task:<task>, mode:"pack", token_budget:8000}), then ONE trace_verify_patch({pack_id, patch, apply_on_pass:true}) for edits or answer from the pack for questions; ok:true→STOP.',
 };
 
 const RELATIONSHIP_FIRST_SUFFIX: Record<HintAdapter, string> = {
