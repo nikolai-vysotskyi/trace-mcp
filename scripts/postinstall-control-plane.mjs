@@ -313,7 +313,10 @@ function readCurrentVersion() {
 //     (optional @trace-mcp/cli-<target>, a binary staged under the package's
 //     node_modules, or a bundled bin/trace-mcp), otherwise fall back to the
 //     exact legacy `ts` launcher.env shape;
-//   - `auto` is accepted as a compatibility alias for `rust` (same resolution);
+//   - `auto` is accepted as a compatibility alias for `rust` (same resolution)
+//     and is rewritten as the canonical `rust`, so existing installs converge
+//     to rust on their next install/update while explicit persisted `ts`
+//     opt-outs are preserved and never auto-migrated;
 //   - `auto`/`rust` append TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION
 //     when the binary resolves; a missing/invalid binary falls back to `ts`
 //     instead of writing an engine key with no executable behind it;
@@ -505,9 +508,12 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
     };
   }
   const launcher = resolveOptionalLauncherBinary({ requireExecutable });
+  // Write the canonical `rust` (never the legacy `auto` alias) so an install
+  // that persisted `auto` before Rust became the default converges on update.
+  const engine = configured.engine === 'auto' ? 'rust' : configured.engine;
   return {
     configured: configured.engine,
-    engine: configured.engine,
+    engine,
     source: configured.source,
     rust,
     launcher,

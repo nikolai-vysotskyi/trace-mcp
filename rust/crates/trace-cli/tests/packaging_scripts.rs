@@ -804,10 +804,10 @@ fn postinstall_control_plane_is_engine_aware_and_preserves_native_launcher() {
         "{raw}"
     );
 
-    // Explicit auto writes the same engine + Rust keys.
+    // Explicit auto resolves to rust and is written back as canonical rust.
     run(Some("auto"));
     let raw = fs::read_to_string(&env_path).unwrap();
-    assert!(raw.contains("TRACE_MCP_ENGINE=\"auto\""), "{raw}");
+    assert!(raw.contains("TRACE_MCP_ENGINE=\"rust\""), "{raw}");
     assert!(
         raw.contains(&format!(
             "TRACE_MCP_RUST_CLI=\"{}\"",
@@ -820,7 +820,7 @@ fn postinstall_control_plane_is_engine_aware_and_preserves_native_launcher() {
         "{raw}"
     );
 
-    // Verified native launcher is preserved while engine is auto.
+    // Verified native launcher is preserved while engine is auto/rust.
     let shim = home.join("bin").join("trace");
     let native_bytes = b"\x7fELFnative-launcher-payload";
     fs::write(&shim, native_bytes).unwrap();

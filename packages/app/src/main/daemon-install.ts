@@ -412,14 +412,18 @@ export function readLauncherEnv(dir = getLauncherDir()): {
   node?: string;
   cli?: string;
   version?: string;
+  /** Persisted engine value (TRACE_MCP_ENGINE, then TRACE_ENGINE), if any. */
+  engine?: string;
 } {
-  const out: { node?: string; cli?: string; version?: string } = {};
+  const out: { node?: string; cli?: string; version?: string; engine?: string } = {};
   let content: string;
   try {
     content = fs.readFileSync(path.join(dir, 'launcher.env'), 'utf-8');
   } catch {
     return out;
   }
+  let engineMcp: string | undefined;
+  let engineShort: string | undefined;
   for (const raw of content.split('\n')) {
     const line = raw.trimStart();
     if (!line || line.startsWith('#')) continue;
@@ -437,7 +441,11 @@ export function readLauncherEnv(dir = getLauncherDir()): {
     if (key === 'TRACE_NODE' || key === 'TRACE_MCP_NODE') out.node = value;
     else if (key === 'TRACE_CLI' || key === 'TRACE_MCP_CLI') out.cli = value;
     else if (key === 'TRACE_VERSION' || key === 'TRACE_MCP_VERSION') out.version = value;
+    else if (key === 'TRACE_MCP_ENGINE') engineMcp = value.trim();
+    else if (key === 'TRACE_ENGINE') engineShort = value.trim();
   }
+  const engine = engineMcp || engineShort;
+  if (engine) out.engine = engine;
   return out;
 }
 
@@ -938,19 +946,24 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
         changed = delegateLegacyShim(binDir) || changed;
       }
 
-      const extras: LauncherEnvExtras =
-        nativeResult === 'installed' || nativeResult === 'current'
-          ? {
-              ...(isFile(payloadRustBin) && fs.statSync(payloadRustBin).size > 0
-                ? {
-                    engine: 'rust',
-                    rustCli: payloadRustBin,
-                    rustVersion: opts.appVersion,
-                  }
-                : {}),
-              launcherVersion: NATIVE_LAUNCHER_VERSION,
-            }
-          : {};
+      // Engine migration on update: a persisted explicit `ts` (user opt-out,
+      // including the Settings toggle) is preserved and never auto-migrated.
+      // Otherwise an older install's `auto` — or a TS-era file with no engine
+      // key — converges to the canonical `rust` once the payload carries a
+      // usable Rust binary. A missing binary writes no engine key, so the
+      // launcher's rust default falls back to the TS runtime.
+      const hasPayloadRust = isFile(payloadRustBin) && fs.statSync(payloadRustBin).size > 0;
+      const extras: LauncherEnvExtras = {};
+      if (env.engine === 'ts') {
+        extras.engine = 'ts';
+      } else if (hasPayloadRust && nativeResult !== 'refused') {
+        extras.engine = 'rust';
+        extras.rustCli = payloadRustBin;
+        extras.rustVersion = opts.appVersion;
+      }
+      if (nativeResult === 'installed' || nativeResult === 'current') {
+        extras.launcherVersion = NATIVE_LAUNCHER_VERSION;
+      }
       changed =
         writeIfChanged(
           path.join(home, 'launcher.env'),

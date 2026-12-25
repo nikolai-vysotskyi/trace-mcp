@@ -302,19 +302,41 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(raw).not.toContain('TRACE_MCP_RUST_VERSION');
   });
 
-  it('accepts auto as a compatibility alias for rust', () => {
+  it('migrates a persisted auto to rust on reinstall when the Rust binary is usable', () => {
     const binPath = installRustBinary(optionalDir);
-    // Persisted auto keeps selecting Rust when the binary is usable.
     fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');
-    const { raw } = run();
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    const { raw, log } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(raw).not.toContain('TRACE_MCP_ENGINE="auto"');
     expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
-    // Explicit env auto behaves the same way.
+    expect(log).toMatch(/rust selected \(source=launcher\.env\)/);
+    // Explicit env auto resolves the same way and writes canonical rust too.
     const explicit = run(fakePkg, { TRACE_MCP_ENGINE: 'auto' });
-    expect(explicit.raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(explicit.raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(explicit.raw).toContain(
       `TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`,
     );
+  });
+
+  it('migrates a legacy key-free launcher.env to rust when the Rust binary is usable', () => {
+    const binPath = installRustBinary(optionalDir);
+    fs.writeFileSync(
+      path.join(home, 'launcher.env'),
+      'TRACE_MCP_NODE="/old/node"\nTRACE_MCP_CLI="/old/dist/cli.js"\nTRACE_MCP_VERSION="1.0.0"\n',
+    );
+    const { raw } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
+    expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="9\.9\.9-test"$/m);
+  });
+
+  it('falls back to ts when migrating a persisted auto without a usable binary', () => {
+    fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');
+    const { raw, log } = run();
+    expect(raw).toMatch(/^TRACE_MCP_NODE="/m);
+    expect(raw).not.toContain('TRACE_MCP_ENGINE');
+    expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+    expect(log).toMatch(/no usable Rust binary — falling back to ts/);
   });
 
   it('clears stale engine keys when rolling back to ts', () => {

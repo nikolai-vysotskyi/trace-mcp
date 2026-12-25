@@ -1305,6 +1305,14 @@ their next start. Precedence, highest first:
 `rust` (or `auto`) is requested but no usable Rust binary is found, the
 launcher logs the fallback and uses Node.js.
 
+Existing installs upgraded to this release converge on the next npm
+postinstall or desktop-app update: a persisted `auto`, or a legacy
+`launcher.env` with no engine key, is rewritten as `TRACE_MCP_ENGINE="rust"`
+once a usable Rust binary is present. An explicit persisted
+`TRACE_MCP_ENGINE="ts"` (user opt-out, including the desktop app's Settings
+control) is preserved and never auto-migrated; an install without a usable
+Rust binary keeps the key-free TS fallback shape.
+
 The stable launcher routes only **server invocations** — `serve`,
 `serve-http`, bare `--preset NAME` / `--preset=NAME`, or no arguments — to the
 Rust engine. Every other CLI subcommand still execs Node `dist/cli.js`, even
