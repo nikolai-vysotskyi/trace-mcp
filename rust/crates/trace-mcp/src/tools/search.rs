@@ -282,12 +282,13 @@ impl Tool for SearchTool {
 
         // ── Named-retriever branch (priority over everything else) ───
         if let Some(retriever) = retriever {
-            let (items, total) = run_named_search_mode(&ctx.store, query, &retriever, limit)?;
+            let (items, total, truncated) =
+                run_named_search_mode(&ctx.store, query, &retriever, limit)?;
             let item_count = items.len();
             let mut signals =
                 verdict::base_signals(&verdict::StoreCoverage::read(ctx.store.connection()));
             signals.match_count = item_count;
-            signals.truncated = total > item_count;
+            signals.truncated = truncated;
             let mut payload = Map::new();
             payload.insert("retriever".into(), json!(retriever));
             payload.insert("items".into(), Value::Array(items));
@@ -1810,20 +1811,25 @@ fn run_named_search_mode(
     query: &str,
     mode: &str,
     limit: Option<i64>,
-) -> Result<(Vec<Value>, usize)> {
+) -> Result<(Vec<Value>, usize, bool)> {
+    // Fetch one candidate beyond the caller's cap so a capped result set is
+    // observable even though each retriever trims to its own `limit`.
+    let effective_limit = requested_named_limit(limit);
+    let fetch_limit = effective_limit.saturating_add(1);
     let raw: Vec<NamedRaw> = match mode {
-        "lexical" => named_lexical(store, query, limit)?,
+        "lexical" => named_lexical(store, query, Some(fetch_limit as i64))?,
         "semantic" => Vec::new(),
-        "hybrid" => named_hybrid(store, query, limit)?,
-        "summary" => named_summary(store, query, limit)?,
-        "feeling_lucky" => named_feeling_lucky(store, query, limit)?,
-        "graph_completion" => named_graph_completion(store, query, limit)?,
+        "hybrid" => named_hybrid(store, query, Some(fetch_limit as i64))?,
+        "summary" => named_summary(store, query, Some(fetch_limit as i64))?,
+        "feeling_lucky" => named_feeling_lucky(store, query, Some(fetch_limit as i64))?,
+        "graph_completion" => named_graph_completion(store, query, Some(fetch_limit as i64))?,
         other => {
             return Err(TraceError::InvalidInput(format!(
                 "unknown retriever: {other}"
             )))
         }
     };
+    let capped = raw.len() > effective_limit;
 
     // Resolve symbols/files in batches instead of two queries per hit.
     let conn = store.connection();
@@ -1894,12 +1900,15 @@ fn run_named_search_mode(
         }
         items.push(Value::Object(map));
     }
+    items.truncate(effective_limit);
     let total = items.len();
-    Ok((items, total))
+    Ok((items, total, capped))
 }
 
 fn requested_named_limit(limit: Option<i64>) -> usize {
-    limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(1, 500) as usize
+    // Internal callers may ask for one extra candidate beyond the public max
+    // (500) to detect a capped named-retriever result set.
+    limit.unwrap_or(DEFAULT_LIMIT as i64).clamp(1, 501) as usize
 }
 
 fn named_fts_filters(text: &str) -> store_search::FtsFilters {

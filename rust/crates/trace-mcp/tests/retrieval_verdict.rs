@@ -128,6 +128,18 @@ fn search_verdict_found_absent_partial_and_minimal() {
     assert_eq!(meta(&partial)["verdict"], "partial");
     assert_eq!(reasons(&partial), vec!["results_truncated"]);
 
+    let (is_error, named_partial) = call(
+        &server,
+        "search",
+        json!({ "query": "number", "retriever": "lexical", "limit": 1 }),
+    );
+    assert!(!is_error, "{named_partial}");
+    assert_eq!(named_partial["retriever"], "lexical");
+    assert_eq!(named_partial["items"].as_array().unwrap().len(), 1);
+    assert_eq!(named_partial["total"], 1);
+    assert_eq!(meta(&named_partial)["verdict"], "partial");
+    assert_eq!(reasons(&named_partial), vec!["results_truncated"]);
+
     let (is_error, minimal) = call(
         &server,
         "search",
@@ -203,6 +215,12 @@ fn get_symbol_verdict_found_partial_absent_and_not_indexed() {
     assert!(is_error);
     assert_eq!(meta(&absent)["verdict"], "absent");
     assert_eq!(reasons(&absent), vec!["no_match"]);
+
+    // Empty arguments still produce the lookup-error verdict metadata.
+    let (is_error, empty_args) = call(&server, "get_symbol", json!({}));
+    assert!(is_error, "{empty_args}");
+    assert_eq!(meta(&empty_args)["verdict"], "absent");
+    assert_eq!(reasons(&empty_args), vec!["no_match"]);
 
     write_file(tmp.path(), "src/ghost.ts", "export function ghost() {}\n");
     let (is_error, not_indexed) = call(
@@ -323,6 +341,18 @@ fn get_outline_verdict_degraded_unsupported_not_indexed_and_empty() {
     assert_eq!(meta(&not_indexed)["verdict"], "degraded");
     assert_eq!(reasons(&not_indexed), vec!["not_indexed"]);
 
+    // Minimal detail drops coverage from error payloads too.
+    let (is_error, minimal_not_indexed) = call(
+        &server2,
+        "get_outline",
+        json!({ "path": "src/ghost.ts", "detail_level": "minimal" }),
+    );
+    assert!(is_error, "{minimal_not_indexed}");
+    assert_eq!(
+        meta(&minimal_not_indexed),
+        &json!({ "verdict": "degraded", "reasons": ["not_indexed"] })
+    );
+
     let (_tmp3, empty) = empty_index_server("verdict-outline-empty");
     let (is_error, payload) = call(&empty, "get_outline", json!({ "path": "src/whatever.ts" }));
     assert!(is_error);
@@ -418,6 +448,56 @@ fn find_usages_verdict_degraded_no_call_edges_and_not_indexed() {
     assert!(is_error, "{not_indexed}");
     assert_eq!(meta(&not_indexed)["verdict"], "degraded");
     assert_eq!(reasons(&not_indexed), vec!["not_indexed"]);
+
+    // Minimal detail drops coverage from find_usages error payloads too.
+    let (is_error, minimal_not_indexed) = call(
+        &server,
+        "find_usages",
+        json!({ "file_path": "src/ghost.ts", "detail_level": "minimal" }),
+    );
+    assert!(is_error, "{minimal_not_indexed}");
+    assert_eq!(
+        meta(&minimal_not_indexed),
+        &json!({ "verdict": "degraded", "reasons": ["not_indexed"] })
+    );
+}
+
+#[test]
+fn find_usages_reports_repo_stale_with_references_and_minimal() {
+    let (tmp, server) = index_calls_repo("verdict-usages-repo-stale");
+    std::fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    std::fs::write(
+        tmp.path().join(".git/HEAD"),
+        format!("{}\n", "a".repeat(40)),
+    )
+    .unwrap();
+    server
+        .context()
+        .store
+        .set_repo_metadata("index_head_sha", &"b".repeat(40))
+        .unwrap();
+
+    let (is_error, payload) = call(
+        &server,
+        "find_usages",
+        json!({ "symbol_id": "src/sink.ts::sink#function" }),
+    );
+    assert!(!is_error, "{payload}");
+    assert_eq!(meta(&payload)["verdict"], "found");
+    assert_eq!(reasons(&payload), vec!["index_stale"]);
+    assert_eq!(meta(&payload)["coverage"]["stale"], true);
+    assert_eq!(payload["_meta"]["freshness"]["repo_is_stale"], true);
+
+    let (is_error, minimal) = call(
+        &server,
+        "find_usages",
+        json!({ "symbol_id": "src/sink.ts::sink#function", "detail_level": "minimal" }),
+    );
+    assert!(!is_error, "{minimal}");
+    assert_eq!(
+        meta(&minimal),
+        &json!({ "verdict": "found", "reasons": ["index_stale"] })
+    );
 }
 
 #[test]

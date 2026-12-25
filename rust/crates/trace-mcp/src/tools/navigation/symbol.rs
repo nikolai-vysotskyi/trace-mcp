@@ -162,22 +162,28 @@ impl Tool for GetSymbolTool {
         let input = args
             .get("symbol_id")
             .or_else(|| args.get("fqn"))
-            .and_then(Value::as_str)?;
-        let raw_file = if let Some((file, _)) = input.split_once("::") {
-            Some(file.to_string())
-        } else if input.contains('/') || input.contains('\\') {
-            Some(input.to_string())
-        } else {
-            None
-        };
+            .and_then(Value::as_str);
+        let raw_file = input.and_then(|input| {
+            if let Some((file, _)) = input.split_once("::") {
+                Some(file.to_string())
+            } else if input.contains('/') || input.contains('\\') {
+                Some(input.to_string())
+            } else {
+                None
+            }
+        });
         let conn = ctx.store.connection();
-        let ambiguous = matches!(
-            resolve::resolve_symbol_flexible(conn, Some(&ctx.project_root), input),
-            Ok(FlexResolution::Ambiguous { .. })
-        );
+        let ambiguous = input.is_some_and(|input| {
+            matches!(
+                resolve::resolve_symbol_flexible(conn, Some(&ctx.project_root), input),
+                Ok(FlexResolution::Ambiguous { .. })
+            )
+        });
         let signals =
             verdict::lookup_error_signals(conn, &ctx.project_root, ambiguous, raw_file.as_deref());
-        Some(verdict::error_payload(err, &signals))
+        // `get_symbol` has no `detail_level` parameter, so error `_meta` always
+        // includes coverage.
+        Some(verdict::error_payload(err, &signals, false))
     }
 }
 

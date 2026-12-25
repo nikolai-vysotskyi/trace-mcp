@@ -119,6 +119,7 @@ fn find_usages_error_payload(ctx: &ToolContext, args: &Value, err: &TraceError) 
         return None;
     }
     let args = args.as_object()?;
+    let minimal = args.get("detail_level").and_then(Value::as_str) == Some("minimal");
     let raw_file = args
         .get("file_path")
         .and_then(Value::as_str)
@@ -133,7 +134,7 @@ fn find_usages_error_payload(ctx: &ToolContext, args: &Value, err: &TraceError) 
     let conn = ctx.store.connection();
     let signals =
         verdict::lookup_error_signals(conn, &ctx.project_root, false, raw_file.as_deref());
-    Some(verdict::error_payload(err, &signals))
+    Some(verdict::error_payload(err, &signals, minimal))
 }
 
 fn dispatch(name: &str, ctx: &ToolContext, args: &Value) -> Result<Value> {
@@ -4427,10 +4428,18 @@ fn find_usages(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
     }
 
     let minimal_selected = detail_level.as_deref() == Some("minimal");
+    let repo_stale = compute_repo_freshness(&ctx.store, &ctx.project_root)
+        .and_then(|v| v.get("repo_is_stale").and_then(Value::as_bool))
+        .unwrap_or(false);
     let mut references_stale: Option<bool> = None;
     let mut out = Map::new();
     out.insert("target".into(), Value::Object(target));
     if minimal_selected {
+        let refs_stale = page.iter().any(|r| {
+            let file = r.get("file").and_then(|v| v.as_str()).unwrap_or("");
+            file_freshness(ctx, conn, file) != "fresh"
+        });
+        references_stale = Some(refs_stale || repo_stale);
         let compact: Vec<Value> = page
             .iter()
             .map(|r| {
@@ -4495,7 +4504,8 @@ fn find_usages(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
                 "freshness": (freshness_signal * 1000.0).round() / 1000.0,
             });
             out.insert("references".into(), Value::Array(enriched));
-            references_stale = Some(freshness_counts[1] + freshness_counts[2] > 0);
+            let combined_stale = freshness_counts[1] + freshness_counts[2] > 0 || repo_stale;
+            references_stale = Some(combined_stale);
             out.insert(
                 "_meta".into(),
                 json!({
@@ -4503,7 +4513,7 @@ fn find_usages(ctx: &ToolContext, args: &Map<String, Value>) -> Result<Value> {
                         "fresh": freshness_counts[0],
                         "edited_uncommitted": freshness_counts[1],
                         "stale_index": freshness_counts[2],
-                        "repo_is_stale": freshness_counts[1] + freshness_counts[2] > 0,
+                        "repo_is_stale": combined_stale,
                     },
                     "confidence": confidence,
                     "confidence_signals": signals,

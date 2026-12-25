@@ -373,11 +373,15 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
         };
       }
       const usageCoverage = readStoreCoverage(store);
+      const freshened = enrichItemsWithFreshness(store, projectRoot, result.value.references);
+      const repoFreshness = computeRepoFreshness(projectRoot, store);
+      if (repoFreshness?.repo_is_stale) freshened.summary.repo_is_stale = true;
+      const responseStale = freshened.summary.repo_is_stale;
       if (isMinimal(detail_level)) {
         const minimalSignals = baseSignals(usageCoverage, {
           matchCount: result.value.references.length,
           truncated: !!result.value.truncated || !!result.value._budget_exceeded,
-          stale: null,
+          stale: responseStale,
         });
         const minimal: Record<string, unknown> = {
           ...result.value,
@@ -387,7 +391,6 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
         minimal._meta = mergeVerdictMeta(minimal._meta, minimalSignals, { minimal: true });
         return { content: [{ type: 'text', text: jh('find_usages', minimal) }] };
       }
-      const freshened = enrichItemsWithFreshness(store, projectRoot, result.value.references);
       // Score channel for find_usages: each reference scores 1; identity is irrelevant here.
       const confidence = computeRetrievalConfidence({
         scores: freshened.items.map(() => 1),
@@ -396,7 +399,7 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
       const usageSignals = baseSignals(usageCoverage, {
         matchCount: freshened.items.length,
         truncated: !!result.value.truncated || !!result.value._budget_exceeded,
-        stale: freshened.summary.repo_is_stale,
+        stale: responseStale,
       });
       const withFreshness: Record<string, unknown> = {
         ...result.value,

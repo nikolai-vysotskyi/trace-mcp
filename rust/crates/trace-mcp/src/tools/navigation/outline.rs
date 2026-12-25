@@ -205,10 +205,11 @@ impl Tool for GetOutlineTool {
             return None;
         }
         let args = args.as_object()?;
+        let minimal = args.get("detail_level").and_then(Value::as_str) == Some("minimal");
         let raw_file = args.get("path").and_then(Value::as_str);
         let conn = ctx.store.connection();
         let signals = verdict::lookup_error_signals(conn, &ctx.project_root, false, raw_file);
-        Some(verdict::error_payload(err, &signals))
+        Some(verdict::error_payload(err, &signals, minimal))
     }
 }
 

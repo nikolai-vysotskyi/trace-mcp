@@ -190,7 +190,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
         const namedCoverage = readStoreCoverage(store);
         const namedSignals = baseSignals(namedCoverage, {
           matchCount: result.items.length,
-          truncated: result.total > result.items.length,
+          truncated: result.truncated,
           stale: null,
         });
         const namedPayload: Record<string, unknown> = {

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -194,6 +195,14 @@ describe('search — _meta.verdict', () => {
 
   it('partial when the limit caps the result set', async () => {
     const payload = parse(await call({ query: 'User', limit: 1 }));
+    expect((payload.items as unknown[]).length).toBe(1);
+    expect(meta(payload).verdict).toBe('partial');
+    expect(meta(payload).reasons).toEqual(['results_truncated']);
+  });
+
+  it('partial when a named retriever is limit-capped', async () => {
+    const payload = parse(await call({ query: 'User', retriever: 'lexical', limit: 1 }));
+    expect(payload.retriever).toBe('lexical');
     expect((payload.items as unknown[]).length).toBe(1);
     expect(meta(payload).verdict).toBe('partial');
     expect(meta(payload).reasons).toEqual(['results_truncated']);
@@ -487,6 +496,38 @@ describe('find_usages — _meta.verdict', () => {
     const payload = parse(await call(tools, { symbol_id: 'src/math.ts::compute#function' }));
     expect(meta(payload).verdict).toBe('found');
     expect(meta(payload).reasons).toEqual([]);
+  });
+
+  it('reports index_stale when repo HEAD moved even with references', async () => {
+    const { store, root, tools } = setup();
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '--allow-empty',
+        '-q',
+        '-m',
+        'init',
+      ],
+      { cwd: root },
+    );
+    store.setRepoMetadata('index_head_sha', '0'.repeat(40));
+
+    const payload = parse(await call(tools, { symbol_id: 'src/math.ts::compute#function' }));
+    expect(meta(payload).verdict).toBe('found');
+    expect(meta(payload).reasons).toEqual(['index_stale']);
+    expect((meta(payload).coverage as Record<string, unknown>).stale).toBe(true);
+    expect((meta(payload).freshness as Record<string, unknown>).repo_is_stale).toBe(true);
+
+    const minimal = parse(
+      await call(tools, { symbol_id: 'src/math.ts::compute#function', detail_level: 'minimal' }),
+    );
+    expect(meta(minimal)).toEqual({ verdict: 'found', reasons: ['index_stale'] });
   });
 
   it('partial when the reference limit caps the answer', async () => {

@@ -286,13 +286,13 @@ pub(crate) fn apply_verdict(
 
 /// Error payload carrying the same `{"error":{"code","message"}}` shape as
 /// `write_tool_error_text`, plus the additive `_meta` verdict block.
-pub(crate) fn error_payload(err: &TraceError, signals: &VerdictSignals) -> Value {
+pub(crate) fn error_payload(err: &TraceError, signals: &VerdictSignals, minimal: bool) -> Value {
     let mut root = Map::new();
     let mut err_obj = Map::new();
     err_obj.insert("code".into(), json!(err.code()));
     err_obj.insert("message".into(), json!(err.to_string()));
     root.insert("error".into(), Value::Object(err_obj));
-    root.insert("_meta".into(), merge_meta(None, signals, false));
+    root.insert("_meta".into(), merge_meta(None, signals, minimal));
     Value::Object(root)
 }
 
