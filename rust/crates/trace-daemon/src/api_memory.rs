@@ -1304,7 +1304,11 @@ fn read_json_config(path: &Path) -> Option<Value> {
     serde_json::from_str(&strip_json_comments(&raw)).ok()
 }
 
-fn load_local_config(home: &Path, project_root: &str) -> Option<Map<String, Value>> {
+fn load_local_config(
+    home: &Path,
+    global_config_path: &Path,
+    project_root: &str,
+) -> Option<Map<String, Value>> {
     const SEARCH_PLACES: [&str; 8] = [
         ".trace/.config.json",
         ".trace.json",
@@ -1315,12 +1319,19 @@ fn load_local_config(home: &Path, project_root: &str) -> Option<Map<String, Valu
         ".config/trace-mcp.json",
         "package.json",
     ];
-    let stop_dir = normalize_abs(home);
-    let mut dir = normalize_abs(Path::new(project_root));
+    let stop_dir = trace_config::paths::canonical_compare_path(home);
+    let global_configs = trace_config::paths::global_config_documents(home, global_config_path);
+    let mut dir = trace_config::paths::canonical_compare_path(Path::new(project_root));
     loop {
+        if dir == stop_dir {
+            break;
+        }
         for place in SEARCH_PLACES {
             let path = dir.join(place);
             if !path.is_file() {
+                continue;
+            }
+            if trace_config::paths::is_global_config_candidate(&path, &global_configs) {
                 continue;
             }
             let Some(parsed) = read_json_config(&path) else {
@@ -1334,8 +1345,9 @@ fn load_local_config(home: &Path, project_root: &str) -> Option<Map<String, Valu
             }
             return Some(parsed.as_object().cloned().unwrap_or_default());
         }
-        if dir == stop_dir || !dir.pop() {
-            break;
+        match dir.parent() {
+            Some(parent) if parent != dir => dir = parent.to_path_buf(),
+            _ => break,
         }
     }
     None
@@ -1361,7 +1373,7 @@ fn memory_background_enabled(data_dir: &Path, home: &Path, project_root: &str) -
             }
         }
     }
-    if let Some(local) = load_local_config(home, project_root) {
+    if let Some(local) = load_local_config(home, &data_dir.join(".config.json"), project_root) {
         for (key, value) in local {
             merged.insert(key, value);
         }

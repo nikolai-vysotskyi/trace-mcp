@@ -1187,7 +1187,10 @@ impl State {
     }
 
     fn index_config_for(&self, root: &str) -> ProjectIndexConfig {
-        let paths = trace_config::paths::Paths::with_home(self.config.data_dir.clone());
+        let paths = trace_config::paths::Paths::with_home_and_user_home(
+            self.config.data_dir.clone(),
+            self.config.home_dir.clone(),
+        );
         match trace_config::config::load_config(&paths, Some(Path::new(root))) {
             Ok(config) => {
                 let mut children = config.children.clone();
@@ -2992,7 +2995,10 @@ impl Daemon {
         // Match TS `ensureGlobalDirs()` on daemon/server boot: create the
         // state/index dirs and seed the global `.config.json` template before
         // any request can read it.
-        let state_paths = trace_config::paths::Paths::with_home(config.data_dir.clone());
+        let state_paths = trace_config::paths::Paths::with_home_and_user_home(
+            config.data_dir.clone(),
+            config.home_dir.clone(),
+        );
         trace_config::paths::ensure_global_dirs(&state_paths)?;
         let daemon_token = trace_config::paths::ensure_daemon_token(&state_paths)?;
         let listener = bind_listener(&config.host, config.port)?;
