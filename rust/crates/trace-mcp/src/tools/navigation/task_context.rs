@@ -565,6 +565,17 @@ pub(super) struct ExtractedHints {
     span_tokens: HashSet<String>,
 }
 
+impl ExtractedHints {
+    /// Code identifiers named in the task, mirroring TS
+    /// `extractedHints.identifiers.map((ident) => ident.text)`.
+    pub(super) fn identifier_texts(&self) -> Vec<String> {
+        self.identifiers
+            .iter()
+            .map(|ident| ident.text.clone())
+            .collect()
+    }
+}
+
 fn normalize_file_hint(raw: &str) -> String {
     let slashed = raw.replace('\\', "/");
     if let Some(rest) = slashed.strip_prefix("./") {

@@ -379,6 +379,87 @@ describe('task pack ranking with indexed structure and Russian stopwords', () =>
   });
 });
 
+describe('task pack route method hints', () => {
+  it('scopes a method-qualified route hint to the matching handler when routes share a URI', async () => {
+    const files: Record<string, string> = {
+      'src/post-controller.ts': 'export class PostController {\n  store(): void {}\n}\n',
+      'src/get-controller.ts': 'export class GetController {\n  index(): void {}\n}\n',
+      'src/routes.ts': 'export const routes: unknown[] = [];\n',
+    };
+    const root = tmpFixture(files);
+    const store = createTestStore();
+    const postFileId = indexTsFile(
+      store,
+      'src/post-controller.ts',
+      files['src/post-controller.ts']!,
+    );
+    store.insertSymbol(postFileId, {
+      symbolId: 'src/post-controller.ts::PostController#class',
+      name: 'PostController',
+      kind: 'class',
+      fqn: 'PostController',
+      byteStart: 0,
+      byteEnd: files['src/post-controller.ts']!.length,
+      lineStart: 1,
+      lineEnd: 3,
+      signature: 'export class PostController',
+    });
+    store.insertSymbol(postFileId, {
+      symbolId: 'src/post-controller.ts::PostController.store#method',
+      name: 'store',
+      kind: 'method',
+      fqn: 'PostController::store',
+      byteStart: 0,
+      byteEnd: files['src/post-controller.ts']!.length,
+      lineStart: 2,
+      lineEnd: 2,
+      signature: 'store(): void',
+    });
+    const getFileId = indexTsFile(store, 'src/get-controller.ts', files['src/get-controller.ts']!);
+    store.insertSymbol(getFileId, {
+      symbolId: 'src/get-controller.ts::GetController#class',
+      name: 'GetController',
+      kind: 'class',
+      fqn: 'GetController',
+      byteStart: 0,
+      byteEnd: files['src/get-controller.ts']!.length,
+      lineStart: 1,
+      lineEnd: 3,
+      signature: 'export class GetController',
+    });
+    store.insertSymbol(getFileId, {
+      symbolId: 'src/get-controller.ts::GetController.index#method',
+      name: 'index',
+      kind: 'method',
+      fqn: 'GetController::index',
+      byteStart: 0,
+      byteEnd: files['src/get-controller.ts']!.length,
+      lineStart: 2,
+      lineEnd: 2,
+      signature: 'index(): void',
+    });
+    const routesId = indexTsFile(store, 'src/routes.ts', files['src/routes.ts']!);
+    store.insertRoute(
+      { uri: '/api/foo', method: 'GET', controllerSymbolId: 'GetController@index' },
+      routesId,
+    );
+    store.insertRoute(
+      { uri: '/api/foo', method: 'POST', controllerSymbolId: 'PostController@store' },
+      routesId,
+    );
+
+    const pack = await getTaskPack(store, root, { task: 'POST /api/foo', tokenBudget: 2000 });
+    const paths = pack.files.map((f) => f.path);
+    expect(paths).toContain('src/post-controller.ts');
+    // The unmatched GET handler may still surface through context scoring,
+    // but it must not receive the route-handler boost: the route-definition
+    // file (route-definition score) outranks it.
+    if (paths.includes('src/get-controller.ts')) {
+      expect(paths.indexOf('src/routes.ts')).toBeLessThan(paths.indexOf('src/get-controller.ts'));
+    }
+  });
+});
+
 describe('task pack route table access', () => {
   it('fetches the route table once per pack instead of per summarized file', async () => {
     const files: Record<string, string> = {
