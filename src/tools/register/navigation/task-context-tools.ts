@@ -57,7 +57,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         .enum(['json', 'markdown'])
         .optional()
         .describe(
-          '"json" (default, structured fields) or "markdown" (single LLM-optimized document with code fences, ~15-20% cheaper; pack mode: plain-text model view without hashes/verifier fields).',
+          '"json" (default, structured) or "markdown" (LLM-optimized; pack mode: plain-text model view).',
         ),
     },
     async ({
