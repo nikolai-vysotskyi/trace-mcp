@@ -502,6 +502,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(schemaKeys).toContain('mode');
     expect(schemaKeys).toContain('files');
     expect(description).toContain('mode:"pack"');
+    expect(description).toContain('display-only');
 
     writeFixtureFile(root, 'keep.txt', 'x');
     const response = await handler!({

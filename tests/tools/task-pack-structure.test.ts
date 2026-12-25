@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Store } from '../../src/db/store.js';
 import { getTaskPack, type TaskPackOutput } from '../../src/tools/navigation/task-pack.js';
 import { sha256Hex } from '../../src/tools/verification/patch-plan.js';
@@ -53,7 +53,7 @@ describe('task pack structural summaries', () => {
     const root = tmpFixture({ 'src/thing.service.ts': source });
     const store = createTestStore();
     const fileId = indexTsFile(store, 'src/thing.service.ts', source);
-    store.insertSymbol(fileId, {
+    const classSymbolId = store.insertSymbol(fileId, {
       symbolId: 'src/thing.service.ts::ThingService#class',
       name: 'ThingService',
       kind: 'class',
@@ -94,6 +94,16 @@ describe('task pack structural summaries', () => {
       },
       fileId,
     );
+    // DB rows store controller_symbol_id as an integer symbol id; the summary
+    // must still produce a label instead of dropping it.
+    store.insertRoute(
+      {
+        uri: '/things/numeric',
+        method: 'POST',
+        controllerSymbolId: String(classSymbolId),
+      },
+      fileId,
+    );
 
     const pack = await getTaskPack(store, root, {
       task: 'fix the bug in src/thing.service.ts where loadThing fails',
@@ -113,6 +123,7 @@ describe('task pack structural summaries', () => {
     expect(file.content).toContain('loadThing(id: string): Thing (L225-228)');
     expect(file.content).toContain('saveThing(thing: Thing): void (L229-231)');
     expect(file.content).toContain('GET /things/:id -> ThingController@show');
+    expect(file.content).toContain(`POST /things/numeric -> ${classSymbolId}`);
     // Compacted code keeps code lines verbatim (comments dropped).
     expect(file.content).toContain('const thing = this.repo.find(id);');
     expect(file.content).toContain('this.repo.save(thing);');
@@ -365,5 +376,32 @@ describe('task pack ranking with indexed structure and Russian stopwords', () =>
     expect(filePack.files.map((f) => f.path)).toContain('z-file-shaped.ts');
     const classPack = await getTaskPack(store, root, { task: 'Опиши классификацию' });
     expect(classPack.files.map((f) => f.path)).toContain('z-classification.ts');
+  });
+});
+
+describe('task pack route table access', () => {
+  it('fetches the route table once per pack instead of per summarized file', async () => {
+    const files: Record<string, string> = {
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'src/c.ts': 'export const c = 3;\n',
+    };
+    const root = tmpFixture(files);
+    const store = createTestStore();
+    for (const [rel, content] of Object.entries(files)) indexTsFile(store, rel, content);
+    const original = store.getAllRoutes.bind(store);
+    let calls = 0;
+    const spy = vi.spyOn(store, 'getAllRoutes').mockImplementation(() => {
+      calls += 1;
+      return original();
+    });
+    const pack = await getTaskPack(store, root, {
+      task: 'fix the bug in src/a.ts, src/b.ts and src/c.ts',
+      files: ['src/a.ts', 'src/b.ts', 'src/c.ts'],
+      tokenBudget: 2000,
+    });
+    spy.mockRestore();
+    expect(pack.files).toHaveLength(3);
+    expect(calls).toBe(1);
   });
 });

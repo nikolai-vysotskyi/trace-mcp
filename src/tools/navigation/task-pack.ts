@@ -1275,10 +1275,17 @@ interface RouteLike {
   uri: string;
   handler: string | null;
   middleware: string | null;
-  controller_symbol_id: string | null;
+  /** DB rows store an integer symbol id; legacy/ref routes store a string ref. */
+  controller_symbol_id: string | number | null;
 }
 
 function routeRef(route: RouteLike): string {
+  if (
+    typeof route.controller_symbol_id === 'number' &&
+    Number.isFinite(route.controller_symbol_id)
+  ) {
+    return String(route.controller_symbol_id);
+  }
   if (typeof route.controller_symbol_id === 'string' && route.controller_symbol_id.trim()) {
     return route.controller_symbol_id.trim();
   }
@@ -1320,13 +1327,17 @@ function routeHandlerLabel(route: RouteLike): string {
   return ref;
 }
 
-function routesForFileSummary(store: Store, row: FileRow, symbols: SymbolRow[]): string[] {
+function routesForFileSummary(
+  allRoutes: RouteLike[],
+  row: FileRow,
+  symbols: SymbolRow[],
+): string[] {
   const topNames = new Set(
     symbols.filter((s) => s.parent_id == null && s.name.length > 0).map((s) => s.name),
   );
   const lines: string[] = [];
   const seen = new Set<string>();
-  for (const route of store.getAllRoutes() as RouteLike[]) {
+  for (const route of allRoutes) {
     const cls = routeControllerClass(route);
     if (route.file_id !== row.id && !(cls.length > 0 && topNames.has(cls))) continue;
     const method = (route.method ?? '').toUpperCase();
@@ -1345,6 +1356,7 @@ function buildStructuralOutline(
   store: Store,
   row: FileRow | undefined,
   fullContent: string,
+  allRoutes: RouteLike[],
 ): string {
   const lines: string[] = [];
   const seen = new Set<string>();
@@ -1415,7 +1427,7 @@ function buildStructuralOutline(
   }
 
   if (row) {
-    const routes = routesForFileSummary(store, row, symbols);
+    const routes = routesForFileSummary(allRoutes, row, symbols);
     for (const route of routes.slice(0, PACK_SUMMARY_MAX_ROUTE_LINES)) push(route);
     if (routes.length > PACK_SUMMARY_MAX_ROUTE_LINES) {
       push(`... +${routes.length - PACK_SUMMARY_MAX_ROUTE_LINES} more routes`);
@@ -1436,10 +1448,11 @@ function buildStructuralSummary(
   row: FileRow | undefined,
   includeContextSnippet: boolean,
   maxChars: number,
+  allRoutes: RouteLike[],
 ): { outline: string; summary: string } {
   const full = state.fullContent;
   if (full.length === 0) return { outline: '', summary: '' };
-  const outline = buildStructuralOutline(store, row, full);
+  const outline = buildStructuralOutline(store, row, full, allRoutes);
   const compacted = compactCodeLines(full, row?.language ?? null);
   const rawSnippet = includeContextSnippet ? state.snippetBase.trim() : '';
   const snippet =
@@ -1857,6 +1870,8 @@ export async function getTaskPack(
     PACK_SUMMARY_MAX_CHARS_FLOOR,
     tokenBudget * PACK_SUMMARY_CHARS_PER_TOKEN,
   );
+  // Route table is fetched once per pack and shared across all summaries.
+  const allRoutes = store.getAllRoutes() as RouteLike[];
   for (const state of states) {
     if (state.status !== 'existing') continue;
     const row = store.getFile(state.path);
@@ -1866,6 +1881,7 @@ export async function getTaskPack(
       row,
       state.snippetBase.trim().length > 0,
       summaryMaxChars,
+      allRoutes,
     );
     state.summaryOutline = built.outline;
     state.summary = built.summary;

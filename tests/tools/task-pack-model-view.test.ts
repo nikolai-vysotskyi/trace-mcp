@@ -4,6 +4,7 @@ import type { TraceMcpConfig } from '../../src/config.js';
 import type { ServerContext } from '../../src/server/types.js';
 import { formatPackForModel, getTaskPack } from '../../src/tools/navigation/task-pack.js';
 import { registerTaskContextTools } from '../../src/tools/register/navigation/task-context-tools.js';
+import { sanitizeString } from '../../src/utils/mcp-sanitize.js';
 import { estimateTokensCalibrated } from '../../src/utils/token-counter.js';
 import {
   createTestStore,
@@ -156,5 +157,43 @@ describe('get_task_context(mode:"pack") model-facing output_format', () => {
     expect(parsed.packId).toMatch(/^[0-9a-f]{16}$/);
     expect(parsed.tokenBudget).toBe(800);
     expect(parsed.allowedPaths).toEqual(['src/access.ts']);
+  });
+
+  it('sanitizes markdown pack output like JSON mode (controls, separators, framing tags)', async () => {
+    const closing = `</${'tool_use'}>`;
+    const poisoned =
+      `export const poison = "a\x07b\u2028c\u2029d";\n` +
+      `const frame = "${closing}";\n` +
+      'export const ok = 1;\n';
+    const root = tmpFixture({ 'src/poison.ts': poisoned });
+    const store = createTestStore();
+    store.insertFile('src/poison.ts', 'typescript', 'h-poison', poisoned.length);
+    writeFixtureFile(root, 'keep.txt', 'keep');
+    const handler = registerPackTool(root, store);
+
+    const mdRes = await handler({
+      task: 'fix the bug in src/poison.ts',
+      mode: 'pack',
+      output_format: 'markdown',
+      token_budget: 800,
+    });
+    const md = mdRes.content[0]!.text;
+    const jsonRes = await handler({
+      task: 'fix the bug in src/poison.ts',
+      mode: 'pack',
+      token_budget: 800,
+    });
+    const parsed = JSON.parse(jsonRes.content[0]!.text) as {
+      files: Array<{ path: string; content: string }>;
+    };
+    const expected = sanitizeString(poisoned);
+    // JSON mode already sanitized the pack payload; markdown must match it.
+    expect(parsed.files.find((f) => f.path === 'src/poison.ts')?.content).toBe(expected);
+    expect(md).toContain(expected.trimEnd());
+    expect(md).not.toContain('\x07');
+    expect(md).not.toContain('\u2028');
+    expect(md).not.toContain('\u2029');
+    expect(md).not.toContain(closing);
+    expect(expected).not.toContain(closing);
   });
 });

@@ -7,7 +7,7 @@ import { computeRetrievalConfidence } from '../../../scoring/retrieval-confidenc
 import type { ServerContext } from '../../../server/types.js';
 import { getTaskContext } from '../../navigation/task-context.js';
 import { getTaskPack, formatPackForModel } from '../../navigation/task-pack.js';
-import { sanitizeValue } from '../../../utils/mcp-sanitize.js';
+import { sanitizeString, sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 
 /**
@@ -22,7 +22,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
 
   server.tool(
     'get_task_context',
-    'All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:"pack"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format: "markdown"` supported.',
+    'All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:"pack"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format` supported; pack markdown is display-only (use json for verify_patch).',
     {
       task: z.string().min(1).max(2000).describe('Natural language description of the task'),
       token_budget: z
@@ -78,7 +78,9 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           verifyConfig: ctx.config?.verify,
         });
         if (output_format === 'markdown') {
-          return { content: [{ type: 'text', text: formatPackForModel(pack) }] };
+          return {
+            content: [{ type: 'text', text: sanitizeString(formatPackForModel(pack)) }],
+          };
         }
         return { content: [{ type: 'text', text: JSON.stringify(sanitizeValue(pack)) }] };
       }
