@@ -1,70 +1,12 @@
 ---
 title: "Laravel MCP Server: Code Graph & Context for AI Agents"
 description: "Code graph MCP server for Laravel. Indexes routes, Eloquent relationships, controllers, migrations, and events for precise AI agent code context."
-updated: 2026-10-25
+updated: 2026-12-25
 category: frameworks
+schema: laravel-mcp
 ---
 
 # Laravel MCP server: code graph for AI agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/laravel-mcp.html",
-      "datePublished": "2026-10-20",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/laravel-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp support Laravel 11 and 12/13 with bootstrap/app.php?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. trace-mcp extracts routing, middleware, and exception configurations from modern bootstrap/app.php definitions (withRouting, withMiddleware) as well as classic app/Http/Kernel.php and RouteServiceProvider setups."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp resolve Eloquent relationships?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "The indexer inspects Eloquent model method calls like hasMany, belongsTo, belongsToMany, and hasOne, linking related models across files and cross-referencing migration schemas."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp understand Livewire and Filament in Laravel?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. Dedicated sub-plugins index Livewire component classes, properties, actions, and Blade views, as well as Filament resources, relation managers, panels, and widgets."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** When an AI agent needs to modify a Laravel controller or service, which models, FormRequests, and migrations are affected? trace-mcp indexes your existing Laravel repository into a local static code graph. AI coding agents query route-to-controller bindings, Eloquent model associations, and validation rules through MCP without dumping entire directories into the prompt.
 

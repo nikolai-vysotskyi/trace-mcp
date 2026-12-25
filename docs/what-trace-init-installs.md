@@ -3,35 +3,10 @@ title: "What trace init installs — guard hooks, Read/Bash mirrors and client c
 description: "What trace init writes to your machine and how to audit it: guard hooks, opt-in Read/Bash mirrors, the routing block, client config, tweakcc tiers."
 category: guides
 updated: 2026-12-25
+schema: what-trace-init-installs
 ---
 
 # What `trace init` installs
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/what-trace-init-installs.html",
-  "datePublished": "2026-09-06",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/what-trace-init-installs.html"
-  }
-}
-</script>
 
 trace-mcp arrives through two doors, and which door a thing comes through is
 decided by **how it is installed**, not by what it does.

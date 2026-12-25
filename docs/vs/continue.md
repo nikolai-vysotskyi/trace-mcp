@@ -2,77 +2,11 @@
 title: "Continue Alternative: trace-mcp vs Continue for AI coding agents"
 description: "Continue is an open-source coding agent for VS Code, JetBrains and terminal. trace-mcp is the persistent code graph any agent queries. Compared."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/continue
 ---
 
 # Continue alternative: trace-mcp vs Continue
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/continue.html",
-      "datePublished": "2026-09-26",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/continue.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "Is Continue a competitor of trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Not directly. Continue is a full coding agent: chat, edit and apply loop inside VS Code, JetBrains and the terminal, with model choice and configuration. trace-mcp is the memory underneath such an agent: a persistent code graph served over MCP that answers who-calls-this and what-breaks questions cheaply. An agent like Continue consumes context; trace-mcp produces it."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Is Continue still maintained?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Its README states the continuedev/continue repository is no longer actively maintained and is read-only, with a final 2.0.0 release of the VS Code extension, CLI and JetBrains plugin. Read that notice before adopting it for a new setup; the facts below are as read on September 26, 2026."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can Continue use trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "That is the intended composition: any MCP-capable agent can call trace-mcp tools for scoped structural answers instead of loading whole files. MCP support details for Continue were not verified on the reading date, so check its docs for the current MCP client configuration."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which has the lower session cost?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Different budgets. An agent's cost is dominated by the model reading files; trace-mcp's advertised surface is 19 tools at roughly 4.8K tokens on the shipped default path, paid once per session, with small scoped per-query costs after that. The graph pays off when the agent asks many structural questions about a repo that does not fit in context."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Continue (`continuedev/continue`, {{ site.data.competitors.continue_dev.stars }} stars, Apache-2.0) is a pioneering open-source coding agent that lived where you work: a VS Code extension, a JetBrains plugin, and a CLI — chat with your codebase, edit, apply, repeat, against the model of your choice. trace-mcp is not an agent at all: it is a persistent code graph (tree-sitter parsing across {{ site.data.counts.languages }} languages, {{ site.data.counts.frameworks }} framework integrations, SQLite + FTS5) served over MCP, so whatever agent you run asks scoped structural questions instead of re-reading files.
 

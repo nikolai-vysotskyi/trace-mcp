@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/codebase-memory-mcp.html",
+      "datePublished": "2026-08-29",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/codebase-memory-mcp.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "How similar are trace-mcp and codebase-memory-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "They are the closest pair in this space. Both parse a repository with tree-sitter into a persistent knowledge graph, both do impact analysis and call-path tracing, both model infrastructure-as-code as graph nodes, and both expose it over MCP. The divergence is what sits on top: trace-mcp adds framework-aware edges, a refactoring engine, security scanning and code-linked decision memory; codebase-memory-mcp goes wider on raw language count and much leaner on advertised tool surface."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "codebase-memory-mcp supports 165 languages and trace-mcp supports {{ site.data.counts.languages }}. Does that matter?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Only if your repository contains a language in the gap, which for most teams it does not. trace-mcp's coverage is chosen to span the real-world long tail rather than to win a count. Where trace-mcp goes deeper is per-language and per-framework semantics: route-to-handler, controller-to-template, model-to-table edges that a broader-but-shallower parser does not produce."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is codebase-memory-mcp cheaper in tokens?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not on the default surface. Its 17 tools cost roughly 7K tokens of schema, and its scout and analysis profiles trim that to 7 and 11 tools. trace-mcp advertises 19 tools at roughly 4.8K tokens on the shipped default path — the `minimal` preset, re-measured December 24, 2026; the preset-bypass bug behind the ~50K figure this page used to quote is fixed and closed. The scout profile is still the smaller surface if tool count is the only measure."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does codebase-memory-mcp have a published benchmark?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Its authors published a preprint (arXiv 2603.27277) reporting 83% answer quality against 92% for file-by-file exploration, roughly 10 times fewer tokens and 2.1 times fewer tool calls across 31 repositories. We have not independently reproduced it and it is not peer-reviewed. trace-mcp publishes one too, narrower in scope: the PR review context benchmark, a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction across {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} open-source repositories nobody on the project maintains, with the base and head SHAs, the losing cases and the re-run command in the repository. Thirty-one repositories across general exploration is a wider claim than {{ site.data.pr_context_bench.pr_count }} pull requests on one task."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can either one refactor code, not just read it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Only trace-mcp. It ships graph-aware rename across files, symbol and file moves with import rewriting, signature changes with call-site updates, AST-based codemods and verified dead-code removal. codebase-memory-mcp is read-only analysis: it will tell an agent what would break, but the agent still edits by hand."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

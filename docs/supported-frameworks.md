@@ -3,35 +3,11 @@ title: "Supported Languages & Frameworks — 81 languages, 91 framework integrat
 description: "Full list of languages and frameworks trace-mcp understands out of the box — web frameworks, ORMs, UI libraries, and tooling, across 81 languages."
 category: frameworks
 updated: 2026-12-25
+schema: supported-frameworks
 ---
 
 # Supported frameworks & languages
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/supported-frameworks.html",
-  "datePublished": "2026-04-05",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/supported-frameworks.html"
-  }
-}
-</script>
 ## Languages ({{ site.data.counts.languages }})
 
 The list below says which languages are supported. It does not say how deep

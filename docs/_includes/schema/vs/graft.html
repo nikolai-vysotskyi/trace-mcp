@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/graft.html",
+      "datePublished": "2026-09-11",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/graft.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the core difference between Graft and trace-mcp?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Graft generates a plain-language knowledge graph by calling external LLMs (Anthropic Claude or OpenAI) and saving summaries as loose markdown files on disk. trace-mcp is a 100% local, deterministic code intelligence engine that indexes code in seconds using embedded Tree-sitter WASM and relational SQLite, with zero external API calls, zero token costs, 91 framework integrations, and AST refactoring write tools."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Graft require paid LLM API keys to index code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Graft depends on external LLM APIs (@anthropic-ai/sdk, openai) to read and summarize codebase concepts and subsystems before its graph can be created. trace-mcp requires zero API keys, sends zero code off your machine, and performs deterministic parsing completely offline using local WASM parsers."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do their storage models and graph querying compare?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Graft stores its knowledge graph as loose markdown files with YAML front matter in a graft/ directory, which requires file system scans and markdown parsing for queries. trace-mcp stores symbols, calls, and relationships in an embedded relational SQLite database with WAL mode and FTS5 full-text search, delivering sub-millisecond query execution on codebases with hundreds of thousands of symbols."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Graft support code refactoring or modifications?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Graft is strictly a read-only context retrieval tool with 6 MCP tools. trace-mcp provides verified AST refactoring write tools (refactor_rename, refactor_extract, refactor_move, refactor_codemod) that update multi-file call sites, resolve import graphs, and verify syntax before writing."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How do their framework integrations and build portability compare?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Graft extracts generic language syntax and relies on native C++ Tree-sitter node-gyp compilation. trace-mcp models semantic relationships across 90 web frameworks (HTTP routes to handlers, ORM models to database tables, controllers to templates) and runs entirely in sandboxed WASM with zero native compiler dependencies."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

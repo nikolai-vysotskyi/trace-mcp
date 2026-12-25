@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -64,10 +64,15 @@ describe('docs pages show a reader-visible date', () => {
   it('no page hardcodes its JSON-LD dateModified (TRA-419)', () => {
     // `updated:` was stamped from git while the hand-written JSON-LD beside it
     // kept its April date — 11 of 16 pages told a reader one date and a crawler
-    // another. Both now read the same front-matter key.
-    const hardcoded = markdownPages
-      .map((e) => e.path.replace(/^\//, '').replace(/\.html$/, '.md'))
-      .filter((source) => /"dateModified":\s*"/.test(readFileSync(join(DOCS, source), 'utf-8')));
+    // another. Both now read the same front-matter key. The JSON-LD moved to
+    // `_includes/schema/` (so GitHub no longer renders it as text), so the
+    // hardcoded-date guard covers both the Markdown and the schema includes.
+    const hardcoded = [
+      ...markdownPages.map((e) => e.path.replace(/^\//, '').replace(/\.html$/, '.md')),
+      ...readdirSync(join(DOCS, '_includes', 'schema'), { recursive: true, encoding: 'utf-8' })
+        .filter((f) => f.endsWith('.html'))
+        .map((f) => `_includes/schema/${f.replace(/\\/g, '/')}`),
+    ].filter((source) => /"dateModified":\s*"/.test(readFileSync(join(DOCS, source), 'utf-8')));
     expect(
       hardcoded,
       'use `"dateModified": {{ page.updated | jsonify }}` so the date cannot drift from `updated:`',
@@ -78,14 +83,17 @@ describe('docs pages show a reader-visible date', () => {
     // Two competing summaries per page — the <title> said one thing and the
     // TechArticle headline another — is an entity signal an AI engine has to
     // pick between. Render the front matter into both.
-    const diverged = markdownPages
+    const diverged = [...markdownPages]
       .map((e) => e.path.replace(/^\//, '').replace(/\.html$/, '.md'))
       .filter((source) => {
-        const ld = readFileSync(join(DOCS, source), 'utf-8').match(
-          /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
-        )?.[1];
-        if (!ld) return false;
-        return !/"headline":\s*{{\s*page\.title/.test(ld);
+        const raw = readFileSync(join(DOCS, source), 'utf-8');
+        const schema = raw.match(/^schema:\s*(\S+)\s*$/m)?.[1];
+        if (!schema) return false;
+        const ld = readFileSync(join(DOCS, '_includes', 'schema', `${schema}.html`), 'utf-8');
+        return (
+          !/"headline":\s*{{\s*page\.title/.test(ld) ||
+          !/"description":\s*{{\s*page\.description/.test(ld)
+        );
       });
     expect(
       diverged,

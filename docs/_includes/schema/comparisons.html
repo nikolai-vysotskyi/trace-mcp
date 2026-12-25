@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/comparisons.html",
+      "datePublished": "2026-04-18",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/comparisons.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the best MCP server for giving an AI agent codebase context?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It depends on the shape of the question you want the agent to ask. To hand the agent a whole small repository in one prompt, Repomix packs it into a single file. To resolve a symbol with compiler-grade precision in a language you already run a language server for, Serena proxies that server. To ask cheap structural questions repeatedly across a large codebase \u2014 who calls this, what breaks if I change it, which route reaches this handler \u2014 a precomputed graph is the fit, which is where codegraph, codebase-memory-mcp and trace-mcp sit."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What is the difference between packing a repository and indexing it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Packing serialises the source into one artifact the agent reads: cost scales with repository size and every question re-reads the same text. Indexing parses the source once into a queryable structure \u2014 symbols, imports, call edges \u2014 and the agent queries it: cost scales with the answer, not with the repository, and the index has to be kept fresh."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do any of these need a language server or a compiler installed?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Serena does by design \u2014 it is a language-server proxy, so its coverage is whatever server you have installed for that stack. trace-mcp parses with tree-sitter across {{ site.data.counts.languages }} languages and needs no toolchain; LSP enrichment is opt-in and only raises the resolution tier of edges it already has."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How many tools does each server advertise, and why does it matter?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Every tool a server advertises costs tokens in tools/list before the agent asks anything. On the shipped default preset trace-mcp advertises 19 tools at roughly 4.8K tokens; codegraph advertises one, at roughly 1,900 tokens; codebase-memory-mcp ships 15 at roughly 7K. trace-mcp is behind the cheapest peer on that axis."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How current is this comparison?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Each figure carries the date of the pass that checked it. Star counts render from a single data file re-read from the GitHub API rather than copied between tables, and the verification methodology section lists what each pass actually read \u2014 source, README, or API only."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>

@@ -2,77 +2,11 @@
 title: "IDE Context Alternative: trace-mcp vs Cursor rules, Copilot setup"
 description: "Cursor rules and Copilot instructions steer one IDE session; trace-mcp is the persistent graph every agent queries. Session context vs stored edges."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/ide-context
 ---
 
 # IDE context alternative: trace-mcp vs Cursor rules and Copilot instructions
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/ide-context.html",
-      "datePublished": "2026-09-26",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/ide-context.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the difference between IDE rules and a code graph?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Rules are guidance you write: conventions, style, architecture notes the agent should follow, scoped by file globs. A code graph is structure the tool computes: symbols, call edges, framework relations resolved from the code itself. Rules tell the agent how to behave; the graph answers what the code does. One is authored, the other is derived."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Do Cursor rules or Copilot instructions answer who-calls-this?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. An instruction file can tell the agent to check callers before editing, but the file itself contains no caller information — the agent still has to go find it. The graph stores the edges, so the same question is one tool call with no search."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can trace-mcp replace my Cursor rules?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No, and it should not try. Rules carry judgement the code cannot contain — team conventions, migration intent, what good looks like here. The graph carries facts the rules cannot contain — resolved edges, transitive impact, framework wiring. Keep the rules; add the graph underneath them."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Where does each one live?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Rules live with the repo and the IDE: .cursor/rules versioned in git, team rules on Cursor servers, copilot-instructions.md and .github/instructions in the repository, AGENTS.md at any level. The graph lives beside the repo as a SQLite index, served over MCP to whatever agent is running — IDE, CLI, or CI."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Cursor rules (`.cursor/rules` with `description`/`globs`/`alwaysApply`, plus team rules and `AGENTS.md`) and Copilot instructions (the repo-wide copilot-instructions.md file in .github, plus path-specific .instructions.md files under .github/instructions) are the same idea in two IDEs: markdown guidance, versioned with the repo, telling the agent how to work here. trace-mcp is a different layer underneath: a persistent graph of what the code *is* — symbols, imports, call edges, {{ site.data.counts.frameworks }} framework integrations — served over MCP to any agent. Rules steer the session; the graph answers the structural questions inside it.
 

@@ -2,36 +2,12 @@
 title: "Session Analytics & Coverage Intelligence — token savings, wasteful patterns"
 description: "trace-mcp's built-in analytics engine parses AI agent session logs, tracks token savings, detects wasteful patterns, and assesses technology coverage."
 category: concepts
-updated: 2026-11-08
+updated: 2026-12-25
+schema: analytics
 ---
 
 # Session Analytics & Coverage Intelligence
 
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "TechArticle",
-  "headline": {{ page.title | jsonify }},
-  "description": {{ page.description | jsonify }},
-  "url": "https://trace-mcp.com/analytics.html",
-  "datePublished": "2026-04-05",
-  "dateModified": {{ page.updated | jsonify }},
-  "author": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "publisher": {
-    "@type": "Person",
-    "name": "Nikolai Vysotskyi",
-    "url": "https://github.com/nikolai-vysotskyi"
-  },
-  "mainEntityOfPage": {
-    "@type": "WebPage",
-    "@id": "https://trace-mcp.com/analytics.html"
-  }
-}
-</script>
 trace-mcp includes a built-in analytics engine that parses AI agent session logs, tracks token savings, detects wasteful patterns, and assesses technology coverage. It measures what your sessions actually cost; [cutting Claude Code token usage](reduce-claude-code-token-usage.md) is the list of levers to pull once the report names the waste, and the [PR review context benchmark](pr-context-benchmark.md) is the same measurement run on somebody else's repositories.
 
 ---

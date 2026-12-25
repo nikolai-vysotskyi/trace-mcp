@@ -1,70 +1,12 @@
 ---
 title: "Spring MCP Server: Code Graph & Context for AI Agents"
 description: "Code graph MCP server for Spring Boot. Indexes controllers, routes, dependency injection beans, and JPA entity relations across Java and Kotlin."
-updated: 2026-10-25
+updated: 2026-12-25
 category: frameworks
+schema: spring-mcp
 ---
 
 # Spring MCP server: code graph for AI agents
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/spring-mcp.html",
-      "datePublished": "2026-10-20",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/spring-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp support both Java and Kotlin Spring Boot applications?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Dependency injection extraction targets simple Java-style @Autowired fields and constructor signatures. Kotlin dependency injection is not reliably extracted."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does trace-mcp resolve Spring dependency injection?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "It indexes @Service, @Repository, @Component, and @Configuration beans, building spring_injects edges between injection targets (@Autowired, constructor injection) and bean declarations."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does trace-mcp index JPA entity relationships in Spring?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. It extracts @Entity definitions along with @ManyToOne, @OneToMany, @ManyToMany, and @OneToOne relations, generating spring_entity_relation graph edges."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Which `@Service` beans and JPA repositories are touched by a Spring Boot REST endpoint change? trace-mcp indexes your existing Spring Boot repository into a local static code graph. AI coding agents query `@RequestMapping` endpoints, `@Autowired` bean dependencies, and JPA entity relationships through MCP instead of searching through verbose class files.
 

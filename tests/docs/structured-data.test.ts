@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -10,10 +10,18 @@ import { describe, expect, it } from 'vitest';
  * broken block does not fail the Jekyll build — it ships as structured data
  * Google silently drops. This test resolves the tags the way Jekyll will and
  * parses the result.
+ *
+ * The per-page blocks no longer sit in the Markdown body: GitHub renders a
+ * `<script type="application/ld+json">` there as visible text and every docs
+ * page opened with a wall of raw JSON. They live in `_includes/schema/`, are
+ * selected by the `schema:` front-matter key, and the layout emits them in
+ * `<head>`. The Markdown sources stay clean on GitHub and the published pages
+ * keep the same structured data.
  */
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..');
 const DOCS = join(REPO_ROOT, 'docs');
+const SCHEMA_DIR = join(DOCS, '_includes', 'schema');
 
 const LD_BLOCK = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
 
@@ -70,8 +78,30 @@ function pages(): string[] {
   return found;
 }
 
+function schemaIncludes(): string[] {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.html')) found.push(full);
+    }
+  };
+  walk(SCHEMA_DIR);
+  return found;
+}
+
+function markdownPages(): string[] {
+  return pages().filter((p) => p.endsWith('.md'));
+}
+
 describe('JSON-LD blocks', () => {
-  const targets = [...pages(), join(DOCS, '_layouts', 'default.html')];
+  const targets = [
+    ...pages(),
+    join(DOCS, '_layouts', 'default.html'),
+    join(DOCS, '_includes', 'page-schema.html'),
+    ...schemaIncludes(),
+  ];
 
   it.each(targets.map((p) => [p.slice(REPO_ROOT.length + 1), p]))('%s parses', (_label, path) => {
     const raw = readFileSync(path, 'utf-8');
@@ -80,6 +110,57 @@ describe('JSON-LD blocks', () => {
         expect(() => JSON.parse(render(variant, raw))).not.toThrow();
       }
     }
+  });
+
+  it('no Markdown source renders JSON-LD as visible text on GitHub', () => {
+    const offenders = markdownPages().filter((p) =>
+      readFileSync(p, 'utf-8').includes('application/ld+json'),
+    );
+    expect(
+      offenders.map((p) => p.slice(REPO_ROOT.length + 1)),
+      'move the JSON-LD block to docs/_includes/schema/ and set `schema:` in front matter — raw <script> in a Markdown body shows as text on GitHub',
+    ).toEqual([]);
+  });
+
+  it('every sitemap page selects an existing schema include', async () => {
+    const { sourceFor } = await import('../../scripts/gen-sitemap.mjs');
+    const xml = readFileSync(join(DOCS, 'sitemap.xml'), 'utf-8');
+    const paths = [...xml.matchAll(/<loc>https:\/\/trace-mcp\.com([^<]*)<\/loc>/g)]
+      .map((m) => m[1])
+      .filter((p) => p !== '/');
+    const problems: string[] = [];
+    for (const path of paths) {
+      const source = sourceFor(path);
+      const raw = readFileSync(join(DOCS, source), 'utf-8');
+      const schema = frontMatter(raw, 'schema');
+      if (!schema) {
+        problems.push(`${source}: no \`schema:\` front-matter key`);
+        continue;
+      }
+      const include = join(SCHEMA_DIR, `${schema}.html`);
+      if (!existsSync(include)) {
+        problems.push(`${source}: schema "${schema}" has no _includes/schema/${schema}.html`);
+        continue;
+      }
+      if (!readFileSync(include, 'utf-8').includes('<script type="application/ld+json">')) {
+        problems.push(`${source}: _includes/schema/${schema}.html has no JSON-LD block`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('the page-schema include maps every schema key and the layout emits it in head', () => {
+    const layout = readFileSync(join(DOCS, '_layouts', 'default.html'), 'utf-8');
+    expect(layout).toContain('include page-schema.html');
+    expect(layout.indexOf('include page-schema.html')).toBeLessThan(layout.indexOf('</head>'));
+
+    const dispatcher = readFileSync(join(DOCS, '_includes', 'page-schema.html'), 'utf-8');
+    const keys = schemaIncludes().map((p) => p.slice(SCHEMA_DIR.length + 1, -'.html'.length));
+    const missing = keys.filter(
+      (key) =>
+        !dispatcher.includes(`when '${key}'`) || !dispatcher.includes(`include schema/${key}.html`),
+    );
+    expect(missing, 'schema includes not reachable from page-schema.html').toEqual([]);
   });
 
   it('the entity anchor is declared once, with a stable @id', () => {

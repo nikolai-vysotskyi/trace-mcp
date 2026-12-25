@@ -2,85 +2,11 @@
 title: "Narsil-MCP Alternative: trace-mcp vs Narsil-MCP for AI agents"
 description: "Narsil-MCP offers 90 MCP tools and SPARQL RDF in Rust. trace-mcp adds 91 framework integrations, AST refactoring write tools, and OWASP taint analysis."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/narsil-mcp
 ---
 
 # Narsil-MCP alternative: trace-mcp vs Narsil-MCP
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/narsil-mcp.html",
-      "datePublished": "2026-09-09",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/narsil-mcp.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "What is the core difference between Narsil-MCP and trace-mcp?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Narsil-MCP is a Rust-based MCP server providing 90 code-intelligence tools over an Oxigraph SPARQL/RDF triple store with 4-layer Code Context Graph (CCG) progressive disclosure across 32 languages. trace-mcp is a Node.js/TypeScript code intelligence engine providing a persistent 5-tier directed code graph, deep semantic edges across {{ site.data.counts.frameworks }} frameworks, AST-native refactoring write tools, and OWASP Top-10 taint analysis with SARIF output."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do their code graph architectures (CCG vs. 5-tier graph) differ?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Narsil-MCP implements the Code Context Graph (CCG) v0.2 spec, structuring code as RDF triples across four progressive tiers (L0 Manifest, L1 Architecture, L2 Symbol Index, L3 Full RDF) queried via SPARQL 1.1. trace-mcp maintains a persistent SQLite+FTS5 directed graph with 5-tier call resolution (from compiler-verified to heuristic), resolving semantic framework edges like route to handler and controller to template."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How do their MCP tool surfaces and prompt overhead compare?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Narsil-MCP defines 90 tools across 11 categories and exposes four presets (minimal with 20-30 tools, balanced with 40-50, full with 70+, security-focused with ~30). trace-mcp ships a default minimal preset of 19 tools (~4.8K tokens total session start), provides task-tailored presets (review, architecture, dev), and escalates dynamically via load_tools without prompt bloat."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can either tool execute automated code refactoring?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Narsil-MCP is strictly read-only and stateless across agent turns, providing analysis and complexity hotspot discovery with zero refactoring write tools. trace-mcp provides atomic AST refactoring write tools (refactor_rename, refactor_extract, refactor_move, codemods) that perform scope-aware transformations with cross-file import graph rewrites."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "How does security scanning and taint analysis compare between the two?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Narsil-MCP includes security scanning with 147 rules, but its taint analyzer relies on regex-like pattern matching over function and property names. trace-mcp performs true AST dataflow taint analysis with type-aware pruning from inputs to sensitive sinks, exporting standardized OASIS SARIF 2.1.0 reports for CI quality gates."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Narsil-MCP is a Rust-based code intelligence MCP server that organizes codebase knowledge into a 4-layer Code Context Graph (CCG) stored in an `oxigraph` SPARQL/RDF triple store with `tantivy` LZ4 full-text search. It exposes 90 specialized MCP tools across 4 presets, features an embedded Axum HTTP server with a React visualization SPA, and provides 147 syntactic security rules.
 

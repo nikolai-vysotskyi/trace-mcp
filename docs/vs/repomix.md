@@ -2,85 +2,11 @@
 title: "Repomix Alternative: trace-mcp vs Repomix for AI code context"
 description: "Repomix packs your repository into one prompt; trace-mcp indexes it into a queryable graph. Head-to-head on token cost, freshness, search, refactoring."
 category: vs-comparisons
-updated: 2026-12-24
+updated: 2026-12-25
+schema: vs/repomix
 ---
 
 # Repomix alternative: trace-mcp vs Repomix
-
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "TechArticle",
-      "headline": {{ page.title | jsonify }},
-      "description": {{ page.description | jsonify }},
-      "url": "https://trace-mcp.com/vs/repomix.html",
-      "datePublished": "2026-08-29",
-      "dateModified": {{ page.updated | jsonify }},
-      "author": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "publisher": {
-        "@type": "Person",
-        "name": "Nikolai Vysotskyi",
-        "url": "https://github.com/nikolai-vysotskyi"
-      },
-      "mainEntityOfPage": {
-        "@type": "WebPage",
-        "@id": "https://trace-mcp.com/vs/repomix.html"
-      }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        {
-          "@type": "Question",
-          "name": "Is trace-mcp a drop-in replacement for Repomix?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. Repomix produces one packed file you paste or attach; trace-mcp exposes MCP tools an agent calls during a session. If your workflow is 'paste my repo into a chat', Repomix is the closer fit. If your agent runs many turns against the same repo, trace-mcp replaces the pack entirely because the agent queries the index instead of re-reading a snapshot."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Does Repomix have an MCP server?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes. Repomix ships an official MCP server (run with --mcp) that exposes packing as a tool, including packing remote repositories. It is still packing, not indexing: the tools return file content, not a symbol graph."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Repomix has a --compress flag. Isn't that the same as a code graph?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "No. --compress uses tree-sitter to strip function bodies and keep signatures, which cuts roughly 70% of the bytes of a pack. It is lossy summarisation of files, per file. There is no cross-file dependency edge, no call graph, no impact analysis, and no way to ask 'who calls this'."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Which one is cheaper in tokens?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "It depends on session length. A Repomix pack is a fixed, up-front cost paid once per prompt and re-paid whenever the pack is refreshed. trace-mcp pays an up-front cost for its advertised tool schemas (~4.8K tokens on the shipped default surface as of December 24, 2026, down from ~50K) and then per-query costs that are small and scoped. On a one-shot question about a small repo, Repomix usually wins. Across a multi-turn session on a repo too large to fit in context, trace-mcp wins."
-          }
-        },
-        {
-          "@type": "Question",
-          "name": "Can I use both?",
-          "acceptedAnswer": {
-            "@type": "Answer",
-            "text": "Yes, and it is a reasonable setup. Use Repomix to hand a whole small repository or a remote third-party repository to a model in one shot, and trace-mcp for day-to-day navigation, impact analysis and refactoring inside the repo you actually work in."
-          }
-        }
-      ]
-    }
-  ]
-}
-</script>
 
 **TL;DR.** Repomix answers "put my repository into a prompt." trace-mcp answers "let the agent look things up in my repository." Repomix is a packer: it concatenates files into one artifact, optionally stripping function bodies with tree-sitter to save bytes. trace-mcp is an index: it parses the repo into a dependency graph with full-text search and serves it over MCP, so an agent asks for the outline of one file or the callers of one symbol instead of loading a snapshot of everything.
 

@@ -1,0 +1,74 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "headline": {{ page.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "url": "https://trace-mcp.com/vs/repomix-vs-codegraph.html",
+      "datePublished": "2026-09-02",
+      "dateModified": {{ page.updated | jsonify }},
+      "author": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Nikolai Vysotskyi",
+        "url": "https://github.com/nikolai-vysotskyi"
+      },
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": "https://trace-mcp.com/vs/repomix-vs-codegraph.html"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What is the difference between Repomix and codegraph?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Repomix packs a repository into one consolidated file that a model reads. codegraph parses a repository into a symbol and call graph in SQLite that an agent queries. Repomix hands over content; codegraph answers questions about structure. That single difference explains almost every other row in a comparison between them."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is Repomix or codegraph cheaper in tokens?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "It depends on how many turns the agent spends in the repository. A Repomix pack is a fixed up-front cost paid on every prompt that carries it, and re-paid on every repack; --compress cuts roughly 70% of it by keeping signatures and dropping bodies. codegraph advertises one tool for about 1,900 tokens and then charges per query, and its own August 2026 benchmark across seven repositories reports 62% fewer tokens and 44% lower cost than a file-reading agent. For a single question about a small repository, Repomix usually wins. Across a long session on a repository too large for the context window, the graph wins."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do Repomix and codegraph both stay up to date as I edit code?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Both have a watcher, but they refresh different things. Repomix's --watch re-packs the whole output after a 300 ms debounce, and it only works on local directories. codegraph auto-syncs the graph per changed file and, during its debounce window, prepends a staleness banner naming any pending file so the agent reads that file directly instead of trusting the index."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Repomix answer who calls this function?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not as a computed answer. Its MCP server exposes grep_repomix_output, which runs a JavaScript regular expression over the packed text, so it finds the string. A regex over a pack cannot distinguish a call from a comment, follow an import to a re-export, or resolve dynamic dispatch. codegraph resolves those as graph edges, which is what codegraph_explore returns as call paths and a blast-radius summary."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use Repomix and codegraph together?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, and the split is natural. Repomix packs a remote third-party repository you do not own into a single prompt in seconds; codegraph indexes the repository you work in every day. They do not overlap in either direction and neither requires an API key or sends code anywhere."
+          }
+        }
+      ]
+    }
+  ]
+}
+</script>
