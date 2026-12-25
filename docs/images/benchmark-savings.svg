@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 692" role="img" aria-labelledby="t2 d2">
+<title id="t2">Token savings against each arm’s own baseline: runner 82.4 to 98.0 percent on our tasks; agentic one-shot −24.7 and −143.6 percent; Zodchi published 85.3 and 91.6 percent on a different model and harness</title>
+<desc id="d2">Diverging horizontal bar chart. trace-mcp oneshot rc.8 saves 98.04 percent on Nokia plain (n=3), 97.93 percent on all Nokia runs (n=5), 87.88 percent on Scenario C p2, 85.84 percent on Scenario C mean and 82.37 percent on Scenario C p1. Agentic one-shot rc.6 regresses by 24.7 percent on Scenario C mean and 143.6 percent on Nokia mean. Zodchi published numbers are 91.6 percent site mean and 85.3 percent for 6.3 Astra low, on a different model, harness and baseline.</desc>
+<rect width="1160" height="692" rx="14" fill="#ffffff"/>
+<rect x="0.5" y="0.5" width="1159" height="691" rx="13.5" fill="none" stroke="#e6e6e6"/>
+<text x="40" y="40" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11.5" letter-spacing="1" fill="#6b6b6b">TRACE-MCP / BENCHMARKS</text>
+<text x="40" y="74" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="25" font-weight="650" fill="#171717">Savings against each arm’s own baseline</text>
+<text x="40" y="99" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#555555">Percent fewer total tokens than the same-task WITHOUT run. Higher is better; negative means the arm used more.</text>
+<line x1="428.0" y1="128" x2="428.0" y2="562" stroke="#ececec" stroke-width="1"/>
+<text x="428.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">−40%</text>
+<line x1="620.0" y1="128" x2="620.0" y2="562" stroke="#c9c9c9" stroke-width="1.4"/>
+<text x="620.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">0%</text>
+<line x1="740.0" y1="128" x2="740.0" y2="562" stroke="#ececec" stroke-width="1"/>
+<text x="740.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">25%</text>
+<line x1="860.0" y1="128" x2="860.0" y2="562" stroke="#ececec" stroke-width="1"/>
+<text x="860.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">50%</text>
+<line x1="980.0" y1="128" x2="980.0" y2="562" stroke="#ececec" stroke-width="1"/>
+<text x="980.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">75%</text>
+<line x1="1100.0" y1="128" x2="1100.0" y2="562" stroke="#ececec" stroke-width="1"/>
+<text x="1100.0" y="120" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">100%</text>
+<text x="40" y="162" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">trace-mcp oneshot rc.8 · Nokia plain (n=3)</text>
+<rect x="620.0" y="147" width="470.6" height="22" rx="4" fill="#2B5FE3"/>
+<text x="1098.6" y="162" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">98.04%</text>
+<text x="40" y="206" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">trace-mcp oneshot rc.8 · Nokia all runs (n=5)</text>
+<rect x="620.0" y="191" width="470.1" height="22" rx="4" fill="#2B5FE3"/>
+<text x="1098.1" y="206" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">97.93%</text>
+<text x="40" y="250" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">trace-mcp oneshot rc.8 · Scenario C edit, verify (p2)</text>
+<rect x="620.0" y="235" width="421.8" height="22" rx="4" fill="#2B5FE3"/>
+<text x="1049.8" y="250" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">87.88%</text>
+<text x="40" y="294" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">trace-mcp oneshot rc.8 · Scenario C mean (p1+p2)</text>
+<rect x="620.0" y="279" width="412.0" height="22" rx="4" fill="#2B5FE3"/>
+<text x="1040.0" y="294" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">85.84%</text>
+<text x="40" y="338" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">trace-mcp oneshot rc.8 · Scenario C understand (p1)</text>
+<rect x="620.0" y="323" width="395.4" height="22" rx="4" fill="#2B5FE3"/>
+<text x="1023.4" y="338" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">82.37%</text>
+<text x="40" y="382" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">Agentic one-shot rc.6 · Scenario C mean</text>
+<rect x="501.4" y="367" width="118.6" height="22" rx="4" fill="#B3151C"/>
+<text x="493.4" y="382" text-anchor="end" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">-24.7%</text>
+<text x="40" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">Agentic one-shot rc.6 · Nokia plain mean</text>
+<rect x="428.0" y="411" width="192.0" height="22" rx="4" fill="#B3151C"/>
+<text x="436.0" y="426" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#ffffff">-143.6% · 3.9× baseline</text>
+<text x="40" y="450" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A8822E">ZODCHI PUBLISHED — different model, harness and baseline; not directly comparable</text>
+<text x="40" y="470" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">Zodchi published · site mean (286 pairs)</text>
+<rect x="620.0" y="455" width="439.7" height="22" rx="4" fill="#A8822E"/>
+<text x="1067.7" y="470" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">91.60%</text>
+<text x="40" y="514" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#171717">Zodchi published · 6.3 Astra low (n=3 pairs)</text>
+<rect x="620.0" y="499" width="409.4" height="22" rx="4" fill="#A8822E"/>
+<text x="1037.4" y="514" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#171717">85.30%</text>
+<line x1="40" y1="578" x2="1120" y2="578" stroke="#e6e6e6" stroke-width="1"/>
+<text x="40" y="604" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Own baselines: Nokia 3310 fresh plain WITHOUT 1,972,823 (n=1); Scenario C WITHOUT rc.6 p1 98,110 / p2 166,515 (n=1 per prompt, mean 132,312.5).</text>
+<text x="40" y="624" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Runner rc.8 mean 40,911 tokens on Nokia (n=5) and 18,742 on Scenario C; agentic one-shot rc.6 mean 4,805,813 on Nokia (n=2) and 164,954 on Scenario C.</text>
+<text x="40" y="644" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Zodchi bars quote its own published numbers (−91.6% site mean; −85.3% 6.3 Astra low) against a 55–128k baseline. Agentic Nokia bar is clipped at −40% (actual −143.6%).</text>
+<text x="40" y="664" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Sources: nokia-runner-benchmark-rc8.md · nokia-oneshot-rc6.md · nokia-scenario-c-oneshot-rc6.md · zodchi-benchmark-methodology.md (25 Dec 2026).</text>
+</svg>

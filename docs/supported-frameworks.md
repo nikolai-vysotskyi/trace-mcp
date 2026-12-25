@@ -2,7 +2,7 @@
 title: "Supported Languages & Frameworks — 81 languages, 91 framework integrations"
 description: "Full list of languages and frameworks trace-mcp understands out of the box — web frameworks, ORMs, UI libraries, and tooling, across 81 languages."
 category: frameworks
-updated: 2026-10-26
+updated: 2026-12-25
 ---
 
 # Supported frameworks & languages
@@ -136,6 +136,19 @@ reference](tools-reference.md).
 | **D** | Modules, classes, structs, functions |
 
 ---
+
+## Framework integrations ({{ site.data.counts.frameworks }})
+
+The {{ site.data.counts.frameworks }} figure is the number of framework plugins
+the registry loads at startup (`createAllIntegrationPlugins()` in
+`src/indexer/plugins/integration/all.ts`, exposed as
+`PluginRegistry.getAllFrameworkPlugins()`), each adding framework-specific edges
+or entities. The tables below are the documented highlights, not a one-for-one
+list: some rows bundle several plugins (**Testing** covers Playwright, Cypress,
+Jest, Vitest and Mocha; **Data fetching** covers React Query and SWR), and a
+number of library-level plugins — Angular, Gin, Echo, Tailwind CSS, Electron,
+the MCP SDK, Supabase, Svelte, React Router, GitHub Actions, Kafka and others —
+are installed and active without a separate row here. Detection is automatic.
 
 ## Framework guides
 

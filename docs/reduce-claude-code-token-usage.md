@@ -2,7 +2,7 @@
 title: "How to Reduce Claude Code Token Usage — 7 measured tactics"
 description: "Seven ways to cut token usage in Claude Code, ordered by measured impact: stop full-file reads, trim your MCP tool surface, pick the output format."
 category: guides
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # How to reduce Claude Code token usage
@@ -156,13 +156,13 @@ That is the trade in one line: if your session is a single question about a smal
 
 Until that date this site and the README claimed **~40–50% fewer tokens on average**. That figure was not a measurement. It descended from a counter in `src/savings.ts` that scored every tool call *before the tool ran*: `RAW_COST_ESTIMATES[tool] × 0.15`, a constant. Thousands of calls, zero variance — 5,123 `search_text` calls each booked exactly 2,550 tokens saved. We found it ourselves, in [TRA-880](https://github.com/nikolai-vysotskyi/trace-mcp/pull/915), and the counter now measures the real response instead.
 
-The figure we publish in its place is **{{ site.data.response_tokens.reduction_pct }}%**, over {{ site.data.response_tokens.calls_weighted }} recorded calls of {{ site.data.response_tokens.tools_with_baseline }} tools — 97.2% of everything the store has recorded — with each tool's response counted in `o200k_base` tokens on the wire. Read the caveats before quoting it:
+The figure we publish in its place is **{{ site.data.response_tokens.reduction_pct }}%**, over {{ site.data.response_tokens.calls_weighted }} recorded calls of the {{ site.data.response_tokens.tools_with_baseline }} tools that carry a baseline — the {{ site.data.response_tokens.tools_measured }} tools measured cover {{ site.data.response_tokens.calls_measured }} of the {{ site.data.response_tokens.calls_store_total }} calls the store has recorded ({{ site.data.response_tokens.coverage_pct }}%) — with each tool's response counted in `o200k_base` tokens on the wire. Read the caveats before quoting it:
 
 Measured at trace-mcp **{{ site.data.response_tokens.measured_build.version }} (`{{ site.data.response_tokens.measured_build.commit }}`)** on {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} — a result from that build, not a claim about the current one{% endif %}. Its [preregistration](/perf/prereg-response-tokens/) publishes it as a **miss** — and, since the tail was measured (TRA-945), on the headline half: the coverage bar is now cleared, the 25% reduction bar is not. The bar was declared unadjustable before the data and has not been moved.
 
 - **The measured half is the response. The baseline half is still an estimate.** "What a `Read`/`Grep` would have cost instead" is hand-written in `RAW_COST_ESTIMATES` and has never been validated. Until it is, this is a measured numerator over an estimated denominator.
 - **One machine's usage mix**, not the field — the call weighting comes from a single maintainer store (`benchmarks/response-tokens/call-volume.json`, with provenance).
-- **{{ site.data.response_tokens.tools_costing_more }} of the {{ site.data.response_tokens.tools_with_baseline }} tools with a baseline return *more* tokens than it credits them** — `list_projects` at 10.5x is the worst, then `get_dead_code`, `get_call_graph`, `get_complexity_report`, `check_claudemd_drift`, `get_feature_context`, `search`, `get_outline`, `find_usages`, `get_changed_symbols`. The old counter booked a positive number for them anyway. The per-tool table is published in full: [tool response token cost](/perf/response-tokens/).
+- **{{ site.data.response_tokens.tools_costing_more }} of the {{ site.data.response_tokens.tools_with_baseline }} tools with a baseline return *more* tokens than it credits them** — `get_plugin_registry` at 10.16x is the worst, then `list_projects` (6.61x), `get_dead_code` (2.34x) and `get_complexity_report` (2.27x). The old counter booked a positive number for them anyway. The per-tool table is published in full: [tool response token cost](/perf/response-tokens/).
 - **Two more replace no file read at all** (`register_edit`, `reindex`), so they are credited nothing and counted as overhead: {{ site.data.response_tokens.overhead_calls }} calls, {{ site.data.response_tokens.overhead_tokens }} tokens. With them on the spend side the all-in figure is **{{ site.data.response_tokens.reduction_pct_incl_overhead }}%**, which is the one to plan a session budget against.
 - It still varies enormously with repository size and session shape; on a small repo that fits in context it is roughly zero.
 

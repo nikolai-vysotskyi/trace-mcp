@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 564" role="img" aria-labelledby="t1 d1">
+<title id="t1">Nokia 3310 total tokens per run: without trace-mcp 1,972,823; agentic one-shot mean 4,805,813; trace-mcp oneshot mean 40,911; Zodchi published 6.3 Astra low 11,013</title>
+<desc id="d1">Horizontal bar chart on a log scale. Baseline 1,972,823 tokens; agentic one-shot rc.6 mean 4,805,813; trace-mcp oneshot rc.8 mean across five runs 40,911; Zodchi published 6.3 Astra low cell 11,013 on a different model and harness.</desc>
+<rect width="1160" height="564" rx="14" fill="#ffffff"/>
+<rect x="0.5" y="0.5" width="1159" height="563" rx="13.5" fill="none" stroke="#e6e6e6"/>
+<text x="40" y="40" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11.5" letter-spacing="1" fill="#6b6b6b">TRACE-MCP / BENCHMARKS</text>
+<text x="40" y="74" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="25" font-weight="650" fill="#171717">Nokia 3310 task: total tokens per run</text>
+<text x="40" y="99" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="13.5" fill="#555555">Horizontal bars, log scale. Lower is better. Total = input + cache + output + reasoning.</text>
+<line x1="399.1" y1="122" x2="399.1" y2="438" stroke="#ececec" stroke-width="1"/>
+<text x="399.1" y="115" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">10k</text>
+<line x1="596.1" y1="122" x2="596.1" y2="438" stroke="#ececec" stroke-width="1"/>
+<text x="596.1" y="115" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">100k</text>
+<line x1="793.0" y1="122" x2="793.0" y2="438" stroke="#ececec" stroke-width="1"/>
+<text x="793.0" y="115" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">1M</text>
+<line x1="990.0" y1="122" x2="990.0" y2="438" stroke="#ececec" stroke-width="1"/>
+<text x="990.0" y="115" text-anchor="middle" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#6b6b6b">10M</text>
+<text x="318" y="160" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="14" font-weight="560" fill="#171717">Without trace-mcp</text>
+<text x="318" y="177" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">fresh plain baseline, n=1</text>
+<rect x="340" y="146" width="650" height="26" rx="4" fill="#f4f4f4"/>
+<rect x="340" y="146" width="511.2" height="26" rx="4" fill="#6b6b6b"/>
+<text x="861.2" y="163" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#171717">1,972,823</text>
+<text x="318" y="230" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="14" font-weight="560" fill="#171717">Agentic one-shot rc.6</text>
+<text x="318" y="247" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">mean of 2 runs, MCP enabled</text>
+<rect x="340" y="216" width="650" height="26" rx="4" fill="#f4f4f4"/>
+<rect x="340" y="216" width="587.3" height="26" rx="4" fill="#B3151C"/>
+<text x="937.3" y="233" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#171717">4,805,813</text>
+<text x="318" y="300" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="14" font-weight="560" fill="#171717">trace-mcp oneshot rc.8</text>
+<text x="318" y="317" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">mean of 5 runs, one model call each</text>
+<rect x="340" y="286" width="650" height="26" rx="4" fill="#f4f4f4"/>
+<rect x="340" y="286" width="179.6" height="26" rx="4" fill="#2B5FE3"/>
+<text x="529.6" y="303" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#171717">40,911</text>
+<text x="318" y="370" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="14" font-weight="560" fill="#171717">Zodchi published · 6.3 Astra low</text>
+<text x="318" y="387" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">different model + harness, n=3 pairs</text>
+<rect x="340" y="356" width="650" height="26" rx="4" fill="#f4f4f4"/>
+<rect x="340" y="356" width="67.3" height="26" rx="4" fill="#A8822E"/>
+<text x="417.3" y="373" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#171717">11,013</text>
+<line x1="40" y1="452" x2="1120" y2="452" stroke="#e6e6e6" stroke-width="1"/>
+<text x="40" y="478" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Baseline, agentic one-shot and runner share one model (opencode-go/deepseek-v4.1-flash#low), one task and one static eval; the runner is the trace-mcp oneshot CLI 4.0.0-rc.8.</text>
+<text x="40" y="499" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Zodchi&#x27;s bar is its published 6.3 Astra low cell (74,986 → 11,013, −85.3%): GPT-6.x on Codex CLI, three stub files, hidden gateway context — shown for scale only.</text>
+<text x="40" y="520" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" font-size="11.5" fill="#6b6b6b">Sources: nokia-runner-benchmark-rc8.md · nokia-oneshot-rc6.md · zodchi-benchmark-methodology.md (25 Dec 2026). Method and caveats: trace-mcp.com/benchmarks.html</text>
+</svg>
