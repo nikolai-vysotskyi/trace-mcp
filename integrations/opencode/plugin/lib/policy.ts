@@ -1177,7 +1177,7 @@ function stripOutputRedirects(command: string): string {
  */
 function stripRootPrefix(text: string, root?: string): string {
   if (!root) return text;
-  const r = String(root).replace(/\\/g, '/').replace(/\/+$/, '');
+  const r = stripTrailingSlashes(String(root).replace(/\\/g, '/'));
   if (!r) return text;
   return text.split(`${r}/`).join('');
 }
