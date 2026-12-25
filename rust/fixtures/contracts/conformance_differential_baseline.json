@@ -26,6 +26,7 @@
     "get_dead_code",
     "get_diagnostics",
     "get_env_vars",
+    "get_feature_context",
     "get_implementations",
     "get_index_health",
     "get_optimization_report",
@@ -57,9 +58,10 @@
     "scan_security",
     "search",
     "search_text",
-    "self_audit"
+    "self_audit",
+    "suggest_queries"
   ],
-  "ts_only_tools": ["get_feature_context", "suggest_queries"],
+  "ts_only_tools": [],
   "rust_only_tools": [
     "get_component_tree",
     "get_event_graph",
@@ -80,14 +82,14 @@
     "status": "gap",
     "categories": [
       "additive_fields",
+      "array_length_divergence",
       "tool_description_diff",
       "tool_input_schema_diff",
       "tool_not_in_ts_fixture",
       "tool_schema_diff",
-      "ts_only_tools_present",
       "value_divergence"
     ],
-    "notes": ["ts_only_tools_count=2"],
+    "notes": [],
     "shared_tools": [
       "apply_codemod",
       "assess_change_risk",
@@ -111,6 +113,7 @@
       "get_dead_code",
       "get_diagnostics",
       "get_env_vars",
+      "get_feature_context",
       "get_implementations",
       "get_index_health",
       "get_optimization_report",
@@ -142,9 +145,10 @@
       "scan_security",
       "search",
       "search_text",
-      "self_audit"
+      "self_audit",
+      "suggest_queries"
     ],
-    "ts_only_tools": ["get_feature_context", "suggest_queries"],
+    "ts_only_tools": [],
     "rust_only_tools": [
       "get_component_tree",
       "get_event_graph",
@@ -153,27 +157,47 @@
       "get_schema",
       "verify_patch"
     ],
-    "schema_diff_count": 11,
-    "value_diff_count": 7,
+    "schema_diff_count": 18,
+    "value_diff_count": 20,
     "diff_paths": [
+      "added:/tools/get_changed_symbols/tool/inputSchema/properties/output_format/enum/3",
+      "added:/tools/get_complexity_report/tool/inputSchema/properties/output_format/enum/3",
       "added:/tools/get_component_tree",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/include_bodies",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/max_tokens",
+      "added:/tools/get_coupling/tool/inputSchema/properties/output_format/enum/3",
       "added:/tools/get_event_graph",
+      "added:/tools/get_feature_context/tool/inputSchema/properties/output_format/enum/3",
       "added:/tools/get_model_context",
+      "added:/tools/get_outline/tool/inputSchema/properties/output_format/enum/3",
       "added:/tools/get_request_flow",
       "added:/tools/get_schema",
       "added:/tools/get_task_context/tool/inputSchema/properties/files",
       "added:/tools/get_task_context/tool/inputSchema/properties/mode",
+      "added:/tools/query_decisions/tool/inputSchema/properties/output_format/enum/3",
+      "added:/tools/search/tool/inputSchema/properties/output_format/enum/3",
       "added:/tools/verify_patch",
       "changed:/tools/find_usages/tool/description",
+      "changed:/tools/get_changed_symbols/tool/inputSchema/properties/output_format/description",
+      "changed:/tools/get_complexity_report/tool/inputSchema/properties/output_format/description",
+      "changed:/tools/get_coupling/tool/inputSchema/properties/output_format/description",
+      "changed:/tools/get_feature_context/tool/inputSchema/properties/output_format/description",
       "changed:/tools/get_outline/tool/description",
       "changed:/tools/get_symbol/tool/description",
       "changed:/tools/get_task_context/tool/description",
       "changed:/tools/get_task_context/tool/inputSchema/properties/output_format/description",
       "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
-      "changed:/tools/search/tool/description"
+      "changed:/tools/query_decisions/tool/inputSchema/properties/output_format/description",
+      "changed:/tools/search/tool/description",
+      "changed:/tools/search/tool/inputSchema/properties/output_format/description",
+      "length_changed:/tools/get_changed_symbols/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/get_complexity_report/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/get_coupling/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/get_feature_context/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/get_outline/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/query_decisions/tool/inputSchema/properties/output_format/enum",
+      "length_changed:/tools/search/tool/inputSchema/properties/output_format/enum"
     ]
   },
   "exchanges": [
@@ -183,7 +207,10 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["outline_parity_gap", "value_divergence"],
+      "categories": [
+        "outline_parity_gap",
+        "value_divergence"
+      ],
       "notes": [],
       "schema_diff_count": 0,
       "value_diff_count": 8,
@@ -205,7 +232,11 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["additive_fields", "missing_fields", "outline_parity_gap"],
+      "categories": [
+        "additive_fields",
+        "missing_fields",
+        "outline_parity_gap"
+      ],
       "notes": [],
       "schema_diff_count": 14,
       "value_diff_count": 0,
@@ -233,11 +264,16 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["additive_fields", "symbol_parity_gap"],
+      "categories": [
+        "additive_fields",
+        "symbol_parity_gap"
+      ],
       "notes": [],
       "schema_diff_count": 1,
       "value_diff_count": 0,
-      "diff_paths": ["added:/fqn"],
+      "diff_paths": [
+        "added:/fqn"
+      ],
       "rust_sha256": "a914b25209437092aa08dde129205cfc74cfd5abd38821cb9025c07f94495fc4"
     },
     {
@@ -246,11 +282,16 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["additive_fields", "symbol_parity_gap"],
+      "categories": [
+        "additive_fields",
+        "symbol_parity_gap"
+      ],
       "notes": [],
       "schema_diff_count": 1,
       "value_diff_count": 0,
-      "diff_paths": ["added:/fqn"],
+      "diff_paths": [
+        "added:/fqn"
+      ],
       "rust_sha256": "a914b25209437092aa08dde129205cfc74cfd5abd38821cb9025c07f94495fc4"
     },
     {
@@ -259,11 +300,18 @@
       "golden_outcome": "success",
       "rust_outcome": "success",
       "status": "gap",
-      "categories": ["additive_fields", "search_parity_gap", "value_divergence"],
+      "categories": [
+        "additive_fields",
+        "search_parity_gap",
+        "value_divergence"
+      ],
       "notes": [],
       "schema_diff_count": 1,
       "value_diff_count": 1,
-      "diff_paths": ["added:/items/0/fqn", "changed:/items/0/score"],
+      "diff_paths": [
+        "added:/items/0/fqn",
+        "changed:/items/0/score"
+      ],
       "rust_sha256": "bf7b9f593f50f171a91c59f3ac1e08cd1c73c1d8360958832a109acc768fbe3d"
     },
     {
@@ -327,11 +375,17 @@
       "golden_outcome": "tool_error",
       "rust_outcome": "tool_error",
       "status": "gap",
-      "categories": ["error_envelope_diff", "error_payload_diff", "type_mismatch"],
+      "categories": [
+        "error_envelope_diff",
+        "error_payload_diff",
+        "type_mismatch"
+      ],
       "notes": [],
       "schema_diff_count": 1,
       "value_diff_count": 0,
-      "diff_paths": ["type_changed:"],
+      "diff_paths": [
+        "type_changed:"
+      ],
       "rust_sha256": "6c99b6f66e949016ffd7139108d4adeca52b3ed0ac19953d0db7c5f01a3cc55a"
     }
   ],
@@ -342,7 +396,7 @@
     "failures": 0,
     "gap_counts": {
       "additive_fields": 6,
-      "array_length_divergence": 1,
+      "array_length_divergence": 2,
       "error_code_case_diff": 1,
       "error_envelope_diff": 1,
       "error_payload_diff": 2,
@@ -354,7 +408,6 @@
       "tool_input_schema_diff": 1,
       "tool_not_in_ts_fixture": 1,
       "tool_schema_diff": 1,
-      "ts_only_tools_present": 1,
       "type_mismatch": 1,
       "value_divergence": 5
     }

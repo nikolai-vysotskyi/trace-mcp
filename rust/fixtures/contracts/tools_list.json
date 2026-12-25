@@ -30,7 +30,7 @@
           },
           "output_format": {
             "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" is unsupported here and behaves as json.",
-            "enum": ["json", "markdown", "toon"],
+            "enum": ["json", "markdown", "toon", "auto"],
             "type": "string"
           },
           "path": {
@@ -173,8 +173,8 @@
             "type": "integer"
           },
           "output_format": {
-            "description": "\"json\" (default) or \"toon\" (lossless, 30-60% fewer tokens). \"markdown\" behaves as json here.",
-            "enum": ["json", "markdown", "toon"],
+            "description": "\"json\" (default), \"toon\" (lossless, 30-60% fewer tokens), or \"auto\" (TOON when ≥15% smaller). \"markdown\" behaves as json here.",
+            "enum": ["json", "markdown", "toon", "auto"],
             "type": "string"
           },
           "query": {

@@ -677,11 +677,29 @@ fn specifier_gap_languages(store: &Store, file_pattern: Option<&str>) -> Result<
 
 // ── get_dead_code tool ─────────────────────────────────────────────────────
 
+/// `project://dead-code` payload: multi-signal analysis with the resource's
+/// fixed options (`threshold: 0.5`, `limit: 50`, no file pattern). Mirrors
+/// TS `getDeadCodeV2(store, { threshold: 0.5, limit: 50, projectRoot })`.
+pub fn resource_dead_code(store: &Store, root: &Path) -> Result<Value> {
+    multi_signal_dead_code(store, root, None, 0.5, 50, &[])
+}
+
+/// `project://untested` `exports` sub-payload: `getDeadExports(store)` with no
+/// `projectRoot` (no intra-file source read) and no limit, excluding the
+/// tool-only `evidence` field so the resource shape matches the TS return.
+pub fn resource_dead_exports(store: &Store) -> Result<Value> {
+    let mut value = dead_exports(store, None, None, i64::MAX)?;
+    if let Value::Object(ref mut map) = value {
+        map.remove("evidence");
+    }
+    Ok(value)
+}
+
 pub struct GetDeadCodeTool;
 
 fn dead_exports(
     store: &Store,
-    root: &Path,
+    root: Option<&Path>,
     file_pattern: Option<&str>,
     limit: i64,
 ) -> Result<Value> {
@@ -690,7 +708,7 @@ fn dead_exports(
         .filter(|s| !test_fixture_path(&s.file_path) && !test_file_path(&s.file_path))
         .collect();
     let imported = imported_names(store)?;
-    let mut reader = IntraFileReader::new(root);
+    let mut reader = root.map(IntraFileReader::new);
     let mut dead: Vec<Value> = Vec::new();
 
     for sym in &exported {
@@ -704,7 +722,7 @@ fn dead_exports(
         if !imported.contains(&sym.name) {
             let mut signals = vec!["not_imported"];
             let mut recommendation = "delete_symbol";
-            if let Some(content) = reader.read(&sym.file_path) {
+            if let Some(content) = reader.as_mut().and_then(|r| r.read(&sym.file_path)) {
                 if is_used_intra_file(content, &sym.name, sym.line_start, sym.line_end) {
                     signals.push("intra_file_usage");
                     recommendation = "remove_export_keyword";
@@ -1447,7 +1465,7 @@ fn call_get_dead_code(ctx: &ToolContext, args: &Value) -> Result<Value> {
     let mut result = match mode.as_str() {
         "exports_only" => dead_exports(
             &ctx.store,
-            &ctx.project_root,
+            Some(&ctx.project_root),
             file_pattern.as_deref(),
             limit,
         ),

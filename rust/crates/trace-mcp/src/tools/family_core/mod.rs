@@ -13,7 +13,7 @@
 //!   `plan_batch_change`, `get_complexity_report`, `check_rename`
 
 mod core_tools;
-mod dead_code;
+pub(crate) mod dead_code;
 mod git_tools;
 pub(crate) mod helpers;
 mod project_info;

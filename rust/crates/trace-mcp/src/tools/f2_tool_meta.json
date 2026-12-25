@@ -253,9 +253,9 @@
           "type": "boolean"
         },
         "output_format": {
-          "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+          "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
           "type": "string",
-          "enum": ["json", "markdown", "toon"]
+          "enum": ["json", "markdown", "toon", "auto"]
         }
       }
     }
@@ -1145,9 +1145,9 @@
           "enum": ["session", "1h", "24h", "7d", "all"]
         },
         "output_format": {
-          "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).",
+          "description": "Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).",
           "type": "string",
-          "enum": ["json", "markdown", "toon"]
+          "enum": ["json", "markdown", "toon", "auto"]
         }
       }
     }

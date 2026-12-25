@@ -68,8 +68,9 @@ pub use search::SearchTool;
 pub mod verify_patch;
 
 pub use navigation::{
-    GetChangeImpactTool, GetChangedSymbolsTool, GetContextBundleTool, GetImplementationsTool,
-    GetOutlineTool, GetRelatedSymbolsTool, GetSymbolTool, GetTaskContextTool, GetTypeHierarchyTool,
+    GetChangeImpactTool, GetChangedSymbolsTool, GetContextBundleTool, GetFeatureContextTool,
+    GetImplementationsTool, GetOutlineTool, GetRelatedSymbolsTool, GetSymbolTool,
+    GetTaskContextTool, GetTypeHierarchyTool, SuggestQueriesTool,
 };
 
 /// Shared per-project context passed to tool handlers.
@@ -114,6 +115,13 @@ pub trait Tool: Send + Sync {
     /// Whether `output_format: "toon"` is encoded by the server for this tool.
     fn supports_toon(&self) -> bool {
         false
+    }
+    /// Payload variant encoded for the TOON candidate of `output_format: "auto"`.
+    /// Tools whose JSON path adds presentation-only keys that TS's TOON encoder
+    /// never sees (e.g. `search` `_hints`) return that hintless variant here;
+    /// `None` means the main payload is encoded for both candidates.
+    fn auto_toon_payload(&self, _payload: &Value) -> Option<Value> {
+        None
     }
 }
 
@@ -222,6 +230,11 @@ impl RegisteredTool {
         self.tool.text_payload(payload)
     }
 
+    /// TOON candidate payload for `output_format: "auto"` (defaults to `payload`).
+    pub(crate) fn auto_toon_payload(&self, payload: &Value) -> Option<Value> {
+        self.tool.auto_toon_payload(payload)
+    }
+
     /// `load_tools` entry in its response `tools` array (`input_schema` is
     /// snake_case there, matching TS `runLoadTools`).
     fn descriptor(&self) -> Value {
@@ -281,6 +294,8 @@ impl ToolRegistry {
                 Box::new(GetChangedSymbolsTool),
                 Box::new(GetTypeHierarchyTool),
                 Box::new(GetImplementationsTool),
+                Box::new(SuggestQueriesTool),
+                Box::new(GetFeatureContextTool),
             ] {
                 source.register(tool);
             }

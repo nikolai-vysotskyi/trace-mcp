@@ -36,7 +36,7 @@ fn base_options() -> ServerOptions {
     }
 }
 
-const NAV_TOOL_NAMES: [&str; 10] = [
+const NAV_TOOL_NAMES: [&str; 12] = [
     "get_outline",
     "get_symbol",
     "search",
@@ -47,6 +47,8 @@ const NAV_TOOL_NAMES: [&str; 10] = [
     "get_changed_symbols",
     "get_type_hierarchy",
     "get_implementations",
+    "suggest_queries",
+    "get_feature_context",
 ];
 
 fn registered_names() -> Vec<&'static str> {
@@ -602,6 +604,12 @@ fn resources_read_contract_on_fixture() {
         "multi_signal_export_analysis"
     );
     assert!(!dead.to_string().contains("Symbols flagged dead"));
+    // The resource is wired to the real multi-signal analysis: the fixture
+    // repo has exported symbols and dead candidates above threshold 0.5.
+    assert_eq!(dead["threshold"], 0.5);
+    assert_eq!(dead["total_exports"], 18);
+    assert!(dead["total_dead"].as_i64().unwrap() > 0);
+    assert!(!dead["dead_symbols"].as_array().unwrap().is_empty());
 
     let untested: Value = serde_json::from_str(
         reads["project://untested"]["contents"][0]["text"]
@@ -609,7 +617,15 @@ fn resources_read_contract_on_fixture() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(untested["exports"]["total_exports"], 0);
+    assert_eq!(untested["exports"]["total_exports"], 18);
+    assert!(untested["exports"]["total_dead"].as_i64().unwrap() > 0);
+    assert_eq!(untested["untested"]["total_exports"], 18);
+    assert!(untested["untested"]["total_untested"].as_i64().unwrap() > 0);
+    assert!(untested["untested"]["untested"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item.get("line").is_some() && item.get("signature").is_some()));
 
     let surprises: Value = serde_json::from_str(
         reads["project://surprises"]["contents"][0]["text"]
@@ -965,16 +981,9 @@ fn router_preset_defers_tools_and_load_tools_escalates() {
     assert_eq!(by_preset["loaded"], json!(expected_loaded));
     assert!(expected_loaded.contains(&"get_outline"));
     assert!(expected_loaded.contains(&"get_symbol"));
-    assert!(by_preset["unknown"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v == "nope"));
-    assert!(by_preset["unknown"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v == "get_feature_context"));
+    assert!(expected_loaded.contains(&"get_feature_context"));
+    assert!(expected_loaded.contains(&"suggest_queries"));
+    assert_eq!(by_preset["unknown"], json!(["nope"]));
     assert_eq!(
         by_preset["still_deferred"],
         deferred_before_preset.len() - expected_loaded.len()
@@ -1514,4 +1523,135 @@ fn initialize_capabilities_include_prompts_and_list_changed() {
     assert_eq!(caps["resources"]["listChanged"], true);
     assert_eq!(caps["prompts"]["listChanged"], true);
     assert_eq!(init["result"]["serverInfo"]["name"], "trace");
+}
+
+#[test]
+fn server_auto_toon_applies_85_percent_byte_threshold() {
+    let fixture = read_contract_json("g_toon.json");
+    let tmp = indexed_fixture("wp-g-auto-toon");
+    let server = Server::with_options(
+        tmp.path(),
+        tmp.db_path(),
+        base_options().with_preset("standard"),
+    )
+    .unwrap();
+
+    let cases: Vec<(&str, Value)> = vec![
+        ("get_outline", json!({ "path": "src/auth.ts" })),
+        ("get_outline", json!({ "path": "src/utils/format.ts" })),
+        ("search", json!({ "query": "login" })),
+        (
+            "get_feature_context",
+            json!({ "description": "login password" }),
+        ),
+        (
+            "get_feature_context",
+            json!({ "description": "zzzznonexistentqqq" }),
+        ),
+        ("query_decisions", json!({})),
+    ];
+
+    let mut chosen_toon = 0usize;
+    let mut chosen_json = 0usize;
+    for (idx, (tool, base_args)) in cases.iter().enumerate() {
+        let mut json_args = base_args.clone();
+        json_args["output_format"] = json!("json");
+        let mut toon_args = base_args.clone();
+        toon_args["output_format"] = json!("toon");
+        let mut auto_args = base_args.clone();
+        auto_args["output_format"] = json!("auto");
+
+        let id = (idx as i64 + 1) * 10;
+        let (is_error, json_text) = call_tool_raw(&server, id, tool, json_args);
+        assert!(!is_error, "{tool} json: {json_text}");
+        let (is_error, toon_text) = call_tool_raw(&server, id + 1, tool, toon_args);
+        assert!(!is_error, "{tool} toon: {toon_text}");
+        let (is_error, auto_text) = call_tool_raw(&server, id + 2, tool, auto_args);
+        assert!(!is_error, "{tool} auto: {auto_text}");
+
+        if let Some(expected) = fixture["cases"].as_array().unwrap().iter().find(|c| {
+            c["name"] == "get_outline_auth"
+                && tool == &"get_outline"
+                && base_args["path"] == "src/auth.ts"
+        }) {
+            assert_ne!(toon_text, json_text, "{tool} must emit TOON for toon");
+            assert_eq!(toon_text, expected["toon"].as_str().unwrap());
+        }
+
+        let mut candidate_payload: Value = serde_json::from_str(&json_text).unwrap();
+        if *tool == "search" {
+            // TS encodes the auto TOON candidate from the hintless payload.
+            if let Value::Object(map) = &mut candidate_payload {
+                map.remove("_hints");
+            }
+        }
+        let toon_candidate = trace_mcp::toon::encode(&candidate_payload);
+        let use_toon = toon_candidate.len() * 100 <= json_text.len() * 85;
+        let emitted_toon = serde_json::from_str::<Value>(&auto_text).is_err();
+        assert_eq!(
+            emitted_toon,
+            use_toon,
+            "{tool} auto format must follow the 85% byte rule (json={} toon={}): {auto_text}",
+            json_text.len(),
+            toon_candidate.len()
+        );
+        if *tool == "get_feature_context" {
+            // Recency scores depend on wall-clock time, so the auto call's
+            // payload differs in float digits from the earlier json call.
+            if use_toon {
+                assert!(auto_text.starts_with("description: "), "{auto_text}");
+            }
+        } else if use_toon {
+            assert_eq!(auto_text, toon_candidate, "{tool} auto should pick TOON");
+        } else {
+            assert_eq!(auto_text, json_text, "{tool} auto should fall back to JSON");
+        }
+        if use_toon {
+            chosen_toon += 1;
+        } else {
+            chosen_json += 1;
+        }
+    }
+    assert!(chosen_toon > 0, "expected at least one TOON selection");
+    assert!(chosen_json > 0, "expected at least one JSON fallback");
+}
+
+#[test]
+fn toon_capable_surface_matches_ts_allowlist() {
+    let tmp = indexed_fixture("wp-g-toon-surface");
+    let server = Server::with_options(
+        tmp.path(),
+        tmp.db_path(),
+        base_options().with_preset("full"),
+    )
+    .unwrap();
+    let list = request(&server, 1, "tools/list", Value::Null);
+    let mut names: Vec<&str> = Vec::new();
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        let accepts_toon = tool["inputSchema"]["properties"]["output_format"]["enum"]
+            .as_array()
+            .is_some_and(|values| values.iter().any(|v| v == "toon"));
+        if accepts_toon {
+            names.push(tool["name"].as_str().unwrap());
+        }
+    }
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec![
+            "analyze_perf",
+            "get_changed_symbols",
+            "get_complexity_report",
+            "get_coupling",
+            "get_feature_context",
+            "get_git_churn",
+            "get_outline",
+            "get_pagerank",
+            "get_refactor_candidates",
+            "get_risk_hotspots",
+            "get_untested_symbols",
+            "query_decisions",
+            "search",
+        ]
+    );
 }

@@ -143,9 +143,12 @@ unit tests in the new modules.
   `bridges` is always `[]`, `hotspots` uses the complexity-only fallback, gap
   counts are zeros (self-audit/dead exports/untested/cycles/unstable modules
   not ported); Markdown renderer matches TS layout.
-- `project://dead-code`: empty TS shape + full `_methodology` block; multi-signal
-  dead-code analysis is not ported (`total_exports`/`total_dead` are 0).
-- `project://untested`: empty TS shape; export/untested analysis is not ported.
+- `project://dead-code`: real multi-signal dead-code payload (`threshold: 0.5`,
+  `limit: 50`, project root passed for intra-file usage, no framework filter),
+  matching TS `getDeadCodeV2(store, { threshold: 0.5, limit: 50, projectRoot })`.
+- `project://untested`: `{ exports: getDeadExports(store), untested:
+  getUntestedExports(store) }` with real analyses (no `projectRoot` for dead
+  exports, so the intra-file signal stays off as in TS).
 - `project://surprises`: always the TS "detect_communities has not been run"
   shape.
 - `trace://state/{task_id}`: always returns the TS "not initialized" Markdown
@@ -242,12 +245,17 @@ unit tests in the new modules.
   mode, empty containers, quoting/escaping and ECMAScript number layout;
   covered by `g_toon.json` (17 synthetic cases incl. float/exponent
   thresholds, BOM root, escaping) and fixture payloads.
-- Only tools whose schema declares `output_format` and which are wired emit
-  TOON: `get_outline`, `search` and WP-C's `get_changed_symbols`. TS currently
-  wires TOON on a wider allowlist (13 tools in `toon-drift.test.ts` / 5
-  keepers in `docs/toon-savings.md`); unported tools inherit the encoder when
-  ported. `get_changed_symbols` emits its JSON payload through `toon::encode`
-  when requested via the server gate.
+- TOON is wired on the same 13 tools as the TS allowlist
+  (`toon-drift.test.ts`): `get_outline`, `search`, `get_changed_symbols`,
+  `get_feature_context`, `query_decisions`, `analyze_perf`,
+  `get_untested_symbols`, `get_coupling`, `get_pagerank`,
+  `get_refactor_candidates`, `get_git_churn`, `get_risk_hotspots` and
+  `get_complexity_report`. The server gate encodes those payloads.
+- `output_format: "auto"` is accepted by every TOON-capable tool: the server
+  encodes JSON and TOON for the whole payload and emits TOON only when its
+  UTF-8 byte length is at most 85% of the JSON text (integer comparison,
+  matching TS `encodeResponseWithFormat`). For `search`, the TOON candidate
+  omits `_hints` just as TS does, while the JSON fallback keeps them.
 - `output_format: "markdown"` on `get_outline`/`search` behaves as JSON here
   (matches the slice descriptions); tool-specific Markdown renderers are not
   ported. `output_format: "toon"` on `get_symbol` (not in its schema) is

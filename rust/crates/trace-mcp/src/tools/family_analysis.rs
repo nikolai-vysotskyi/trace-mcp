@@ -2233,8 +2233,9 @@ fn h_get_untested_symbols(
         .unwrap_or_else(|| "all_symbols".to_string());
     let level = optional_enum(args, "level", &["unreached", "imported_not_called", "all"])?
         .unwrap_or_else(|| "unreached".to_string());
-    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
-        .unwrap_or_else(|| "json".to_string());
+    let output_format =
+        optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?
+            .unwrap_or_else(|| "json".to_string());
     let compact = compact_requested(args)?;
 
     let symbols = load_symbols(&ctx.store)?;
@@ -2831,7 +2832,7 @@ fn compute_dead_exports(
     Ok((dead, total_exports))
 }
 
-fn compute_untested_exports(
+pub(crate) fn compute_untested_exports(
     store: &Store,
     file_pattern: Option<&str>,
 ) -> Result<(Vec<Value>, usize)> {
@@ -3615,8 +3616,9 @@ fn h_get_coupling(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         "assessment",
         &["stable", "neutral", "unstable", "isolated"],
     )?;
-    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
-        .unwrap_or_else(|| "json".to_string());
+    let output_format =
+        optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?
+            .unwrap_or_else(|| "json".to_string());
     let compact = compact_requested(args)?;
     let graph = build_file_graph(&ctx.store, true)?;
     let mut results = coupling_metrics(&ctx.store, &graph)?;
@@ -3830,8 +3832,9 @@ fn h_get_pagerank(ctx: &ToolContext, args: &Map<String, Value>, _name: &str) -> 
         None => 50,
     };
     let include_markdown = opt_bool(args, "include_markdown")?.unwrap_or(false);
-    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
-        .unwrap_or_else(|| "json".to_string());
+    let output_format =
+        optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?
+            .unwrap_or_else(|| "json".to_string());
     let compact = compact_requested(args)?;
     let graph = build_file_graph(&ctx.store, true)?;
     let results = pagerank_results(&ctx.store, &graph, include_markdown)?;
@@ -4016,8 +4019,9 @@ fn h_get_refactor_candidates(
         Some(v) => check_int_range("limit", v, 1, 100)? as usize,
         None => 20,
     };
-    let output_format = optional_enum(args, "output_format", &["json", "markdown", "toon"])?
-        .unwrap_or_else(|| "json".to_string());
+    let output_format =
+        optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?
+            .unwrap_or_else(|| "json".to_string());
     let compact = compact_requested(args)?;
     let symbols = load_symbols(&ctx.store)?;
     let callers = caller_file_counts(&ctx.store)?;
@@ -5624,7 +5628,8 @@ fn h_get_changed_symbols(
         Some(v) => check_int_range("max_blast_depth", v, 1, 10)?,
         None => 3,
     };
-    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon"])? {
+    if let Some(fmt) = optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?
+    {
         let _ = fmt;
     }
     git_changed_symbols(
@@ -11916,7 +11921,7 @@ const TOOL_META: &[ToolMeta] = &[
     ToolMeta {
         name: "get_untested_symbols",
         description: r#####"Find symbols lacking test coverage. scope="all_symbols" (default) returns only "unreached" symbols (no test file imports the source) — the weaker "imported_not_called" tier is opt-in via `level`. `total_untested` counts the requested level only; `by_level` always carries both. Only source-code languages are considered unless include_non_code=true. scope="exports_only" is the fast export-keyword-only scan. Read-only. Returns JSON: { level, untested: [{ symbol_id, name, kind, file, level }], total_symbols, total_untested, by_level }. Supports `output_format: "toon"`."#####,
-        schema: r#####"{"type":"object","properties":{"file_pattern":{"description":"Filter by file glob pattern (e.g. \"src/tools/%\")","type":"string","maxLength":512},"max_results":{"description":"Cap on returned items (default: all)","type":"integer","minimum":1,"maximum":500},"include_non_code":{"description":"Include symbols from non-code files (markdown, json, yaml, …). Default false — only source-code symbols are considered. Ignored when scope=\"exports_only\".","type":"boolean"},"scope":{"description":"all_symbols (default): full classification. exports_only: fast export-only scan.","type":"string","enum":["all_symbols","exports_only"]},"level":{"description":"Which tier to return. unreached (default): source files no test reaches — the actionable set. imported_not_called: test imports the file but never references the symbol by name — a weak signal, since test_covers records direct call edges only, so anything exercised transitively lands here and swamps the count. all: both tiers (pre-TRA-515 behaviour). Ignored when scope=\"exports_only\".","type":"string","enum":["unreached","imported_not_called","all"]},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).","type":"string","enum":["json","markdown","toon"]}}}"#####,
+        schema: r#####"{"type":"object","properties":{"file_pattern":{"description":"Filter by file glob pattern (e.g. \"src/tools/%\")","type":"string","maxLength":512},"max_results":{"description":"Cap on returned items (default: all)","type":"integer","minimum":1,"maximum":500},"include_non_code":{"description":"Include symbols from non-code files (markdown, json, yaml, …). Default false — only source-code symbols are considered. Ignored when scope=\"exports_only\".","type":"boolean"},"scope":{"description":"all_symbols (default): full classification. exports_only: fast export-only scan.","type":"string","enum":["all_symbols","exports_only"]},"level":{"description":"Which tier to return. unreached (default): source files no test reaches — the actionable set. imported_not_called: test imports the file but never references the symbol by name — a weak signal, since test_covers records direct call edges only, so anything exercised transitively lands here and swamps the count. all: both tiers (pre-TRA-515 behaviour). Ignored when scope=\"exports_only\".","type":"string","enum":["unreached","imported_not_called","all"]},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).","type":"string","enum":["json","markdown","toon","auto"]}}}"#####,
     },
     ToolMeta {
         name: "self_audit",
@@ -11931,7 +11936,7 @@ const TOOL_META: &[ToolMeta] = &[
     ToolMeta {
         name: "get_coupling",
         description: r#####"Coupling analysis: afferent (Ca), efferent (Ce), instability index per file. Shows which modules are stable vs unstable. Use to identify fragile or overly-depended-on modules. For coupling changes over time use get_coupling_trend instead. Read-only. Returns JSON: [{ file, ca, ce, instability, assessment }]. Set `output_format: "toon"` for lossless, cheaper tabular encoding."#####,
-        schema: r#####"{"type":"object","properties":{"limit":{"description":"Max results (default: all)","type":"integer","minimum":1,"maximum":500},"assessment":{"description":"Filter by stability assessment","type":"string","enum":["stable","neutral","unstable","isolated"]},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).","type":"string","enum":["json","markdown","toon"]}}}"#####,
+        schema: r#####"{"type":"object","properties":{"limit":{"description":"Max results (default: all)","type":"integer","minimum":1,"maximum":500},"assessment":{"description":"Filter by stability assessment","type":"string","enum":["stable","neutral","unstable","isolated"]},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).","type":"string","enum":["json","markdown","toon","auto"]}}}"#####,
     },
     ToolMeta {
         name: "get_circular_imports",
@@ -11941,7 +11946,7 @@ const TOOL_META: &[ToolMeta] = &[
     ToolMeta {
         name: "get_pagerank",
         description: r#####"File importance ranking via PageRank on the import graph. Shows most central/important files. Use to identify architecturally critical files. For combined health metrics use get_project_health instead. By default markdown files (.md/.mdx/.markdown/.qmd) are excluded — their cross-link patterns dominate the graph and bury real code. Pass `include_markdown: true` to keep them. Read-only. Returns JSON: [{ file, score }]. Set `output_format: "toon"` for lossless, cheaper tabular encoding."#####,
-        schema: r#####"{"type":"object","properties":{"limit":{"description":"Max results (default: 50)","type":"integer","minimum":1,"maximum":200},"include_markdown":{"description":"Include markdown notes (.md/.mdx/.markdown/.qmd) in the ranking. Default false — they crowd out real code in top-N otherwise.","type":"boolean"},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).","type":"string","enum":["json","markdown","toon"]}}}"#####,
+        schema: r#####"{"type":"object","properties":{"limit":{"description":"Max results (default: 50)","type":"integer","minimum":1,"maximum":200},"include_markdown":{"description":"Include markdown notes (.md/.mdx/.markdown/.qmd) in the ranking. Default false — they crowd out real code in top-N otherwise.","type":"boolean"},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).","type":"string","enum":["json","markdown","toon","auto"]}}}"#####,
     },
     ToolMeta {
         name: "get_edge_bottlenecks",
@@ -11951,7 +11956,7 @@ const TOOL_META: &[ToolMeta] = &[
     ToolMeta {
         name: "get_refactor_candidates",
         description: r#####"Find functions with high complexity called from many files — candidates for extraction to shared modules. Use during architecture review to identify hotspots worth refactoring. Read-only. Returns JSON: [{ symbol_id, name, file, cyclomatic, callerCount }]. Set `output_format: "toon"` for lossless, cheaper tabular encoding."#####,
-        schema: r#####"{"type":"object","properties":{"min_cyclomatic":{"description":"Min cyclomatic complexity (default: 5)","type":"integer","minimum":1,"maximum":9007199254740991},"min_callers":{"description":"Min distinct caller files (default: 2)","type":"integer","minimum":1,"maximum":9007199254740991},"limit":{"description":"Max results (default: 20)","type":"integer","minimum":1,"maximum":100},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).","type":"string","enum":["json","markdown","toon"]}}}"#####,
+        schema: r#####"{"type":"object","properties":{"min_cyclomatic":{"description":"Min cyclomatic complexity (default: 5)","type":"integer","minimum":1,"maximum":9007199254740991},"min_callers":{"description":"Min distinct caller files (default: 2)","type":"integer","minimum":1,"maximum":9007199254740991},"limit":{"description":"Max results (default: 20)","type":"integer","minimum":1,"maximum":100},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).","type":"string","enum":["json","markdown","toon","auto"]}}}"#####,
     },
     ToolMeta {
         name: "get_project_health",
@@ -12021,7 +12026,7 @@ const TOOL_META: &[ToolMeta] = &[
     ToolMeta {
         name: "get_changed_symbols",
         description: r#####"Map a git diff to affected symbols (functions, classes, methods), for PR review. If "since" is omitted, auto-detects main/master as the base. Requires git. For full branch comparison with risk assessment use compare_branches instead. Read-only. Returns JSON: { changes: [{ symbol_id, name, kind, file, changeType }], total }. Set `output_format: "toon"` for lossless, cheaper tabular encoding."#####,
-        schema: r#####"{"type":"object","properties":{"since":{"description":"Git ref to compare from (SHA, branch, tag). If omitted, auto-detects main/master merge-base","type":"string","minLength":1,"maxLength":256},"until":{"description":"Git ref to compare to (default: HEAD)","type":"string","maxLength":256},"include_blast_radius":{"description":"Include blast radius for each changed symbol (default false)","type":"boolean"},"max_blast_depth":{"description":"Max blast radius traversal depth (default 3)","type":"integer","minimum":1,"maximum":10},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), or \"toon\" (30-60% fewer tokens on tabular data).","type":"string","enum":["json","markdown","toon"]}}}"#####,
+        schema: r#####"{"type":"object","properties":{"since":{"description":"Git ref to compare from (SHA, branch, tag). If omitted, auto-detects main/master merge-base","type":"string","minLength":1,"maxLength":256},"until":{"description":"Git ref to compare to (default: HEAD)","type":"string","maxLength":256},"include_blast_radius":{"description":"Include blast radius for each changed symbol (default false)","type":"boolean"},"max_blast_depth":{"description":"Max blast radius traversal depth (default 3)","type":"integer","minimum":1,"maximum":10},"output_format":{"description":"Output format: \"json\" (default), \"markdown\" (tool-specific), \"toon\" (30-60% fewer tokens on tabular data), or \"auto\" (TOON when ≥15% smaller).","type":"string","enum":["json","markdown","toon","auto"]}}}"#####,
     },
     ToolMeta {
         name: "compare_branches",

@@ -774,10 +774,10 @@ pub(crate) struct AssembledItem {
     pub(crate) tokens: i64,
 }
 
-struct AssembledOutcome {
-    items: Vec<AssembledItem>,
-    total_tokens: i64,
-    truncated: bool,
+pub(crate) struct AssembledOutcome {
+    pub(crate) items: Vec<AssembledItem>,
+    pub(crate) total_tokens: i64,
+    pub(crate) truncated: bool,
 }
 
 pub(crate) struct StructuredOutcome {
@@ -789,7 +789,7 @@ pub(crate) struct StructuredOutcome {
     pub(crate) truncated: bool,
 }
 
-fn assemble_context(
+pub(crate) fn assemble_context(
     mut items: Vec<&CtxItem>,
     token_budget: i64,
     full_first: bool,
