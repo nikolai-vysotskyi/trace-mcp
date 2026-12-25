@@ -783,5 +783,15 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(p1WideController?.content).toBe(controllerSource);
     expect(p1WideController?.truncated).toBeUndefined();
     expect(p1Wide.files.find((f) => f.path === gateTestRel)?.content).toBe(gateTestSource);
+
+    // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
+    // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
+    const cyrTight = await getTaskPack(store, fixtureRoot, {
+      task: 'Как работает EventLead в контактах лидов?',
+      verifyConfig: { checks: [] },
+      tokenBudget: 8000,
+    });
+    expect(cyrTight.mode).toBe('understand');
+    expect(cyrTight.files.find((f) => f.path === gateTestRel)?.content).toBe(gateTestSource);
   });
 });

@@ -2539,6 +2539,51 @@ fn route_hint_matches_uri(hint_path: &str, uri: &str) -> bool {
     h.starts_with('/') && h.len() > 1 && u.ends_with(&h)
 }
 
+/// Routes matched by task route hints: URI match, narrowed to the named HTTP
+/// method (or `ANY`) when the task names one, falling back to all URI matches
+/// if no route uses that method. Mirrors task-context's resolveTaskHints.
+fn route_ids_matching_route_hints(
+    all_routes: &[RouteRow],
+    route_hints: &[RouteHint],
+) -> HashSet<i64> {
+    let mut selected: HashSet<i64> = HashSet::new();
+    for hint in route_hints {
+        let by_uri: Vec<&RouteRow> = all_routes
+            .iter()
+            .filter(|route| route_hint_matches_uri(&hint.path, &route.uri))
+            .collect();
+        if by_uri.is_empty() {
+            continue;
+        }
+        let wanted = hint
+            .method
+            .as_deref()
+            .map(str::trim)
+            .filter(|method| !method.is_empty())
+            .map(str::to_uppercase);
+        if let Some(wanted) = wanted {
+            let by_method: Vec<&RouteRow> = by_uri
+                .iter()
+                .copied()
+                .filter(|route| {
+                    let actual = route.method.trim().to_uppercase();
+                    actual == wanted || actual == "ANY"
+                })
+                .collect();
+            if !by_method.is_empty() {
+                for route in by_method {
+                    selected.insert(route.id);
+                }
+                continue;
+            }
+        }
+        for route in by_uri {
+            selected.insert(route.id);
+        }
+    }
+    selected
+}
+
 /// True when `content` references the type `name` in code (not a comment).
 fn is_source_ident_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || ch == '_' || ch == '$'
@@ -2894,11 +2939,10 @@ fn pack_rank_candidates(
     let mut route_handler_paths_for_context: HashSet<String> = HashSet::new();
     let mut route_hinted_files_seen: HashSet<String> = HashSet::new();
     if !route_hints.is_empty() {
-        for route in store.get_all_routes().unwrap_or_default() {
-            if !route_hints
-                .iter()
-                .any(|rh| route_hint_matches_uri(&rh.path, &route.uri))
-            {
+        let all_routes = store.get_all_routes().unwrap_or_default();
+        let matching_route_ids = route_ids_matching_route_hints(&all_routes, route_hints);
+        for route in all_routes {
+            if !matching_route_ids.contains(&route.id) {
                 continue;
             }
             let handler_targets = route_handler_targets(store, &route);
@@ -3493,7 +3537,11 @@ fn fit_content_within_budget(
         } else {
             summary_target
         };
-        if target.is_empty() || utf16_len(&states[idx].content) >= utf16_len(&target) {
+        // Skip only when this exact target is already in place: a phase-2
+        // summary can be longer than the file itself, and a skipped
+        // full-eligible file must still be promoted to full content when it
+        // fits.
+        if target.is_empty() || states[idx].content == target {
             continue;
         }
         if estimate_current(states, &order, ctx) >= fit_limit {
@@ -3559,11 +3607,9 @@ fn build_summary_target_context(
 ) -> SummaryTargetContext {
     let mut preferred_symbols_by_file: HashMap<String, Vec<String>> = HashMap::new();
     if !route_hints.is_empty() {
+        let matching_route_ids = route_ids_matching_route_hints(all_routes, route_hints);
         for route in all_routes {
-            if !route_hints
-                .iter()
-                .any(|rh| route_hint_matches_uri(&rh.path, &route.uri))
-            {
+            if !matching_route_ids.contains(&route.id) {
                 continue;
             }
             let route_file = route

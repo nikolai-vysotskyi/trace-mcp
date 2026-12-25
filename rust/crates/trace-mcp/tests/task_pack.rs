@@ -753,6 +753,18 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     assert_eq!(p1_wide_controller["content"], controller_source);
     assert!(p1_wide_controller.get("truncated").is_none());
     assert_eq!(find(&p1_wide, gate_test_rel)["content"], gate_test_source);
+
+    // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
+    // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
+    let cyr_task = "Как работает EventLead в контактах лидов?";
+    let cyr_tight = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": cyr_task, "mode": "pack", "token_budget": 8_000 }),
+        )
+        .unwrap();
+    assert_eq!(cyr_tight["mode"], "understand");
+    assert_eq!(find(&cyr_tight, gate_test_rel)["content"], gate_test_source);
 }
 
 fn call_tool_text(server: &Server, name: &str, args: Value) -> (bool, String) {

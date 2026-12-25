@@ -437,7 +437,7 @@ const TASK_DEPS_MENTION_RE =
  * behavior-defining tests/code instead of only BM25-ranked filler.
  */
 const TASK_BEHAVIOR_MENTION_RE =
-  /\b(?:how|where|why|explain|understand|behavior|behaviour|logic|flow|condition|conditions|gate|guard|access|permission|permissions|policy|mask|masks|masked|hidden|visible|visibility|applies|applied|works?)\b|объясн|как\b|где\b|почему|поведен|логик|услови|гейт|доступ|проверк|маск|скрыт|видим|огранич|применя|правил/iu;
+  /\b(?:how|where|why|explain|understand|behavior|behaviour|logic|flow|condition|conditions|gate|guard|access|permission|permissions|policy|mask|masks|masked|hidden|visible|visibility|applies|applied|works?)\b|объясн|как(?![\p{L}\p{N}_])|где(?![\p{L}\p{N}_])|почему|поведен|логик|услови|гейт|доступ|проверк|маск|скрыт|видим|огранич|применя|правил/iu;
 const TASK_CONTROLLER_MENTION_RE = /\bcontrollers?\b|контроллер/iu;
 const TASK_SERVICE_MENTION_RE = /\bservices?\b|сервис/iu;
 
@@ -931,6 +931,40 @@ function routeHintMatchesUri(hintPath: string, uri: string): boolean {
   return h.startsWith('/') && h.length > 1 && u.endsWith(h);
 }
 
+interface PackRouteHint {
+  method?: string | null;
+  path: string;
+}
+
+/**
+ * Routes matched by task route hints: URI match, narrowed to the named HTTP
+ * method (or `ANY`) when the task names one, falling back to all URI matches
+ * if no route uses that method. Mirrors task-context's resolveTaskHints.
+ */
+function routesMatchingRouteHints(
+  allRoutes: readonly RouteLike[],
+  routeHints: ReadonlyArray<PackRouteHint>,
+): Set<RouteLike> {
+  const selected = new Set<RouteLike>();
+  for (const hint of routeHints) {
+    const byUri = allRoutes.filter((route) => routeHintMatchesUri(hint.path, route.uri));
+    if (byUri.length === 0) continue;
+    const wanted = typeof hint.method === 'string' ? hint.method.trim().toUpperCase() : '';
+    if (wanted) {
+      const byMethod = byUri.filter((route) => {
+        const actual = route.method.trim().toUpperCase();
+        return actual === wanted || actual === 'ANY';
+      });
+      if (byMethod.length > 0) {
+        for (const route of byMethod) selected.add(route);
+        continue;
+      }
+    }
+    for (const route of byUri) selected.add(route);
+  }
+  return selected;
+}
+
 function isSourceIdentChar(ch: string): boolean {
   return /[A-Za-z0-9_$]/.test(ch);
 }
@@ -1084,7 +1118,7 @@ function rankCandidates(
   task: string,
   hints: string[],
   contextResult: Awaited<ReturnType<typeof getTaskContext>> | null,
-  routeHints: ReadonlyArray<{ path: string }> = [],
+  routeHints: ReadonlyArray<PackRouteHint> = [],
   mode: PackMode = 'edit',
 ): RankedCandidate[] {
   const allIndexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
@@ -1158,8 +1192,9 @@ function rankCandidates(
   const routeHintedFilesSeen = new Set<string>();
   if (routeHints.length > 0) {
     const allRoutes = store.getAllRoutes() as RouteLike[];
+    const matchingRoutes = routesMatchingRouteHints(allRoutes, routeHints);
     for (const route of allRoutes) {
-      if (!routeHints.some((rh) => routeHintMatchesUri(rh.path, route.uri))) continue;
+      if (!matchingRoutes.has(route)) continue;
       const handlerTargets = routeHandlerTargets(store, route);
       const resolvedHandlers = handlerTargets.filter((target) => poolSet.has(target.filePath));
       const routeFile = route.file_id != null ? store.getFileById(route.file_id) : undefined;
@@ -2266,7 +2301,10 @@ function fitContentWithinBudget(
     // Only fall back to full content when it actually fits; otherwise expand
     // the structural summary (never a raw file prefix).
     const target = fullTargetFits ? state.fullContent : summaryTarget;
-    if (!target || state.content.length >= target.length) continue;
+    // Skip only when this exact target is already in place: a phase-2 summary
+    // can be longer than the file itself, and a skipped full-eligible file
+    // must still be promoted to fullContent when it fits.
+    if (!target || state.content === target) continue;
     if (estimateCurrent() >= fitLimit) break;
     if (estimateWith(state, target, target !== state.fullContent) <= fitLimit) {
       state.content = target;
@@ -2342,7 +2380,7 @@ function buildSummaryTargetContext(
   task: string,
   contextResult: Awaited<ReturnType<typeof getTaskContext>> | null,
   allRoutes: RouteLike[],
-  routeHints: ReadonlyArray<{ path: string }>,
+  routeHints: ReadonlyArray<PackRouteHint>,
   identifierHints: readonly string[],
 ): SummaryTargetContext {
   const preferredSymbolsByFile = new Map<string, string[]>();
@@ -2357,8 +2395,9 @@ function buildSummaryTargetContext(
     if (!list.some((name) => name.toLowerCase() === lower)) list.push(symbolName);
   };
   if (routeHints.length > 0) {
+    const matchingRoutes = routesMatchingRouteHints(allRoutes, routeHints);
     for (const route of allRoutes) {
-      if (!routeHints.some((rh) => routeHintMatchesUri(rh.path, route.uri))) continue;
+      if (!matchingRoutes.has(route)) continue;
       for (const target of routeHandlerTargets(store, route)) {
         addPreferred(target.filePath, target.symbolName);
         const routeFile = route.file_id != null ? store.getFileById(route.file_id) : undefined;
