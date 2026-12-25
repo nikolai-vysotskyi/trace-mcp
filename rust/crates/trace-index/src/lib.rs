@@ -19,7 +19,9 @@ pub use pipeline::{
 };
 pub use walk::{
     check_repo_limits, check_repo_limits_with_cancel, check_repo_limits_with_filter_cancel,
-    check_rooted_match_at_root, walk_repo, walk_repo_report, CancelToken, LimitBreach, LimitKind,
-    RepoLimitCheck, RepoLimits, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
-    DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES,
+    check_repo_limits_with_filter_policy_cancel, check_rooted_match_at_root, walk_repo,
+    walk_repo_report, CancelToken, LimitBreach, LimitKind, LimitWarning, RepoLimitCheck,
+    RepoLimitPolicy, RepoLimits, WalkOptions, WalkReport, WalkedFile, DEFAULT_IGNORED_DIRS,
+    DEFAULT_MAX_FILES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_TOTAL_BYTES, HARD_MAX_FILES,
+    HARD_MAX_TOTAL_BYTES,
 };

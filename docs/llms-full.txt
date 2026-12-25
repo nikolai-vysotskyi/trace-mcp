@@ -4798,23 +4798,35 @@ project is re-registered the next time you open it.
 
 Before the daemon opens a project's index DB, starts its watcher or registers a new
 root, it runs a bounded preflight walk counting the files the indexer would read and
-their bytes. The Rust daemon's preflight applies the same project include/exclude
-globs, ignore rules, root `.gitignore` and `.traceignore` as its indexer, so it counts
-only the files that filter accepts; the TypeScript daemon's preflight skips hidden
-entries and the default and configured ignored directory names, but does not apply
-include/exclude globs or root ignore files. The limits are `security.max_files` (default **10,000**),
-`security.max_file_size_bytes` (default **1 MiB**) and `security.max_total_bytes`
-(default **1 GiB** total bytes of indexable files per root); files above the per-file cap
-still count toward the file cap but not toward total bytes. Both `max_files` and
-`max_total_bytes` can be overridden per project under `projects["<absRoot>"].security`.
+their bytes. Both daemons' preflights apply the same eligibility rules as their
+indexer: project include/exclude globs, `ignore.directories`/`ignore.patterns`, root
+`.gitignore` and `.traceignore`, and the default ignored directories, so ignored or
+non-matching files do not count against the limits (files above
+`security.max_file_size_bytes` still count toward the file cap but not toward total
+bytes).
 
-A root that breaches a cap is quarantined deterministically instead of being
+The limits are `security.max_files`, `security.max_total_bytes` and
+`security.max_file_size_bytes` (default **1 MiB**):
+
+- **Advisory defaults:** `security.max_files` defaults to **100,000** files and
+  `security.max_total_bytes` to **8 GiB** (8,589,934,592 bytes) of indexable files per
+  root. Exceeding an advisory default is not an error: indexing proceeds and
+  `/health` / `/api/projects` carry a non-fatal `warning` naming the exceeded default.
+- **Hard ceilings:** when a limit is not configured, the hard cap is **1,000,000**
+  files and **64 GiB** (68,719,476,736 bytes). A root beyond the hard ceiling is
+  quarantined.
+- **Explicit overrides:** `security.max_files` and `security.max_total_bytes` can be
+  set globally, per project under `projects["<absRoot>"].security`, or in a project's
+  local config file. An explicit value is the hard cap (no advisory warning above it),
+  and **`0` disables that check entirely**.
+
+A root that breaches a hard cap is quarantined deterministically instead of being
 half-indexed and watched: it gets an entry in `<data dir>/quarantine.json`
 (`{version:1, entries:{<absRoot>:{root, reason, message, quarantinedAt}}}` written
 atomically; `reason` is `oversized` or `heap_pressure`), no DB/watcher/registry/config
 write is made, `POST /api/projects` answers `422 {"error":...,"quarantined":true}`, and
-both `/health` and `/api/projects` report the registered root as `status:"error"`,
-`resident:false` with the limit message in `error`. MCP clients that connect with cwd
+both `/health` and `/api/projects` report the registered root as `status:"error"`
+with the limit message in `error`. MCP clients that connect with cwd
 inside a quarantined root get a JSON-RPC `-32002` `project_quarantined` error instead
 of an auto-register attempt.
 
@@ -4822,6 +4834,12 @@ of an auto-register attempt.
   `trace-mcp add`, or `trace-mcp index` clears the entry and re-runs the preflight (a
   still-oversized root is quarantined again). `DELETE /api/projects` / `trace-mcp
   remove` clears it too.
+- **One-click raise:** `POST /api/projects/raise-limit?project=<root>` (the app's
+  **Raise limit and index** action) bumps the breached limit for that project — ×10
+  files, ×8 total bytes, floored at the advisory defaults, and `0`/unlimited once
+  beyond the extreme ceiling — persists the explicit override in the per-project
+  config and any local override that defines it, clears the quarantine, and forces a
+  reindex. Limits that did not breach are left unset.
 - **Heap-pressure cooldown:** a shutdown triggered by the heap guard records the
   resident roots as `heap_pressure` entries so the next startup skips them rather than
   re-loading the same memory offenders into a restart loop. A normal shutdown clears
@@ -5169,8 +5187,8 @@ Two different things can leave a folder out of the index — check which one app
 | `plugins` | `string[]` | `[]` | Paths to custom plugins — see [development](development.md#adding-a-new-integration-plugin) for the plugin interface |
 | `security.secret_patterns` | `string[]` | Common patterns | Regex patterns for secret filtering |
 | `security.max_file_size_bytes` | `number` | `1048576` | Max file size to index (bytes); files above it are skipped |
-| `security.max_files` | `number` | `10000` | Max files counted by the bounded preflight walk (and index cap); a root above it or above `security.max_total_bytes` is quarantined — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
-| `security.max_total_bytes` | `number` | `1073741824` | Max total bytes of indexable files for a root in the bounded preflight walk (default 1 GiB); override per project to allow larger or smaller roots — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
+| `security.max_files` | `number` | `100000` advisory (hard cap `1000000` when unset) | Max files counted by the bounded preflight walk (and index cap). Above the advisory default indexing continues with a warning; above the hard ceiling (or above an explicit value) the root is quarantined. `0` disables the check — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
+| `security.max_total_bytes` | `number` | `8589934592` advisory (hard cap `68719476736` when unset) | Max total bytes of indexable files for a root. 8 GiB advisory default, 64 GiB hard ceiling; explicit per-project values are hard caps and `0` disables the check — see [Oversized roots and quarantine](#oversized-roots-and-quarantine) |
 
 ### Framework-specific options
 
@@ -6351,8 +6369,8 @@ supply it.
 | `security` | object | — |
 | `security.secret_patterns` | string[] | _unset_ |
 | `security.max_file_size_bytes` | number (> 0) | _unset_ |
-| `security.max_files` | number (> 0) | _unset_ |
-| `security.max_total_bytes` | number (> 0) | _unset_ |
+| `security.max_files` | number (≥ 0) | _unset_ |
+| `security.max_total_bytes` | number (≥ 0) | _unset_ |
 | `predictive` | object | — |
 | `predictive.enabled` | boolean | `true` |
 | `predictive.weights` | object | `{}` |

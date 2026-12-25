@@ -130,8 +130,10 @@ tracks footprint against the ceiling `heap_limit_mb`/default 4096 MB.
 
 ### `GET /api/projects`
 
-`200` `{projects:[{root,status,error?,resident}]}` (see resident/readiness note
-above). Auto-loaded/resident roots not in the registry are appended with
+`200` `{projects:[{root,status,error?,warning?,resident}]}` (see
+resident/readiness note above). `warning` is set when the root exceeded an advisory
+`security.max_files` / `security.max_total_bytes` default but fit the hard ceiling.
+Auto-loaded/resident roots not in the registry are appended with
 `resident:true`.
 
 ### `POST /api/projects`
@@ -151,10 +153,13 @@ Body `{root:string}`.
   (`TRACE_MCP_ALLOW_TEST_ROOTS=1`, `TRACE_MCP_MANAGED_BY=test`, `VITEST` or
   `NODE_ENV=test`).
 - `422 {"error":"Refusing to add oversized project \"<root>\": <limit message>","quarantined":true}`
-  when the bounded preflight walk breaches `security.max_files` (default
-  10,000), `security.max_file_size_bytes` (default 1 MiB per file) or
-  `security.max_total_bytes` (default 1 GiB for the root): the root is persisted as an
-  `oversized` quarantine entry and no `.config.json` section, registry row, DB
+  when the bounded preflight walk breaches a hard limit: an explicit
+  `security.max_files` / `security.max_total_bytes` (both accept `0` to disable the
+  check) or, when unset, the hard ceilings of 1,000,000 files / 64 GiB
+  (`security.max_file_size_bytes` defaults to 1 MiB per file and is not a quarantine
+  trigger). A root above the advisory defaults (100,000 files / 8 GiB) but under the
+  hard ceiling is accepted with a `warning` instead. On breach the root is persisted
+  as an `oversized` quarantine entry and no `.config.json` section, registry row, DB
   or watcher is created. An explicit re-add/reindex clears the quarantine and
   re-runs the preflight.
 - `403 {"error":"Auto-registration is disabled (auto_register.mode: \"<mode>\"). Register \"<absRoot>\" deliberately with \`trace-mcp add\` to index it."}`
@@ -216,6 +221,20 @@ Body `{root:string}`.
   errors `{error, reason:"not_registered"|"folder_missing"}`; `503
   {error, reason:"loading"}` with `Retry-After: 5` when registered but not
   resident (also kicks off a background reload).
+
+### `POST /api/projects/raise-limit?project=<root>`
+
+Bumps the breached limit for a registered project and recovers it from an oversized
+quarantine: ×10 for the file limit, ×8 for the total-bytes limit, floored at the
+advisory defaults (100,000 files / 8 GiB) and `0` (disabled) past the extreme
+ceiling. Only the breached limit is written, as an explicit per-project override in
+`.config.json` and in any local config file that already defines that limit; the
+unbreached limit stays unset. Clears the quarantine and starts a forced reindex.
+
+- `202 {status:"reindex_started",project:<absRoot>,limits:{max_files,max_total_bytes}}`
+- `404` when the project is neither registered, resident, nor quarantined (a
+  quarantined root rejected on add is adopted and registered by the action)
+- `400` for a dangerous root, missing `project`, or invalid config
 
 ### `POST /api/projects/reindex-file[?wait=1|true]`
 
@@ -807,15 +826,17 @@ approximations of the TS analyses (`getDeadExports`, `getUntestedSymbols`,
   `ignore.directories`/`ignore.patterns`, root `.gitignore` and `.traceignore`,
   with declared multi-root children exempt from container root `.gitignore`
   rules that ignore the child root or an ancestor directory)
-  and their bytes against `security.max_files` (default 10,000),
-  `security.max_file_size_bytes` (default 1 MiB per file) and
-  `security.max_total_bytes` (default 1 GiB total bytes for the root).
-  On breach the root gets an `oversized` quarantine
-  entry, status `error` (message naming the breached limit), and **no** DB is created
-  or half-indexed and **no** watcher starts, so edits inside an oversized tree
-  cannot trigger a watcher storm. Bootstrap skips quarantined roots entirely;
-  `POST /api/projects` returns the 422 above before persisting anything.
-  Explicit add/reindex clears the quarantine and re-runs the preflight.
+  and their bytes against `security.max_files` / `security.max_total_bytes`:
+  advisory defaults are 100,000 files and 8 GiB (exceeding them indexes with a
+  non-fatal `warning`), hard ceilings when unset are 1,000,000 files and 64 GiB,
+  explicit config values (including `0` to disable a check) are hard caps, and
+  `security.max_file_size_bytes` defaults to 1 MiB per file. On breach the root gets an
+  `oversized` quarantine entry, status `error` (message naming the breached limit),
+  and **no** DB is created or half-indexed and **no** watcher starts, so edits inside
+  an oversized tree cannot trigger a watcher storm. Bootstrap skips quarantined roots
+  entirely; `POST /api/projects` returns the 422 above before persisting anything.
+  Explicit add/reindex or `POST /api/projects/raise-limit` clears the quarantine and
+  re-runs the preflight.
 - **Heap-restart loop prevention**: a shutdown triggered by heap pressure
   snapshots the resident roots into `heap_pressure` quarantine entries; the
   next startup skips them instead of re-residenting the same heavy projects
@@ -1033,7 +1054,8 @@ cargo run -p trace-conformance -- daemon-rest --fail-on-gaps   # strict: fails w
 ### Core / config / dashboard / settings / stats / savings / debug / AI activity
 
 - [x] `OPTIONS *` CORS preflight; `GET /health`; `GET/POST /api/projects`;
-  `POST /api/projects/reindex`; `POST /api/projects/reindex-file`;
+  `POST /api/projects/reindex`; `POST /api/projects/raise-limit`;
+  `POST /api/projects/reindex-file`;
   `GET/POST/PATCH/DELETE /api/clients` — golden `core.json` (match TS).
 - [x] `/mcp` `GET/POST/DELETE` probe payloads — golden `core.json`; full MCP
   wire parity is tracked by `cargo run -p trace-conformance -- replay`.

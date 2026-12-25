@@ -124,6 +124,7 @@ export const workspace = {
 
   openProject: 'Открыть {{name}}',
   reindexProject: 'Переиндексировать {{name}}',
+  raiseLimitAndIndex: 'Поднять лимит и проиндексировать',
   removeProjectFrom: 'Убрать {{name}} с дашборда',
   reindex: 'Переиндексировать',
   copyPath: 'Скопировать путь',

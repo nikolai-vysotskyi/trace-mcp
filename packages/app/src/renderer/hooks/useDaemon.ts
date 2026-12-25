@@ -10,6 +10,8 @@ export interface ProjectInfo {
   root: string;
   status: string;
   error?: string;
+  /** Non-fatal preflight warning (above advisory default, under hard cap). */
+  warning?: string;
 }
 
 export interface ProgressSnapshot {
@@ -449,6 +451,23 @@ export function useDaemon() {
     }
   }, []);
 
+  const raiseLimitProject = useCallback(async (root: string) => {
+    const res = await daemonFetch(`${BASE}/api/projects/raise-limit?project=${encodeURIComponent(root)}`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error ?? `Failed to raise limit (${res.status})`);
+    }
+    setProjects((prev) =>
+      prev.map((p) =>
+        p.root === root
+          ? { ...p, status: 'indexing', error: undefined, warning: undefined, progress: undefined }
+          : p,
+      ),
+    );
+  }, []);
+
   const reindexProject = useCallback(async (root: string) => {
     // Optimistic: set status to indexing immediately
     setProjects((prev) =>
@@ -531,6 +550,7 @@ export function useDaemon() {
     addProject,
     removeProject,
     reindexProject,
+    raiseLimitProject,
     restartDaemon,
     updateSettings,
     fetchSettings,

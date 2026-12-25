@@ -107,6 +107,7 @@ export const workspace = {
 
   openProject: 'Ouvrir {{name}}',
   reindexProject: 'Réindexer {{name}}',
+  raiseLimitAndIndex: 'Augmenter la limite et indexer',
   removeProjectFrom: 'Retirer {{name}} du tableau de bord',
   reindex: 'Réindexer',
   copyPath: 'Copier le chemin',

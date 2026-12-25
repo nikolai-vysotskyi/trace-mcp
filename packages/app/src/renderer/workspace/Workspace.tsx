@@ -43,6 +43,7 @@ import {
   applyFilter,
   compareViewModels,
   deriveKpis,
+  isProjectLimitError,
 } from './types';
 import { useSelection } from './useSelection';
 import { useWorkspaceProjects } from './useWorkspaceProjects';
@@ -407,6 +408,9 @@ export function Workspace() {
           ? { message: t('workspace:metricsAge', { age: relativeTime(data.metricsComputedAt) }) }
           : null;
 
+  const limitErrors = visible.filter((p) => isProjectLimitError(p.error));
+  const limitWarnings = visible.filter((p) => p.warning && !isProjectLimitError(p.error));
+
   const viewProps = {
     projects: visible,
     labelByRoot,
@@ -495,6 +499,47 @@ export function Workspace() {
       />
 
       <div className="flex-1 min-h-0 flex flex-col px-4 pb-4 pt-3">
+        {!daemonDown && (limitErrors.length > 0 || limitWarnings.length > 0) && (
+          <div
+            role="alert"
+            className="mb-3 flex flex-col gap-2 rounded-lg px-3 py-2 text-[12px]"
+            style={{
+              background: 'color-mix(in srgb, var(--status-orange) 9%, transparent)',
+              border: '0.5px solid color-mix(in srgb, var(--status-orange) 30%, transparent)',
+              color: 'var(--label)',
+            }}
+          >
+            {limitErrors.map((p) => (
+              <div key={p.root} className="flex items-start gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="font-medium">
+                    {labelByRoot.get(p.root) ?? p.name}
+                  </div>
+                  <div className="whitespace-pre-wrap break-words" style={{ color: 'var(--label-secondary)' }}>
+                    {p.error}
+                  </div>
+                </div>
+                {data.connected && (
+                  <Button
+                    size="small"
+                    variant="prominent"
+                    onClick={() => void data.raiseLimitProject(p.root)}
+                  >
+                    {t('workspace:raiseLimitAndIndex')}
+                  </Button>
+                )}
+              </div>
+            ))}
+            {limitWarnings.map((p) => (
+              <div key={p.root} className="whitespace-pre-wrap break-words" style={{ color: 'var(--label-secondary)' }}>
+                <span className="font-medium" style={{ color: 'var(--label)' }}>
+                  {labelByRoot.get(p.root) ?? p.name}:{' '}
+                </span>
+                {p.warning}
+              </div>
+            ))}
+          </div>
+        )}
         {daemonDown ? (
           <DaemonDownPane restarting={data.restarting} onRestart={() => void data.restartDaemon()} />
         ) : data.loading ? (

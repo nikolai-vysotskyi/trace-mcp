@@ -109,6 +109,10 @@ pub fn enforce_security_max_files(
     db_path: &Path,
     report: &mut IndexReport,
 ) -> Result<()> {
+    // 0 disables the cap (mirrors TS `security.max_files`).
+    if config.security_max_files == 0 {
+        return Ok(());
+    }
     let store = Store::open(db_path)?;
     let files = store.list_files()?;
     if files.len() <= config.security_max_files {

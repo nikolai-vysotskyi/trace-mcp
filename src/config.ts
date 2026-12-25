@@ -10,8 +10,10 @@ const SecurityConfigSchema = z
   .object({
     secret_patterns: z.array(z.string()).optional(),
     max_file_size_bytes: z.number().positive().optional(),
-    max_files: z.number().positive().optional(),
-    max_total_bytes: z.number().positive().optional(),
+    /** Max indexed files per root; 0 disables the check. */
+    max_files: z.number().min(0).optional(),
+    /** Max total bytes of indexable files per root; 0 disables the check. */
+    max_total_bytes: z.number().min(0).optional(),
   })
   .optional();
 

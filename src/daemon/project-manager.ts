@@ -68,6 +68,7 @@ import {
   ProjectLimitExceededError,
   checkProjectLimits,
   type LimitBreach,
+  type LimitWarning,
 } from './project-limits.js';
 import { ProjectQuarantinedError, getQuarantineStore } from './quarantine.js';
 import { yieldToEventLoopFair } from '../utils/event-loop.js';
@@ -219,6 +220,8 @@ export interface ManagedProject {
   serverHandle: ServerHandle;
   status: 'starting' | 'indexing' | 'ready' | 'error';
   error?: string;
+  /** Non-fatal preflight notice (root above the advisory default, under the hard ceiling). */
+  warning?: string;
   /**
    * Epoch ms when the project entered `starting`/`indexing` (TRA-1843). Set
    * once at creation in `addProject()` and never updated: a project that only
@@ -411,15 +414,17 @@ export class ProjectManager {
   }
 
   /**
-   * Bounded preflight for `root`: persists an `oversized` quarantine entry
-   * and returns the breach when the tree exceeds `security.max_files` or the
-   * Configured `security.max_total_bytes` cap (default 1 GiB); returns null when it passes. Callers decide
-   * whether to throw (add/reindex) or mark the project errored (rescan).
+   * Bounded preflight for `root`: re-reads the current config, persists an
+   * `oversized` quarantine entry and returns `{breach}` when the tree exceeds
+   * an explicit `security.max_files` / `security.max_total_bytes` cap or the
+   * hard default ceiling; returns `{warning}` when the root merely exceeds
+   * the advisory default but fits the hard ceiling; `{breach: null, warning:
+   * null}` when it passes.
    */
-  async enforceProjectLimits(
+  async evaluateProjectLimits(
     root: string,
     config: TraceMcpConfig | null | undefined,
-  ): Promise<LimitBreach | null> {
+  ): Promise<{ breach: LimitBreach | null; warning: LimitWarning | null }> {
     // Re-read the current config rather than trusting a snapshot: the watcher
     // rescan and explicit reindex pass `managed.config` loaded at add time, so
     // a user who raised `security.max_files` in `.config.json` to recover from
@@ -433,18 +438,39 @@ export class ProjectManager {
       /* keep the caller's config */
     }
     const check = await checkProjectLimits(root, effective);
-    if (!check.breach) return null;
-    logger.warn(
-      {
-        projectRoot: root,
-        limit: check.breach.kind,
-        found: check.breach.found,
-        cap: check.breach.limit,
-      },
-      'Project exceeds indexing limits — quarantining before any index or watcher work',
-    );
-    getQuarantineStore().quarantine(root, 'oversized', check.breach.message);
-    return check.breach;
+    if (check.breach) {
+      logger.warn(
+        {
+          projectRoot: root,
+          limit: check.breach.kind,
+          found: check.breach.found,
+          cap: check.breach.limit,
+        },
+        'Project exceeds indexing limits — quarantining before any index or watcher work',
+      );
+      getQuarantineStore().quarantine(root, 'oversized', check.breach.message);
+      return { breach: check.breach, warning: null };
+    }
+    if (check.warning) {
+      logger.warn(
+        {
+          projectRoot: root,
+          limit: check.warning.kind,
+          found: check.warning.found,
+          defaultCap: check.warning.limit,
+        },
+        check.warning.message,
+      );
+    }
+    return { breach: null, warning: check.warning };
+  }
+
+  /** Back-compat wrapper returning only the quarantine breach. */
+  async enforceProjectLimits(
+    root: string,
+    config: TraceMcpConfig | null | undefined,
+  ): Promise<LimitBreach | null> {
+    return (await this.evaluateProjectLimits(root, config)).breach;
   }
 
   /** Unload one resident project while keeping it registered (quarantine path). */
@@ -486,7 +512,18 @@ export class ProjectManager {
   /** Set up and start indexing for a single project. */
   async addProject(
     projectRoot: string,
-    opts?: { watch?: boolean; persist?: boolean; dbPath?: string },
+    opts?: {
+      watch?: boolean;
+      persist?: boolean;
+      dbPath?: string;
+      /**
+       * Skip the background initial indexAll. Callers that own a full forced
+       * reindex pass (e.g. /api/projects/raise-limit scheduling one right
+       * after adding) use this to avoid walking and indexing the root twice.
+       * Status stays 'indexing' until that caller's pass settles.
+       */
+      skipInitialIndex?: boolean;
+    },
   ): Promise<ManagedProject> {
     projectRoot = managerKey(projectRoot);
     const pending = this.pendingAdds.get(projectRoot);
@@ -504,7 +541,12 @@ export class ProjectManager {
 
   private async addProjectOnce(
     projectRoot: string,
-    opts?: { watch?: boolean; persist?: boolean; dbPath?: string },
+    opts?: {
+      watch?: boolean;
+      persist?: boolean;
+      dbPath?: string;
+      skipInitialIndex?: boolean;
+    },
   ): Promise<ManagedProject> {
     if (!fs.existsSync(projectRoot)) {
       throw new Error(`Project directory does not exist: ${projectRoot}`);
@@ -537,10 +579,11 @@ export class ProjectManager {
     } catch {
       /* fall through to default limits; real config errors surface below */
     }
-    const limitBreach = await this.enforceProjectLimits(projectRoot, preflightConfig);
-    if (limitBreach) {
-      throw new ProjectLimitExceededError(projectRoot, limitBreach);
+    const limitDecision = await this.evaluateProjectLimits(projectRoot, preflightConfig);
+    if (limitDecision.breach) {
+      throw new ProjectLimitExceededError(projectRoot, limitDecision.breach);
     }
+    const limitWarning = limitDecision.warning?.message;
     // Read-mostly mode (a registered subproject served on-demand): index once,
     // no fs watcher, no registry.json / config-file writes. Stays in-memory for
     // the daemon's lifetime but is never restored as a watched project on the
@@ -827,6 +870,7 @@ export class ProjectManager {
       server: serverHandle.server,
       serverHandle,
       status: 'starting',
+      warning: limitWarning,
       aiAbortController,
       indexAbortController,
       lspEnricher,
@@ -899,6 +943,12 @@ export class ProjectManager {
     // registration; stamping it here would claim a write that never ran.
     if (sharedGuard.readOnly) {
       managed.status = 'ready';
+      managed.initialIndexPromise = Promise.resolve();
+    } else if (opts?.skipInitialIndex) {
+      // The caller is about to schedule its own forced full index pass; an
+      // initial index here would run back to back behind it on pipeline._lock.
+      // Keep status 'indexing' and an already-settled drain promise; the
+      // caller's pass registers via beginReindex(), which stopProject() drains.
       managed.initialIndexPromise = Promise.resolve();
     } else {
       managed.initialIndexPromise = this.indexAllLimit!(() => {
@@ -1288,8 +1338,10 @@ export class ProjectManager {
             // and watched on every dropped-event batch (mirrors the Rust
             // daemon's watch rescan/quarantine path).
             try {
-              const rescanBreach = await this.enforceProjectLimits(projectRoot, managed.config);
-              if (rescanBreach) {
+              const decision = await this.evaluateProjectLimits(projectRoot, managed.config);
+              managed.warning = decision.warning?.message;
+              if (decision.breach) {
+                const rescanBreach = decision.breach;
                 const message = `Project quarantined: ${rescanBreach.message}`;
                 managed.status = 'error';
                 managed.error = message;

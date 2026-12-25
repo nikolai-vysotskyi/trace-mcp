@@ -682,6 +682,7 @@ program
       getProject,
       getQuarantineStore,
       getTreeCacheStats,
+      IndexAbortedError,
       getWorktreeDelta,
       handleAskSessionsRequest,
       handleDashboardRequest,
@@ -718,6 +719,7 @@ program
       quarantineHeapPressureRoots,
       resetHeapPressureQuarantine,
       readDaemonReliabilityCounters,
+      updateLastIndexed,
       readIndexTruncation,
       readRecentOomCrashesWithDiagnostics,
       readRecentStallAlerts,
@@ -733,6 +735,11 @@ program
       resolveWorktreeIndexSettings,
       resolveWorktreeLink,
       saveGlobalSettingsJsonc,
+      updateProjectSecurityJsonc,
+      updateLocalProjectSecurityJsonc,
+      raisedByteLimit,
+      raisedFileLimit,
+      resolveLimitPolicy,
       scanCodeSmells,
       scanSecurity,
       scheduleBackgroundUpdate,
@@ -2029,6 +2036,7 @@ program
           status: ManagedProject['status'] | 'unloaded' | 'missing';
           resident: boolean;
           error?: string;
+          warning?: string;
         }> = projectManager.listProjects().map((p) => {
           loadedRoots.add(p.root);
           // A root that was just quarantined can still be resident for the
@@ -2048,6 +2056,7 @@ program
             status: p.status,
             resident: true,
             ...(p.error ? { error: p.error } : {}),
+            ...(p.warning ? { warning: p.warning } : {}),
           };
         });
         // TRA-1715: a loaded project whose root vanished (deleted task
@@ -2967,6 +2976,77 @@ program
         return;
       }
 
+      /** Mark a resident project for a full forced reindex. Shared by
+       *  `/api/projects/reindex` and `/api/projects/raise-limit`. */
+      function scheduleForcedReindex(managed: ManagedProject): void {
+        const projectRoot = managed.root;
+        invalidateCoverageCache(projectRoot);
+        const reindexStartedAt = Date.now();
+        broadcastEvent({
+          type: 'reindex_started',
+          project: projectRoot,
+          pipeline: 'index',
+        });
+        // TRA-1674: register the full indexAll run as in-flight reindex work
+        // so stopProject()'s bounded drain waits for it instead of closing
+        // the DB underneath it.
+        const endReindex = beginReindex(projectRoot);
+        void (async () => {
+          // Bounded preflight before re-walking: a root that grew past the
+          // limits since load must be quarantined instead of half-indexed and
+          // watched on every retry (mirrors the Rust daemon's reindex job).
+          const decision = await projectManager.evaluateProjectLimits(managed.root, managed.config);
+          managed.warning = decision.warning?.message;
+          if (decision.breach) {
+            const breach = decision.breach;
+            const message = `Project quarantined: ${breach.message}`;
+            managed.status = 'error';
+            managed.error = message;
+            broadcastEvent({ type: 'project_status', project: projectRoot, status: 'error' });
+            broadcastEvent({
+              type: 'reindex_errored',
+              project: projectRoot,
+              pipeline: 'index',
+              message,
+            });
+            setImmediate(() => {
+              void projectManager.unloadProject(managed.root).catch(() => {
+                /* best-effort unload of quarantined project */
+              });
+            });
+            return;
+          }
+          const result = await managed.pipeline.indexAll(true);
+          managed.status = 'ready';
+          managed.error = undefined;
+          updateLastIndexed(projectRoot);
+          broadcastEvent({ type: 'project_status', project: projectRoot, status: 'ready' });
+          broadcastEvent({
+            type: 'reindex_completed',
+            project: projectRoot,
+            pipeline: 'index',
+            duration_ms: Date.now() - reindexStartedAt,
+            summary: result as unknown as Record<string, unknown>,
+          });
+        })()
+          .catch((err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            logger.error({ error: err, projectRoot }, 'Reindex failed');
+            if (!(err instanceof IndexAbortedError)) {
+              managed.status = 'error';
+              managed.error = message;
+              broadcastEvent({ type: 'project_status', project: projectRoot, status: 'error' });
+            }
+            broadcastEvent({
+              type: 'reindex_errored',
+              project: projectRoot,
+              pipeline: 'index',
+              message,
+            });
+          })
+          .finally(endReindex);
+      }
+
       // REST API: list projects
       // TRA-1996: this endpoint reports *index-readiness* (last-known `ready`
       // for idle-unloaded roots, so the app's CTA reads "Reindex" — TRA-1052),
@@ -3002,6 +3082,171 @@ program
         );
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ projects }));
+        return;
+      }
+
+      // REST API: raise this project's file/byte limits and reindex. Backs
+      // the app's one-click recovery from an oversized quarantine.
+      if (req.method === 'POST' && url.pathname === '/api/projects/raise-limit') {
+        let bodyProject: string | undefined;
+        try {
+          const rawBody = await collectBody(req);
+          if (rawBody.length > 0) {
+            const parsed = JSON.parse(rawBody.toString()) as { project?: unknown };
+            if (typeof parsed.project === 'string') bodyProject = parsed.project;
+          }
+        } catch (e) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `invalid JSON body: ${(e as Error).message}` }));
+          return;
+        }
+        const projectRoot = url.searchParams.get('project') ?? bodyProject;
+        if (!projectRoot) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Missing project (?project= or JSON { "project" })' }));
+          return;
+        }
+        const writeStopping = (): void => {
+          res.writeHead(503, {
+            'Content-Type': 'application/json',
+            'Retry-After': '5',
+          });
+          res.end(JSON.stringify({ error: 'project is stopping', retryAfterSec: 5 }));
+        };
+        const clearRoot =
+          projectManager.getProject(projectRoot)?.root ??
+          getProject(projectRoot)?.root ??
+          path.resolve(projectRoot);
+        if (isDangerousProjectRoot(clearRoot)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: `Refusing to raise limits for "${clearRoot}": ${isDangerousProjectRoot(clearRoot)}`,
+            }),
+          );
+          return;
+        }
+        if (
+          !projectManager.getProject(clearRoot) &&
+          !getProject(clearRoot) &&
+          !getQuarantineStore().contains(clearRoot)
+        ) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: `"${path.basename(clearRoot)}" isn't registered with this daemon.`,
+            }),
+          );
+          return;
+        }
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
+        const loaded = await loadConfig(clearRoot);
+        if (!loaded.isOk()) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: `Failed to load project config: ${(loaded.error as { message?: string }).message ?? JSON.stringify(loaded.error)}`,
+            }),
+          );
+          return;
+        }
+        // Re-check before any config/quarantine mutation: await loadConfig can
+        // yield to an idle-unload or removal that started stopProject().
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
+        const policy = resolveLimitPolicy(loaded.value.security);
+        const quarantineMessage = getQuarantineStore().get(clearRoot)?.message ?? '';
+        const filesHit =
+          /max_files/i.test(quarantineMessage) || /file count exceeds/i.test(quarantineMessage);
+        const bytesHit = /max_total_bytes|total-bytes cap|repository size exceeds/i.test(
+          quarantineMessage,
+        );
+        const raiseFiles = filesHit || !bytesHit;
+        const raiseBytes = bytesHit || !filesHit;
+        const nextFiles = raiseFiles
+          ? raisedFileLimit(policy.limits.maxFiles)
+          : policy.limits.maxFiles;
+        const nextBytes = raiseBytes
+          ? raisedByteLimit(policy.limits.maxTotalBytes)
+          : policy.limits.maxTotalBytes;
+        const patch: Record<string, number> = {};
+        if (raiseFiles) patch.max_files = nextFiles;
+        if (raiseBytes) patch.max_total_bytes = nextBytes;
+        try {
+          updateProjectSecurityJsonc(clearRoot, patch);
+          updateLocalProjectSecurityJsonc(clearRoot, patch);
+        } catch (e) {
+          logger.error({ err: e, projectRoot: clearRoot }, 'Failed to save project limits');
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Failed to save project limits' }));
+          return;
+        }
+        getQuarantineStore().clear(clearRoot);
+        const fresh = await loadConfig(clearRoot);
+        if (!fresh.isOk()) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: `Failed to reload project config: ${(fresh.error as { message?: string }).message ?? JSON.stringify(fresh.error)}`,
+            }),
+          );
+          return;
+        }
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
+        let managed = projectManager.getProject(clearRoot);
+        if (managed) {
+          managed.config = fresh.value;
+          managed.pipeline.updateConfig(fresh.value);
+        } else {
+          try {
+            // Skip addProject's background initial index: the forced reindex
+            // scheduled below is the single pass for this freshly loaded root.
+            managed = await projectManager.addProject(clearRoot, { skipInitialIndex: true });
+            subscribeToProjectProgress(clearRoot);
+          } catch (e) {
+            if (e instanceof ProjectLimitExceededError || e instanceof ProjectQuarantinedError) {
+              const message =
+                e instanceof ProjectLimitExceededError
+                  ? `Project "${e.root}" still exceeds indexing limits: ${e.breach.message}`
+                  : `Project "${e.root}" is quarantined: ${e.entry.message}`;
+              res.writeHead(422, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: message, quarantined: true }));
+              return;
+            }
+            logger.error(
+              { err: e, projectRoot: clearRoot },
+              'Failed to add project after raising limit',
+            );
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Failed to add project' }));
+            return;
+          }
+        }
+        // Last check before scheduling: addProject()/updateConfig above may
+        // have yielded while a teardown began. Never start indexAll against a
+        // project whose pipeline/DB stopProject() is disposing.
+        if (isProjectStopping(clearRoot)) {
+          writeStopping();
+          return;
+        }
+        scheduleForcedReindex(managed);
+        res.writeHead(202, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            status: 'reindex_started',
+            project: managed.root,
+            limits: { max_files: nextFiles, max_total_bytes: nextBytes },
+            ...(managed.warning ? { warning: managed.warning } : {}),
+          }),
+        );
         return;
       }
 
@@ -3044,65 +3289,7 @@ program
           res.end(JSON.stringify({ error: 'project is stopping', retryAfterSec: 5 }));
           return;
         }
-        invalidateCoverageCache(projectRoot);
-        // R09 v2: lifecycle events around the reindex call.
-        // started is fire-and-forget; completed/errored fire on the
-        // async settlement of the pipeline promise.
-        const reindexStartedAt = Date.now();
-        broadcastEvent({
-          type: 'reindex_started',
-          project: projectRoot,
-          pipeline: 'index',
-        });
-        // TRA-1674: register the full indexAll run as in-flight reindex work
-        // so stopProject()'s bounded drain (waitForReindexDrain) waits for it
-        // instead of closing the DB underneath it. The single-file paths
-        // (handleReindexFile, register_edit) already register via
-        // beginReindex; this endpoint was the one full-reindex path that did
-        // not, which is exactly the race the field log showed.
-        const endReindex = beginReindex(projectRoot);
-        void (async () => {
-          // Bounded preflight before re-walking: a root that grew past the
-          // limits since load must be quarantined instead of half-indexed and
-          // watched on every retry (mirrors the Rust daemon's reindex job).
-          const breach = await projectManager.enforceProjectLimits(managed.root, managed.config);
-          if (breach) {
-            const message = `Project quarantined: ${breach.message}`;
-            managed.status = 'error';
-            managed.error = message;
-            broadcastEvent({ type: 'project_status', project: projectRoot, status: 'error' });
-            broadcastEvent({
-              type: 'reindex_errored',
-              project: projectRoot,
-              pipeline: 'index',
-              message,
-            });
-            setImmediate(() => {
-              void projectManager.unloadProject(managed.root).catch(() => {
-                /* best-effort unload of quarantined project */
-              });
-            });
-            return;
-          }
-          const result = await managed.pipeline.indexAll(true);
-          broadcastEvent({
-            type: 'reindex_completed',
-            project: projectRoot,
-            pipeline: 'index',
-            duration_ms: Date.now() - reindexStartedAt,
-            summary: result as unknown as Record<string, unknown>,
-          });
-        })()
-          .catch((err) => {
-            logger.error({ error: err, projectRoot }, 'Reindex failed');
-            broadcastEvent({
-              type: 'reindex_errored',
-              project: projectRoot,
-              pipeline: 'index',
-              message: err instanceof Error ? err.message : String(err),
-            });
-          })
-          .finally(endReindex);
+        scheduleForcedReindex(managed);
         res.writeHead(202, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'reindex_started', project: projectRoot }));
         return;

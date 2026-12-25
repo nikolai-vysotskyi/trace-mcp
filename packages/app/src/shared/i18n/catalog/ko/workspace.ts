@@ -94,6 +94,7 @@ export const workspace = {
 
   openProject: '{{name}} 열기',
   reindexProject: '{{name}} 다시 인덱싱',
+  raiseLimitAndIndex: '제한을 높이고 인덱싱',
   removeProjectFrom: '대시보드에서 {{name}} 제거',
   reindex: '다시 인덱싱',
   copyPath: '경로 복사',
