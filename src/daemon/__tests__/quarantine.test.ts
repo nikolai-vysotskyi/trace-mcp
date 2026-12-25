@@ -61,10 +61,11 @@ describe('QuarantineStore', () => {
     expect(reloaded.roots()).toEqual([expectedRoot]);
   });
 
-  // `/private` is a macOS path-prefix alias (`/tmp` -> `/private/tmp`). On
-  // Windows path.resolve('/private/tmp/...') becomes `D:\private\tmp\...`, so
-  // the alias does not exist there and the test is darwin-only.
-  it.skipIf(process.platform !== 'darwin')(
+  // The `/private` alias handling in samePath() is lexical: on POSIX
+  // path.resolve('/private/tmp/...') stays `/private/tmp/...`, so lookups via
+  // `/tmp/...` match. Only Windows rewrites it to `D:\private\tmp\...` and
+  // cannot exercise the alias, so keep this running on Linux and macOS.
+  it.skipIf(process.platform === 'win32')(
     'matches /private path aliases for lookups and clears',
     () => {
       const dir = tmpDir('quarantine-alias-');
