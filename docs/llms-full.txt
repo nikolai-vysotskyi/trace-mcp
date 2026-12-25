@@ -1380,7 +1380,7 @@ What a pack cannot contain is an edge. `--compress` is lossy summarisation *per 
 
 ### trace-mcp vs Serena — a live LSP proxy vs a precomputed graph
 
-[Serena](https://github.com/oraios/serena) (oraios/serena, {{ site.data.competitors.serena.stars }} stars, Python, MIT) drives real language servers rather than parsing code itself: its README claims support for over 40 programming languages through LSP, plus an optional bridge into a running JetBrains IDE. That is a genuine precision lead in the cases AST heuristics get wrong — overloads, re-exports, generics, dynamic dispatch through interfaces — and it is on by default for Serena where it is opt-in for us. It is also the only peer that shapes its tool surface along two axes at once: fifteen client-specific contexts (Claude Code, Codex, Cursor-style IDE, ChatGPT, JetBrains and more) crossed with nine modes (`planning`, `editing`, `one-shot`, `no-memories`, …). Counted from source today, 52 tool classes are defined, 23 of them optional, leaving **29 enabled by default** — against our 19-name `minimal` default theirs is the larger surface by count, not the smaller; the honest comparison there is "the same size", not "half".
+[Serena](https://github.com/oraios/serena) (oraios/serena, {{ site.data.competitors.serena.stars }} stars, Python, MIT) drives real language servers rather than parsing code itself: its README claims support for over 40 programming languages through LSP, plus an optional bridge into a running JetBrains IDE. That is a genuine precision lead in the cases AST heuristics get wrong — overloads, re-exports, generics, dynamic dispatch through interfaces — and it is on by default for Serena where it is opt-in for us. It is also the only peer that shapes its tool surface along two axes at once: fifteen client-specific contexts (Claude Code, Codex, Cursor-style IDE, ChatGPT, JetBrains and more) crossed with nine modes (`planning`, `editing`, `one-shot`, `no-memories`, …). Counted from source today, 52 tool classes are defined, 23 of them optional, leaving **29 enabled by default** — against our 19-name `minimal` default theirs is the larger surface by count (29 vs 19), not the smaller; the name count favors us, though what costs tokens is the schema.
 
 The structural difference is edges and durability. Serena is not stateless — `SolidLanguageServer` persists two pickled per-file document-symbol caches under `.serena/cache/`, so warm symbol lookups survive a restart — but it keeps no graph: no import graph, no call graph, no impact traversal. `callHierarchy/incomingCalls` exists in its LSP client layer and no tool class exposes it, so an agent cannot ask Serena for a call graph at all. Its memories are markdown files under `.serena/memories` with topic namespacing and cross-reference integrity checking, which is more than "notes" — but nothing ties a memory to a symbol and nothing rechecks it against the code at recall time, where trace-mcp's decisions bind to symbol IDs, are verified as non-stale before they are served, and surface inside `get_change_impact`. Pick Serena for one mainstream language with a first-class language server, or if you need agent-driven debugging in JetBrains (something we deliberately do not chase — a static graph is the wrong tool for a running process). Pick trace-mcp for polyglot repositories, framework edges no language server models, transitive impact analysis, and the work that comes after navigation. → [trace-mcp vs Serena](/vs/serena.html)
 
@@ -1882,8 +1882,8 @@ pilot are the two most useful templates we did not write ourselves.
 **What we claim, and what we do not.** trace-mcp's differentiator is not a
 headline token percentage: it is a **baseline-versus-tool, answer-level**
 quality result, preregistered and judged blind, that publishes a **MISS** and
-keeps its losing case — plus local-first operation with no telemetry and an MIT
-licence. We do **not** claim the smallest default tool surface (codegraph ships
+keeps its losing case — plus local-first operation with an anonymous, opt-out
+daily usage ping and an MIT licence. We do **not** claim the smallest default tool surface (codegraph ships
 one advertised tool at ~1,900 tokens; codebase-memory-mcp 17 at ~7K; our
 19-tool `minimal` default is ~4.8K, and our 10-tool `router` preset at ~1.3K
 is opt-in), automatic compact wire output (our TOON is opt-in on 5 tools;
@@ -7533,25 +7533,32 @@ Zodchi documents for its visual smoke test.
 | Agentic one-shot rc.6 — Scenario C | 2026-12-25 01:13–01:18 | 4.0.0-rc.6, OpenCode v2.6.7, same model | n=1 per prompt (p1, p2) |
 | Zodchi published | 2026-12-20 / 21 (read 2026-12-24) | GPT-6.x, Codex CLI 0.179.0 | site claims 286 pairs; downloaded final-four CSV has 60 pairs |
 
-## Results: Nokia 3310 (greenfield)
+## Results: headline tables
 
-### Headline table
+**Sign convention:** in the **Saved vs WITHOUT** column, positive means fewer total tokens than the same-task WITHOUT baseline; negative means the arm spent more. Both tasks use this convention.
+
+### Scenario C (existing Laravel repo)
 
 | Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | Runner rc.8 | Saved vs WITHOUT | Steps (runner) |
 |---|---:|---:|---:|---:|---:|
-| Scenario C p1 (comprehension) | 98,110 | 180,062 (−83.5% saved) | **17,298** (default budget) / **10,048** (8k budget) | **−82.37%** / **−89.76%** | 1 call, 0 verify |
-| Scenario C p2 (edit, verify+apply) | 166,515 | 149,846 (+10.0% saved) | **20,186** (default) / **20,314** (8k) | **−87.88%** / **−87.80%** | 1 call, 1 attempt |
-| Scenario C mean (p1+p2, default budget) | 132,312.5 | 164,954 | **18,742** | **−85.84%** (vs rc.6 WITH: −88.64%) | 1 call |
-| Nokia 3310 plain, n=3 | 1,972,823 fresh / 2,804,344 archived | 7,713,983 / 1,897,642 (mean 4,805,813) | 28,794 / 42,447 / 44,579 → **mean 38,607**, median 42,447 | **−98.04%** fresh / **−98.62%** archived (vs rc.6 mean: −99.20%) | 1 call, 1 attempt each |
-| Nokia 3310 zodchi-prompt, n=2 | 2,510,047 (rc.6 zodchi WITHOUT) | 2,254,640 (rc.6, 0 trace calls) | 35,066 / 53,667 → **mean 44,367** | **−98.23%** vs rc.6 zodchi WITHOUT; −97.75% fresh plain / −98.42% archived | 1 call, 1 attempt each |
-| Nokia all runner (plain+zodchi, n=5) | 1,972,823 / 2,804,344 | — | **mean 40,911**, median 42,447 | **−97.93%** / **−98.54%** | 1 call, 1 attempt each |
+| Scenario C p1 (comprehension) | 98,110 | 180,062 (−83.5% saved) | **17,298** (default budget) / **10,048** (8k budget) | **82.37%** / **89.76%** | 1 call, 0 verify |
+| Scenario C p2 (edit, verify+apply) | 166,515 | 149,846 (+10.0% saved) | **20,186** (default) / **20,314** (8k) | **87.88%** / **87.80%** | 1 call, 1 attempt |
+| Scenario C mean (p1+p2, default budget) | 132,312.5 | 164,954 | **18,742** | **85.84%** (88.64% lower than rc.6 WITH) | 1 call |
+
+### Nokia 3310 (greenfield)
+
+| Task | WITHOUT trace-mcp | Agentic one-shot rc.6 | Runner rc.8 | Saved vs WITHOUT | Steps (runner) |
+|---|---:|---:|---:|---:|---:|
+| Nokia 3310 plain, n=3 | 1,972,823 fresh / 2,804,344 archived | 7,713,983 / 1,897,642 (mean 4,805,813) | 28,794 / 42,447 / 44,579 → **mean 38,607**, median 42,447 | **98.04%** fresh / **98.62%** archived (99.20% lower than rc.6 mean) | 1 call, 1 attempt each |
+| Nokia 3310 zodchi-prompt, n=2 | 2,510,047 (rc.6 zodchi WITHOUT) | 2,254,640 (rc.6, 0 trace calls) | 35,066 / 53,667 → **mean 44,367** | **98.23%** vs rc.6 zodchi WITHOUT; 97.75% fresh plain / 98.42% archived | 1 call, 1 attempt each |
+| Nokia all runner (plain+zodchi, n=5) | 1,972,823 / 2,804,344 | — | **mean 40,911**, median 42,447 | **97.93%** / **98.54%** | 1 call, 1 attempt each |
 
 Per-run savings against the fresh plain baseline (1,972,823) and the archived
 baseline (2,804,344): plain **98.54 / 97.85 / 97.74%** and **98.97 / 98.49 /
 98.41%**; zodchi-style **98.22 / 97.28%** and **98.75 / 98.09%** (against the
 fresh plain and archived baselines respectively).
 
-### Baselines
+### Baselines (Nokia 3310)
 
 | Baseline | Tokens | Runs | Static eval | Notes |
 |---|---:|---:|---|---|
@@ -7584,7 +7591,7 @@ the fresh plain baseline (2.44× the baseline) and **−71.37%** vs the archived
 one. Plain r2 alone was +3.81% vs fresh and +32.33% vs archived. Cache reads
 were 92–97% of every total; the one-shot flow did not stop the loop.
 
-### Runner rc.8 — per-run table
+### Runner rc.8 — per-run table (both tasks)
 
 | Run | Total | Prompt | Output | Reasoning | Model calls | Attempts | Verify | Eval |
 |---|---:|---:|---:|---:|---:|---:|---|---|
