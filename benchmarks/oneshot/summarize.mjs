@@ -77,7 +77,11 @@ function verifyLabel(run) {
 
 function evalLabel(run) {
   if (run.rc !== 0) {
-    return `${run.eval?.passedStatic ?? 0}/${run.eval?.totalStatic ?? 0} (failed)`;
+    if (typeof run.eval?.score === 'string') return `${run.eval.score} (failed)`;
+    if (run.eval?.passedStatic !== undefined || run.eval?.totalStatic !== undefined) {
+      return `${run.eval?.passedStatic ?? 0}/${run.eval?.totalStatic ?? 0} (failed)`;
+    }
+    return 'failed';
   }
   if (typeof run.eval?.score === 'string') return run.eval.score;
   if (run.eval?.staticPass === true) return `${run.eval.passedStatic}/${run.eval.totalStatic}`;
@@ -110,7 +114,9 @@ function findRecord(suite, id) {
 
 function scenarioCSection(suite, measurement) {
   const cmp = data.comparisons.scenarioC;
-  const runs = sortedRuns(suite, measurement, 'runner').filter((run) => run.rc === 0);
+  const runs = sortedRuns(suite, measurement, 'runner');
+  const failed = runs.filter((run) => run.rc !== 0);
+  const okRuns = runs.filter((run) => run.rc === 0);
   const baselines = Object.entries(cmp.baselineByTask).map(([task, id]) => ({
     task,
     record: findRecord(suite, id),
@@ -137,9 +143,9 @@ function scenarioCSection(suite, measurement) {
   for (const run of runs) {
     const budget = `${Math.round(run.budgetEffective / 1000)}k${run.budgetRequested == null ? ' (default)' : ''}`;
     const base = baselineByTask[run.task];
-    const saved = savedPct(base.tokens.total, run.tokens.total);
+    const saved = run.rc === 0 ? pct(savedPct(base.tokens.total, run.tokens.total)) : '—';
     lines.push(
-      `| ${run.task} | ${budget} | \`${run.id}\` | ${fmt(run.tokens.total)} | ${fmt(run.tokens.prompt)} | ${fmt(run.tokens.output)} | ${fmt(run.tokens.reasoning)} | ${run.modelCalls} | ${run.attempts} | ${verifyLabel(run)} | ${evalLabel(run)} | ${pct(saved)} |`,
+      `| ${run.task} | ${budget} | \`${run.id}\` | ${fmt(run.tokens.total)} | ${fmt(run.tokens.prompt)} | ${fmt(run.tokens.output)} | ${fmt(run.tokens.reasoning)} | ${run.modelCalls} | ${run.attempts} | ${verifyLabel(run)} | ${evalLabel(run)} | ${saved} |`,
     );
   }
   lines.push('');
@@ -149,28 +155,48 @@ function scenarioCSection(suite, measurement) {
   lines.push('| --- | ---: | ---: | ---: | ---: | ---: |');
   const tasks = ['p1', 'p2'];
   const cellMean = (task, budget) => {
-    const cell = runs.filter(
-      (run) => run.task === task && run.budgetEffective === budget && run.rc === 0,
-    );
+    const cell = okRuns.filter((run) => run.task === task && run.budgetEffective === budget);
     return cell.length === 0 ? null : mean(cell.map((run) => run.tokens.total));
   };
+  const cellValue = (value) => (value === null ? 'not reported (0 ok)' : fmt(value));
+  const cellSaved = (baseTotal, value) => (value === null ? '—' : pct(savedPct(baseTotal, value)));
+  let hasMissingCell = false;
   for (const task of tasks) {
     const baseTotal = baselineByTask[task].tokens.total;
     const r16 = cellMean(task, cmp.defaultBudget);
     const r8 = cellMean(task, cmp.alternateBudget);
+    if (r16 === null || r8 === null) hasMissingCell = true;
     lines.push(
-      `| ${task} | ${fmt(baseTotal)} | ${fmt(r16)} | ${pct(savedPct(baseTotal, r16))} | ${fmt(r8)} | ${pct(savedPct(baseTotal, r8))} |`,
+      `| ${task} | ${fmt(baseTotal)} | ${cellValue(r16)} | ${cellSaved(baseTotal, r16)} | ${cellValue(r8)} | ${cellSaved(baseTotal, r8)} |`,
     );
   }
+  const meanAvailable = (budget) => {
+    const values = tasks.map((task) => cellMean(task, budget)).filter((value) => value !== null);
+    return values.length === 0 ? null : mean(values);
+  };
+  const meanValue = (value) => (value === null ? 'not reported' : fmt(value));
+  const meanSaved = (baseTotal, value) => (value === null ? '—' : pct(savedPct(baseTotal, value)));
   const meanBase = mean(tasks.map((task) => baselineByTask[task].tokens.total));
-  const mean16 = mean(tasks.map((task) => cellMean(task, cmp.defaultBudget)));
-  const mean8 = mean(tasks.map((task) => cellMean(task, cmp.alternateBudget)));
+  const mean16 = meanAvailable(cmp.defaultBudget);
+  const mean8 = meanAvailable(cmp.alternateBudget);
   lines.push(
-    `| mean (p1+p2, default budget) | ${fmt(meanBase)} | ${fmt(mean16)} | ${pct(savedPct(meanBase, mean16))} | — | — |`,
+    `| mean (p1+p2, default budget) | ${fmt(meanBase)} | ${meanValue(mean16)} | ${meanSaved(meanBase, mean16)} | — | — |`,
   );
   lines.push(
-    `| mean (p1+p2, 8k budget) | ${fmt(meanBase)} | — | — | ${fmt(mean8)} | ${pct(savedPct(meanBase, mean8))} |`,
+    `| mean (p1+p2, 8k budget) | ${fmt(meanBase)} | — | — | ${meanValue(mean8)} | ${meanSaved(meanBase, mean8)} |`,
   );
+  if (failed.length > 0) {
+    lines.push('');
+    lines.push(
+      `Failed runs (${failed.map((run) => `\`${run.id}\``).join(', ')}) are listed above and excluded from cell means; a cell with no successful run is reported as not reported (0 ok) with no savings figure.`,
+    );
+  }
+  if (hasMissingCell) {
+    lines.push('');
+    lines.push(
+      'Combined means average only cells with successful runs; a missing cell is omitted from its mean.',
+    );
+  }
   return lines;
 }
 
