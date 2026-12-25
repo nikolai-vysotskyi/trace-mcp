@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { daemonAuthHeaders } from '../../scripts/daemon-token.mjs';
+import { daemonAuthHeaders } from '../../../scripts/daemon-token.mjs';
 import {
   cpuOverWindow,
   fitGrowth,
