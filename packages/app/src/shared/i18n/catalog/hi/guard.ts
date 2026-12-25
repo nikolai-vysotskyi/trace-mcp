@@ -7,7 +7,7 @@ export const guard = {
     'आपके पास <code>{{current}}</code> है; इस ऐप को <code>{{required}}</code> या नया चाहिए। टर्मिनल में यह चलाएँ, फिर ऐप दोबारा खोलें।',
   'onboarding.installPrompt.title': 'trace-mcp guard सेट करें',
   'onboarding.installPrompt.body':
-    'Guard, Claude Code की Read, Grep, Glob और Bash कॉल को सीधे फ़ाइल पढ़ने की जगह trace-mcp से होकर भेजता है, जिससे एक सेशन के लगभग 30–50% टोकन बचते हैं। नए प्रोजेक्ट कोच मोड में शुरू होते हैं — सिर्फ़ संकेत, कभी रोक नहीं — और सात दिन बाद स्ट्रिक्ट हो जाते हैं।',
+    'Guard, Claude Code की Read, Grep, Glob और Bash कॉल को सीधे फ़ाइल पढ़ने की जगह trace-mcp से होकर भेजता है। नए प्रोजेक्ट कोच मोड में शुरू होते हैं — सिर्फ़ संकेत, कभी रोक नहीं — और सात दिन बाद स्ट्रिक्ट हो जाते हैं।',
   'onboarding.installPrompt.note':
     'कुछ भी लिखने से पहले <code>~/.claude/settings.json</code> का बैकअप <code>settings.json.bak</code> में बनता है।',
   'onboarding.installing.title': 'Guard इंस्टॉल हो रहा है',
@@ -16,7 +16,7 @@ export const guard = {
   'onboarding.installed.body': 'Claude Code को दोबारा चालू करें ताकि वह नया hook कॉन्फ़िग पढ़ ले।',
   'onboarding.installed.script': 'Hook स्क्रिप्ट',
   'onboarding.skipped.title': 'Guard इंस्टॉल नहीं हुआ',
-  'onboarding.skipped.body': 'इसे बाद में सेटिंग्स में AI / embeddings के नीचे से इंस्टॉल कर सकते हैं।',
+  'onboarding.skipped.body': 'आप बाद में अपने प्रोजेक्ट के ओवरव्यू → Guard सेक्शन में जाकर guard चालू कर सकते हैं।',
   'onboarding.done': 'हो गया',
   'onboarding.close': 'बंद करें',
   'onboarding.install': 'Guard इंस्टॉल करें',

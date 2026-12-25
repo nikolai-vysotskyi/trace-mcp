@@ -48,6 +48,7 @@ export const settings = {
   notSet: 'Não definido',
   'field.aria': '{{label}}: {{value}}',
   'field.ariaUnset': '{{label}}: não definido',
+  'field.default': 'Padrão: {{value}}',
   invalidJson: 'JSON inválido',
   'json.format': 'Formatar',
 
@@ -161,7 +162,7 @@ export const settings = {
 
   'schema.ai.provider.label': 'Provedor',
   'schema.ai.provider.description':
-    'onnx = local, sem configuração. ollama/lmstudio = local com escolha de modelo. gemini = Google Generative Language API (consumidor, chave AIza). vertex = Google Vertex AI (GCP, token bearer OAuth + projeto/região). voyage = somente embeddings da Voyage AI. Demais = APIs na nuvem.',
+    'onnx = local, sem configuração (baixa um modelo de ~23 MB no primeiro uso). ollama/lmstudio = local com escolha de modelo. gemini = Google Generative Language API (consumidor, chave AIza). vertex = Google Vertex AI (GCP, token bearer OAuth + projeto/região). voyage = somente embeddings da Voyage AI. Demais = APIs na nuvem.',
   'schema.ai.embedding.label': 'Usar embeddings',
   'schema.ai.embedding.description':
     'Gerar embeddings vetoriais para busca semântica e reordenação. Desligue para desativar a busca semântica mantendo a inferência.',
@@ -364,4 +365,44 @@ export const settings = {
   'json.lines_other': '{{count}} linhas',
   'json.errorAt': '{{message}} (linha {{line}}, coluna {{col}})',
 
+
+  /* ── Value metrics + clearer settings (added) ── */
+  'schema._root.auto_update.description': 'Verificar e instalar atualizações do app automaticamente.',
+  'schema._root.interval.description': 'Horas entre verificações de atualização em segundo plano.',
+  'schema._root.logLevel.description': 'Menor nível que o daemon grava no log.',
+  'schema.verify.enabled.description': 'Permitir que o verify_patch teste patches delegados em uma cópia isolada.',
+  'schema.verify.max_attempts.description': 'Quantas tentativas de verificação um patch recebe antes de ser esgotado.',
+  'schema.verify.run_detected.description': 'Executar verificações de sintaxe e tipo detectadas junto às personalizadas.',
+  'schema.verify.timeout_ms.description': 'Tempo máximo de uma verificação, em milissegundos.',
+  'schema.tools.preset.description': 'Superfície de ferramentas para clientes: minimal é a menor; full expõe todas.',
+  'schema.tools.include.description': 'Anunciar apenas estas ferramentas. Deixe vazio para usar o preset.',
+  'schema.tools.exclude.description': 'Ferramentas a ocultar mesmo quando o preset as inclui.',
+  'schema.tools.description_verbosity.description': 'Quanto de cada descrição de ferramenta enviar: full, minimal ou none.',
+  'schema.tools.instructions_verbosity.description': 'Quanto texto de instruções do servidor enviar: full, minimal ou none.',
+  'schema.tools.meta_fields.description': 'Incluir metadados de resposta como dicas e avisos de orçamento.',
+  'schema.tools.client_profile.label': 'Perfil do cliente',
+  'schema.tools.client_profile.description': 'Adaptar a superfície de ferramentas ao cliente conectado; auto lê do handshake.',
+  'schema.tools.agent_behavior.label': 'Regras de comportamento do agente',
+  'schema.tools.agent_behavior.description': 'Regras extras nas instruções do servidor: strict, minimal ou off.',
+  'schema.tools.default_format.label': 'Formato de resposta padrão',
+  'schema.tools.default_format.description': 'json é padrão; compact empacota linhas; auto usa compact quando economiza pelo menos 15%.',
+  'schema.tools.default_detail_level.label': 'Nível de detalhe padrão',
+  'schema.tools.default_detail_level.description': 'Detalhe padrão para ferramentas com detail_level; vazio mantém o de cada ferramenta.',
+  'schema.ignore.gitignore.label': 'Respeitar .gitignore',
+  'schema.ignore.gitignore.description': 'Ignorar arquivos excluídos pelo .gitignore da raiz do projeto.',
+  'schema.ignore.directories.description': 'Nomes de pastas a ignorar na indexação, além das exclusões internas.',
+  'schema.ignore.patterns.description': 'Padrões estilo gitignore a excluir da indexação.',
+  'schema.watch.enabled.description': 'Reindexar projetos automaticamente quando arquivos mudam.',
+  'schema.watch.debounce.description': 'Milissegundos de espera após uma mudança de arquivo antes de reindexar.',
+  'schema.telemetry.label': 'Telemetria e privacidade',
+  'schema.telemetry.description': 'Registro local de latência e o ping anônimo de uso',
+  'schema.telemetry.enabled.label': 'Registro local de latência',
+  'schema.telemetry.enabled.description': 'Salvar a latência de chamadas em um arquivo SQLite local para analyze_perf. Desligado por padrão.',
+  'schema.telemetry.usage_ping.label': 'Ping anônimo de uso',
+  'schema.telemetry.usage_ping.description': 'Enviar uma contagem diária de instalações ativas. Desligue para optar por sair.',
+  'schema.telemetry.max_rows.label': 'Linhas de latência a manter',
+  'schema.telemetry.max_rows.description': 'Linhas antigas são removidas acima deste número. Use 0 para manter todas.',
+
+  /* ── First-run clarity (UX audit) ── */
+  intro: 'Estas configurações controlam o daemon local do trace-mcp e como ele indexa e responde pelos seus projetos. As alterações valem ao salvar.',
 } as const;

@@ -63,4 +63,18 @@ export const shell = {
   crashed: '{{label}}崩溃了',
   somethingWentWrong: '出了点问题',
   tryAgain: '重试',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: '一览你的项目——健康状况、索引状态以及需要关注的事项。',
+  navSavingsDesc: 'trace-mcp 为你的智能体节省的 token 和调用次数（按真实 MCP 工具调用统计）。',
+  navClientsDesc: '将 trace-mcp 连接到你的编码助手，查看它们的 hook 状态。',
+  navBenchmarkLabDesc: '在 trace-mcp 代码库上运行固定的召回基准测试。',
+  navOverviewDesc: '此项目的索引状态、guard、依赖覆盖率、质量和服务。',
+  navAskDesc: '使用你自己的 AI 提供商询问有关此代码库的问题。',
+  navGraphDesc: 'GPU 上的完整依赖图——平移、缩放并追踪调用方与被调用方。',
+  navActivityDesc: '此项目中工具调用和 AI 活动的实时信息流。',
+  navMemoryDesc: '为此项目记录的决策、权衡和会话记忆。',
+  navNotebookDesc: '临时运行 trace-mcp 工具并阅读其输出。',
+  navInsightsDesc: '架构与改进信号——漂移、热点和中心性。',
+  navQualityDesc: '此项目的上下文质量：运行、路由、证据和新鲜度。',
 } as const;

@@ -122,7 +122,7 @@ smoke.
    edit checks, changed files); for rc.6 baselines read `summary.json`,
    `runner.json`/`eval.json` from their run directories and the reports.
 4. Copy the measured values into [`results-rc8.json`](results-rc8.json) and
-   render with `node benchmarks/oneshot-runner/summarize.mjs`.
+   render with `node benchmarks/oneshot/summarize.mjs`.
 
 The run-collection scripts live with the benchmark artifacts, not in this
 repository; this package commits the structured data, methodology, and a

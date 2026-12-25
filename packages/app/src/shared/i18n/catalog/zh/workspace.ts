@@ -145,4 +145,6 @@ export const workspace = {
   daemonCommandRestart: '重启',
   daemonExitCode: ' (退出码 {{code}})',
 
+  /* ── First-run clarity (UX audit) ── */
+  emptyValueProp: '索引一个仓库，即可搜索代码图谱、检查质量并跟踪 token 节省。',
 } as const;

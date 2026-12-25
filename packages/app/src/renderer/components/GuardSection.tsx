@@ -218,6 +218,21 @@ export function GuardSection({ root }: { root: string }) {
                 />
               }
             />
+            {/* The meaning of the active mode, visible without hovering a
+                tooltip: a newcomer who meets "Coach" has no way to know it
+                never blocks until they own the vocabulary. */}
+            <div
+              className="px-3 pb-2 text-[11px] leading-[15px]"
+              style={{ color: 'var(--label-secondary)' }}
+            >
+              {t(
+                state.mode === 'coach'
+                  ? 'guard:mode.coachHelp'
+                  : state.mode === 'strict'
+                    ? 'guard:mode.strictHelp'
+                    : 'guard:mode.offHelp',
+              )}
+            </div>
             {state.mode === 'coach' && state.coachExpiresAt ? (
               <ListRow
                 label={t('guard:row.promotion')}

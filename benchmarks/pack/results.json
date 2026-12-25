@@ -1,0 +1,4755 @@
+{
+  "schema": "pack-bench/v1",
+  "measuredAt": "2026-12-25",
+  "tokenizer": "gpt-tokenizer/o200k_base",
+  "normalization": "temp fixture root replaced with <ROOT>; packId replaced with 0000000000000000; all token counts are exact o200k on normalized text",
+  "fixtures": [
+    {
+      "id": "sample-repo",
+      "relDir": "benchmarks/token-economy/fixtures/sample-repo",
+      "files": 48,
+      "sourceFiles": 43,
+      "sourceTokens": 2818
+    },
+    {
+      "id": "lead-gate",
+      "relDir": "rust/fixtures/lead-gate",
+      "files": 10,
+      "sourceFiles": 7,
+      "sourceTokens": 1258
+    }
+  ],
+  "rustParity": {
+    "available": false,
+    "match": null,
+    "tsHash": "f208110629b9601543d7c2bac8fc40f8ee324ab489e047f6d6cecf01e318572d",
+    "rustHash": null,
+    "note": "Rust binary not built (rust/target/debug/trace); build with: cd rust && cargo build -p trace-cli"
+  },
+  "tasks": [
+    {
+      "id": "understand-en-hinted-token",
+      "fixture": "sample-repo",
+      "task": "explain how signToken and verifyToken work together in src/token.ts",
+      "category": "understand",
+      "language": "en",
+      "hint": "hinted",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 2876,
+      "responseChars": 10002,
+      "responseBytes": 10002,
+      "files": [
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer15.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer16.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3031,
+        "rawContentTokens": 1344,
+        "jsonEscapingTokens": 237,
+        "perFileMetadataTokens": 1177,
+        "envelopeTokens": 105,
+        "allowedPathsTokens": 168,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 17,
+          "sha256Tokens": 765
+        },
+        "sharesPct": {
+          "rawContent": 44.34,
+          "jsonEscaping": 7.82,
+          "perFileMetadata": 38.83,
+          "envelope": 3.46,
+          "allowedPaths": 5.54
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 2876,
+        "exactTokens": 3031,
+        "unusedReportedTokens": 13124,
+        "unusedExactTokens": 12969,
+        "unusedPctExact": 81.06,
+        "usedPctExact": 18.94,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.5,
+        "filePrecision": 0.1,
+        "mrr": 0.3333,
+        "evidence": {
+          "total": 5,
+          "found": 4,
+          "recall": 0.8,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "tests/auth.test.ts",
+              "needle": "round-trips a signed token",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "062e66aa684fb1e446675f5c9929f0ce5371476349914a36685069bc6494f0e4",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 3052,
+          "chars": 11246,
+          "bytes": 11246,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 2110,
+          "chars": 7459,
+          "bytes": 7519,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3031,
+          "chars": 9923,
+          "bytes": 9923,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "understand-en-natural-auth",
+      "fixture": "sample-repo",
+      "task": "explain how user authentication verifies and decodes tokens",
+      "category": "understand",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 3228,
+      "responseChars": 11227,
+      "responseBytes": 11229,
+      "files": [
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 856,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 511,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3384,
+        "rawContentTokens": 1654,
+        "jsonEscapingTokens": 309,
+        "perFileMetadataTokens": 1162,
+        "envelopeTokens": 101,
+        "allowedPathsTokens": 158,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 13,
+          "sha256Tokens": 761
+        },
+        "sharesPct": {
+          "rawContent": 48.88,
+          "jsonEscaping": 9.13,
+          "perFileMetadata": 34.34,
+          "envelope": 2.98,
+          "allowedPaths": 4.67
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 3228,
+        "exactTokens": 3384,
+        "unusedReportedTokens": 12772,
+        "unusedExactTokens": 12616,
+        "unusedPctExact": 78.85,
+        "usedPctExact": 21.15,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 4,
+        "fileRecall": 1,
+        "filePrecision": 0.2,
+        "mrr": 0.3333,
+        "evidence": {
+          "total": 4,
+          "found": 4,
+          "recall": 1,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": []
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "99ee07ec369387b04b49865de1088130b4feba00bc0f864b0dd351781d6e4145",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 2634,
+          "chars": 9520,
+          "bytes": 9520,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1831,
+          "chars": 6354,
+          "bytes": 6400,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3384,
+          "chars": 11148,
+          "bytes": 11150,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "understand-ru-hinted-decode",
+      "fixture": "sample-repo",
+      "task": "объясни как decodeToken проверяет токен в src/token.ts",
+      "category": "understand",
+      "language": "ru",
+      "hint": "hinted",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 2261,
+      "responseChars": 7862,
+      "responseBytes": 7887,
+      "files": [
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer15.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer16.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer17.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer18.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 2472,
+        "rawContentTokens": 855,
+        "jsonEscapingTokens": 148,
+        "perFileMetadataTokens": 1187,
+        "envelopeTokens": 105,
+        "allowedPathsTokens": 177,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 17,
+          "sha256Tokens": 766
+        },
+        "sharesPct": {
+          "rawContent": 34.59,
+          "jsonEscaping": 5.99,
+          "perFileMetadata": 48.02,
+          "envelope": 4.25,
+          "allowedPaths": 7.16
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 2261,
+        "exactTokens": 2472,
+        "unusedReportedTokens": 13739,
+        "unusedExactTokens": 13528,
+        "unusedPctExact": 84.55,
+        "usedPctExact": 15.45,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 1,
+        "fileRecall": 0.3333,
+        "filePrecision": 0.05,
+        "mrr": 0.05,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "tests/auth.test.ts",
+              "needle": "decodeToken",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "cc33ef54ef30a92aa06ddc45f72c2f3206e35aed6798dd21585666b676d2a6e8",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 3198,
+          "chars": 11777,
+          "bytes": 11802,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 2180,
+          "chars": 7686,
+          "bytes": 7773,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 2472,
+          "chars": 7783,
+          "bytes": 7808,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "understand-ru-natural-auth",
+      "fixture": "sample-repo",
+      "task": "как устроена аутентификация пользователя и выдача токена",
+      "category": "understand",
+      "language": "ru",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 1206,
+      "responseChars": 4194,
+      "responseBytes": 4244,
+      "files": [
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 856,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 1196,
+        "rawContentTokens": 743,
+        "jsonEscapingTokens": 160,
+        "perFileMetadataTokens": 171,
+        "envelopeTokens": 104,
+        "allowedPathsTokens": 18,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 16,
+          "sha256Tokens": 117
+        },
+        "sharesPct": {
+          "rawContent": 62.12,
+          "jsonEscaping": 13.38,
+          "perFileMetadata": 14.3,
+          "envelope": 8.7,
+          "allowedPaths": 1.51
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 1206,
+        "exactTokens": 1196,
+        "unusedReportedTokens": 14794,
+        "unusedExactTokens": 14804,
+        "unusedPctExact": 92.53,
+        "usedPctExact": 7.48,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 3,
+        "fullFileCount": 3,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.5,
+        "filePrecision": 0.6667,
+        "mrr": 0.5,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "src/api/routes.ts",
+              "needle": "export async function handleLogin",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "781a7760b8b3154445c5615e568a1318013e1881de52a8893bcceb8bb2e0b599",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 861,
+          "chars": 3116,
+          "bytes": 3166,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 693,
+          "chars": 2479,
+          "bytes": 2539,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 1196,
+          "chars": 4115,
+          "bytes": 4165,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "edit-en-hinted-token",
+      "fixture": "sample-repo",
+      "task": "fix the token signing bug in src/token.ts so signToken returns a prefixed digest",
+      "category": "edit",
+      "language": "en",
+      "hint": "hinted",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 2841,
+      "responseChars": 9880,
+      "responseBytes": 9882,
+      "files": [
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer15.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer16.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/quality/complexity.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1255,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3125,
+        "rawContentTokens": 1422,
+        "jsonEscapingTokens": 245,
+        "perFileMetadataTokens": 1181,
+        "envelopeTokens": 107,
+        "allowedPathsTokens": 170,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 20,
+          "sha256Tokens": 767
+        },
+        "sharesPct": {
+          "rawContent": 45.5,
+          "jsonEscaping": 7.84,
+          "perFileMetadata": 37.79,
+          "envelope": 3.42,
+          "allowedPaths": 5.44
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 2841,
+        "exactTokens": 3125,
+        "unusedReportedTokens": 13159,
+        "unusedExactTokens": 12875,
+        "unusedPctExact": 80.47,
+        "usedPctExact": 19.53,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.1,
+        "mrr": 1,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "tests/auth.test.ts",
+              "needle": "round-trips a signed token",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "20e7609d8dc1d681d8e88ba178fa2312b67045b923401247272dba6f9ec3445b",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 5198,
+          "chars": 18754,
+          "bytes": 18754,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 3643,
+          "chars": 12528,
+          "bytes": 12630,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3125,
+          "chars": 9801,
+          "bytes": 9803,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "edit-en-natural-expiry",
+      "fixture": "sample-repo",
+      "task": "fix token expiry decoding when the payload has no expiry",
+      "category": "bugfix",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 3231,
+      "responseChars": 11236,
+      "responseBytes": 11238,
+      "files": [
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/quality/complexity.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1255,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3448,
+        "rawContentTokens": 1728,
+        "jsonEscapingTokens": 286,
+        "perFileMetadataTokens": 1170,
+        "envelopeTokens": 100,
+        "allowedPathsTokens": 164,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 13,
+          "sha256Tokens": 763
+        },
+        "sharesPct": {
+          "rawContent": 50.12,
+          "jsonEscaping": 8.29,
+          "perFileMetadata": 33.93,
+          "envelope": 2.9,
+          "allowedPaths": 4.76
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 3231,
+        "exactTokens": 3448,
+        "unusedReportedTokens": 12769,
+        "unusedExactTokens": 12552,
+        "unusedPctExact": 78.45,
+        "usedPctExact": 21.55,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.1,
+        "mrr": 0.3333,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "tests/auth.test.ts",
+              "needle": "decodeToken(token)?.sub",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "e8fdbaa785ce8bfbc6bedbaaf622c81d6d3cc3d0e04a80fdfaeca6e1b645a389",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 5639,
+          "chars": 20386,
+          "bytes": 20386,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 3941,
+          "chars": 13578,
+          "bytes": 13690,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3448,
+          "chars": 11157,
+          "bytes": 11159,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "edit-ru-hinted-email",
+      "fixture": "sample-repo",
+      "task": "fix форматирование email в src/utils/format.ts (trim и lower case)",
+      "category": "edit",
+      "language": "ru",
+      "hint": "hinted",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 3484,
+      "responseChars": 12116,
+      "responseBytes": 12134,
+      "files": [
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 856,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Support/helpers.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 223,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/quality/complexity.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1255,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3705,
+        "rawContentTokens": 1936,
+        "jsonEscapingTokens": 342,
+        "perFileMetadataTokens": 1163,
+        "envelopeTokens": 106,
+        "allowedPathsTokens": 158,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 19,
+          "sha256Tokens": 762
+        },
+        "sharesPct": {
+          "rawContent": 52.25,
+          "jsonEscaping": 9.23,
+          "perFileMetadata": 31.39,
+          "envelope": 2.86,
+          "allowedPaths": 4.26
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 3484,
+        "exactTokens": 3705,
+        "unusedReportedTokens": 12516,
+        "unusedExactTokens": 12295,
+        "unusedPctExact": 76.84,
+        "usedPctExact": 23.16,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.1,
+        "mrr": 0.2,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "tests/auth.test.ts",
+              "needle": "normalizes email casing",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "b4e8d58741ccad92292e0114da1bd7793f75aa96e1a75e01208da3649835767b",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 5156,
+          "chars": 18554,
+          "bytes": 18572,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 3660,
+          "chars": 12595,
+          "bytes": 12713,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3705,
+          "chars": 12037,
+          "bytes": 12055,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "edit-ru-natural-expiry",
+      "fixture": "sample-repo",
+      "task": "fix проверку срока действия токена — verifyToken возвращает неверный результат",
+      "category": "edit",
+      "language": "ru",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 3237,
+      "responseChars": 11258,
+      "responseBytes": 11316,
+      "files": [
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/quality/complexity.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1255,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 3453,
+        "rawContentTokens": 1728,
+        "jsonEscapingTokens": 286,
+        "perFileMetadataTokens": 1170,
+        "envelopeTokens": 105,
+        "allowedPathsTokens": 164,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 18,
+          "sha256Tokens": 763
+        },
+        "sharesPct": {
+          "rawContent": 50.04,
+          "jsonEscaping": 8.28,
+          "perFileMetadata": 33.88,
+          "envelope": 3.04,
+          "allowedPaths": 4.75
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 3237,
+        "exactTokens": 3453,
+        "unusedReportedTokens": 12763,
+        "unusedExactTokens": 12547,
+        "unusedPctExact": 78.42,
+        "usedPctExact": 21.58,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 20,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.1,
+        "mrr": 0.3333,
+        "evidence": {
+          "total": 3,
+          "found": 3,
+          "recall": 1,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": []
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "aad06d14b16c6706119fc318fcf97d18c14631c531a8198bc63b50138b2a21b0",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 5192,
+          "chars": 18780,
+          "bytes": 18836,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 3675,
+          "chars": 12709,
+          "bytes": 12867,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 3453,
+          "chars": 11179,
+          "bytes": 11237,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "edit-en-tight-budget-token",
+      "fixture": "sample-repo",
+      "task": "fix the token signing bug in src/token.ts",
+      "category": "edit",
+      "language": "en",
+      "hint": "hinted",
+      "tokenBudget": 2000,
+      "budgetBound": true,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 1919,
+      "responseChars": 6673,
+      "responseBytes": 6675,
+      "files": [
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 118,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 158,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer15.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/quality/complexity.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 160,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 95,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 2155,
+        "rawContentTokens": 596,
+        "jsonEscapingTokens": 103,
+        "perFileMetadataTokens": 1189,
+        "envelopeTokens": 99,
+        "allowedPathsTokens": 168,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 12,
+          "sha256Tokens": 765
+        },
+        "sharesPct": {
+          "rawContent": 27.66,
+          "jsonEscaping": 4.78,
+          "perFileMetadata": 55.17,
+          "envelope": 4.59,
+          "allowedPaths": 7.8
+        }
+      },
+      "budget": {
+        "budget": 2000,
+        "reportedEstimatedTokens": 1919,
+        "exactTokens": 2155,
+        "unusedReportedTokens": 81,
+        "unusedExactTokens": -155,
+        "unusedPctExact": -7.75,
+        "usedPctExact": 107.75,
+        "withinBudgetReported": true,
+        "withinBudgetExact": false,
+        "overBudgetExactTokens": 155,
+        "overBudgetExactPct": 7.75
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 16,
+        "truncatedFileCount": 4,
+        "truncatedSharePct": 20,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 1,
+        "fileRecall": 0.5,
+        "filePrecision": 0.05,
+        "mrr": 0.0526,
+        "evidence": {
+          "total": 3,
+          "found": 0,
+          "recall": 0,
+          "truncatedTotal": 3,
+          "truncatedFound": 0,
+          "truncatedRecall": 0,
+          "missing": [
+            {
+              "file": "src/token.ts",
+              "needle": "export function signToken",
+              "reason": "truncated"
+            },
+            {
+              "file": "src/token.ts",
+              "needle": "function createDigest",
+              "reason": "truncated"
+            },
+            {
+              "file": "src/token.ts",
+              "needle": "return `tok_${value}.${4_102_444_800}`",
+              "reason": "truncated"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "af4433fba7a11e81e6c33085a749d3546cb31ad36eafe446569eaf5f8faed164",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 5190,
+          "chars": 18715,
+          "bytes": 18715,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 3635,
+          "chars": 12489,
+          "bytes": 12591,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 2155,
+          "chars": 6594,
+          "bytes": 6596,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "understand-en-tight-budget-auth",
+      "fixture": "sample-repo",
+      "task": "explain how user authentication verifies and decodes tokens",
+      "category": "understand",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 2000,
+      "budgetBound": true,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 1946,
+      "responseChars": 6767,
+      "responseBytes": 6769,
+      "files": [
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 140,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 143,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 152,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 125,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 122,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 142,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 160,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 2162,
+        "rawContentTokens": 616,
+        "jsonEscapingTokens": 107,
+        "perFileMetadataTokens": 1180,
+        "envelopeTokens": 101,
+        "allowedPathsTokens": 158,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 13,
+          "sha256Tokens": 761
+        },
+        "sharesPct": {
+          "rawContent": 28.49,
+          "jsonEscaping": 4.95,
+          "perFileMetadata": 54.58,
+          "envelope": 4.67,
+          "allowedPaths": 7.31
+        }
+      },
+      "budget": {
+        "budget": 2000,
+        "reportedEstimatedTokens": 1946,
+        "exactTokens": 2162,
+        "unusedReportedTokens": 54,
+        "unusedExactTokens": -162,
+        "unusedPctExact": -8.1,
+        "usedPctExact": 108.1,
+        "withinBudgetReported": true,
+        "withinBudgetExact": false,
+        "overBudgetExactTokens": 162,
+        "overBudgetExactPct": 8.1
+      },
+      "metrics": {
+        "fileCount": 20,
+        "fullFileCount": 14,
+        "truncatedFileCount": 6,
+        "truncatedSharePct": 30,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 3,
+        "fileRecall": 1,
+        "filePrecision": 0.15,
+        "mrr": 0.3333,
+        "evidence": {
+          "total": 3,
+          "found": 1,
+          "recall": 0.3333,
+          "truncatedTotal": 3,
+          "truncatedFound": 1,
+          "truncatedRecall": 0.3333,
+          "missing": [
+            {
+              "file": "src/auth.ts",
+              "needle": "signToken(user.id)",
+              "reason": "truncated"
+            },
+            {
+              "file": "src/token.ts",
+              "needle": "export function verifyToken",
+              "reason": "truncated"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "bb016e96051b25d13cdffe5721bd15e65faa5dec4eed89d373155eb80587bf1c",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 2615,
+          "chars": 9418,
+          "bytes": 9418,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1851,
+          "chars": 6454,
+          "bytes": 6500,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 2162,
+          "chars": 6688,
+          "bytes": 6690,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "create-en-session",
+      "fixture": "sample-repo",
+      "task": "create a new session token helper in src/session.ts with revokeToken",
+      "category": "create",
+      "language": "en",
+      "hint": "n/a",
+      "tokenBudget": 3000,
+      "budgetBound": false,
+      "expectedPackMode": "create",
+      "actualMode": "create",
+      "packEstimatedTokens": 162,
+      "responseChars": 563,
+      "responseBytes": 563,
+      "files": [
+        {
+          "path": "src/session.ts",
+          "status": "new",
+          "truncated": false,
+          "contentChars": 0,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 128,
+        "rawContentTokens": 0,
+        "jsonEscapingTokens": 0,
+        "perFileMetadataTokens": 18,
+        "envelopeTokens": 102,
+        "allowedPathsTokens": 8,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 16,
+          "sha256Tokens": 0
+        },
+        "sharesPct": {
+          "rawContent": 0,
+          "jsonEscaping": 0,
+          "perFileMetadata": 14.06,
+          "envelope": 79.69,
+          "allowedPaths": 6.25
+        }
+      },
+      "budget": {
+        "budget": 3000,
+        "reportedEstimatedTokens": 162,
+        "exactTokens": 128,
+        "unusedReportedTokens": 2838,
+        "unusedExactTokens": 2872,
+        "unusedPctExact": 95.73,
+        "usedPctExact": 4.27,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 1,
+        "fullFileCount": 1,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 1,
+        "fileRecall": 1,
+        "filePrecision": 1,
+        "mrr": 1,
+        "evidence": {
+          "total": 0,
+          "found": 0,
+          "recall": null,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": []
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "f04daabf11ccff69e612020022b54a89032e12943e3f85bc4bb913db8b49437b",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 2659,
+          "chars": 9694,
+          "bytes": 9694,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1926,
+          "chars": 6759,
+          "bytes": 6811,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 128,
+          "chars": 484,
+          "bytes": 484,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "lead-understand-en",
+      "fixture": "lead-gate",
+      "task": "explain how LeadController gates access to lead contact details",
+      "category": "understand",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "understand",
+      "actualMode": "understand",
+      "packEstimatedTokens": 1445,
+      "responseChars": 5024,
+      "responseBytes": 5029,
+      "files": [
+        {
+          "path": "app/Http/Controllers/LeadController.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1889,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/EventLead.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 223,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 237,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "routes/api.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 309,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/Feature/LeadContactGateTest.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 827,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 1457,
+        "rawContentTokens": 844,
+        "jsonEscapingTokens": 165,
+        "perFileMetadataTokens": 305,
+        "envelopeTokens": 102,
+        "allowedPathsTokens": 41,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 14,
+          "sha256Tokens": 204
+        },
+        "sharesPct": {
+          "rawContent": 57.93,
+          "jsonEscaping": 11.32,
+          "perFileMetadata": 20.93,
+          "envelope": 7,
+          "allowedPaths": 2.81
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 1445,
+        "exactTokens": 1457,
+        "unusedReportedTokens": 14555,
+        "unusedExactTokens": 14543,
+        "unusedPctExact": 90.89,
+        "usedPctExact": 9.11,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 5,
+        "fullFileCount": 5,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 3,
+        "fileRecall": 1,
+        "filePrecision": 0.6,
+        "mrr": 1,
+        "evidence": {
+          "total": 4,
+          "found": 4,
+          "recall": 1,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": []
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "1a29e2ee6d01d5f9b6f145b8d809e5c6316774987eda23cd3a019f254ab60dee",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 1731,
+          "chars": 6398,
+          "bytes": 6400,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1343,
+          "chars": 4859,
+          "bytes": 4877,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 1457,
+          "chars": 4945,
+          "bytes": 4950,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "lead-edit-en-admin-reason",
+      "fixture": "lead-gate",
+      "task": "add an access_reason admin branch to LeadController",
+      "category": "edit",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 1440,
+      "responseChars": 5006,
+      "responseBytes": 5011,
+      "files": [
+        {
+          "path": "app/Http/Controllers/LeadController.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1889,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/EventLead.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 223,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 237,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "routes/api.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 309,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/Feature/LeadContactGateTest.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 827,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 1454,
+        "rawContentTokens": 844,
+        "jsonEscapingTokens": 165,
+        "perFileMetadataTokens": 305,
+        "envelopeTokens": 99,
+        "allowedPathsTokens": 41,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 12,
+          "sha256Tokens": 204
+        },
+        "sharesPct": {
+          "rawContent": 58.05,
+          "jsonEscaping": 11.35,
+          "perFileMetadata": 20.98,
+          "envelope": 6.81,
+          "allowedPaths": 2.82
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 1440,
+        "exactTokens": 1454,
+        "unusedReportedTokens": 14560,
+        "unusedExactTokens": 14546,
+        "unusedPctExact": 90.91,
+        "usedPctExact": 9.09,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 5,
+        "fullFileCount": 5,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 3,
+        "fileRecall": 1,
+        "filePrecision": 0.6,
+        "mrr": 1,
+        "evidence": {
+          "total": 3,
+          "found": 3,
+          "recall": 1,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": []
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "2c046217a0f3abc83f4cfe217749b17b6d13708b88c8bd9060c386746bfc1f7a",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 2186,
+          "chars": 8143,
+          "bytes": 8150,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1619,
+          "chars": 5817,
+          "bytes": 5846,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 1454,
+          "chars": 4927,
+          "bytes": 4932,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "lead-edit-ru-subscription",
+      "fixture": "lead-gate",
+      "task": "fix доступ к контактам лидов для пользователей без подписки в LeadController",
+      "category": "edit",
+      "language": "ru",
+      "hint": "natural",
+      "tokenBudget": 16000,
+      "budgetBound": false,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 1209,
+      "responseChars": 4203,
+      "responseBytes": 4257,
+      "files": [
+        {
+          "path": "app/Http/Controllers/LeadController.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1889,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "routes/api.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 309,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/Feature/LeadContactGateTest.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 827,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 1186,
+        "rawContentTokens": 734,
+        "jsonEscapingTokens": 138,
+        "perFileMetadataTokens": 181,
+        "envelopeTokens": 105,
+        "allowedPathsTokens": 28,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 18,
+          "sha256Tokens": 117
+        },
+        "sharesPct": {
+          "rawContent": 61.89,
+          "jsonEscaping": 11.64,
+          "perFileMetadata": 15.26,
+          "envelope": 8.85,
+          "allowedPaths": 2.36
+        }
+      },
+      "budget": {
+        "budget": 16000,
+        "reportedEstimatedTokens": 1209,
+        "exactTokens": 1186,
+        "unusedReportedTokens": 14791,
+        "unusedExactTokens": 14814,
+        "unusedPctExact": 92.59,
+        "usedPctExact": 7.41,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 3,
+        "fullFileCount": 3,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.6667,
+        "mrr": 1,
+        "evidence": {
+          "total": 3,
+          "found": 2,
+          "recall": 0.6667,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
+          "missing": [
+            {
+              "file": "app/Models/User.php",
+              "needle": "public function isPaid",
+              "reason": "file-not-emitted"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "9a088ec3249812fc0e37ee823b83484e5ac6c1b5d7814de3e270c68a5ff6dd30",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 614,
+          "chars": 2322,
+          "bytes": 2373,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 507,
+          "chars": 1899,
+          "bytes": 1952,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 1186,
+          "chars": 4124,
+          "bytes": 4178,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    },
+    {
+      "id": "lead-edit-tight-budget",
+      "fixture": "lead-gate",
+      "task": "fix LeadController access check for admin users",
+      "category": "edit",
+      "language": "en",
+      "hint": "natural",
+      "tokenBudget": 900,
+      "budgetBound": true,
+      "expectedPackMode": "edit",
+      "actualMode": "edit",
+      "packEstimatedTokens": 866,
+      "responseChars": 3010,
+      "responseBytes": 3010,
+      "files": [
+        {
+          "path": "app/Http/Controllers/LeadController.php",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 410,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/EventLead.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 223,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/User.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 237,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "routes/api.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 309,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/Feature/LeadContactGateTest.php",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 351,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        }
+      ],
+      "decomposition": {
+        "totalTokens": 896,
+        "rawContentTokens": 362,
+        "jsonEscapingTokens": 86,
+        "perFileMetadataTokens": 311,
+        "envelopeTokens": 96,
+        "allowedPathsTokens": 41,
+        "boundaryTokens": 0,
+        "sub": {
+          "checksTokens": 3,
+          "patchContractTokens": 37,
+          "taskEchoTokens": 11,
+          "sha256Tokens": 204
+        },
+        "sharesPct": {
+          "rawContent": 40.4,
+          "jsonEscaping": 9.6,
+          "perFileMetadata": 34.71,
+          "envelope": 10.71,
+          "allowedPaths": 4.58
+        }
+      },
+      "budget": {
+        "budget": 900,
+        "reportedEstimatedTokens": 866,
+        "exactTokens": 896,
+        "unusedReportedTokens": 34,
+        "unusedExactTokens": 4,
+        "unusedPctExact": 0.44,
+        "usedPctExact": 99.56,
+        "withinBudgetReported": true,
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
+      },
+      "metrics": {
+        "fileCount": 5,
+        "fullFileCount": 3,
+        "truncatedFileCount": 2,
+        "truncatedSharePct": 40,
+        "requiredFilesPresent": true,
+        "missingRequired": [],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 1,
+        "filePrecision": 0.4,
+        "mrr": 1,
+        "evidence": {
+          "total": 2,
+          "found": 1,
+          "recall": 0.5,
+          "truncatedTotal": 1,
+          "truncatedFound": 0,
+          "truncatedRecall": 0,
+          "missing": [
+            {
+              "file": "app/Http/Controllers/LeadController.php",
+              "needle": "public function accessReason",
+              "reason": "truncated"
+            }
+          ]
+        },
+        "rankOrder": {
+          "supported": false,
+          "emittedMatchesRank": null,
+          "emittedAlphabetical": true,
+          "mrrSource": "emitted-order"
+        },
+        "deterministic": {
+          "repeatedHashMatches": true,
+          "packIdStable": true
+        },
+        "goldenHash": "083c5f9718475c2eace52d7a6eb2e033c7826c4cc07f84f1e01509e26cabc64b",
+        "schemaVariant": "json-classic"
+      },
+      "schemaVariant": "json-classic",
+      "arms": {
+        "context": {
+          "kind": "context",
+          "tokens": 2146,
+          "chars": 7932,
+          "bytes": 7939,
+          "ok": true,
+          "format": "json",
+          "supported": true
+        },
+        "contextMarkdown": {
+          "kind": "context-markdown",
+          "tokens": 1618,
+          "chars": 5808,
+          "bytes": 5837,
+          "ok": true,
+          "format": "json-markdown-wrapper",
+          "supported": true
+        },
+        "packMarkdown": {
+          "kind": "pack-markdown",
+          "tokens": 896,
+          "chars": 2931,
+          "bytes": 2931,
+          "ok": true,
+          "format": "json-pack",
+          "supported": false,
+          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+        }
+      }
+    }
+  ],
+  "tools": [
+    {
+      "id": "get_task_context:pack",
+      "tool": "get_task_context",
+      "label": "get_task_context:pack",
+      "args": {
+        "task": "change token signing behavior",
+        "mode": "pack",
+        "token_budget": 16000
+      },
+      "status": "ok",
+      "tokens": 3136,
+      "chars": 10266,
+      "bytes": 10266,
+      "contentTokens": 1448,
+      "overheadSharePct": 53.83,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/quality/complexity.ts",
+          "src/token.ts",
+          "src/ui/Button.tsx",
+          "src/utils/format.ts",
+          "src/utils/math.js",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 2818
+      },
+      "breakEven": {
+        "ratio": 0.9,
+        "savedPct": -11.28
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_task_context:create",
+      "tool": "get_task_context",
+      "label": "get_task_context:create",
+      "args": {
+        "task": "create a landing page for a todo app",
+        "mode": "pack",
+        "token_budget": 3000,
+        "files": ["index.html", "style.css", "app.js"]
+      },
+      "status": "ok",
+      "tokens": 153,
+      "chars": 560,
+      "bytes": 560,
+      "contentTokens": 0,
+      "overheadSharePct": 100,
+      "rawBaseline": null,
+      "breakEven": null,
+      "trimmed": false,
+      "note": "create pack (new files, no raw-read baseline)"
+    },
+    {
+      "id": "get_task_context:context",
+      "tool": "get_task_context",
+      "label": "get_task_context:context",
+      "args": {
+        "task": "change token signing behavior",
+        "mode": "context",
+        "token_budget": 8000
+      },
+      "status": "ok",
+      "tokens": 1435,
+      "chars": 5319,
+      "bytes": 5319,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/quality/complexity.ts",
+          "src/token.ts",
+          "src/ui/Button.tsx",
+          "src/utils/format.ts",
+          "src/utils/math.js",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 2818
+      },
+      "breakEven": {
+        "ratio": 1.96,
+        "savedPct": 49.08
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_task_context:context-markdown",
+      "tool": "get_task_context",
+      "label": "get_task_context:context-markdown",
+      "args": {
+        "task": "change token signing behavior",
+        "mode": "context",
+        "token_budget": 8000,
+        "output_format": "markdown"
+      },
+      "status": "ok",
+      "tokens": 1070,
+      "chars": 3858,
+      "bytes": 3884,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/quality/complexity.ts",
+          "src/token.ts",
+          "src/ui/Button.tsx",
+          "src/utils/format.ts",
+          "src/utils/math.js",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 2818
+      },
+      "breakEven": {
+        "ratio": 2.63,
+        "savedPct": 62.03
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_task_context:pack-markdown",
+      "tool": "get_task_context",
+      "label": "get_task_context:pack-markdown",
+      "args": {
+        "task": "change token signing behavior",
+        "mode": "pack",
+        "token_budget": 16000,
+        "output_format": "markdown"
+      },
+      "status": "unsupported",
+      "tokens": 3136,
+      "chars": 10266,
+      "bytes": 10266,
+      "contentTokens": 1448,
+      "overheadSharePct": 53.83,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/quality/complexity.ts",
+          "src/token.ts",
+          "src/ui/Button.tsx",
+          "src/utils/format.ts",
+          "src/utils/math.js",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 2818
+      },
+      "breakEven": {
+        "ratio": 0.9,
+        "savedPct": -11.28
+      },
+      "trimmed": false,
+      "note": "old shape: output_format ignored for pack (JSON pack returned)"
+    },
+    {
+      "id": "verify_patch:pass",
+      "tool": "verify_patch",
+      "label": "verify_patch:pass",
+      "args": {
+        "pack_id": "0000000000000000",
+        "apply_on_pass": false,
+        "patch": {
+          "edits": [
+            {
+              "file": "src/utils/math.js",
+              "old": "export function add(a, b) {\n  return a + b;",
+              "new": "export function add(a, b) {\n  // verified\n  return a + b;"
+            }
+          ]
+        }
+      },
+      "status": "ok",
+      "tokens": 72,
+      "chars": 230,
+      "bytes": 230,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/utils/math.js"],
+        "tokens": 54
+      },
+      "breakEven": {
+        "ratio": 0.75,
+        "savedPct": -33.33
+      },
+      "trimmed": false
+    },
+    {
+      "id": "verify_patch:fail",
+      "tool": "verify_patch",
+      "label": "verify_patch:fail",
+      "args": {
+        "pack_id": "0000000000000000",
+        "apply_on_pass": false,
+        "patch": {
+          "edits": [
+            {
+              "file": "src/utils/math.js",
+              "old": "NOT_PRESENT_IN_FILE",
+              "new": "x"
+            }
+          ]
+        }
+      },
+      "status": "ok",
+      "tokens": 48,
+      "chars": 163,
+      "bytes": 163,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/utils/math.js"],
+        "tokens": 54
+      },
+      "breakEven": {
+        "ratio": 1.13,
+        "savedPct": 11.11
+      },
+      "trimmed": false
+    },
+    {
+      "id": "find_usages:default",
+      "tool": "find_usages",
+      "label": "find_usages:default",
+      "args": {
+        "symbol_id": "src/token.ts::signToken#function"
+      },
+      "status": "ok",
+      "tokens": 2757,
+      "chars": 11001,
+      "bytes": 11001,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1868
+      },
+      "breakEven": {
+        "ratio": 0.68,
+        "savedPct": -47.59
+      },
+      "trimmed": false
+    },
+    {
+      "id": "find_usages:minimal",
+      "tool": "find_usages",
+      "label": "find_usages:minimal",
+      "args": {
+        "symbol_id": "src/token.ts::signToken#function",
+        "detail_level": "minimal"
+      },
+      "status": "ok",
+      "tokens": 796,
+      "chars": 2749,
+      "bytes": 2749,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1868
+      },
+      "breakEven": {
+        "ratio": 2.35,
+        "savedPct": 57.39
+      },
+      "trimmed": false
+    },
+    {
+      "id": "find_usages:full",
+      "tool": "find_usages",
+      "label": "find_usages:full",
+      "args": {
+        "symbol_id": "src/token.ts::signToken#function",
+        "detail_level": "full"
+      },
+      "status": "ok",
+      "tokens": 2757,
+      "chars": 11001,
+      "bytes": 11001,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1868
+      },
+      "breakEven": {
+        "ratio": 0.68,
+        "savedPct": -47.59
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_symbol:small",
+      "tool": "get_symbol",
+      "label": "get_symbol:small",
+      "args": {
+        "symbol_id": "src/utils/format.ts::formatEmail#function"
+      },
+      "status": "ok",
+      "tokens": 86,
+      "chars": 344,
+      "bytes": 344,
+      "contentTokens": 20,
+      "overheadSharePct": 76.74,
+      "rawBaseline": {
+        "files": ["src/utils/format.ts"],
+        "tokens": 53
+      },
+      "breakEven": {
+        "ratio": 0.62,
+        "savedPct": -62.26
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_symbol:large",
+      "tool": "get_symbol",
+      "label": "get_symbol:large",
+      "args": {
+        "symbol_id": "src/auth.ts::AuthService#class"
+      },
+      "status": "ok",
+      "tokens": 281,
+      "chars": 1068,
+      "bytes": 1068,
+      "contentTokens": 194,
+      "overheadSharePct": 30.96,
+      "rawBaseline": {
+        "files": ["src/auth.ts"],
+        "tokens": 341
+      },
+      "breakEven": {
+        "ratio": 1.21,
+        "savedPct": 17.6
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_outline:auth",
+      "tool": "get_outline",
+      "label": "get_outline:auth",
+      "args": {
+        "path": "src/auth.ts"
+      },
+      "status": "ok",
+      "tokens": 592,
+      "chars": 2327,
+      "bytes": 2327,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/auth.ts"],
+        "tokens": 341
+      },
+      "breakEven": {
+        "ratio": 0.58,
+        "savedPct": -73.61
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_change_impact:default",
+      "tool": "get_change_impact",
+      "label": "get_change_impact:default",
+      "args": {
+        "file_path": "src/token.ts"
+      },
+      "status": "ok",
+      "tokens": 3213,
+      "chars": 11984,
+      "bytes": 11994,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1644
+      },
+      "breakEven": {
+        "ratio": 0.51,
+        "savedPct": -95.44
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_change_impact:compact",
+      "tool": "get_change_impact",
+      "label": "get_change_impact:compact",
+      "args": {
+        "file_path": "src/token.ts",
+        "compact": true
+      },
+      "status": "ok",
+      "tokens": 3262,
+      "chars": 12059,
+      "bytes": 12067,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1644
+      },
+      "breakEven": {
+        "ratio": 0.5,
+        "savedPct": -98.42
+      },
+      "trimmed": false
+    },
+    {
+      "id": "search:default",
+      "tool": "search",
+      "label": "search:default",
+      "args": {
+        "query": "signToken"
+      },
+      "status": "ok",
+      "tokens": 204,
+      "chars": 740,
+      "bytes": 740,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/token.ts"],
+        "tokens": 193
+      },
+      "breakEven": {
+        "ratio": 0.95,
+        "savedPct": -5.7
+      },
+      "trimmed": false
+    },
+    {
+      "id": "search:minimal",
+      "tool": "search",
+      "label": "search:minimal",
+      "args": {
+        "query": "signToken",
+        "detail_level": "minimal"
+      },
+      "status": "ok",
+      "tokens": 110,
+      "chars": 373,
+      "bytes": 373,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/token.ts"],
+        "tokens": 193
+      },
+      "breakEven": {
+        "ratio": 1.75,
+        "savedPct": 43.01
+      },
+      "trimmed": false
+    },
+    {
+      "id": "search:toon",
+      "tool": "search",
+      "label": "search:toon",
+      "args": {
+        "query": "signToken",
+        "output_format": "toon"
+      },
+      "status": "ok",
+      "tokens": 153,
+      "chars": 480,
+      "bytes": 480,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": ["src/token.ts"],
+        "tokens": 193
+      },
+      "breakEven": {
+        "ratio": 1.26,
+        "savedPct": 20.73
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_untested_symbols",
+      "tool": "get_untested_symbols",
+      "label": "get_untested_symbols",
+      "args": {},
+      "status": "ok",
+      "tokens": 3448,
+      "chars": 13523,
+      "bytes": 13523,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/consumers/consumer24.ts",
+          "src/consumers/consumer25.ts",
+          "src/consumers/consumer26.ts",
+          "src/consumers/consumer27.ts",
+          "src/consumers/consumer28.ts",
+          "src/consumers/consumer29.ts",
+          "src/consumers/consumer30.ts",
+          "src/quality/complexity.ts",
+          "src/ui/Button.tsx",
+          "src/utils/format.ts",
+          "src/utils/math.js"
+        ],
+        "tokens": 2152
+      },
+      "breakEven": {
+        "ratio": 0.62,
+        "savedPct": -60.22
+      },
+      "trimmed": false
+    },
+    {
+      "id": "get_dead_code",
+      "tool": "get_dead_code",
+      "label": "get_dead_code",
+      "args": {},
+      "status": "ok",
+      "tokens": 2731,
+      "chars": 10985,
+      "bytes": 10993,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/consumers/consumer19.ts",
+          "src/consumers/consumer20.ts",
+          "src/consumers/consumer21.ts",
+          "src/consumers/consumer22.ts",
+          "src/consumers/consumer23.ts",
+          "src/quality/complexity.ts"
+        ],
+        "tokens": 1031
+      },
+      "breakEven": {
+        "ratio": 0.38,
+        "savedPct": -164.89
+      },
+      "trimmed": false
+    },
+    {
+      "id": "budget-auto:get_untested_symbols",
+      "tool": "get_untested_symbols",
+      "label": "budget-auto:get_untested_symbols",
+      "args": {},
+      "status": "ok",
+      "tokens": 1222,
+      "chars": 4778,
+      "bytes": 4780,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "app/Models/User.php",
+          "app/Support/helpers.php",
+          "src/analysis/cycle-a.ts",
+          "src/analysis/cycle-b.ts",
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts"
+        ],
+        "tokens": 817
+      },
+      "breakEven": {
+        "ratio": 0.67,
+        "savedPct": -49.57
+      },
+      "trimmed": true
+    },
+    {
+      "id": "budget-auto:get_dead_code",
+      "tool": "get_dead_code",
+      "label": "budget-auto:get_dead_code",
+      "args": {},
+      "status": "ok",
+      "tokens": 1686,
+      "chars": 6940,
+      "bytes": 6950,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/quality/complexity.ts"
+        ],
+        "tokens": 639
+      },
+      "breakEven": {
+        "ratio": 0.38,
+        "savedPct": -163.85
+      },
+      "trimmed": true
+    },
+    {
+      "id": "budget-auto:get_change_impact",
+      "tool": "get_change_impact",
+      "label": "budget-auto:get_change_impact",
+      "args": {
+        "file_path": "src/token.ts"
+      },
+      "status": "ok",
+      "tokens": 2218,
+      "chars": 8240,
+      "bytes": 8250,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/token.ts",
+          "tests/auth.test.ts"
+        ],
+        "tokens": 1448
+      },
+      "breakEven": {
+        "ratio": 0.65,
+        "savedPct": -53.18
+      },
+      "trimmed": true
+    },
+    {
+      "id": "budget-auto:find_usages",
+      "tool": "find_usages",
+      "label": "budget-auto:find_usages",
+      "args": {
+        "symbol_id": "src/token.ts::signToken#function"
+      },
+      "status": "ok",
+      "tokens": 1924,
+      "chars": 7590,
+      "bytes": 7592,
+      "contentTokens": null,
+      "overheadSharePct": null,
+      "rawBaseline": {
+        "files": [
+          "src/analysis/graph.ts",
+          "src/api/routes.ts",
+          "src/auth.ts",
+          "src/consumers/consumer01.ts",
+          "src/consumers/consumer02.ts",
+          "src/consumers/consumer03.ts",
+          "src/consumers/consumer04.ts",
+          "src/consumers/consumer05.ts",
+          "src/consumers/consumer06.ts",
+          "src/consumers/consumer07.ts",
+          "src/consumers/consumer08.ts",
+          "src/consumers/consumer09.ts",
+          "src/consumers/consumer10.ts",
+          "src/consumers/consumer11.ts",
+          "src/consumers/consumer12.ts",
+          "src/consumers/consumer13.ts",
+          "src/consumers/consumer14.ts",
+          "src/consumers/consumer15.ts",
+          "src/consumers/consumer16.ts",
+          "src/consumers/consumer17.ts",
+          "src/consumers/consumer18.ts",
+          "src/token.ts"
+        ],
+        "tokens": 1400
+      },
+      "breakEven": {
+        "ratio": 0.73,
+        "savedPct": -37.43
+      },
+      "trimmed": true
+    }
+  ],
+  "rawReads": {
+    "task": "change token signing behavior",
+    "budget": 16000,
+    "packTokens": 3136,
+    "rawTaskFiles": {
+      "files": [
+        "src/api/routes.ts",
+        "src/auth.ts",
+        "src/token.ts",
+        "src/utils/format.ts",
+        "tests/auth.test.ts"
+      ],
+      "tokens": 923
+    },
+    "rawAllSource": {
+      "files": 43,
+      "tokens": 2818
+    },
+    "savedVsTaskPct": -239.76,
+    "savedVsAllSourcePct": -11.28
+  },
+  "summary": {
+    "taskCount": 15,
+    "fixtureCount": 2,
+    "budgetBoundTasks": 3,
+    "maxBudgetBoundUnusedPct": 0.44,
+    "maxExactOverBudgetTokens": 162,
+    "maxExactOverBudgetPct": 8.1,
+    "truncatedTaskCount": 3,
+    "truncatedFileCount": 12,
+    "evidenceTotal": 45,
+    "evidenceFound": 32,
+    "evidenceRecall": 0.7111,
+    "truncatedEvidenceTotal": 7,
+    "truncatedEvidenceFound": 1,
+    "truncatedEvidenceRecall": 0.1429,
+    "rankOrderSupported": false,
+    "schemaVariants": ["json-classic"],
+    "packMarkdownSupported": false
+  }
+}

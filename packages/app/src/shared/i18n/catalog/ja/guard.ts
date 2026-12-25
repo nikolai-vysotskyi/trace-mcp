@@ -7,7 +7,7 @@ export const guard = {
     '現在は <code>{{current}}</code> ですが、このアプリには <code>{{required}}</code> 以降が必要です。ターミナルで次を実行し、アプリを開き直してください。',
   'onboarding.installPrompt.title': 'trace-mcp ガードを設定',
   'onboarding.installPrompt.body':
-    'ガードは Claude Code の Read、Grep、Glob、Bash の呼び出しを、そのままのファイル読み取りではなく trace-mcp 経由にします。これによりセッションのトークンをおよそ 30〜50% 削減できます。新しいプロジェクトはコーチモード（ヒントのみで、ブロックはしません）で始まり、7 日後にストリクトへ移行します。',
+    'ガードは Claude Code の Read、Grep、Glob、Bash の呼び出しを、そのままのファイル読み取りではなく trace-mcp 経由にします。新しいプロジェクトはコーチモード（ヒントのみで、ブロックはしません）で始まり、7 日後にストリクトへ移行します。',
   'onboarding.installPrompt.note':
     '書き込みの前に <code>~/.claude/settings.json</code> は <code>settings.json.bak</code> にバックアップされます。',
   'onboarding.installing.title': 'ガードをインストール中',
@@ -16,7 +16,7 @@ export const guard = {
   'onboarding.installed.body': '新しいフック設定を読み込ませるため、Claude Code を再起動してください。',
   'onboarding.installed.script': 'フックスクリプト',
   'onboarding.skipped.title': 'ガードは未インストールです',
-  'onboarding.skipped.body': '設定の「AI と埋め込み」から、あとでインストールできます。',
+  'onboarding.skipped.body': 'ガードは後からプロジェクトの「概要 → ガード」セクションで有効にできます。',
   'onboarding.done': '完了',
   'onboarding.close': '閉じる',
   'onboarding.install': 'ガードをインストール',

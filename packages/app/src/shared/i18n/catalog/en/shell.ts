@@ -80,4 +80,18 @@ export const shell = {
   crashed: '{{label}} crashed',
   somethingWentWrong: 'Something went wrong',
   tryAgain: 'Try again',
+
+  /* ── First-run clarity (UX audit) ── */
+  navWorkspaceDesc: 'Your projects at a glance — health, index status and what needs attention.',
+  navSavingsDesc: 'Tokens and calls trace-mcp saved for your agents, counted from real MCP tool calls.',
+  navClientsDesc: 'Connect trace-mcp to your coding assistants and check their hook status.',
+  navBenchmarkLabDesc: 'Run the pinned recall benchmark against the trace-mcp codebase.',
+  navOverviewDesc: 'Index status, guard, dependency coverage, quality and services for this project.',
+  navAskDesc: 'Ask questions about this codebase using your own AI provider.',
+  navGraphDesc: 'Full dependency graph on the GPU — pan, zoom and trace callers and callees.',
+  navActivityDesc: 'Live feed of tool calls and AI activity in this project.',
+  navMemoryDesc: 'Decisions, tradeoffs and session memory recorded for this project.',
+  navNotebookDesc: 'Run trace-mcp tools ad hoc and read their output.',
+  navInsightsDesc: 'Architecture and improvement signals — drift, hotspots and centrality.',
+  navQualityDesc: 'Context quality runs, routing, evidence and freshness for this project.',
 } as const;

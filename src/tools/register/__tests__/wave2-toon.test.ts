@@ -338,6 +338,18 @@ describe('wave2 toon — analysis.ts tools', () => {
       expect(res.content[0].text).toBeTruthy();
       expect(() => JSON.parse(res.content[0].text)).not.toThrow();
     });
+    it('auto output matches json or toon and round-trips losslessly', async () => {
+      const tool = findTool(captured, 'get_untested_symbols');
+      const jsonRes = await tool.handler({ scope: 'exports_only' }, {});
+      const toonRes = await tool.handler({ scope: 'exports_only', output_format: 'toon' }, {});
+      const autoRes = await tool.handler({ scope: 'exports_only', output_format: 'auto' }, {});
+      const jsonText = jsonRes.content[0].text;
+      const toonText = toonRes.content[0].text;
+      const autoText = autoRes.content[0].text;
+      expect([jsonText, toonText]).toContain(autoText);
+      const decoded = autoText === jsonText ? JSON.parse(autoText) : toonDecode(autoText);
+      expect(looselyEqual(decoded, JSON.parse(jsonText))).toBe(true);
+    });
   });
 });
 
