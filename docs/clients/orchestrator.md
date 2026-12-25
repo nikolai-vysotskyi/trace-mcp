@@ -272,8 +272,8 @@ Engine selection precedence (mirrors `scripts/postinstall-control-plane.mjs` and
 
 1. `TRACE_MCP_NO_RUST=1` → TypeScript (`ts`)
 2. `TRACE_MCP_ENGINE` or `TRACE_ENGINE` = `ts` | `rust` | `auto` (invalid value → `ts`) → env override
-3. persisted `TRACE_MCP_ENGINE` in `~/.trace/launcher.env` (default `auto` in packaging; launcher resolver defaults to `ts` when unset)
-4. default `ts`
+3. persisted `TRACE_MCP_ENGINE` in `~/.trace/launcher.env` (packaging writes `rust` by default; `auto` is accepted as a compatibility alias)
+4. default `rust`
 
 Rust binary resolution (first usable executable wins):
 
@@ -290,8 +290,8 @@ Rust binary resolution (first usable executable wins):
 |---|---|---|
 | `ts` | `TRACE_MCP_NO_RUST=1` | Always TypeScript |
 | `rust` | `TRACE_MCP_ENGINE=rust` | Use Rust binary; launcher falls back to TS if no usable binary |
-| `auto` | `TRACE_MCP_ENGINE=auto` | Rust when a usable binary exists, otherwise TS |
-| omitted | none | Follows `launcher.env`/environment |
+| `auto` | `TRACE_MCP_ENGINE=auto` | Compatibility alias for `rust`: Rust when a usable binary exists, otherwise TS |
+| omitted | none | Follows `launcher.env`/environment, which default to `rust` |
 
 Fallback cases:
 

@@ -1,5 +1,11 @@
 export {};
 
+import type {
+  EngineChoice,
+  EngineSetResult,
+  EngineStatus,
+} from '../shared/engine-types.js';
+
 /** Mirror of `DaemonSetupState` in main/daemon-install.ts. The renderer is
     compiled separately from Electron main, so the shape is restated rather
     than imported across that boundary. */
@@ -29,6 +35,10 @@ declare global {
       detectIdeApps: () => Promise<{ id: string; name: string; bundlePath: string }[]>;
       openInIde: (bundlePath: string, filePath: string) => Promise<{ ok: boolean; error?: string }>;
       restartDaemon: () => Promise<{ ok: boolean }>;
+      /** Settings → Engine: effective engine, source and Rust binary usability. */
+      getEngineStatus?: () => Promise<EngineStatus>;
+      /** Persist TRACE_MCP_ENGINE to launcher.env; the renderer calls restartDaemon() after. */
+      setEngine?: (engine: EngineChoice) => Promise<EngineSetResult>;
       /** TRA-525: OS-level daemon liveness, independent of /health. */
       daemonProcessAlive?: () => Promise<boolean>;
       /** TRA-438: progress of the app's own daemon install. */

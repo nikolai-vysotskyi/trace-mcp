@@ -64,8 +64,8 @@
       "TRACE_MCP_RUST_BIN",
       "TRACE_MCP_HOME"
     ],
-    "embeddedShimVersion": "0.6.17",
-    "nativeLauncherSidecarVersion": "0.7.0",
+    "embeddedShimVersion": "0.6.18",
+    "nativeLauncherSidecarVersion": "0.7.1",
     "versionStamp": "${launcherDir}/last_init_version.txt",
     "ownershipSidecar": "${launcherDir}/bin/.trace-mcp-launcher.json"
   },
@@ -79,7 +79,7 @@
     "clients hooks/tweakcc install-time wiring belongs to WP-H; WP-K detects hook/level from settings.json + tweakcc prompt files and provides prompt-block/IDE-rule writers.",
     "Orchestrator ao CLI calls have no exec timeout wrapper in this slice (TS uses 10-15s); resolution/argument/JSON parsing match TS.",
     "Launcher engine/short-spelling precedence follows the packaging spec; only canonical TRACE_MCP_* keys are written (an old shim ignores additive keys safely).",
-    "Rust embeds the existing shell/PowerShell launcher shims (v0.6.17) and ports install/ownership/health/env; probe logic remains the shipped shim scripts."
+    "Rust embeds the existing shell/PowerShell launcher shims (v0.6.18) and ports install/ownership/health/env; probe logic remains the shipped shim scripts."
   ],
   "packagingScripts": [
     "scripts/rust-package-matrix.mjs",

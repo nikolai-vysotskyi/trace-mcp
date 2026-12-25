@@ -33,6 +33,34 @@ export const settings = {
   'app.language': 'Язык',
   'appearance.theme': 'Тема',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'Движок',
+  'engine.choice': 'Движок',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint':
+    'Rust — движок по умолчанию и рекомендуемый. Node.js / TypeScript — устаревший запасной вариант.',
+  'engine.effective': 'Активный движок',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (устаревший)',
+  'engine.source': 'Источник выбора',
+  'engine.sourceEnv': 'Переменная окружения',
+  'engine.sourceNoRust': 'Переменная окружения (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'По умолчанию',
+  'engine.binary': 'Бинарный файл Rust',
+  'engine.binaryAvailable': 'Доступен',
+  'engine.binaryUnusable': 'Найден, но непригоден',
+  'engine.binaryMissing': 'Не найден',
+  'engine.envOverride':
+    'Задана переменная {{variable}}, которая переопределяет этот элемент. Снимите её, чтобы выбирать движок здесь.',
+  'engine.fallback': 'Нет пригодного бинарного файла Rust — используется Node.js.',
+  'engine.restarting': 'Перезапуск демона…',
+  'engine.switched': 'Переключено на {{engine}}.',
+  'engine.nextStart': 'Подключённые сессии MCP применят изменение при следующем запуске.',
+  'engine.saveFailed': 'Не удалось обновить настройку движка.',
+  'engine.loading': 'Проверка движка…',
+
   'empty.loading': 'Загрузка настроек…',
   'empty.unreadableTitle': 'Не удалось прочитать настройки',
   'empty.unreadableBody':

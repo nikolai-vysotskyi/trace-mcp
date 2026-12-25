@@ -156,13 +156,13 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     };
   }
 
-  it('defaults to auto and selects a usable optional Rust binary', () => {
+  it('defaults to rust and selects a usable optional Rust binary', () => {
     const binPath = installRustBinary(optionalDir);
     const { raw, log } = run();
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
     expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="9\.9\.9-test"$/m);
-    expect(log).toMatch(/engine: auto selected/);
+    expect(log).toMatch(/engine: rust selected/);
   });
 
   it('falls back to the legacy TS shape when the Rust binary is missing', () => {
@@ -247,7 +247,7 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     const binPath = installRustBinary(nested);
 
     const { raw } = run(payloadPkg);
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
   });
 
@@ -267,7 +267,7 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
         JSON.stringify({ name: `@trace-mcp/cli-${LABEL}`, version: '9.9.9-test' }),
       );
       const { raw } = run();
-      expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
       const expected = path
         .join(fs.realpathSync(optionalDir), 'bin', 'trace-mcp')
         .replaceAll('\\', '/');
@@ -290,6 +290,66 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
   });
 
+  it('preserves a persisted ts opt-out across reinstalls and drops Rust keys', () => {
+    installRustBinary(optionalDir);
+    fs.writeFileSync(
+      path.join(home, 'launcher.env'),
+      'TRACE_MCP_ENGINE="ts"\nTRACE_MCP_RUST_CLI="/old/rust"\nTRACE_MCP_RUST_VERSION="1.0.0"\n',
+    );
+    const { raw } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+    expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+    expect(raw).not.toContain('TRACE_MCP_RUST_VERSION');
+  });
+
+  it('migrates a persisted auto to rust on reinstall when the Rust binary is usable', () => {
+    const binPath = installRustBinary(optionalDir);
+    fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');
+    const { raw, log } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(raw).not.toContain('TRACE_MCP_ENGINE="auto"');
+    expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
+    expect(log).toMatch(/rust selected \(source=launcher\.env\)/);
+    // Explicit env auto resolves the same way and writes canonical rust too.
+    const explicit = run(fakePkg, { TRACE_MCP_ENGINE: 'auto' });
+    expect(explicit.raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(explicit.raw).toContain(
+      `TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`,
+    );
+  });
+
+  it('migrates a legacy key-free launcher.env to rust when the Rust binary is usable', () => {
+    const binPath = installRustBinary(optionalDir);
+    fs.writeFileSync(
+      path.join(home, 'launcher.env'),
+      'TRACE_MCP_NODE="/old/node"\nTRACE_MCP_CLI="/old/dist/cli.js"\nTRACE_MCP_VERSION="1.0.0"\n',
+    );
+    const { raw } = run();
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(raw).toContain(`TRACE_MCP_RUST_CLI="${fs.realpathSync(binPath).replaceAll('\\', '/')}"`);
+    expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="9\.9\.9-test"$/m);
+  });
+
+  it('falls back to ts when migrating a persisted auto without a usable binary', () => {
+    fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');
+    const { raw, log } = run();
+    expect(raw).toMatch(/^TRACE_MCP_NODE="/m);
+    expect(raw).not.toContain('TRACE_MCP_ENGINE');
+    expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+    expect(log).toMatch(/no usable Rust binary — falling back to ts/);
+  });
+
+  it('treats a present-but-invalid persisted engine value as ts, not the rust default', () => {
+    installRustBinary(optionalDir);
+    for (const invalid of ['node', 'TS']) {
+      fs.writeFileSync(path.join(home, 'launcher.env'), `TRACE_MCP_ENGINE="${invalid}"\n`);
+      const { raw, log } = run();
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+      expect(log).toMatch(/ts selected \(source=launcher\.env\)/);
+    }
+  });
+
   it('clears stale engine keys when rolling back to ts', () => {
     installRustBinary(optionalDir);
     fs.writeFileSync(
@@ -306,9 +366,9 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     installRustBinary(optionalDir);
     installLauncherBinary(optionalDir);
     const { raw, log } = run();
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
-    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
-    expect(log).toMatch(/installed native launcher v0\.7\.0/);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
+    expect(log).toMatch(/installed native launcher v0\.7\.1/);
 
     const binDir = path.join(home, 'bin');
     const installed =
@@ -321,14 +381,14 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
       expect(fs.statSync(path.join(binDir, '.trace-mcp-launcher.json')).mode & 0o777).toBe(0o600);
     } else {
       const cmd = fs.readFileSync(path.join(binDir, 'trace.cmd'), 'utf-8');
-      expect(cmd).toContain('trace-mcp-launcher v0.7.0');
+      expect(cmd).toContain('trace-mcp-launcher v0.7.1');
       expect(cmd).toContain('trace-mcp-launcher.exe');
     }
     const sidecar = sidecarAt(home);
     expect(sidecar).toMatchObject({
       schema: 1,
       kind: 'trace-mcp-launcher',
-      version: '0.7.0',
+      version: '0.7.1',
       sha256: createHash('sha256').update(NATIVE_PAYLOAD).digest('hex'),
     });
     expect(String(sidecar.target)).toMatch(/^(darwin|linux|win32)-/);
@@ -348,9 +408,9 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     if (process.platform !== 'win32') {
       expect(fs.readFileSync(dest)).toEqual(NATIVE_PAYLOAD);
     } else {
-      expect(fs.readFileSync(dest, 'utf-8')).toContain('trace-mcp-launcher v0.7.0');
+      expect(fs.readFileSync(dest, 'utf-8')).toContain('trace-mcp-launcher v0.7.1');
     }
-    expect(sidecarAt(home).version).toBe('0.7.0');
+    expect(sidecarAt(home).version).toBe('0.7.1');
   });
 
   it('refuses to replace a foreign launcher and never falls through to the shell shim', () => {
@@ -376,7 +436,7 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
   it('falls back to the shell shim when the optional package ships only the Rust binary', () => {
     installRustBinary(optionalDir);
     const { raw } = run();
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(raw).not.toContain('TRACE_MCP_LAUNCHER_VERSION');
     const binDir = path.join(home, 'bin');
     expect(fs.existsSync(path.join(binDir, '.trace-mcp-launcher.json'))).toBe(false);
@@ -444,10 +504,10 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     if (process.platform !== 'win32') fs.chmodSync(path.join(payloadPkg, 'bin', nativeName), 0o755);
 
     const { raw } = run(payloadPkg);
-    expect(raw).toMatch(/^TRACE_MCP_ENGINE="auto"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
     expect(raw).toContain(
       `TRACE_MCP_RUST_CLI="${fs.realpathSync(rustPath).replaceAll('\\', '/')}"`,
     );
-    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
   });
 });

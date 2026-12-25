@@ -1,5 +1,5 @@
 #!/bin/bash
-# trace-mcp-launcher v0.6.17
+# trace-mcp-launcher v0.6.18
 # Stable shim: MCP clients invoke this path forever; it resolves node + cli.js
 # at runtime from a config file written by `trace-mcp init`, with a probe
 # fallback for when the config is stale (e.g. Node was reinstalled, or the
@@ -1024,7 +1024,8 @@ trim_ws() {
 }
 
 # Engine precedence (spec §8.1): NO_RUST=1 → ts; env TRACE_MCP_ENGINE /
-# TRACE_ENGINE; persisted launcher.env; default ts. Invalid values → ts.
+# TRACE_ENGINE; persisted launcher.env; default rust (`auto` is a
+# compatibility alias). Invalid values → ts.
 resolve_engine() {
   if [ "$(trim_ws "${TRACE_MCP_NO_RUST:-}")" = "1" ]; then
     printf 'ts'
@@ -1046,6 +1047,12 @@ resolve_engine() {
     return 0
   fi
   raw="$(trim_ws "${CONFIG_ENGINE:-}")"
+  # Absent/empty persisted key takes the rust default; a present-but-invalid
+  # value (e.g. a hand-edited `TS` or `node`) keeps the safe ts fallback.
+  if [ -z "$raw" ]; then
+    printf 'rust'
+    return 0
+  fi
   case "$raw" in
     ts|rust|auto) printf '%s' "$raw" ;;
     *) printf 'ts' ;;
@@ -1197,8 +1204,8 @@ if is_server_invocation "$@"; then
       shopt -u execfail
       PATH="$PINNED_PATH"
       log "WARN: rust exec failed — falling back to ts bin=$RUST_BIN status=$RUST_EXEC_STATUS argc=$# arg0=${1:-<none>}"
-    elif [ "$RESOLVED_ENGINE" = "rust" ]; then
-      log "route: engine=rust effective=ts rust_bin=- reason=no usable Rust binary — falling back to ts argc=$# arg0=${1:-<none>}"
+    else
+      log "route: engine=$RESOLVED_ENGINE effective=ts rust_bin=- reason=no usable Rust binary — falling back to ts argc=$# arg0=${1:-<none>}"
     fi
   fi
 fi

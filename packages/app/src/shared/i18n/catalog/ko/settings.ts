@@ -27,6 +27,33 @@ export const settings = {
   'app.language': '언어',
   'appearance.theme': '테마',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': '엔진',
+  'engine.choice': '엔진',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint': 'Rust가 기본 및 권장 엔진입니다. Node.js / TypeScript는 레거시 폴백입니다.',
+  'engine.effective': '적용 중인 엔진',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js(레거시)',
+  'engine.source': '선택 경로',
+  'engine.sourceEnv': '환경 변수',
+  'engine.sourceNoRust': '환경 변수 (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': '기본값',
+  'engine.binary': 'Rust 바이너리',
+  'engine.binaryAvailable': '사용 가능',
+  'engine.binaryUnusable': '발견됨, 사용 불가',
+  'engine.binaryMissing': '찾을 수 없음',
+  'engine.envOverride':
+    '{{variable}}이(가) 설정되어 이 컨트롤을 덮어씁니다. 여기서 엔진을 선택하려면 설정을 해제하세요.',
+  'engine.fallback': '사용 가능한 Rust 바이너리가 없어 Node.js로 폴백합니다.',
+  'engine.restarting': '데몬을 재시작하는 중…',
+  'engine.switched': '{{engine}}(으)로 전환했습니다.',
+  'engine.nextStart': '연결된 MCP 세션은 다음 시작 시 변경 사항을 적용합니다.',
+  'engine.saveFailed': '엔진 설정을 업데이트하지 못했습니다.',
+  'engine.loading': '엔진을 확인하는 중…',
+
   'empty.loading': '설정을 불러오는 중…',
   'empty.unreadableTitle': '설정을 읽지 못했습니다',
   'empty.unreadableBody':

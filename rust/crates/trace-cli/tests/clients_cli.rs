@@ -1126,7 +1126,7 @@ fn launcher_cli_reports_paths_engine_and_stamp_state() {
     let status_json = sb.json(&["launcher", "status", "--json"]);
     assert_eq!(status_json["check"]["status"], "missing");
     assert!(status_json["installedVersion"].is_null());
-    assert_eq!(status_json["engine"], "ts");
+    assert_eq!(status_json["engine"], "rust");
     assert_eq!(status_json["versionDrift"], false);
     assert_eq!(status_json["legacyExists"], false);
     assert_eq!(

@@ -70,9 +70,9 @@ The connector invokes the stable launcher (`$TRACE_MCP_HOME/bin/trace`, default 
 1. `TRACE_MCP_NO_RUST=1` → TypeScript
 2. `TRACE_MCP_ENGINE` / `TRACE_ENGINE` (`ts`, `rust`, `auto`; invalid → `ts`)
 3. persisted `TRACE_MCP_ENGINE` in `~/.trace/launcher.env`
-4. default `ts`
+4. default `rust` (`auto` is a compatibility alias for `rust`)
 
-`scripts/orchestrator-verify.mjs` reports the requested, effective and fallback engine and checks the Rust binary path when one is selected (`TRACE_MCP_RUST_BIN`, or `TRACE_MCP_RUST_CLI` from `launcher.env`). `scripts/orchestrator-connect.mjs --engine ts` adds `TRACE_MCP_NO_RUST=1` to the connector env; `--engine rust` adds `TRACE_MCP_ENGINE=rust`; `auto` leaves the launcher default. If the stable launcher is missing, both scripts can fall back to a Rust binary or a `trace-mcp` executable on `PATH` — never a bare `trace` (on macOS `/usr/bin/trace` is Apple's system tracing tool, not trace-mcp).
+`scripts/orchestrator-verify.mjs` reports the requested, effective and fallback engine and checks the Rust binary path when one is selected (`TRACE_MCP_RUST_BIN`, or `TRACE_MCP_RUST_CLI` from `launcher.env`). `scripts/orchestrator-connect.mjs --engine ts` adds `TRACE_MCP_NO_RUST=1` to the connector env; `--engine rust` adds `TRACE_MCP_ENGINE=rust`; `auto` writes `TRACE_MCP_ENGINE=auto` (same resolution as `rust`); omitting `--engine` leaves the launcher default, which is now Rust. If the stable launcher is missing, both scripts can fall back to a Rust binary or a `trace-mcp` executable on `PATH` — never a bare `trace` (on macOS `/usr/bin/trace` is Apple's system tracing tool, not trace-mcp).
 
 ## Scripts
 

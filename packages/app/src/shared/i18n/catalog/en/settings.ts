@@ -43,6 +43,34 @@ export const settings = {
   'app.language': 'Language',
   'appearance.theme': 'Theme',
 
+  /* ── Engine selection (Rust default, Node.js legacy fallback) ─────── */
+  'engine.title': 'Engine',
+  'engine.choice': 'Engine',
+  'engine.rust': 'Rust',
+  'engine.ts': 'Node.js',
+  'engine.hint':
+    'Rust is the default and recommended engine. Node.js / TypeScript is the legacy fallback.',
+  'engine.effective': 'Effective engine',
+  'engine.effectiveRust': 'Rust',
+  'engine.effectiveTs': 'Node.js (legacy)',
+  'engine.source': 'Selected by',
+  'engine.sourceEnv': 'Environment',
+  'engine.sourceNoRust': 'Environment (TRACE_MCP_NO_RUST)',
+  'engine.sourceLauncherEnv': 'launcher.env',
+  'engine.sourceDefault': 'Default',
+  'engine.binary': 'Rust binary',
+  'engine.binaryAvailable': 'Available',
+  'engine.binaryUnusable': 'Found, not usable',
+  'engine.binaryMissing': 'Not found',
+  'engine.envOverride':
+    '{{variable}} is set and overrides this control. Unset it to choose the engine here.',
+  'engine.fallback': 'No usable Rust binary — falling back to Node.js.',
+  'engine.restarting': 'Restarting the daemon…',
+  'engine.switched': 'Switched to {{engine}}.',
+  'engine.nextStart': 'Connected MCP sessions pick up the change on their next start.',
+  'engine.saveFailed': "Couldn't update the engine setting.",
+  'engine.loading': 'Checking the engine…',
+
   /* ── Daemon-down and loading states ────────────────────────────────── */
   'empty.loading': 'Loading settings…',
   'empty.unreadableTitle': "Couldn't read the settings",
