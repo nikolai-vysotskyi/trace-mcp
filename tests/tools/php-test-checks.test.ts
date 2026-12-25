@@ -57,6 +57,40 @@ describe('detectPhpTestChecks', () => {
     ]);
   });
 
+  it('chooses a repo-local interpreter without executing it until verification', () => {
+    if (process.platform === 'win32') return;
+    const liveRoot = tmp('trace-php-live-probe-');
+    writeFile(liveRoot, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(liveRoot, 'vendor/bin/phpunit', '');
+    writeFile(liveRoot, 'bin/php', '#!/bin/sh\n: > "$(dirname "$0")/probed"\necho 99.0.0\n');
+    fs.chmodSync(path.join(liveRoot, 'bin', 'php'), 0o755);
+
+    const generated = detectPhpTestChecks(liveRoot, 5000, undefined, { probe: false });
+    expect(generated).toEqual([
+      { name: 'php-phpunit', command: ['bin/php', 'vendor/bin/phpunit'], timeoutMs: 5000 },
+    ]);
+    expect(fs.existsSync(path.join(liveRoot, 'bin', 'probed'))).toBe(false);
+
+    const copyRoot = tmp('trace-php-copy-probe-');
+    writeFile(copyRoot, 'app/Foo.php', '<?php\n');
+    writeFile(copyRoot, 'composer.json', JSON.stringify({ require: { php: '^8.0' } }));
+    writeFile(copyRoot, 'tests/Unit/FooTest.php', '<?php\n');
+    writeFile(copyRoot, 'vendor/bin/phpunit', '');
+    writeFile(copyRoot, 'bin/php', '#!/bin/sh\n: > "$(dirname "$0")/probed"\necho 99.0.0\n');
+    fs.chmodSync(path.join(copyRoot, 'bin', 'php'), 0o755);
+    const pack: TaskPack = {
+      packId: 'test-php-pack',
+      mode: 'edit',
+      files: [{ path: 'app/Foo.php', status: 'existing' }],
+      checks: [{ name: 'php-phpunit', command: ['php', 'vendor/bin/phpunit'], timeoutMs: 5000 }],
+      maxAttempts: 3,
+    };
+    const resolved = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], copyRoot);
+    const phpunit = resolved.find((c) => c.name === 'php-phpunit');
+    expect(phpunit?.command).toEqual([path.resolve(copyRoot, 'bin', 'php'), 'vendor/bin/phpunit']);
+    expect(fs.existsSync(path.join(copyRoot, 'bin', 'probed'))).toBe(true);
+  });
+
   it('stores repo-local interpreters relative and resolves them inside the isolated copy', () => {
     const liveRoot = tmp('trace-php-live-');
     writeFile(liveRoot, 'tests/Unit/FooTest.php', '<?php\n');

@@ -303,7 +303,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       'composer.json': JSON.stringify({ require: { php: '^8.0' } }),
       'tests/Unit/FooTest.php': '<?php\n',
       'vendor/bin/phpunit': '#!/usr/bin/env php\n',
-      'bin/php': '#!/bin/sh\necho 99.0.0\n',
+      'bin/php': '#!/bin/sh\n: > "$(dirname "$0")/executed-marker"\necho 99.0.0\n',
     });
     fs.chmodSync(path.join(root, 'bin', 'php'), 0o755);
     const store = createTestStore();
@@ -314,6 +314,8 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       { name: 'php-artisan-test', command: ['bin/php', 'artisan', 'test'], timeoutMs: 60_000 },
     ]);
     expect(pack.checks[0]?.command).not.toContain(path.join(root, 'bin', 'php'));
+    // Building the pack must not execute repository-controlled PHP.
+    expect(fs.existsSync(path.join(root, 'bin', 'executed-marker'))).toBe(false);
   });
 
   it('adds PHPUnit/Pest checks when vendor, tests and a runner exist, respecting config', async () => {

@@ -291,7 +291,19 @@ const PHP_TEST_RUNNER_ARGS: ReadonlyArray<readonly string[]> = [
   ['vendor/bin/phpunit'],
 ];
 
-/** Resolve a pack-persisted relative PHP test interpreter against the copy. */
+/**
+ * Pick a repo-local PHP interpreter path during pack generation without
+ * executing anything from the workspace. Verification later resolves it
+ * inside the isolated copy (and may probe there).
+ */
+function selectPhpInterpreterWithoutProbe(treeDir: string): string {
+  for (const rel of ['bin/php', '.hermit/bin/php']) {
+    if (isExecutableFile(path.join(treeDir, rel))) return rel;
+  }
+  return 'php';
+}
+
+/** Resolve a pack-persisted interpreter against the isolated verify tree. */
 function resolvePhpTestInterpreter(
   command: string | string[],
   treeDir: string | undefined,
@@ -303,15 +315,12 @@ function resolvePhpTestInterpreter(
   );
   if (!shapeMatches) return command;
   const bin = command[0];
-  if (
-    typeof bin !== 'string' ||
-    bin.length === 0 ||
-    bin === 'php' ||
-    path.isAbsolute(bin) ||
-    !/[\\/]/.test(bin)
-  ) {
-    return command;
+  if (typeof bin !== 'string' || bin.length === 0 || path.isAbsolute(bin)) return command;
+  if (bin === 'php') {
+    const resolved = resolvePhpInterpreter(treeDir);
+    return resolved === 'php' ? command : [resolved, ...rest];
   }
+  if (!/[\\/]/.test(bin)) return command;
   const rel = normalizeRelPath(bin);
   if (!rel) return command;
   const root = path.resolve(treeDir);
@@ -323,16 +332,26 @@ function resolvePhpTestInterpreter(
   return [abs, ...rest];
 }
 
+export interface DetectPhpTestChecksOptions {
+  /** Allow probing the project interpreter with spawnSync (verify-time only). */
+  probe?: boolean;
+}
+
 /**
  * Conservative PHP test-runner checks: only when dependencies are installed
  * (`vendor/`), a `tests/` directory exists and a runner is present — Laravel
  * `artisan` (preferred), Pest or PHPUnit. Never installs dependencies and
  * never runs when `verify.run_detected` is off.
+ *
+ * Pack generation passes `{ probe: false }` so selecting the interpreter never
+ * executes repository-controlled binaries from the live workspace; the
+ * interpreter is probed/resolved inside the isolated copy by `resolveChecks`.
  */
 export function detectPhpTestChecks(
   treeDir: string,
   defaultTimeout: number,
   phpBin?: string,
+  opts?: DetectPhpTestChecksOptions,
 ): ResolvedCheck[] {
   const hasDir = (p: string): boolean => {
     try {
@@ -355,7 +374,12 @@ export function detectPhpTestChecks(
   const hasPest = hasFile(path.join(vendor, 'bin', 'pest'));
   const hasPhpunit = hasFile(path.join(vendor, 'bin', 'phpunit'));
   if (!hasArtisan && !hasPest && !hasPhpunit) return [];
-  const php = phpInterpreterForPack(treeDir, phpBin ?? resolvePhpInterpreter(treeDir));
+  const selected =
+    phpBin ??
+    (opts?.probe === false
+      ? selectPhpInterpreterWithoutProbe(treeDir)
+      : resolvePhpInterpreter(treeDir));
+  const php = phpInterpreterForPack(treeDir, selected);
   if (hasArtisan) {
     return [
       {
@@ -575,7 +599,7 @@ export function resolveChecks(
         timeoutMs: defaultTimeout,
       })),
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
-      ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout) : []),
+      ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout, undefined, { probe: false }) : []),
       ...(String(pack.mode ?? '').toLowerCase() === 'create'
         ? detectWebQualityChecks(changedFiles, defaultTimeout)
         : []),

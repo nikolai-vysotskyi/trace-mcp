@@ -1447,7 +1447,7 @@ function buildPackChecks(
         timeoutMs: defaultTimeout,
       });
     }
-    for (const detected of detectPhpTestChecks(root, defaultTimeout)) {
+    for (const detected of detectPhpTestChecks(root, defaultTimeout, undefined, { probe: false })) {
       push({
         name: detected.name,
         command: detected.command,
