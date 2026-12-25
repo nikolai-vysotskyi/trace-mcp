@@ -597,6 +597,12 @@ impl Session {
     }
 }
 
+/// Upper bound on server-initiated notifications queued for a session whose
+/// standalone SSE stream is not draining yet. Dropping the oldest keeps the
+/// queue (and its `Value` payloads) bounded; tool-list updates are coalesced
+/// by the client, so the newest notifications are the useful ones.
+const SESSION_NOTIFIER_MAX_PENDING: usize = 256;
+
 /// Per-session notification queue + wake pipe shared with a standalone
 /// `/mcp` GET SSE stream. Kept separate from [`Session`] so the stream does
 /// not pin the session's `Server`/SQLite connection: the reader holds only
@@ -615,10 +621,14 @@ impl SessionNotifier {
     }
 
     pub(crate) fn push(&self, notification: Value) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(notification);
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.len() >= SESSION_NOTIFIER_MAX_PENDING {
+                let overflow = pending.len() + 1 - SESSION_NOTIFIER_MAX_PENDING;
+                pending.drain(..overflow);
+            }
+            pending.push(notification);
+        }
         self.wake.wake();
     }
 
@@ -1895,10 +1905,7 @@ impl State {
     /// poll instead of being adopted as the already-indexed snapshot. Returns
     /// `None` when watching is disabled, the root is not a directory, or a
     /// watcher is already running (nothing to seed).
-    pub(crate) fn capture_watch_baseline(
-        &self,
-        root: &str,
-    ) -> Option<HashMap<String, watcher::FileStamp>> {
+    pub(crate) fn capture_watch_baseline(&self, root: &str) -> Option<watcher::SnapshotMap> {
         if !self.config.watch_enabled
             || !Path::new(root).is_dir()
             || self
@@ -1921,11 +1928,7 @@ impl State {
     }
 
     /// Start the polling watcher for a resident project (idempotent).
-    fn start_project_watch(
-        self: &Arc<Self>,
-        root: &str,
-        baseline: Option<HashMap<String, watcher::FileStamp>>,
-    ) {
+    fn start_project_watch(self: &Arc<Self>, root: &str, baseline: Option<watcher::SnapshotMap>) {
         if !self.config.watch_enabled || !Path::new(root).is_dir() {
             return;
         }
@@ -1975,7 +1978,7 @@ impl State {
     pub(crate) fn on_project_ready(
         self: &Arc<Self>,
         root: &str,
-        baseline: Option<HashMap<String, watcher::FileStamp>>,
+        baseline: Option<watcher::SnapshotMap>,
     ) {
         // Single completion hook for inline indexing and background reindex
         // jobs: return empty allocator pages before the watcher starts.
@@ -2399,6 +2402,11 @@ impl State {
             // its own watcher (detached one stops above, never reinserted).
             return false;
         }
+        // A project that idle-unloads keeps its registry row for lazy reload,
+        // but cached analysis bodies/observers are pure recomputes — drop them
+        // now instead of retaining multi-MB graph/coverage payloads for an
+        // unloaded project until removal or process restart.
+        crate::api_analysis::clear_project_analysis_caches(&runtime.root, &runtime.db_path);
         eprintln!(
             "trace-daemon: unloaded idle project {} (stays registered)",
             runtime.root
@@ -2471,6 +2479,9 @@ impl State {
             .saturating_mul(60_000);
         let max_loaded = self.config.eager_load_projects;
         self.last_sweep_tick_ms.store(now, Ordering::SeqCst);
+        // Expired analysis bodies (graph/smells/coverage/full-stats) are only
+        // dropped lazily on reuse; release them on every sweep tick too.
+        crate::api_analysis::purge_expired_analysis_caches(now);
         // Allocator relief runs on every sweep tick, even when no rule is armed.
         memory::relieve_allocator_pressure();
         if idle_ms == 0 && max_loaded == 0 {
@@ -2509,6 +2520,9 @@ impl State {
     fn run_vitals_tick(&self) {
         let now = now_ms();
         self.last_vitals_ms.store(now, Ordering::SeqCst);
+        // Release expired cached response/graph bodies on the 60 s cadence so
+        // a burst of graph views does not stay resident after its TTL.
+        crate::api_analysis::purge_expired_analysis_caches(now);
         let runtimes = self.runtime_snapshot();
         let loaded = runtimes.len();
         let mut indexing = 0usize;
@@ -2583,6 +2597,7 @@ impl State {
         }
         // Release retained allocator pages before measuring so lenient
         // footprint samples do not trigger on stale empty zones.
+        crate::api_analysis::purge_expired_analysis_caches(now);
         memory::relieve_allocator_pressure();
         let limit_mb = self.heap_limit_mb();
         let sample = memory::read_heap_sample(limit_mb);
@@ -3865,6 +3880,18 @@ fn route(state: &Arc<State>, request: HttpRequest, writer: &mut TcpStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_notifier_caps_pending_queue_keeping_newest() {
+        let notifier = SessionNotifier::new();
+        for i in 0..(SESSION_NOTIFIER_MAX_PENDING + 10) {
+            notifier.push(json!(i));
+        }
+        let taken = notifier.take();
+        assert_eq!(taken.len(), SESSION_NOTIFIER_MAX_PENDING);
+        assert_eq!(taken.first(), Some(&json!(10)));
+        assert_eq!(taken.last(), Some(&json!(SESSION_NOTIFIER_MAX_PENDING + 9)));
+    }
 
     #[test]
     fn bind_host_guard_matches_ts() {

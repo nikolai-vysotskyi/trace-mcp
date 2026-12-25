@@ -1407,8 +1407,10 @@ impl Server {
 /// Upper bound on response/encode buffers kept between stdio requests.
 const MAX_RETAINED_IO_BUFFER: usize = 256 * 1024;
 
-/// Per-session SQLite page-cache cap (4 MiB; `trace-store` opens with 16 MiB).
-const SESSION_SQLITE_CACHE_KIB: i64 = 4096;
+/// Per-session SQLite page-cache cap (1 MiB; `trace-store` opens with 16 MiB
+/// for the indexing/write path). Long-lived MCP sessions multiply by count, so
+/// each keeps a small cache and lets the OS page cache serve shared hot pages.
+const SESSION_SQLITE_CACHE_KIB: i64 = 1024;
 
 /// Cap the per-session SQLite page cache and disable per-connection file
 /// mappings. `trace-store` opens with 16 MB cache + 64 MB mmap tuned for
@@ -1420,7 +1422,8 @@ const SESSION_SQLITE_CACHE_KIB: i64 = 4096;
 fn bound_session_store_memory(store: &Store) {
     let _ = store.connection().execute_batch(&format!(
         "PRAGMA cache_size = -{SESSION_SQLITE_CACHE_KIB};\
-         PRAGMA mmap_size = 0;"
+         PRAGMA mmap_size = 0;\
+         PRAGMA temp_store = FILE;"
     ));
 }
 

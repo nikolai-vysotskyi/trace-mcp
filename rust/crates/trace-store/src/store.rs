@@ -2009,6 +2009,11 @@ impl Store {
 
     // ── PageRank cache ──────────────────────────────────────────────────
 
+    /// Upper bound on a memoized PageRank map; the per-session `Store` keeps
+    /// one `HashMap<i64, f64>` of every node (a 1M-node graph is 25–40 MB per
+    /// session). Larger graphs still return the computed scores, just uncached.
+    pub const PAGERANK_CACHE_MAX_NODES: usize = 100_000;
+
     /// Edge-count and cross-connection-validated PageRank result for the
     /// current graph. Mirrors TS `computePageRank`'s per-Database cache
     /// (validated by an unfiltered `COUNT(*) FROM edges`), additionally keyed
@@ -2040,13 +2045,15 @@ impl Store {
         }
         let computed = crate::search::compute_pagerank(&self.conn, iterations, damping)?;
         let scores = Arc::new(computed);
-        *self.pagerank_cache.borrow_mut() = Some(PageRankCacheEntry {
-            edge_count,
-            data_version,
-            iterations,
-            damping_bits: damping.to_bits(),
-            scores: Arc::clone(&scores),
-        });
+        if scores.len() <= Self::PAGERANK_CACHE_MAX_NODES {
+            *self.pagerank_cache.borrow_mut() = Some(PageRankCacheEntry {
+                edge_count,
+                data_version,
+                iterations,
+                damping_bits: damping.to_bits(),
+                scores: Arc::clone(&scores),
+            });
+        }
         Ok(scores)
     }
 
