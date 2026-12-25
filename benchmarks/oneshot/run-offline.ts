@@ -365,29 +365,20 @@ async function main(): Promise<void> {
   const thresholds = readThresholds();
   if (options.strictPrompt) thresholds.strictPrompt = true;
 
-  let committed: OfflineBenchResult | null = null;
-  if (options.mode !== 'run' || existsSync(options.results)) {
-    try {
-      committed = JSON.parse(readFileSync(options.results, 'utf8')) as OfflineBenchResult;
-    } catch {
-      committed = null;
-    }
-  }
-  const thresholdErrors = validateOfflineThresholds(fresh, committed, thresholds);
-  if (thresholdErrors.length > 0) {
-    process.stderr.write(
-      `[oneshot-offline] threshold failures:\n- ${thresholdErrors.join('\n- ')}\n`,
-    );
-    process.exitCode = 1;
-    return;
-  }
-
   if (options.mode === 'update') {
     writeFileSync(options.results, stringifyBenchmarkJson(fresh));
     process.stdout.write(`[oneshot-offline] updated ${resolve(options.results)}\n`);
   }
 
   if (options.mode === 'check') {
+    let committed: OfflineBenchResult | null = null;
+    if (existsSync(options.results)) {
+      try {
+        committed = JSON.parse(readFileSync(options.results, 'utf8')) as OfflineBenchResult;
+      } catch {
+        committed = null;
+      }
+    }
     if (!committed) {
       process.stderr.write(
         `[oneshot-offline] no committed results at ${options.results}; run --update first\n`,
@@ -399,6 +390,16 @@ async function main(): Promise<void> {
     if (committedInvariantErrors.length > 0) {
       process.stderr.write(
         `[oneshot-offline] committed results violate invariants:\n- ${committedInvariantErrors.join('\n- ')}\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    // The prompt-growth limit gates --check only; --update is the explicit
+    // re-baseline path for an intended prompt change of any size.
+    const thresholdErrors = validateOfflineThresholds(fresh, committed, thresholds);
+    if (thresholdErrors.length > 0) {
+      process.stderr.write(
+        `[oneshot-offline] threshold failures:\n- ${thresholdErrors.join('\n- ')}\n`,
       );
       process.exitCode = 1;
       return;

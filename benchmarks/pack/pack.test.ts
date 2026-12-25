@@ -215,6 +215,17 @@ describe('pack benchmark committed results', () => {
       ) / 100,
     );
   });
+
+  it('enforces response-budget auto reduction when thresholds require it', () => {
+    expect(thresholds.requireAutoBudgetReducesTokens).toBe(true);
+    const grew = JSON.parse(JSON.stringify(results)) as PackBenchResult;
+    grew.tools.find((arm) => arm.id === 'budget-auto:find_usages')!.tokens = 999_999;
+    expect(validateThresholds(grew, thresholds).join('\n')).toContain('budget-auto:find_usages');
+
+    const untrimmed = JSON.parse(JSON.stringify(results)) as PackBenchResult;
+    untrimmed.tools.find((arm) => arm.id === 'budget-auto:find_usages')!.trimmed = false;
+    expect(validateThresholds(untrimmed, thresholds).join('\n')).toContain('did not trim');
+  });
 });
 
 describe('pack decomposition math', () => {

@@ -773,6 +773,31 @@ export function validateThresholds(result: PackBenchResult, thresholds: PackThre
   ) {
     errors.push(`rust parity mismatch: ${result.rustParity.note}`);
   }
+  if (thresholds.requireAutoBudgetReducesTokens) {
+    const autoArms = result.tools.filter((arm) => arm.id.startsWith('budget-auto:'));
+    if (autoArms.length === 0) errors.push('no budget-auto arms to verify');
+    for (const auto of autoArms) {
+      if (auto.status !== 'ok') {
+        errors.push(`${auto.id}: budget-auto arm status ${auto.status}`);
+        continue;
+      }
+      if (!auto.trimmed) errors.push(`${auto.id}: response-budget auto did not trim`);
+      const off = result.tools.find(
+        (arm) =>
+          arm.tool === auto.tool &&
+          !arm.id.startsWith('budget-auto:') &&
+          arm.status === 'ok' &&
+          (arm.id === auto.tool || arm.id === `${auto.tool}:default`),
+      );
+      if (!off) {
+        errors.push(`${auto.id}: no matching off arm for ${auto.tool}`);
+        continue;
+      }
+      if (auto.tokens >= off.tokens) {
+        errors.push(`${auto.id}: auto tokens ${auto.tokens} not less than off ${off.tokens}`);
+      }
+    }
+  }
   for (const arm of result.tools) {
     if (arm.status !== 'ok') continue;
     if (
