@@ -33,7 +33,7 @@ import { discoverOpencodeApiKey } from './credentials.js';
 import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
   ONESHOT_ANSWER_SYSTEM_PROMPT,
-  ONESHOT_SYSTEM_PROMPT,
+  buildOneshotSystemPrompt,
   buildUserMessage,
   compactVerifyFeedback,
 } from './prompt.js';
@@ -50,7 +50,7 @@ import type {
 export const DEFAULT_ONESHOT_MODEL = 'deepseek-v4.1-flash';
 export const DEFAULT_ONESHOT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
 export const DEFAULT_ONESHOT_EFFORT: OneshotEffort = 'low';
-export const DEFAULT_ONESHOT_TIMEOUT_MS = 300_000;
+export const DEFAULT_ONESHOT_TIMEOUT_MS = 600_000;
 export const DEFAULT_API_KEY_ENV_ORDER = ['TRACE_MCP_ONESHOT_API_KEY', 'OPENCODE_API_KEY'] as const;
 
 const VALID_EFFORTS = new Set<OneshotEffort>(['low', 'high', 'max']);
@@ -66,6 +66,22 @@ function parsePositiveIntOption(value: unknown): number | undefined {
     return n > 0 ? n : undefined;
   }
   return undefined;
+}
+
+/**
+ * Resolve the per-request model timeout: explicit option, then
+ * `TRACE_MCP_ONESHOT_TIMEOUT_MS` (positive integer ms), then the 600 s default.
+ * Invalid / zero values fall through to the next source.
+ */
+export function resolveOneshotTimeoutMs(
+  timeoutMs?: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  return (
+    parsePositiveIntOption(timeoutMs) ??
+    parsePositiveIntOption(env.TRACE_MCP_ONESHOT_TIMEOUT_MS) ??
+    DEFAULT_ONESHOT_TIMEOUT_MS
+  );
 }
 
 function clampAttempts(value: number | undefined, fallback: number): number {
@@ -152,9 +168,7 @@ function resolveModelConfig(
       error: `Invalid effort "${rawEffort}": expected low, high, or max`,
     };
   }
-  const envTimeout = parsePositiveIntOption(env.TRACE_MCP_ONESHOT_TIMEOUT_MS);
-  const timeoutMs =
-    parsePositiveIntOption(opts.timeoutMs) ?? envTimeout ?? DEFAULT_ONESHOT_TIMEOUT_MS;
+  const timeoutMs = resolveOneshotTimeoutMs(opts.timeoutMs, env);
   return {
     ok: true,
     config: { model, baseUrl, effort: rawEffort as OneshotEffort, timeoutMs },
@@ -461,11 +475,12 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     // One model call plus parsing its response share the request timeout
     // budget: a response that used up the budget is not parsed, and parsing
     // that overruns the deadline is reported as a timeout.
+    const systemPrompt = buildOneshotSystemPrompt(pack);
     const callAndParse = async (
       userContent: string,
     ): Promise<ReturnType<typeof parsePatchResponse>> => {
       const deadline = Date.now() + modelConfig.config.timeoutMs;
-      const reply = await callModel(ONESHOT_SYSTEM_PROMPT, userContent);
+      const reply = await callModel(systemPrompt, userContent);
       if (Date.now() > deadline) throw timeoutError();
       if (reply.truncated) {
         // Truncated output is not malformed JSON: report it clearly instead of

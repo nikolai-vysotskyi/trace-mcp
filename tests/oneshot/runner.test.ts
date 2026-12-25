@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { grantConsent, revokeConsent } from '../../src/ai/consent.js';
 import {
+  ONESHOT_QUALITY_BAR,
   checkOneshotOutboundConsent,
   formatOneshotHuman,
   requestChatCompletion,
@@ -158,6 +159,8 @@ describe('oneshot runner — create mode', () => {
     expect(messages).toHaveLength(2);
     expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
     expect(messages[0]!.content).toContain('ONLY one JSON object');
+    // Greenfield page pack: the generic quality bar is appended to the system prompt.
+    expect(messages[0]!.content).toContain(ONESHOT_QUALITY_BAR);
 
     // User message carries the task once + the raw-text pack view (no JSON escaping or verifier fields).
     expect(messages[1]!.content).toContain('Task:\ncreate a landing page for a todo app');
@@ -510,6 +513,12 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(user).toContain('File: app.js | status: existing | truncated: false | lines: 1-2');
     expect(user).toContain('const answer = 41;\nconsole.log(answer);\n');
     expect(user).not.toContain('const answer = 41;\\n');
+    // Edit-existing-code packs keep the shorter prompt without the quality bar.
+    const system = (
+      server.requests[0]?.body.messages as Array<{ role: string; content: string }>
+    ).find((m) => m.role === 'system')?.content;
+    expect(system).toBeTruthy();
+    expect(system).not.toContain(ONESHOT_QUALITY_BAR);
   });
 
   it('fails cleanly before any model call when no API key env var is set', async () => {
@@ -607,6 +616,34 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('timed out');
     expect(result.error).toContain('40ms');
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('honors TRACE_MCP_ONESHOT_TIMEOUT_MS when no explicit timeout option is given', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({
+      content: chatContent(VALID_CREATE_PATCH),
+      delayMs: 300,
+    });
+
+    const started = Date.now();
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: {
+        TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key',
+        TRACE_MCP_ONESHOT_TIMEOUT_MS: '40',
+      },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('timed out after 40ms');
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

@@ -52,17 +52,24 @@ vi.mock('../../src/utils/ssrf-guard.js', async (importOriginal) => {
       }
       return actual.checkOutboundUrl(url, guardOpts);
     },
-    safeFetch: async (
-      url: string,
-      init?: RequestInit,
-      guardOpts?: Parameters<typeof actual.safeFetch>[2],
-    ) => {
-      const parsed = new URL(url);
+  };
+});
+
+vi.mock('../../src/oneshot/transport.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/oneshot/transport.js')>();
+  return {
+    ...actual,
+    httpPost: async (req: Parameters<typeof actual.httpPost>[0]) => {
+      const parsed = new URL(req.url);
       if (parsed.hostname.startsWith('oneshot-consent-') && parsed.hostname.endsWith('.example')) {
         if (!redirect.origin) throw new Error('remote redirect origin not configured');
-        return fetch(`${redirect.origin}${parsed.pathname}${parsed.search}`, init);
+        return actual.httpPost({
+          ...req,
+          url: `${redirect.origin}${parsed.pathname}${parsed.search}`,
+          guard: { ...(req.guard ?? {}), allowPrivateNetworks: true },
+        });
       }
-      return actual.safeFetch(url, init, guardOpts);
+      return actual.httpPost(req);
     },
   };
 });
