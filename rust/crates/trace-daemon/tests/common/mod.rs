@@ -118,6 +118,19 @@ pub fn request(
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
 ) -> TestResponse {
+    request_with_host(addr, &addr.to_string(), method, target, headers, body)
+}
+
+/// Like [`request`], with an explicit `Host` header value (so tests can send
+/// non-loopback Host values for DNS-rebinding checks).
+pub fn request_with_host(
+    addr: SocketAddr,
+    host: &str,
+    method: &str,
+    target: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> TestResponse {
     let mut stream = TcpStream::connect(addr).expect("connect to daemon");
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -125,7 +138,7 @@ pub fn request(
     stream
         .set_write_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    let mut head = format!("{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     if let Some(body) = body {
         head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
@@ -195,6 +208,14 @@ pub fn write_registry(data_dir: &Path, roots: &[&Path]) {
     fs::write(data_dir.join("registry.json"), rendered).expect("write registry");
 }
 
+/// Read the daemon token written by `Daemon::start` in `data_dir`.
+pub fn daemon_token(data_dir: &Path) -> String {
+    fs::read_to_string(data_dir.join("daemon-token"))
+        .expect("daemon token file")
+        .trim()
+        .to_string()
+}
+
 /// A daemon running on an ephemeral loopback port inside an isolated temp dir.
 pub struct RunningDaemon {
     daemon: Daemon,
@@ -202,6 +223,7 @@ pub struct RunningDaemon {
     #[allow(dead_code)]
     tmp: TempDir,
     pub data_dir: PathBuf,
+    pub token: String,
     pub root: PathBuf,
     pub second: PathBuf,
     pub base: PathBuf,
@@ -237,11 +259,13 @@ impl RunningDaemon {
         tweak(&mut config);
         let daemon = Daemon::start(config).expect("start daemon");
         let addr = daemon.local_addr();
+        let token = daemon_token(&data_dir);
         Self {
             daemon,
             addr,
             tmp,
             data_dir,
+            token,
             root,
             second,
             base,
@@ -263,7 +287,19 @@ impl RunningDaemon {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> TestResponse {
-        request(self.addr, method, target, headers, body)
+        let mut all: Vec<(&str, &str)> = headers.to_vec();
+        let is_api = target == "/api" || target.starts_with("/api/") || target.starts_with("/api?");
+        let mutating = !matches!(
+            method.to_ascii_uppercase().as_str(),
+            "GET" | "HEAD" | "OPTIONS"
+        );
+        let has_token = headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("x-trace-token"));
+        if is_api && mutating && !has_token {
+            all.push(("X-Trace-Token", self.token.as_str()));
+        }
+        request(self.addr, method, target, &all, body)
     }
 
     pub fn request_json(&self, method: &str, target: &str, body: &Value) -> TestResponse {

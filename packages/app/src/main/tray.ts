@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, Tray } fro
 import { TRAFFIC_LIGHT_X, TRAFFIC_LIGHT_Y } from '../shared/chrome-metrics.js';
 import { parseWindowMode, shouldRunAsAccessory } from '../shared/window-mode.js';
 import { DaemonClient } from './api-client';
+import { APP_RENDERER_URL } from './app-protocol';
 import {
   type Appearance,
   parseAppearance,
@@ -144,7 +145,7 @@ let restartsThisOutage = 0;
 const daemon = new DaemonClient();
 
 function getRendererUrl(params?: Record<string, string>): string {
-  const base = `file://${path.join(__dirname, '..', 'renderer', 'index.html')}`;
+  const base = APP_RENDERER_URL;
   if (!params || Object.keys(params).length === 0) return base;
   const qs = new URLSearchParams(params).toString();
   return `${base}?${qs}`;
@@ -282,7 +283,7 @@ ipcMain.handle('open-settings', (_event: Electron.IpcMainInvokeEvent, section?: 
   showMenuWindow('settings');
   // Inject section param by reloading with the extra query param
   if (section && mainWindow && !mainWindow.isDestroyed()) {
-    const base = `file://${path.join(__dirname, '..', 'renderer', 'index.html')}`;
+    const base = APP_RENDERER_URL;
     const qs = new URLSearchParams({ view: 'menu', tab: 'settings', section }).toString();
     mainWindow.loadURL(`${base}?${qs}`);
   }

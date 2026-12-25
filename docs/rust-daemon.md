@@ -35,8 +35,15 @@ TRACE_MCP_DATA_DIR=/tmp/trace-data trace serve-http -p 3741
 
 - **Bind/trust boundary**: loopback only (`localhost`, `::1`, `::ffff:127.x`,
   `127.0.0.0/8`, empty) unless `--allow-remote` is passed for a non-loopback
-  `--host`. There is **no authentication**; the loopback interface is the trust
-  boundary. Non-loopback without `--allow-remote` is refused on stderr, exit `1`.
+  `--host`. Non-loopback without `--allow-remote` is refused on stderr, exit `1`.
+  Every request is additionally checked by the HTTP boundary before routing:
+  loopback `Host` (unless `--allow-remote`), app-only `Origin`
+  (`trace-app://app`, never `null`), no cross-site fetch metadata, and the
+  per-install token at `<data-dir>/daemon-token` (mode `0600`, auto-generated
+  on first start) on state-changing `/api/*` requests. `GET /api/settings`
+  masks `ai.api_key`; `PUT /api/settings` rejects changed command-bearing
+  settings (`lsp.servers`, `scip.indexers`, `verify.checks`, including
+  per-project overrides). See `SECURITY.md` → "Daemon HTTP Boundary".
 - **Default port**: `$TRACE_MCP_DAEMON_PORT` when it parses as a `u16`, else
   `3741`; explicit `-p/--port` wins.
 - **Exit codes**: `0` graceful shutdown on `SIGINT`/`SIGTERM`/`SIGHUP`;

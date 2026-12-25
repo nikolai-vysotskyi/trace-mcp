@@ -199,7 +199,7 @@ struct ServeHttpArgs {
     /// Host to bind to
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
-    /// Permit a non-loopback --host (the daemon is unauthenticated)
+    /// Permit a non-loopback --host (disables the loopback Host/Origin checks)
     #[arg(long)]
     allow_remote: bool,
     /// Tool preset for clients that connect directly over HTTP

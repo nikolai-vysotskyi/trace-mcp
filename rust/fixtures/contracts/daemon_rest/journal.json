@@ -17,10 +17,6 @@
       "expect": {
         "status": 200,
         "contentType": "application/json",
-        "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities"
-        },
         "json": [
           {
             "type": "journal_entry",
@@ -78,8 +74,6 @@
         "status": 200,
         "contentType": "application/json",
         "headers": {
-          "access-control-allow-origin": "*",
-          "access-control-expose-headers": "X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities",
           "cache-control": "no-store"
         },
         "json": {

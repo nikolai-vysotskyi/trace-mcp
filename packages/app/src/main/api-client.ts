@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { t } from './i18n';
+import { ensureDaemonToken } from './trace-home';
 
 const DEFAULT_BASE = 'http://127.0.0.1:3741';
 
@@ -189,6 +190,8 @@ export class DaemonClient {
     return new Promise((resolve, reject) => {
       const url = new URL(path, this.base);
       const payload = body ? JSON.stringify(body) : undefined;
+      const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+      const token = mutating ? ensureDaemonToken() : null;
 
       const req = http.request(
         url,
@@ -198,6 +201,7 @@ export class DaemonClient {
             ...(payload
               ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
               : {}),
+            ...(token ? { 'X-Trace-Token': token } : {}),
           },
           timeout: 5000,
         },

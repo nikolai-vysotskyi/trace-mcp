@@ -66,34 +66,27 @@ fn health_startup_phase_cors_preflight_and_404() {
     assert_eq!(entry["status"], "unloaded");
     assert_eq!(entry["resident"], false);
 
-    // CORS headers on every response.
+    // Default responses carry no CORS headers unless the request comes from
+    // the desktop app renderer origin.
     let raw_health = daemon.request("GET", "/health", &[], None);
     assert_eq!(raw_health.status, 200);
-    assert_eq!(raw_health.header("access-control-allow-origin"), Some("*"));
-    assert_eq!(
-        raw_health.header("access-control-expose-headers"),
-        Some("X-Graph-Nodes, X-Graph-Edges, X-Graph-Communities")
-    );
+    assert_eq!(raw_health.header("access-control-allow-origin"), None);
+    assert_eq!(raw_health.header("access-control-expose-headers"), None);
     assert_eq!(raw_health.content_type(), "application/json");
 
-    // OPTIONS preflight matches TS allow-methods/allow-headers.
+    // A bare OPTIONS with no Origin is not an allowed preflight and must not
+    // advertise methods/headers.
     let preflight = daemon.request("OPTIONS", "/mcp", &[], None);
     assert_eq!(preflight.status, 204);
-    assert_eq!(
-        preflight.header("access-control-allow-methods"),
-        Some("GET, POST, DELETE, OPTIONS")
-    );
-    assert_eq!(
-        preflight.header("access-control-allow-headers"),
-        Some("Content-Type")
-    );
-    assert_eq!(preflight.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(preflight.header("access-control-allow-methods"), None);
+    assert_eq!(preflight.header("access-control-allow-headers"), None);
+    assert_eq!(preflight.header("access-control-allow-origin"), None);
 
-    // Unmatched route → empty 404 with CORS.
+    // Unmatched route → empty 404 without CORS.
     let missing = daemon.request("GET", "/api/not-a-route", &[], None);
     assert_eq!(missing.status, 404);
     assert!(missing.body.is_empty());
-    assert_eq!(missing.header("access-control-allow-origin"), Some("*"));
+    assert_eq!(missing.header("access-control-allow-origin"), None);
 
     // Bootstrap completes: status flips to ok, project ready/resident.
     daemon.wait_startup();
@@ -1673,12 +1666,14 @@ fn delete_tombstones_project_and_leaves_no_replacement_runtime() {
     // DELETE waits on the gate; the tombstone is active for the whole handler.
     let addr = daemon.addr;
     let root_for_delete = root.clone();
+    let token = daemon.token.clone();
     let delete_handle = std::thread::spawn(move || {
+        let headers = [("X-Trace-Token", token.as_str())];
         request(
             addr,
             "DELETE",
             &project_query("/api/projects", &root_for_delete),
-            &[],
+            &headers,
             None,
         )
     });

@@ -4,14 +4,18 @@
 //! `src/global.ts` and `src/utils/atomic-write.ts`.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+/// Filename of the per-install daemon bearer token under the state home.
+pub const DAEMON_TOKEN_FILENAME: &str = "daemon-token";
+
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Default config template seeded into a fresh `<data_dir>/.config.json`.
 /// Mirrors `DEFAULT_CONFIG_JSONC` in `src/global.ts` byte-for-byte for the
@@ -106,6 +110,17 @@ pub const DEFAULT_CONFIG_JSONC: &str = r##"{
       // "max_antipattern_count":           { "threshold": 5, "severity": "warning" },
       // "max_code_smell_count":            { "threshold": 10, "severity": "warning" }
     }
+  },
+
+  // ── Patch verification (verify_patch) ────────────────────────────
+  "verify": {
+    "enabled": true,
+    "max_attempts": 3,                           // 1..10 failed attempts before the pack is exhausted
+    "run_detected": true,                        // include auto-detected syntax/script checks
+    "timeout_ms": 60000,                         // per-check default; each check is capped at 180000
+    // "checks": [                               // shell commands run in the isolated copy (trust boundary)
+    //   { "name": "tests", "command": "npm test", "timeout_ms": 120000 }
+    // ]
   },
 
   // ── Tool exposure ────────────────────────────────────────────────
@@ -320,6 +335,7 @@ pub struct Paths {
     pub last_init_version_path: PathBuf,
     pub launcher_env_path: PathBuf,
     pub launcher_bin_path: PathBuf,
+    pub daemon_token_path: PathBuf,
     pub default_daemon_port: u16,
 }
 
@@ -352,6 +368,7 @@ impl Paths {
             last_init_version_path: home.join("last_init_version.txt"),
             launcher_env_path: home.join("launcher.env"),
             launcher_bin_path: home.join("bin").join("trace"),
+            daemon_token_path: home.join(DAEMON_TOKEN_FILENAME),
             default_daemon_port: 3741,
             home,
         }
@@ -394,6 +411,7 @@ impl Paths {
             last_init_version_path: home.join("last_init_version.txt"),
             launcher_env_path: home.join("launcher.env"),
             launcher_bin_path: home.join("bin").join("trace"),
+            daemon_token_path: home.join(DAEMON_TOKEN_FILENAME),
             default_daemon_port: port,
             home,
         }
@@ -448,6 +466,93 @@ pub fn set_mode(path: &Path, mode: u32) {
 
 #[cfg(not(unix))]
 pub fn set_mode(_path: &Path, _mode: u32) {}
+
+/// Generate 32 random bytes as 64 lowercase hex characters. Reads
+/// `/dev/urandom`; falls back to a time/PID/counter xorshift only when the
+/// device is unavailable.
+fn random_token_hex() -> String {
+    let mut bytes = [0u8; 32];
+    let mut filled = false;
+    if let Ok(mut file) = fs::File::open("/dev/urandom") {
+        if file.read_exact(&mut bytes).is_ok() {
+            filled = true;
+        }
+    }
+    if !filled {
+        let counter = TOKEN_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut state = nanos
+            ^ ((std::process::id() as u64) << 32)
+            ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for chunk in bytes.chunks_mut(8) {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            let value = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
+            chunk.copy_from_slice(&value.to_le_bytes()[..chunk.len()]);
+        }
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn read_token_file(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.len() >= 32 {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Read the per-install daemon token if present. Never creates or modifies
+/// the file. Mirrors TS `readDaemonToken`.
+pub fn read_daemon_token(paths: &Paths) -> Option<String> {
+    read_token_file(&paths.daemon_token_path)
+}
+
+/// Return the daemon token, creating it on first use with mode 0600. Safe
+/// across concurrent processes: `create_new` lets exactly one writer win.
+/// Mirrors TS `ensureDaemonToken`.
+pub fn ensure_daemon_token(paths: &Paths) -> std::io::Result<String> {
+    fs::create_dir_all(&paths.home)?;
+    set_mode(&paths.home, 0o700);
+    for _ in 0..2 {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&paths.daemon_token_path) {
+            Ok(mut file) => {
+                let token = random_token_hex();
+                file.write_all(token.as_bytes())?;
+                file.write_all(b"\n")?;
+                file.flush()?;
+                set_mode(&paths.daemon_token_path, 0o600);
+                return Ok(token);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                if let Some(existing) = read_token_file(&paths.daemon_token_path) {
+                    return Ok(existing);
+                }
+                // Empty/corrupt leftover from an interrupted first write: drop
+                // it and retry once so the daemon can still start.
+                let _ = fs::remove_file(&paths.daemon_token_path);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create daemon token",
+    ))
+}
 
 #[cfg(unix)]
 fn existing_mode(path: &Path) -> Option<u32> {
