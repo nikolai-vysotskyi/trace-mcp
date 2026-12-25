@@ -95,11 +95,19 @@ function rewriteSymlinkInsideTree(
   const mapped = path.join(destRoot, path.relative(sourceRoot, resolvedSrc));
   const relTarget = path.relative(path.dirname(dstPath), mapped) || '.';
   try {
+    // Decide the link type from the SOURCE target: on Windows the destination
+    // target may not have been copied yet (NTFS readdir order can visit
+    // `node_modules` before `packages`), and a file-type symlink to a directory
+    // makes later stat/realpath fail with EPERM. Fall back to the copy when the
+    // source is dangling, then to `file`.
     let linkType: 'dir' | 'file' = 'file';
-    try {
-      if (fs.statSync(mapped).isDirectory()) linkType = 'dir';
-    } catch {
-      /* dangling target inside the copy — file is a safe default */
+    for (const candidate of [resolvedSrc, mapped]) {
+      try {
+        if (fs.statSync(candidate).isDirectory()) linkType = 'dir';
+        break;
+      } catch {
+        /* try the next candidate */
+      }
     }
     fs.symlinkSync(relTarget, dstPath, process.platform === 'win32' ? linkType : undefined);
   } catch {
