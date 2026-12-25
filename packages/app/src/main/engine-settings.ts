@@ -86,9 +86,20 @@ function engineValue(raw: string | undefined): EngineValue | null {
   return value === 'rust' || value === 'ts' || value === 'auto' ? value : null;
 }
 
-function pickEngine(keys: LauncherEngineKeys): EngineValue | null {
-  if (keys.engine !== undefined) return engineValue(keys.engine);
-  return engineValue(keys.engineShort);
+/**
+ * Persisted engine key in launcher.env. Distinguishes an absent (or empty)
+ * key — which lets the rust default apply — from a present-but-invalid value
+ * such as `TS`/`node`, which keeps the documented safe ts fallback.
+ */
+function persistedEngine(keys: LauncherEngineKeys): {
+  present: boolean;
+  value: EngineValue | null;
+} {
+  const raw = keys.engine !== undefined ? keys.engine : keys.engineShort;
+  if (raw === undefined) return { present: false, value: null };
+  const trimmed = raw.trim();
+  if (!trimmed) return { present: false, value: null };
+  return { present: true, value: engineValue(trimmed) };
 }
 
 function pickRustCli(keys: LauncherEngineKeys): string | undefined {
@@ -213,7 +224,8 @@ export function readEngineStatus(opts: EngineSettingsOptions = {}): EngineStatus
     /* missing/unreadable → defaults */
   }
   const keys = parseLauncherEngineKeys(content);
-  const persisted = pickEngine(keys);
+  const persistedKey = persistedEngine(keys);
+  const persisted = persistedKey.value;
   const envOverride = readEnvOverride(env);
 
   let configured: EngineValue = DEFAULT_ENGINE;
@@ -225,8 +237,10 @@ export function readEngineStatus(opts: EngineSettingsOptions = {}): EngineStatus
     } else {
       configured = engineValue(envOverride.value) ?? 'ts';
     }
-  } else if (persisted) {
-    configured = persisted;
+  } else if (persistedKey.present) {
+    // Present-but-invalid values are the documented safe ts fallback; only an
+    // absent/empty engine key falls through to the rust default.
+    configured = persisted ?? 'ts';
     source = 'launcher.env';
   }
 

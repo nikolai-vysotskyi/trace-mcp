@@ -252,6 +252,21 @@ describe('launcher.env and engine resolution', () => {
     assert.equal(optedOut.fallback, false);
   });
 
+  it('treats a present-but-invalid persisted engine value as ts, never arming rust', () => {
+    const rustBin = writeFile(path.join(home, 'bin', 'trace-mcp'), '#!/bin/sh\n');
+    writeFile(
+      path.join(home, '.trace', 'launcher.env'),
+      `TRACE_MCP_ENGINE="node"\nTRACE_MCP_RUST_CLI="${rustBin}"\n`,
+      0o600,
+    );
+    const invalid = resolveEngine({ home, env: {}, platform: 'darwin' });
+    assert.equal(invalid.configured, 'ts');
+    assert.equal(invalid.source, 'launcher.env');
+    assert.equal(invalid.effective, 'ts');
+    assert.equal(invalid.fallback, false);
+    assert.match(invalid.note, /invalid persisted engine value "node" treated as ts/);
+  });
+
   it('reports fallback when rust is requested without a usable binary', () => {
     const missing = path.join(home, 'missing-trace-mcp');
     const resolved = resolveEngine({

@@ -303,7 +303,7 @@ fn launcher_install_step(paths: &Paths, dry_run: bool) -> Value {
     // install with the native launcher and a usable Rust binary defaults to
     // `rust`, mirroring the npm postinstall selection (`auto` is accepted as
     // a compatibility alias but not written).
-    let engine = existing.parsed_engine().or_else(|| {
+    let engine = existing.persisted_engine().or_else(|| {
         (native_available && rust_cli.as_ref().is_some_and(|p| p.is_file())).then_some(Engine::Rust)
     });
     let active = engine.is_some();

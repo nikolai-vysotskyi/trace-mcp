@@ -168,6 +168,38 @@ describe('readEngineStatus', () => {
     expect(invalid.effective).toBe('ts');
   });
 
+  it('treats a present-but-invalid persisted engine value as ts, not the rust default', () => {
+    const home = tmpHome();
+    const usable = payload({ binary: 'exec' });
+    for (const bad of ['node', 'TS']) {
+      fs.writeFileSync(path.join(home, 'launcher.env'), `TRACE_MCP_ENGINE="${bad}"\n`);
+      const status = readEngineStatus({
+        home,
+        env: {},
+        platform: PLATFORM,
+        arch: ARCH,
+        resourcesPath: usable.root,
+      });
+      expect(status.source).toBe('launcher.env');
+      expect(status.configured).toBe('ts');
+      expect(status.effective).toBe('ts');
+      expect(status.fallback).toBe(false);
+      expect(status.persisted).toBeNull();
+    }
+    // An absent engine key still takes the rust default.
+    fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_NODE="/bin/node"\n');
+    const absent = readEngineStatus({
+      home,
+      env: {},
+      platform: PLATFORM,
+      arch: ARCH,
+      resourcesPath: usable.root,
+    });
+    expect(absent.source).toBe('default');
+    expect(absent.configured).toBe('rust');
+    expect(absent.effective).toBe('rust');
+  });
+
   it('accepts persisted auto as a rust alias and falls back when the binary is missing', () => {
     const home = tmpHome();
     fs.writeFileSync(path.join(home, 'launcher.env'), 'TRACE_MCP_ENGINE="auto"\n');

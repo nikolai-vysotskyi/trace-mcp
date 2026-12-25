@@ -1299,11 +1299,16 @@ their next start. Precedence, highest first:
    `auto`; invalid → `ts`) — an environment value also overrides the desktop
    app's control until unset
 3. persisted `TRACE_MCP_ENGINE` / `TRACE_ENGINE` in `~/.trace/launcher.env`
+   (absent or empty → default `rust`; present-but-invalid, e.g. `TS` or
+   `node`, → safe `ts` fallback)
 4. default `rust`
 
 `auto` is a compatibility alias for `rust` and resolves the same way. When
 `rust` (or `auto`) is requested but no usable Rust binary is found, the
-launcher logs the fallback and uses Node.js.
+launcher logs the fallback (naming the resolved engine) and uses Node.js. A
+missing engine key takes the `rust` default; only a key that is present with an
+unrecognized value falls back to `ts` in every resolver (shell/PowerShell
+shims, native launcher, desktop app Settings and postinstall).
 
 Existing installs upgraded to this release converge on the next npm
 postinstall or desktop-app update: a persisted `auto`, or a legacy

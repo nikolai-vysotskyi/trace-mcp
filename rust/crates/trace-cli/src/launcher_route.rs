@@ -96,7 +96,7 @@ fn engine_source(env: &ClientEnv, cfg: &LauncherConfig) -> &'static str {
     if env_engine.is_some() {
         return "env";
     }
-    if cfg.parsed_engine().is_some() {
+    if cfg.has_persisted_engine() {
         return "launcher.env";
     }
     "default"

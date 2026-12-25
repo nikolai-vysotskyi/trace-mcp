@@ -339,6 +339,17 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(log).toMatch(/no usable Rust binary — falling back to ts/);
   });
 
+  it('treats a present-but-invalid persisted engine value as ts, not the rust default', () => {
+    installRustBinary(optionalDir);
+    for (const invalid of ['node', 'TS']) {
+      fs.writeFileSync(path.join(home, 'launcher.env'), `TRACE_MCP_ENGINE="${invalid}"\n`);
+      const { raw, log } = run();
+      expect(raw).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(raw).not.toContain('TRACE_MCP_RUST_CLI');
+      expect(log).toMatch(/ts selected \(source=launcher\.env\)/);
+    }
+  });
+
   it('clears stale engine keys when rolling back to ts', () => {
     installRustBinary(optionalDir);
     fs.writeFileSync(
@@ -356,8 +367,8 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     installLauncherBinary(optionalDir);
     const { raw, log } = run();
     expect(raw).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
-    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
-    expect(log).toMatch(/installed native launcher v0\.7\.0/);
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
+    expect(log).toMatch(/installed native launcher v0\.7\.1/);
 
     const binDir = path.join(home, 'bin');
     const installed =
@@ -370,14 +381,14 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
       expect(fs.statSync(path.join(binDir, '.trace-mcp-launcher.json')).mode & 0o777).toBe(0o600);
     } else {
       const cmd = fs.readFileSync(path.join(binDir, 'trace.cmd'), 'utf-8');
-      expect(cmd).toContain('trace-mcp-launcher v0.7.0');
+      expect(cmd).toContain('trace-mcp-launcher v0.7.1');
       expect(cmd).toContain('trace-mcp-launcher.exe');
     }
     const sidecar = sidecarAt(home);
     expect(sidecar).toMatchObject({
       schema: 1,
       kind: 'trace-mcp-launcher',
-      version: '0.7.0',
+      version: '0.7.1',
       sha256: createHash('sha256').update(NATIVE_PAYLOAD).digest('hex'),
     });
     expect(String(sidecar.target)).toMatch(/^(darwin|linux|win32)-/);
@@ -397,9 +408,9 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     if (process.platform !== 'win32') {
       expect(fs.readFileSync(dest)).toEqual(NATIVE_PAYLOAD);
     } else {
-      expect(fs.readFileSync(dest, 'utf-8')).toContain('trace-mcp-launcher v0.7.0');
+      expect(fs.readFileSync(dest, 'utf-8')).toContain('trace-mcp-launcher v0.7.1');
     }
-    expect(sidecarAt(home).version).toBe('0.7.0');
+    expect(sidecarAt(home).version).toBe('0.7.1');
   });
 
   it('refuses to replace a foreign launcher and never falls through to the shell shim', () => {
@@ -497,6 +508,6 @@ describe.skipIf(!LABEL)('postinstall Rust engine selection', () => {
     expect(raw).toContain(
       `TRACE_MCP_RUST_CLI="${fs.realpathSync(rustPath).replaceAll('\\', '/')}"`,
     );
-    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
   });
 });

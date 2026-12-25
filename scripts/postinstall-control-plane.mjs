@@ -178,7 +178,7 @@ const LOG_PATH = path.join(TRACE_MCP_HOME, 'postinstall.log');
 const LAUNCHER_DIR = path.join(TRACE_MCP_HOME, 'bin');
 const LAUNCHER_ENV_PATH = path.join(TRACE_MCP_HOME, 'launcher.env');
 /** Native launcher version (ownership sidecar `version`). Mirrors src/init/types.ts. */
-const NATIVE_LAUNCHER_VERSION = '0.7.0';
+const NATIVE_LAUNCHER_VERSION = '0.7.1';
 const PKG_ROOTS_PATH = path.join(TRACE_MCP_HOME, 'pkg-roots');
 /** Keep in sync with src/init/launcher.ts::MAX_PKG_ROOTS. */
 const MAX_PKG_ROOTS = 10;
@@ -338,11 +338,14 @@ function readLauncherEnvRaw() {
 }
 
 function engineFromRaw(raw) {
-  if (!raw) return null;
+  if (!raw) return { present: false, value: null };
   const mcp = raw.match(/^TRACE_MCP_ENGINE="([^"]*)"/m);
   const short = raw.match(/^TRACE_ENGINE="([^"]*)"/m);
   const value = ((mcp && mcp[1]) || (short && short[1]) || '').trim();
-  return VALID_ENGINES.has(value) ? value : null;
+  if (!value) return { present: false, value: null };
+  // Present-but-invalid values keep the documented ts fallback instead of
+  // falling through to the rust default (corrupt/hand-edited launcher.env).
+  return { present: true, value: VALID_ENGINES.has(value) ? value : 'ts' };
 }
 
 function resolveConfiguredEngine(raw = readLauncherEnvRaw()) {
@@ -354,7 +357,7 @@ function resolveConfiguredEngine(raw = readLauncherEnvRaw()) {
     return { engine: VALID_ENGINES.has(envValue) ? envValue : 'ts', source: 'env' };
   }
   const persisted = engineFromRaw(raw);
-  if (persisted) return { engine: persisted, source: 'launcher.env' };
+  if (persisted.present) return { engine: persisted.value, source: 'launcher.env' };
   return { engine: DEFAULT_ENGINE, source: 'default' };
 }
 

@@ -56,7 +56,7 @@ export { getLauncherDir };
 const RUNTIME_SHIM_NAME = IS_WINDOWS ? 'node-runtime.cmd' : 'node-runtime';
 
 /** Native launcher version recorded in the ownership sidecar. Mirrors src/init/types.ts. */
-const NATIVE_LAUNCHER_VERSION = '0.7.0';
+const NATIVE_LAUNCHER_VERSION = '0.7.1';
 /** Native launcher binary name staged under `server/bin/`. */
 const NATIVE_LAUNCHER_NAME = IS_WINDOWS ? 'trace-mcp-launcher.exe' : 'trace-mcp-launcher';
 
@@ -948,13 +948,21 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
 
       // Engine migration on update: a persisted explicit `ts` (user opt-out,
       // including the Settings toggle) is preserved and never auto-migrated.
-      // Otherwise an older install's `auto` — or a TS-era file with no engine
-      // key — converges to the canonical `rust` once the payload carries a
-      // usable Rust binary. A missing binary writes no engine key, so the
-      // launcher's rust default falls back to the TS runtime.
+      // A present-but-invalid persisted value is the documented safe ts
+      // fallback too. Otherwise an older install's `auto` — or a TS-era file
+      // with no engine key — converges to the canonical `rust` once the
+      // payload carries a usable Rust binary. A missing binary writes no
+      // engine key, so the launcher's rust default falls back to the TS
+      // runtime.
       const hasPayloadRust = isFile(payloadRustBin) && fs.statSync(payloadRustBin).size > 0;
+      const persisted = env.engine?.trim();
+      const persistedTs =
+        persisted === 'ts' ||
+        (persisted !== undefined &&
+          persisted !== 'rust' &&
+          persisted !== 'auto');
       const extras: LauncherEnvExtras = {};
-      if (env.engine === 'ts') {
+      if (persistedTs) {
         extras.engine = 'ts';
       } else if (hasPayloadRust && nativeResult !== 'refused') {
         extras.engine = 'rust';

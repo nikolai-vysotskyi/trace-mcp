@@ -179,7 +179,7 @@ describe('generated control-plane files', () => {
       engine: 'rust',
       rustCli: '/Applications/trace-mcp.app/Contents/Resources/server/bin/trace-mcp',
       rustVersion: '3.7.0',
-      launcherVersion: '0.7.0',
+      launcherVersion: '0.7.1',
     };
     const content = launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0', extras);
     expect(content).toMatch(/^TRACE_MCP_ENGINE="rust"$/m);
@@ -187,7 +187,7 @@ describe('generated control-plane files', () => {
       /^TRACE_MCP_RUST_CLI="\/Applications\/trace-mcp\.app\/Contents\/Resources\/server\/bin\/trace-mcp"$/m,
     );
     expect(content).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
-    expect(content).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+    expect(content).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
     // The default (no extras) stays the legacy TS-only shape.
     expect(launcherEnvContent('/bin/runtime', '/srv/dist/cli.js', '3.7.0')).not.toContain(
       'TRACE_MCP_ENGINE',
@@ -375,7 +375,7 @@ describe('ensureDaemonInstalled', () => {
       expect(sidecar).toMatchObject({
         schema: 1,
         kind: 'trace-mcp-launcher',
-        version: '0.7.0',
+        version: '0.7.1',
         sha256: createHash('sha256').update(payloadLauncher).digest('hex'),
       });
       expect(sidecar.target).toMatch(/^darwin-/);
@@ -388,7 +388,7 @@ describe('ensureDaemonInstalled', () => {
         `TRACE_MCP_RUST_CLI="${payloadRust.replaceAll('\\', '/')}"`,
       );
       expect(raw).toMatch(/^TRACE_MCP_RUST_VERSION="3\.7\.0"$/m);
-      expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.0"$/m);
+      expect(raw).toMatch(/^TRACE_MCP_LAUNCHER_VERSION="0\.7\.1"$/m);
 
       // A persisted legacy `auto` from an older install is migrated to `rust`
       // when takeover rewrites the control plane and the payload carries a
@@ -484,6 +484,19 @@ describe('ensureDaemonInstalled', () => {
       expect(after).not.toContain('TRACE_MCP_RUST_CLI');
       expect(after).not.toContain('TRACE_MCP_RUST_VERSION');
       expect(after).not.toContain(payloadRust);
+
+      // A present-but-invalid persisted value keeps the safe ts fallback too.
+      fs.writeFileSync(
+        envPath,
+        after
+          .replace('TRACE_MCP_VERSION="3.7.0"', 'TRACE_MCP_VERSION="3.2.0"')
+          .replace('TRACE_MCP_ENGINE="ts"', 'TRACE_MCP_ENGINE="node"'),
+      );
+      await run('3.7.0');
+      const corrupted = fs.readFileSync(envPath, 'utf-8');
+      expect(corrupted).toMatch(/^TRACE_MCP_VERSION="3\.7\.0"$/m);
+      expect(corrupted).toMatch(/^TRACE_MCP_ENGINE="ts"$/m);
+      expect(corrupted).not.toContain('TRACE_MCP_RUST_CLI');
     },
   );
 
