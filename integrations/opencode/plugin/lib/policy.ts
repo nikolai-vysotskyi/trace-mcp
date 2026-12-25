@@ -447,10 +447,10 @@ export function stripRunnerOutputPipes(command: string): string {
  * commands (`git status`, `ls -la` at the repo root) and output filters piped
  * from safe build/test runners stay allowed.
  */
-export function isExploratoryShell(command: string): boolean {
+export function isExploratoryShell(command: string, root?: string): boolean {
   const cmd = stripRunnerOutputPipes(stripHeredocBodies(String(command ?? '')));
   if (!cmd.trim()) return false;
-  if (EXCLUDE_DIR_RE.test(cmd)) return false;
+  if (EXCLUDE_DIR_RE.test(stripRootPrefix(cmd, root))) return false;
   if (GIT_FILES_RE.test(cmd) || GIT_LOG_PATCH_RE.test(cmd)) return true;
   if (LS_DIR_RE.test(cmd) && SOURCE_DIR_RE.test(cmd) && !CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return true;
@@ -1171,15 +1171,27 @@ function stripOutputRedirects(command: string): string {
   return command.replace(/(^|[^<0-9])>>?\s*(?:"[^"]*"|'[^']*'|[^\s|;&]+)/g, '$1 ');
 }
 
+/**
+ * Drop the workspace root prefix so EXCLUDE_DIR_RE only sees directories
+ * inside the repo (an ancestor named `build` or `dist` must not exclude it).
+ */
+function stripRootPrefix(text: string, root?: string): string {
+  if (!root) return text;
+  const r = String(root).replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!r) return text;
+  return text.split(`${r}/`).join('');
+}
+
 /** True when a shell command redirects stdout into a source file in the repo. */
-export function writesSourceViaShell(command: string): boolean {
+export function writesSourceViaShell(command: string, root?: string): boolean {
   const cmd = stripHeredocBodies(String(command ?? ''));
   if (!cmd.trim()) return false;
   for (const m of cmd.matchAll(/>>?\s*(?:"([^"]+)"|'([^']+)'|([^\s|;&<>]+))/g)) {
     const target = (m[1] ?? m[2] ?? m[3] ?? '').replace(/^['"]|['"]$/g, '');
     if (!target) continue;
     if (/^(\/tmp|\/var\/folders|\/dev\/null)/.test(target)) continue;
-    if (EXCLUDE_DIR_RE.test(target)) continue;
+    const rel = root ? toProjectRelative(target, root) : target;
+    if (EXCLUDE_DIR_RE.test(rel)) continue;
     if (isCodeWritePath(target)) return true;
   }
   return false;
@@ -1189,16 +1201,17 @@ export function writesSourceViaShell(command: string): boolean {
  * Classify a shell command. Only code-exploration shapes are flagged; builds,
  * tests, git status and system commands stay allowed.
  */
-export function classifyBash(command: string): BashClassification {
+export function classifyBash(command: string, root?: string): BashClassification {
   const raw = String(command ?? '');
   const cmd = stripHeredocBodies(raw);
   if (!cmd.trim()) return { violation: null, files: [] };
+  const relCmd = stripRootPrefix(cmd, root);
 
   // The always-block .env rule sees heredoc bodies too: `bash <<'EOF'; cat .env`.
   if (splitShellTokens(raw).some((tok) => isSensitiveEnvToken(tok))) {
     return { violation: 'env', reason: 'accesses .env files', files: [] };
   }
-  if (writesSourceViaShell(raw)) {
+  if (writesSourceViaShell(raw, root)) {
     return {
       violation: 'shell-write',
       reason: 'writes source files via shell redirection',
@@ -1236,7 +1249,7 @@ export function classifyBash(command: string): BashClassification {
   if (
     /(^|[ |;&\n]|xargs +)(ls|find)( |\n|$)/.test(cmd) &&
     SOURCE_DIR_RE.test(cmd) &&
-    !EXCLUDE_DIR_RE.test(cmd) &&
+    !EXCLUDE_DIR_RE.test(relCmd) &&
     !SAFE_ROOT_RE.test(cmd)
   ) {
     return { violation: 'ls-find', reason: 'lists source directories via ls/find', files: [] };
@@ -1244,11 +1257,12 @@ export function classifyBash(command: string): BashClassification {
   const filtered = stripRunnerOutputPipes(cmd);
   if (isSafeBashCommand(filtered)) return { violation: null, files: [] };
   const readView = stripOutputRedirects(filtered);
+  const relFiltered = stripRootPrefix(filtered, root);
   if (
     /(^|[ |;&\n]|xargs +)(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)( |\n|$)/.test(
       filtered,
     ) &&
-    !EXCLUDE_DIR_RE.test(filtered) &&
+    !EXCLUDE_DIR_RE.test(relFiltered) &&
     !SAFE_ROOT_RE.test(filtered) &&
     (CODE_EXT_ANYWHERE_RE.test(readView) || SOURCE_DIR_RE.test(readView))
   ) {
@@ -1261,7 +1275,7 @@ export function classifyBash(command: string): BashClassification {
   if (/< +[^ ]+/.test(cmd) && CODE_EXT_ANYWHERE_RE.test(cmd)) {
     return { violation: 'stdin-redirect', reason: 'reads source via shell redirect', files: [] };
   }
-  if (/(^|[ |;&\n])(ast-grep|sg|semgrep)( |\n|$)/.test(cmd) && !EXCLUDE_DIR_RE.test(cmd)) {
+  if (/(^|[ |;&\n])(ast-grep|sg|semgrep)( |\n|$)/.test(cmd) && !EXCLUDE_DIR_RE.test(relCmd)) {
     return { violation: 'ast-grep', reason: 'runs a code search CLI over source', files: [] };
   }
   return { violation: null, files: [] };

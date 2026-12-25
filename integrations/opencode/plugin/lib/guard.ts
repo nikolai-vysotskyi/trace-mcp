@@ -757,7 +757,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     if (isNonCodePath(filePath)) return { action: 'allow' };
     if (isOutOfRepo(filePath, root)) return { action: 'allow' };
     if (!isCodePath(filePath)) return { action: 'allow' };
-    if (EXCLUDED_PATH_RE.test(filePath)) return { action: 'allow' };
+    if (EXCLUDED_PATH_RE.test(rel)) return { action: 'allow' };
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     // A pack covers its allowed files: follow-up reads are never blocked by
@@ -828,7 +828,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     if (['md', 'json', 'yaml', 'toml', 'xml', 'html', 'csv'].includes(type)) {
       return { action: 'allow' };
     }
-    if (searchPath && EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
+    if (searchPath && EXCLUDED_PATH_RE.test(toProjectRelative(searchPath, root))) {
+      return { action: 'allow' };
+    }
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     const streakArmed = noteNavigation(s, t);
@@ -861,7 +863,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       return { action: 'allow' };
     }
     const searchPath = argString(args, 'path') ?? '';
-    if (searchPath && EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
+    if (searchPath && EXCLUDED_PATH_RE.test(toProjectRelative(searchPath, root))) {
+      return { action: 'allow' };
+    }
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
     const streakArmed = noteNavigation(s, t);
@@ -879,8 +883,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
   function handleList(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
     const searchPath = argString(args, 'path', 'directory', 'dir') ?? '';
     if (!searchPath || searchPath === '.' || searchPath === root) return { action: 'allow' };
-    if (EXCLUDED_PATH_RE.test(searchPath)) return { action: 'allow' };
-    if (!SOURCE_DIR_RE.test(toProjectRelative(searchPath, root))) return { action: 'allow' };
+    const relPath = toProjectRelative(searchPath, root);
+    if (EXCLUDED_PATH_RE.test(relPath)) return { action: 'allow' };
+    if (!SOURCE_DIR_RE.test(relPath)) return { action: 'allow' };
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
     const streakArmed = noteNavigation(s, t);
     noteGuardedCall(s);
@@ -895,7 +900,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
   function handleBash(s: SessionInternal, t: number, args: Record<string, unknown>): GuardDecision {
     const command = argString(args, 'command', 'cmd') ?? '';
-    const c = classifyBash(command);
+    const c = classifyBash(command, root);
 
     if (c.violation === 'env') {
       return decide(
@@ -910,7 +915,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     // exploratory-shell gate, not only the classified violations below.
     if (inAutoDegrade(s, t)) return { action: 'allow', category: 'auto-degrade' };
 
-    if (s.consultedAt === null && isExploratoryShell(command)) {
+    if (s.consultedAt === null && isExploratoryShell(command, root)) {
       return decide(
         s,
         'bash',
@@ -935,9 +940,12 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     toolName: string,
   ): GuardDecision {
     const paths = mutationPaths(args);
-    const gated = paths.filter(
-      (p) => isCodeWritePath(p) && !isOutOfRepo(p, root) && !EXCLUDED_PATH_RE.test(p),
-    );
+    const gated = paths.filter((p) => {
+      if (isOutOfRepo(p, root) || !isCodeWritePath(p)) return false;
+      // Only directories inside the repo are excluded; an absolute path with
+      // an ancestor named `build`/`dist` must not bypass the write gate.
+      return !EXCLUDED_PATH_RE.test(toProjectRelative(p, root));
+    });
     // Patch/apply_patch payloads we cannot parse must not slip through the
     // write gate; an opaque patch is treated as a gated source mutation.
     const opaquePatch = paths.length === 0 && PATCH_MUTATION_TOOLS.has(toolName);

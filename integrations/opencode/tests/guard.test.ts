@@ -503,6 +503,52 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.equal(afterPack.category, 'edit');
   });
 
+  it('excludes only directories inside the repo, not build-like workspace ancestors', () => {
+    const root = '/Users/me/build/app';
+    const code = `${root}/src/main.ts`;
+    const { guard, trace } = makeGuard({}, root);
+    const read = (filePath: string) => guard.beforeTool('s1', 'read', { path: filePath });
+    const write = (filePath: string) =>
+      guard.beforeTool('s1', 'write', { path: filePath, content: 'x' });
+
+    // An ancestor named `build` must not make repo source read/write exempt.
+    const readDenied = read(code);
+    assert.equal(readDenied.action, 'deny');
+    assert.equal(readDenied.category, 'read');
+    const writeDenied = write(code);
+    assert.equal(writeDenied.action, 'deny');
+    assert.equal(writeDenied.category, 'edit');
+    const listed = guard.beforeTool('s1', 'list', { path: `${root}/src` });
+    assert.equal(listed.action, 'deny');
+    assert.equal(
+      guard.beforeTool('s1', 'grep', { pattern: 'x', path: `${root}/src` }).action,
+      'deny',
+    );
+    assert.equal(
+      guard.beforeTool('s1', 'glob', { pattern: '**/*.ts', path: `${root}/src` }).action,
+      'deny',
+    );
+
+    // Real excluded dirs inside the repo stay allowed.
+    assert.equal(read(`${root}/dist/out.js`).action, 'allow');
+    assert.equal(read(`${root}/node_modules/pkg/index.js`).action, 'allow');
+    assert.equal(write(`${root}/dist/out.js`).action, 'allow');
+
+    // Fresh guard for shell/post-pack paths (the five denials above trip auto-degrade).
+    const second = makeGuard({}, root);
+    assert.equal(second.guard.beforeTool('s1', 'bash', { command: `cat ${code}` }).action, 'deny');
+    assert.equal(
+      second.guard.beforeTool('s1', 'bash', { command: `echo x > ${code}` }).action,
+      'deny',
+    );
+
+    // After a pack, source writes in a build-rooted workspace still route to verify_patch.
+    second.trace('get_task_context', { task: 'edit main', mode: 'pack' });
+    const afterPack = second.guard.beforeTool('s1', 'write', { path: code, content: 'x' });
+    assert.equal(afterPack.action, 'deny');
+    assert.equal(afterPack.category, 'edit');
+  });
+
   it('auto-degrade also passes exploratory shell commands (trace tooling unavailable)', () => {
     const { guard } = makeGuard({ navigationMin: 1, autoDegradeDenies: 2 });
     const cmd = { command: 'cat src/app.ts' };

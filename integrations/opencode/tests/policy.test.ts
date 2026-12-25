@@ -513,6 +513,21 @@ describe('isExploratoryShell', () => {
     }
   });
 
+  it('ignores build-like ancestor segments of the workspace root', () => {
+    const root = '/Users/me/build/app';
+    assert.equal(isExploratoryShell(`cat ${root}/src/main.ts`, root), true);
+    assert.equal(classifyBash(`cat ${root}/src/main.ts`, root).violation, 'grep-cat');
+    assert.equal(classifyBash(`ls ${root}/src`, root).violation, 'ls-find');
+    assert.equal(classifyBash(`grep -rn foo ${root}/src`, root).violation, 'grep-cat');
+    assert.equal(writesSourceViaShell(`echo x > ${root}/src/main.ts`, root), true);
+    assert.equal(classifyBash(`echo x > ${root}/src/main.ts`, root).violation, 'shell-write');
+    // Directories inside the repo are still excluded.
+    assert.equal(isExploratoryShell(`cat ${root}/dist/out.js`, root), false);
+    assert.equal(classifyBash(`cat ${root}/dist/out.js`, root).violation, null);
+    assert.equal(writesSourceViaShell(`echo x > ${root}/dist/out.js`, root), false);
+    assert.equal(writesSourceViaShell(`echo x > ${root}/node_modules/x/a.js`, root), false);
+  });
+
   it('allows safe runner output piped through read filters', () => {
     for (const cmd of [
       'npx vitest run src/app.test.ts 2>&1 | tail -30',
