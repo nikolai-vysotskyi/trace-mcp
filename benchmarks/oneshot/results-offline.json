@@ -1,0 +1,472 @@
+{
+  "schema": "oneshot-offline-bench/v1",
+  "measuredAt": "2026-12-25",
+  "runner": "trace-mcp oneshot (src/oneshot, mode:pack -> mock chat completion -> verify_patch)",
+  "model": "mock-model (local OpenAI-compatible mock server; no provider call)",
+  "tokenizer": "gpt-tokenizer/o200k_base",
+  "normalization": "prompt text normalized: temp fixture root -> <ROOT>, 16-hex packId -> 0000000000000000, verify logRef -> <LOG_REF>; prompt tokens are exact o200k on normalized system+user messages; provider usage numbers are scenario fake usage and must equal runner tokens exactly",
+  "scenarios": [
+    {
+      "id": "create-complete",
+      "description": "create mode: one call emits all three new files, node --check passes, applied",
+      "task": "create a landing page for a todo app",
+      "mode": "patch",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 1,
+        "fakeUsage": {
+          "prompt": 1000,
+          "completion": 400,
+          "reasoning": 120,
+          "total": 1400
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 1,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 1,
+        "tokens": {
+          "prompt": 1000,
+          "completion": 400,
+          "reasoning": 120,
+          "total": 1400
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 660,
+          "systemTokens": 119,
+          "userTokens": 188,
+          "promptTokensO200k": 307,
+          "promptHash": "6a075b95407a78ff84b44e87cd7e846a4cdfd8f3b6b374b9f1fc36dddeec6e54",
+          "containsFeedback": false,
+          "containsRepair": false
+        }
+      ],
+      "promptHash": "bc83d4c9cbe0ab2275223fb875d5103020464bb334c73559b2729b2b0cf22eae",
+      "promptTokensO200k": 307,
+      "fixtureFiles": []
+    },
+    {
+      "id": "edit-success",
+      "description": "edit mode: smallest edits patch on an existing .js file verifies and applies",
+      "task": "fix the bug in src/app.js where the answer is wrong",
+      "mode": "patch",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 1,
+        "fakeUsage": {
+          "prompt": 600,
+          "completion": 150,
+          "reasoning": 40,
+          "total": 750
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 1,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["src/app.js"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 1,
+        "tokens": {
+          "prompt": 600,
+          "completion": 150,
+          "reasoning": 40,
+          "total": 750
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["src/app.js"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 696,
+          "systemTokens": 119,
+          "userTokens": 223,
+          "promptTokensO200k": 342,
+          "promptHash": "91c48f2824aa0402754bf4b6f7d928a40b54f2cecae0010d2d4b5f2ba448617a",
+          "containsFeedback": false,
+          "containsRepair": false
+        }
+      ],
+      "promptHash": "ac23f89339db4d9c6b0c153c91d2eef565ef07b2c73f9a7b5d6b2bc32918cade",
+      "promptTokensO200k": 342,
+      "fixtureFiles": ["src/app.js"]
+    },
+    {
+      "id": "truncated-rewrite-repair",
+      "description": "truncated pack file: files rewrite is rejected, one repair call uses edits, applied",
+      "task": "fix the bug in big.js",
+      "mode": "patch",
+      "tokenBudget": 400,
+      "scenario": {
+        "replies": 2,
+        "fakeUsage": {
+          "prompt": 1020,
+          "completion": 220,
+          "reasoning": 50,
+          "total": 1240
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 1,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["big.js"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 1,
+        "tokens": {
+          "prompt": 1020,
+          "completion": 220,
+          "reasoning": 50,
+          "total": 1240
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["big.js"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 1335,
+          "systemTokens": 119,
+          "userTokens": 431,
+          "promptTokensO200k": 550,
+          "promptHash": "2ab87ae8d384c16a33f4d5a2f46292ab10ef5e57399475be4054820b60efe39d",
+          "containsFeedback": false,
+          "containsRepair": false
+        },
+        {
+          "index": 1,
+          "systemChars": 489,
+          "userChars": 1555,
+          "systemTokens": 119,
+          "userTokens": 477,
+          "promptTokensO200k": 596,
+          "promptHash": "dcdccb592e0099ce7b105f897ee9b1496f2193cc7b617ba3fff01662e5dd4227",
+          "containsFeedback": false,
+          "containsRepair": true
+        }
+      ],
+      "promptHash": "9c8ec4208c2da17c779173a45a644ada9764567d9b196b78477ce6a228ccd947",
+      "promptTokensO200k": 1146,
+      "fixtureFiles": ["big.js"]
+    },
+    {
+      "id": "verify-retry",
+      "description": "first create patch fails node --check; compact verify feedback; second passes",
+      "task": "create a landing page for a todo app",
+      "mode": "patch",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 2,
+        "fakeUsage": {
+          "prompt": 620,
+          "completion": 170,
+          "reasoning": 22,
+          "total": 790
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 2,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 2,
+        "tokens": {
+          "prompt": 620,
+          "completion": 170,
+          "reasoning": 22,
+          "total": 790
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 660,
+          "systemTokens": 119,
+          "userTokens": 188,
+          "promptTokensO200k": 307,
+          "promptHash": "6a075b95407a78ff84b44e87cd7e846a4cdfd8f3b6b374b9f1fc36dddeec6e54",
+          "containsFeedback": false,
+          "containsRepair": false
+        },
+        {
+          "index": 1,
+          "systemChars": 489,
+          "userChars": 807,
+          "systemTokens": 119,
+          "userTokens": 223,
+          "promptTokensO200k": 342,
+          "promptHash": "e1fe69afa71bc78592e8a1a94532afaa33cf2823282fd51fe013f26e9800ea6f",
+          "containsFeedback": true,
+          "containsRepair": false
+        }
+      ],
+      "promptHash": "dc9c52581d614e674cee85ab8d85f50dc29f16fe3ff6405180a53866eea29a1a",
+      "promptTokensO200k": 649,
+      "fixtureFiles": []
+    },
+    {
+      "id": "parse-repair",
+      "description": "first reply is not JSON; one repair call with the parse error succeeds",
+      "task": "create a landing page for a todo app",
+      "mode": "patch",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 2,
+        "fakeUsage": {
+          "prompt": 410,
+          "completion": 75,
+          "reasoning": 5,
+          "total": 485
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 1,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 1,
+        "tokens": {
+          "prompt": 410,
+          "completion": 75,
+          "reasoning": 5,
+          "total": 485
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 660,
+          "systemTokens": 119,
+          "userTokens": 188,
+          "promptTokensO200k": 307,
+          "promptHash": "6a075b95407a78ff84b44e87cd7e846a4cdfd8f3b6b374b9f1fc36dddeec6e54",
+          "containsFeedback": false,
+          "containsRepair": false
+        },
+        {
+          "index": 1,
+          "systemChars": 489,
+          "userChars": 779,
+          "systemTokens": 119,
+          "userTokens": 212,
+          "promptTokensO200k": 331,
+          "promptHash": "f89b2546c0b2871c0eb635e2e11be2742aa1cd69362c9c91c6858f3a1f77ba80",
+          "containsFeedback": false,
+          "containsRepair": true
+        }
+      ],
+      "promptHash": "95e00cd2ff3988a33d3ca7618961c79fb8398c097198ca4c819dddbef9f591df",
+      "promptTokensO200k": 638,
+      "fixtureFiles": []
+    },
+    {
+      "id": "missing-new-file-retry",
+      "description": "create patch omits a new file (style.css); verify feedback; second completes it",
+      "task": "create a landing page for a todo app",
+      "mode": "patch",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 2,
+        "fakeUsage": {
+          "prompt": 820,
+          "completion": 230,
+          "reasoning": 33,
+          "total": 1050
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 2,
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"]
+        }
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 2,
+        "attempts": 2,
+        "tokens": {
+          "prompt": 820,
+          "completion": 230,
+          "reasoning": 33,
+          "total": 1050
+        },
+        "verify": {
+          "ok": true,
+          "applied": true,
+          "changedFiles": ["app.js", "index.html", "style.css"],
+          "next": "done"
+        }
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 489,
+          "userChars": 660,
+          "systemTokens": 119,
+          "userTokens": 188,
+          "promptTokensO200k": 307,
+          "promptHash": "6a075b95407a78ff84b44e87cd7e846a4cdfd8f3b6b374b9f1fc36dddeec6e54",
+          "containsFeedback": false,
+          "containsRepair": false
+        },
+        {
+          "index": 1,
+          "systemChars": 489,
+          "userChars": 722,
+          "systemTokens": 119,
+          "userTokens": 200,
+          "promptTokensO200k": 319,
+          "promptHash": "deb1a62c8ebdbede60995dc47dc1b4772e58c3e6902cd12309ff6965542df19e",
+          "containsFeedback": true,
+          "containsRepair": false
+        }
+      ],
+      "promptHash": "67874f2648d5273b26b183b856ec87c0eb1a0198266b66612a6cdecae86b4261",
+      "promptTokensO200k": 626,
+      "fixtureFiles": []
+    },
+    {
+      "id": "answer-mode",
+      "description": "answer mode: one plain-text reply, no verify, attempts stays 0",
+      "task": "explain the bug in src/app.js",
+      "mode": "answer",
+      "tokenBudget": null,
+      "scenario": {
+        "replies": 1,
+        "fakeUsage": {
+          "prompt": 700,
+          "completion": 60,
+          "reasoning": 0,
+          "total": 760
+        }
+      },
+      "expected": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 0,
+        "verify": null,
+        "answerContains": "answer should be 42"
+      },
+      "result": {
+        "ok": true,
+        "modelCalls": 1,
+        "attempts": 0,
+        "tokens": {
+          "prompt": 700,
+          "completion": 60,
+          "reasoning": 0,
+          "total": 760
+        },
+        "verify": null,
+        "answer": "The bug is in src/app.js: answer should be 42 instead of 41."
+      },
+      "requests": [
+        {
+          "index": 0,
+          "systemChars": 108,
+          "userChars": 652,
+          "systemTokens": 23,
+          "userTokens": 215,
+          "promptTokensO200k": 238,
+          "promptHash": "281119f9799dd629a7ebde7970bc85cd101da71cde06f5c69bbe697c844125fb",
+          "containsFeedback": false,
+          "containsRepair": false
+        }
+      ],
+      "promptHash": "64a8097fce756f8bac5788d3f673c150283e600ce791106b3d04df8fcf6ec1bc",
+      "promptTokensO200k": 238,
+      "fixtureFiles": ["src/app.js"]
+    }
+  ],
+  "summary": {
+    "scenarioCount": 7,
+    "totalModelCalls": 11,
+    "totalAttempts": 8,
+    "totalPromptTokensO200k": 3946,
+    "fakeUsageTotals": {
+      "prompt": 5170,
+      "completion": 1305,
+      "reasoning": 270,
+      "total": 6475
+    }
+  }
+}
