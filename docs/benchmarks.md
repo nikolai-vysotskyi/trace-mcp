@@ -40,7 +40,11 @@ The **pack** is the repo context sent to the model in one call — 16k tokens by
 
 </div>
 
-## See it yourself — Nokia 3310
+## Head to head — see it yourself
+
+{% include bench-compare.html %}
+
+### Run detail — Nokia 3310
 
 The same 198-byte Russian task and the same model (`opencode-go/deepseek-v4.1-flash#low`), with and without `trace-mcp`.
 
@@ -51,9 +55,8 @@ The same 198-byte Russian task and the same model (`opencode-go/deepseek-v4.1-fl
 | Wall time | 407.76 s | 204–519 s |
 | Files produced | one 40.8 KB `index.html` (single file; canvas/snake/SMS/ringtone keywords present) | `index.html`, `app.js`, `style.css` |
 | Checks | static eval 4/6 (the check expects 3 files and `node --check` on `app.js`) | `verify_patch` applied, `node --check` passed, static eval 6/6 on all 3 runs |
-| Demo | [Play without trace-mcp →](demos/nokia/without-trace-mcp/) | [Play r1 →](demos/nokia/with-trace-mcp-r1/) · [r2 (median, primary) →](demos/nokia/with-trace-mcp-r2/) · [r3 →](demos/nokia/with-trace-mcp-r3/) |
 
-Saved vs WITHOUT: **96.77%** (mean) / **97.40%** (median). The baseline is n=1 and `oneshot` is n=3, so read the range, not just the mean.
+Saved vs WITHOUT: **96.77%** (mean) / **97.40%** (median). The baseline is n=1 and `oneshot` is n=3, so read the range, not just the mean. Playable runs: [WITHOUT trace-mcp](demos/nokia/without-trace-mcp/) · [WITH r1](demos/nokia/with-trace-mcp-r1/) · [WITH r2 (median, primary)](demos/nokia/with-trace-mcp-r2/) · [WITH r3](demos/nokia/with-trace-mcp-r3/).
 
 ## Charts
 
