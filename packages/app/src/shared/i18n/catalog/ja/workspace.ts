@@ -91,6 +91,8 @@ export const workspace = {
   colSecurity: 'セキュリティ',
   colSecurityTip: 'OWASP の critical + high の検出',
   colActions: '操作',
+  colSelect: '選択',
+  resizeColumn: '{{column}} 列の幅を変更',
 
   openProject: '{{name}} を開く',
   reindexProject: '{{name}} を再インデックス',

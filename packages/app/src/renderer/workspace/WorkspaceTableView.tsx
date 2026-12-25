@@ -16,9 +16,12 @@
  */
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type UIEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -76,15 +79,210 @@ export function visibleRange(
   return { start, end };
 }
 
+// ── Resizable columns ────────────────────────────────────────────────────
+//
+// The table is fixed-layout: each column owns an explicit pixel width from the
+// <colgroup> below, so a long worktree path truncates inside Project instead of
+// pushing every other column — and Actions — out of the pane. The header drag
+// handle edits those widths live; a double-click (or Home) returns the column
+// to the default below. Widths persist per app install in localStorage.
+
+export type ColumnKey =
+  | 'select'
+  | 'project'
+  | 'status'
+  | 'lastIndexed'
+  | 'files'
+  | 'symbols'
+  | 'deadExports'
+  | 'untested'
+  | 'grade'
+  | 'security'
+  | 'actions';
+
+export interface ColumnSpec {
+  key: ColumnKey;
+  defaultWidth: number;
+  minWidth: number;
+  /** Upper bound as a share of the pane width, so a column can never swallow it. */
+  maxRatio: number;
+}
+
+export const COLUMN_SPECS: readonly ColumnSpec[] = [
+  { key: 'select', defaultWidth: 32, minWidth: 32, maxRatio: 0.1 },
+  { key: 'project', defaultWidth: 240, minWidth: 160, maxRatio: 0.6 },
+  { key: 'status', defaultWidth: 140, minWidth: 112, maxRatio: 0.35 },
+  { key: 'lastIndexed', defaultWidth: 156, minWidth: 132, maxRatio: 0.35 },
+  { key: 'files', defaultWidth: 84, minWidth: 64, maxRatio: 0.35 },
+  { key: 'symbols', defaultWidth: 96, minWidth: 72, maxRatio: 0.35 },
+  { key: 'deadExports', defaultWidth: 124, minWidth: 88, maxRatio: 0.35 },
+  { key: 'untested', defaultWidth: 100, minWidth: 80, maxRatio: 0.35 },
+  { key: 'grade', defaultWidth: 72, minWidth: 56, maxRatio: 0.35 },
+  { key: 'security', defaultWidth: 104, minWidth: 80, maxRatio: 0.35 },
+  { key: 'actions', defaultWidth: 112, minWidth: 104, maxRatio: 0.35 },
+];
+
+export type ColumnWidths = Record<ColumnKey, number>;
+
+export const DEFAULT_COLUMN_WIDTHS = Object.fromEntries(
+  COLUMN_SPECS.map((s) => [s.key, s.defaultWidth]),
+) as ColumnWidths;
+
+const COLUMN_SPEC_BY_KEY = Object.fromEntries(
+  COLUMN_SPECS.map((s) => [s.key, s]),
+) as Record<ColumnKey, ColumnSpec>;
+
+export const COLUMN_WIDTHS_STORAGE_KEY = 'trace.workspace.columnWidths.v1';
+export const KEYBOARD_RESIZE_STEP = 16;
+/** Minimum scrolling window that must stay visible between the pinned groups. */
+export const MIN_SCROLL_WINDOW = 160;
+
+/** The checkbox, Project and Actions columns are pinned and never scroll. */
+export const PINNED_COLUMN_KEYS = ['select', 'project', 'actions'] as const;
+const PINNED = new Set<ColumnKey>(PINNED_COLUMN_KEYS);
+
+function baseMaxWidth(spec: ColumnSpec, containerWidth: number): number {
+  if (containerWidth > 0) {
+    return Math.max(spec.minWidth, Math.round(containerWidth * spec.maxRatio));
+  }
+  return Math.max(spec.minWidth, spec.defaultWidth * 4);
+}
+
+/**
+ * Maximum width for a column: its own ratio cap, and for a pinned column the
+ * remaining pane budget after the other pinned columns and the scroll window.
+ * Pinned columns overlap each other when their sum passes the pane, so they
+ * have to be capped collectively rather than one ratio at a time.
+ */
+export function maxColumnWidth(
+  key: ColumnKey,
+  containerWidth: number,
+  widths?: Partial<ColumnWidths>,
+): number {
+  const spec = COLUMN_SPEC_BY_KEY[key];
+  const ratioMax = baseMaxWidth(spec, containerWidth);
+  if (containerWidth <= 0 || !PINNED.has(key)) return ratioMax;
+
+  const pinnedSpecs = PINNED_COLUMN_KEYS.map((k) => COLUMN_SPEC_BY_KEY[k]);
+  const pinnedMinSum = pinnedSpecs.reduce((sum, s) => sum + s.minWidth, 0);
+  const budget = Math.max(pinnedMinSum, containerWidth - MIN_SCROLL_WINDOW);
+  const otherPinned = pinnedSpecs.reduce((sum, s) => {
+    if (s.key === key) return sum;
+    const value = widths?.[s.key];
+    return (
+      sum +
+      (typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(s.minWidth, value)
+        : s.defaultWidth)
+    );
+  }, 0);
+  const pinnedMax = Math.max(spec.minWidth, budget - otherPinned);
+  return Math.min(ratioMax, pinnedMax);
+}
+
+function clampToBaseMax(key: ColumnKey, width: number, containerWidth: number): number {
+  const spec = COLUMN_SPEC_BY_KEY[key];
+  if (!Number.isFinite(width)) return spec.defaultWidth;
+  const max = baseMaxWidth(spec, containerWidth);
+  return Math.min(max, Math.max(spec.minWidth, Math.round(width)));
+}
+
+export function clampColumnWidth(
+  key: ColumnKey,
+  width: number,
+  containerWidth: number,
+  widths?: Partial<ColumnWidths>,
+): number {
+  const spec = COLUMN_SPEC_BY_KEY[key];
+  if (!Number.isFinite(width)) return spec.defaultWidth;
+  const max = maxColumnWidth(key, containerWidth, widths);
+  return Math.min(max, Math.max(spec.minWidth, Math.round(width)));
+}
+
+/**
+ * Re-clamp every column for a measured pane width. Pinned columns are reduced
+ * collectively (largest excess above minimum first) until their sum leaves at
+ * least {@link MIN_SCROLL_WINDOW} for the scrolling middle columns.
+ */
+export function clampColumnWidths(widths: ColumnWidths, containerWidth: number): ColumnWidths {
+  const next: ColumnWidths = { ...widths };
+  for (const spec of COLUMN_SPECS) {
+    next[spec.key] = clampToBaseMax(spec.key, widths[spec.key], containerWidth);
+  }
+  if (containerWidth <= 0) return next;
+
+  const pinnedSpecs = PINNED_COLUMN_KEYS.map((k) => COLUMN_SPEC_BY_KEY[k]);
+  const pinnedMinSum = pinnedSpecs.reduce((sum, s) => sum + s.minWidth, 0);
+  const budget = Math.max(pinnedMinSum, containerWidth - MIN_SCROLL_WINDOW);
+  const pinnedSum = pinnedSpecs.reduce((sum, s) => sum + next[s.key], 0);
+  let excess = pinnedSum - budget;
+  while (excess > 0) {
+    let candidate: ColumnSpec | null = null;
+    let largestAboveMin = 0;
+    for (const spec of pinnedSpecs) {
+      const aboveMin = next[spec.key] - spec.minWidth;
+      if (aboveMin > largestAboveMin) {
+        largestAboveMin = aboveMin;
+        candidate = spec;
+      }
+    }
+    if (!candidate || largestAboveMin <= 0) break;
+    const cut = Math.min(excess, largestAboveMin);
+    next[candidate.key] -= cut;
+    excess -= cut;
+  }
+  return next;
+}
+
+function sameWidths(a: ColumnWidths, b: ColumnWidths): boolean {
+  return COLUMN_SPECS.every((spec) => a[spec.key] === b[spec.key]);
+}
+
+function defaultStorage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Read persisted widths; corrupt JSON, unknown keys and unavailable storage fall back to defaults. */
+export function loadColumnWidths(storage?: Storage | null): ColumnWidths {
+  const widths: ColumnWidths = { ...DEFAULT_COLUMN_WIDTHS };
+  try {
+    const store = storage === undefined ? defaultStorage() : storage;
+    const raw = store?.getItem(COLUMN_WIDTHS_STORAGE_KEY);
+    if (!raw) return widths;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return widths;
+    const record = parsed as Partial<Record<ColumnKey, unknown>>;
+    for (const spec of COLUMN_SPECS) {
+      const value = record[spec.key];
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        widths[spec.key] = clampToBaseMax(spec.key, value, 0);
+      }
+    }
+  } catch {
+    // Sandboxed renderer, disabled storage, or corrupt JSON — keep the defaults.
+  }
+  return widths;
+}
+
+export function saveColumnWidths(widths: ColumnWidths, storage?: Storage | null): void {
+  try {
+    const store = storage === undefined ? defaultStorage() : storage;
+    store?.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify(widths));
+  } catch {
+    // Storage unavailable — resizing still works for this session.
+  }
+}
+
 // ── Frozen columns ────────────────────────────────────────────────────────
 //
 // The table is wider than the 732 px viewport of the default 960×700 window,
 // so it scrolls horizontally. Pin the identity columns (checkbox + Project) to
 // the left and Actions to the right, otherwise scrolling right hides which row
 // you are looking at and scrolling left hides Security/Actions entirely.
-
-/** Width of the select-checkbox column; the Project column is offset by it. */
-const SELECT_COL_W = 32;
 
 /**
  * The surface tokens are translucent (vibrancy), so a pinned cell painted with
@@ -127,6 +325,124 @@ function stickyCell(side: 'left' | 'right', offset: number, bg: string, seam = t
   };
 }
 
+// ── Column resize handle ──────────────────────────────────────────────────
+
+interface ColumnResizeHandleProps {
+  columnKey: ColumnKey;
+  columnLabel: string;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  /**
+   * Which edge of the column carries the handle. Trailing (right) for ordinary
+   * columns; leading (left) for the right-pinned Actions column, whose right
+   * edge is glued to the viewport. The leading edge also inverts the drag delta.
+   */
+  resizeEdge?: 'trailing' | 'leading';
+  onResize: (next: number) => void;
+  onReset: () => void;
+}
+
+/**
+ * Drag handle on a column header's moving edge. Pointer capture keeps the drag
+ * alive outside the 7px target; double-click restores the default; the arrow
+ * keys resize from the keyboard (Shift for a larger step).
+ *
+ * Every pointer/key/click path stops propagation so grabbing a header edge
+ * never also toggles the column's sort or bubbles navigation keys to the list.
+ */
+function ColumnResizeHandle({
+  columnKey,
+  columnLabel,
+  width,
+  minWidth,
+  maxWidth,
+  resizeEdge = 'trailing',
+  onResize,
+  onReset,
+}: ColumnResizeHandleProps) {
+  const { t } = useTranslation('workspace');
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const leading = resizeEdge === 'leading';
+  // Positive delta means "grow" for a trailing handle, "shrink" for a leading
+  // one (the left edge moving left widens the right-pinned column).
+  const deltaDirection = leading ? -1 : 1;
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    drag.current = { pointerId: e.pointerId, startX: e.clientX, startWidth: width };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // jsdom and older webviews do not implement pointer capture — the
+      // handle's own move/up listeners still receive events in tests.
+    }
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    const d = drag.current;
+    if (!d || !Number.isFinite(e.clientX)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onResize(d.startWidth + deltaDirection * (e.clientX - d.startX));
+  };
+
+  const endDrag = (e: ReactPointerEvent<HTMLSpanElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture?.(d.pointerId);
+    } catch {
+      // See handlePointerDown.
+    }
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
+    // Every key stays on the separator: unhandled keys (ArrowDown/Up, Enter,
+    // Tab, …) must not fall through to the scroll wrapper's row-cursor handler.
+    e.stopPropagation();
+    const step = e.shiftKey ? KEYBOARD_RESIZE_STEP * 2 : KEYBOARD_RESIZE_STEP;
+    if (e.key === 'ArrowLeft') onResize(width - deltaDirection * step);
+    else if (e.key === 'ArrowRight') onResize(width + deltaDirection * step);
+    else if (e.key === 'Home') onResize(minWidth);
+    else if (e.key === 'End') onResize(maxWidth);
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t('resizeColumn', { column: columnLabel })}
+      aria-valuenow={Math.round(width)}
+      aria-valuemin={minWidth}
+      aria-valuemax={Math.round(maxWidth)}
+      tabIndex={0}
+      data-column-resize={columnKey}
+      data-resize-edge={resizeEdge}
+      className={`ws-col-resize${leading ? ' is-leading' : ''}`}
+      style={leading ? { left: 0, right: 'auto' } : undefined}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onDoubleClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        drag.current = null;
+        onReset();
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={handleKeyDown}
+    />
+  );
+}
+
 // ── Sortable header cell ──────────────────────────────────────────────────
 
 interface ThProps {
@@ -138,25 +454,63 @@ interface ThProps {
   onSort: (key: SortKey) => void;
   align?: 'left' | 'right' | 'center';
   sticky?: CSSProperties;
+  columnKey: ColumnKey;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
+  onResize: (next: number) => void;
+  onReset: () => void;
 }
 
-function Th({ label, tooltip, sortKey, current, dir, onSort, align = 'left', sticky }: ThProps) {
+function Th({
+  label,
+  tooltip,
+  sortKey,
+  current,
+  dir,
+  onSort,
+  align = 'left',
+  sticky,
+  columnKey,
+  width,
+  minWidth,
+  maxWidth,
+  onResize,
+  onReset,
+}: ThProps) {
   const isActive = current === sortKey;
   return (
     <th
       scope="col"
       aria-sort={isActive ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-      className={`px-3 py-2 text-${align} text-[11px] font-medium cursor-pointer select-none whitespace-nowrap`}
-      style={{ color: isActive ? 'var(--accent)' : 'var(--label-secondary)', zIndex: 1, ...sticky }}
-      title={tooltip}
+      data-column={columnKey}
+      className={`relative px-3 py-2 text-${align} text-[11px] font-medium cursor-pointer select-none whitespace-nowrap`}
+      style={{
+        color: isActive ? 'var(--accent)' : 'var(--label-secondary)',
+        zIndex: 1,
+        width,
+        ...sticky,
+      }}
+      title={tooltip ?? label}
       onClick={() => onSort(sortKey)}
     >
-      {label}
-      {isActive && (
-        <span className="ml-1" aria-hidden="true" style={{ color: 'var(--accent)' }}>
-          {dir === 'asc' ? '▲' : '▼'}
-        </span>
-      )}
+      <span className="block truncate">
+        {label}
+        {isActive && (
+          <span className="ml-1" aria-hidden="true" style={{ color: 'var(--accent)' }}>
+            {dir === 'asc' ? '▲' : '▼'}
+          </span>
+        )}
+      </span>
+      <ColumnResizeHandle
+        columnKey={columnKey}
+        columnLabel={label}
+        width={width}
+        minWidth={minWidth}
+        maxWidth={maxWidth}
+        onResize={onResize}
+        onReset={onReset}
+      />
     </th>
   );
 }
@@ -186,6 +540,7 @@ function SelectAllCheckbox({
 interface RowProps {
   project: ProjectViewModel;
   label: string;
+  selectWidth: number;
   selected: boolean;
   cursored: boolean;
   canMutate: boolean;
@@ -202,6 +557,7 @@ interface RowProps {
 function Row({
   project,
   label,
+  selectWidth,
   selected,
   cursored,
   canMutate,
@@ -246,8 +602,8 @@ function Row({
       onMouseLeave={() => setHovered(false)}
     >
       <td
-        className="px-1"
-        style={{ ...stickyCell('left', 0, bg, false), width: SELECT_COL_W }}
+        className="px-1 overflow-hidden"
+        style={{ ...stickyCell('left', 0, bg, false), width: selectWidth }}
         onClick={stop}
       >
         <Checkbox
@@ -258,8 +614,8 @@ function Row({
       </td>
 
       <td
-        className="px-3 max-w-[240px]"
-        style={{ color: 'var(--label)', ...stickyCell('left', SELECT_COL_W, bg) }}
+        className="px-3 overflow-hidden"
+        style={{ color: 'var(--label)', ...stickyCell('left', selectWidth, bg) }}
       >
         <div className="truncate font-medium" title={label}>
           {label}
@@ -268,15 +624,16 @@ function Row({
         <ProjectPath root={project.root} className="text-[11px] text-[var(--label-secondary)]" />
       </td>
 
-      <td className="px-3 max-w-[200px]">
+      <td className="px-3 overflow-hidden">
         <div className="flex items-center gap-1.5">
           <StatusDot tone={dotTone} pulse={dotTone === 'green'} />
-          {/* Chinese "正常" is two characters, and auto table layout will break
-              between them the moment the column is squeezed — one glyph per
-              line, 8px tall. Nothing stops it in a language with no spaces but
-              refusing the break, which also gives the column a min-content
-              width the layout has to honour. */}
-          <span className="whitespace-nowrap" style={{ color: 'var(--label-secondary)' }}>
+          {/* Chinese "正常" is two characters, and a squeezed column will break
+              between them — one glyph per line, 8px tall. Nothing stops it in a
+              language with no spaces but refusing the break. */}
+          <span
+            className="whitespace-nowrap overflow-hidden text-ellipsis"
+            style={{ color: 'var(--label-secondary)' }}
+          >
             {statusLabel(project.displayStatus)}
           </span>
         </div>
@@ -291,7 +648,10 @@ function Row({
         />
       </td>
 
-      <td className="px-3 whitespace-nowrap" style={{ color: 'var(--label-secondary)' }}>
+      <td
+        className="px-3 whitespace-nowrap overflow-hidden text-ellipsis"
+        style={{ color: 'var(--label-secondary)' }}
+      >
         {project.lastIndexed
           ? formatDate(new Date(project.lastIndexed), {
               month: 'short',
@@ -391,12 +751,60 @@ export function WorkspaceTableView({
   const { t } = useTranslation('workspace');
   const thProps = { current: sortKey, dir: sortDir, onSort };
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [widths, setWidths] = useState<ColumnWidths>(() => loadColumnWidths());
+  const [containerW, setContainerW] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(0);
   const [edges, setEdges] = useState({ left: false, right: false });
   const [cursor, setCursor] = useState(-1);
   const [confirmRoot, setConfirmRoot] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; project: ProjectViewModel } | null>(null);
+
+  useEffect(() => {
+    saveColumnWidths(widths);
+  }, [widths]);
+
+  const totalWidth = COLUMN_SPECS.reduce((sum, spec) => sum + widths[spec.key], 0);
+
+  const setColumnWidth = (key: ColumnKey, next: number) => {
+    setWidths((prev) => {
+      const width = clampColumnWidth(
+        key,
+        next,
+        scrollRef.current?.clientWidth ?? containerW,
+        prev,
+      );
+      return prev[key] === width ? prev : { ...prev, [key]: width };
+    });
+  };
+
+  const resetColumnWidth = (key: ColumnKey) => {
+    setWidths((prev) =>
+      prev[key] === DEFAULT_COLUMN_WIDTHS[key]
+        ? prev
+        : { ...prev, [key]: DEFAULT_COLUMN_WIDTHS[key] },
+    );
+  };
+
+  const columnProps = (key: ColumnKey) => ({
+    columnKey: key,
+    width: widths[key],
+    minWidth: COLUMN_SPEC_BY_KEY[key].minWidth,
+    maxWidth: maxColumnWidth(key, containerW, widths),
+    onResize: (next: number) => setColumnWidth(key, next),
+    onReset: () => resetColumnWidth(key),
+  });
+
+  /* Re-clamp persisted/dragged widths whenever the pane is measured or
+     resized. A wide Project width is sticky-left: left alone at a narrow pane
+     it would span the viewport and push its own handle off screen. */
+  useLayoutEffect(() => {
+    if (containerW <= 0) return;
+    setWidths((prev) => {
+      const clamped = clampColumnWidths(prev, containerW);
+      return sameWidths(prev, clamped) ? prev : clamped;
+    });
+  }, [containerW]);
 
   /* Measured on mount and on every resize, not only on scroll: whether the
      table overflows is a function of the pane's width, and narrowing the window
@@ -405,21 +813,48 @@ export function WorkspaceTableView({
     const el = scrollRef.current;
     if (!el) return;
     const measure = () => {
+      const width = el.clientWidth;
+      setContainerW(width);
+      if (width > 0) {
+        setWidths((prev) => {
+          const clamped = clampColumnWidths(prev, width);
+          return sameWidths(prev, clamped) ? prev : clamped;
+        });
+      }
       setViewportH(el.clientHeight);
-      setEdges(scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth));
+      const next = scrollEdges(el.scrollLeft, el.scrollWidth, width);
+      setEdges((prev) =>
+        prev.left === next.left && prev.right === next.right ? prev : next,
+      );
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    window.addEventListener('resize', measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
   }, []);
+
+  /* Column resizing changes scrollWidth without resizing the pane or firing a
+     scroll event, so the pinned-edge shades recompute on every width change. */
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const next = scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  }, [widths, totalWidth]);
 
   const handleScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     setScrollTop(el.scrollTop);
     setViewportH(el.clientHeight);
-    setEdges(scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth));
+    const next = scrollEdges(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
     onScroll?.(el.scrollTop);
   };
 
@@ -464,6 +899,9 @@ export function WorkspaceTableView({
       }
       onScroll={handleScroll}
       onKeyDown={(e) => {
+        // A focused column resize separator owns its keys; none of them are
+        // list navigation (the separator also stops propagation itself).
+        if ((e.target as HTMLElement | null)?.closest?.('[data-column-resize]')) return;
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           moveCursor(1);
@@ -483,7 +921,20 @@ export function WorkspaceTableView({
           box-shadow on cells in the collapsed model, which is why the pinned
           seams below have declared a hairline since TRA-265 and never drawn
           one. The row hairline lives on the cells there. */}
-      <table className="ws-table w-full text-[13px]" aria-label={t('projectsGrid')}>
+      <table
+        className="ws-table text-[13px]"
+        aria-label={t('projectsGrid')}
+        style={{ tableLayout: 'fixed', width: totalWidth, minWidth: '100%' }}
+      >
+        {/* Explicit widths are what keep a long worktree name in the Project
+            cell instead of letting it squeeze the columns to its right — and
+            off the pane. Fixed layout honours them; the sum is the table's
+            minimum width, and the wrapper scrolls horizontally past it. */}
+        <colgroup>
+          {COLUMN_SPECS.map((spec) => (
+            <col key={spec.key} data-column={spec.key} style={{ width: widths[spec.key] }} />
+          ))}
+        </colgroup>
         {/* STICKY_HEADER_BG, not a bare --fill-quaternary: that token is
             translucent, so rows scrolling under a sticky header showed
             straight through the column labels. Same reason the pinned cells
@@ -491,27 +942,53 @@ export function WorkspaceTableView({
         <thead className="sticky top-0 z-10" style={{ background: STICKY_HEADER_BG }}>
           <tr>
             <th
-              className="px-1 w-8"
-              style={{ ...stickyCell('left', 0, STICKY_HEADER_BG, false), zIndex: 1 }}
+              scope="col"
+              data-column="select"
+              className="relative px-1 py-2"
+              style={{
+                ...stickyCell('left', 0, STICKY_HEADER_BG, false),
+                zIndex: 1,
+                width: widths.select,
+              }}
             >
               <SelectAllCheckbox total={projects.length} selectedCount={selected.size} onChange={onSelectAll} />
+              <ColumnResizeHandle columnLabel={t('colSelect')} {...columnProps('select')} />
             </th>
             <Th
               label={t('colProject')}
               sortKey="name"
-              sticky={stickyCell('left', SELECT_COL_W, STICKY_HEADER_BG)}
+              sticky={stickyCell('left', widths.select, STICKY_HEADER_BG)}
               {...thProps}
+              {...columnProps('project')}
             />
-            <Th label={t('colStatus')} sortKey="status" {...thProps} />
-            <Th label={t('colLastIndexed')} sortKey="lastIndexed" {...thProps} />
-            <Th label={t('colFiles')} sortKey="totalFiles" align="right" {...thProps} />
-            <Th label={t('colSymbols')} sortKey="totalSymbols" align="right" {...thProps} />
+            <Th label={t('colStatus')} sortKey="status" {...thProps} {...columnProps('status')} />
+            <Th
+              label={t('colLastIndexed')}
+              sortKey="lastIndexed"
+              {...thProps}
+              {...columnProps('lastIndexed')}
+            />
+            <Th
+              label={t('colFiles')}
+              sortKey="totalFiles"
+              align="right"
+              {...thProps}
+              {...columnProps('files')}
+            />
+            <Th
+              label={t('colSymbols')}
+              sortKey="totalSymbols"
+              align="right"
+              {...thProps}
+              {...columnProps('symbols')}
+            />
             <Th
               label={t('colDeadExports')}
               tooltip={t('colDeadExportsTip')}
               sortKey="deadExports"
               align="right"
               {...thProps}
+              {...columnProps('deadExports')}
             />
             <Th
               label={t('colUntested')}
@@ -519,6 +996,7 @@ export function WorkspaceTableView({
               sortKey="untestedSymbols"
               align="right"
               {...thProps}
+              {...columnProps('untested')}
             />
             <Th
               label={t('colGrade')}
@@ -526,6 +1004,7 @@ export function WorkspaceTableView({
               sortKey="techDebtGrade"
               align="center"
               {...thProps}
+              {...columnProps('grade')}
             />
             <Th
               label={t('colSecurity')}
@@ -533,24 +1012,33 @@ export function WorkspaceTableView({
               sortKey="securityFindings"
               align="right"
               {...thProps}
+              {...columnProps('security')}
             />
             <th
               scope="col"
-              className="px-3 py-2 text-left text-[11px] font-medium"
+              data-column="actions"
+              className="relative px-3 py-2 text-left text-[11px] font-medium whitespace-nowrap"
               style={{
                 color: 'var(--label-secondary)',
                 zIndex: 1,
+                width: widths.actions,
                 ...stickyCell('right', 0, STICKY_HEADER_BG),
               }}
+              title={t('colActions')}
             >
-              {t('colActions')}
+              <span className="block truncate">{t('colActions')}</span>
+              <ColumnResizeHandle
+                columnLabel={t('colActions')}
+                resizeEdge="leading"
+                {...columnProps('actions')}
+              />
             </th>
           </tr>
         </thead>
         <tbody>
           {padTop > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={11} style={{ height: padTop, padding: 0 }} />
+              <td colSpan={COLUMN_SPECS.length} style={{ height: padTop, padding: 0 }} />
             </tr>
           )}
           {rows.map((p, i) => (
@@ -558,6 +1046,7 @@ export function WorkspaceTableView({
               key={p.root}
               project={p}
               label={labelByRoot.get(p.root) ?? p.name}
+              selectWidth={widths.select}
               selected={selected.has(p.root)}
               cursored={start + i === cursor}
               canMutate={canMutate}
@@ -579,7 +1068,7 @@ export function WorkspaceTableView({
           ))}
           {padBottom > 0 && (
             <tr aria-hidden="true">
-              <td colSpan={11} style={{ height: padBottom, padding: 0 }} />
+              <td colSpan={COLUMN_SPECS.length} style={{ height: padBottom, padding: 0 }} />
             </tr>
           )}
         </tbody>

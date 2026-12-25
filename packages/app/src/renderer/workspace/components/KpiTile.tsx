@@ -29,11 +29,12 @@ export interface KpiTileProps {
   footnote?: string;
   tone?: KpiTone;
   /**
-   * The pane is too short or too narrow to spend 112px per tile. Collapses the
+   * The pane is too short or too narrow to spend 92px per tile. Collapses the
    * card to one 36px line — label at the leading edge, value at the trailing
-   * edge — and drops the comparison. Six full tiles are 396px tall, which at
-   * the app's 420px minimum window height leaves the toolbar and the whole
-   * project list below the window edge with nothing to scroll (TRA-325).
+   * edge — and drops the comparison. Six full tiles in the minimum window are
+   * 336px tall, which at the app's 420px minimum window height leaves the
+   * toolbar and the whole project list below the window edge with nothing to
+   * scroll (TRA-325).
    */
   dense?: boolean;
   active?: boolean;
@@ -120,14 +121,14 @@ export function KpiTile({
     'data-dense': dense ? '' : undefined,
     className: dense
       ? 'flex flex-row items-baseline justify-between gap-2 text-left transition-colors'
-      : 'flex flex-col items-start gap-1 text-left transition-colors',
+      : 'flex flex-col items-start gap-0.5 text-left transition-colors',
     style: {
       // No `flex` basis: the strip is a grid whose track count already
       // guarantees at least 132px per tile, and a flex-grow here is what let
       // a last-row tile stretch to 5.5x its siblings (TRA-467). `minWidth: 0`
       // so a long footnote sizes to its track instead of widening it.
       minWidth: 0,
-      padding: dense ? '8px 12px' : 16,
+      padding: dense ? '8px 12px' : '10px 14px',
       borderRadius: 12,
       // `background` and the hover tint live in controls.css (`[data-kpi]`):
       // an inline shorthand here would set `background-image: none` inline,
@@ -165,15 +166,15 @@ export function KpiTile({
         dense ? (
           <Skeleton width={48} height={15} radius={4} />
         ) : (
-          <Skeleton width={72} height={26} radius={6} style={{ margin: '3px 0' }} />
+          <Skeleton width={72} height={24} radius={6} style={{ margin: '2px 0' }} />
         )
       ) : (
         <span
           data-kpi-value=""
           className="tabular-nums"
           style={{
-            fontSize: dense ? 15 : 28,
-            lineHeight: dense ? '20px' : '32px',
+            fontSize: dense ? 15 : 26,
+            lineHeight: dense ? '20px' : '28px',
             fontWeight: 600,
             letterSpacing: '-0.01em',
             color: valueColor,
@@ -197,7 +198,7 @@ export function KpiTile({
           is 132–225px wide and the catalogue runs +30% longer than English in
           German and Russian, while English's own delta captions can exceed two
           lines at narrow widths. Clamping to two lines on the comparison (and one
-          line on the label) keeps TILE_H = 112 true by construction in every
+          line on the label) keeps TILE_H = 92 true by construction in every
           language at every width instead of depending on translator discipline
           (TRA-492). */}
       {dense ? null : (
