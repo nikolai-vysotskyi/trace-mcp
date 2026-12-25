@@ -47,21 +47,23 @@ describe('oneshot quality bar gating', () => {
 
   it('keeps the research-first discipline compact, generic, and complete', () => {
     const words = ONESHOT_RESEARCH_FIRST.trim().split(/\s+/).length;
-    expect(words).toBeGreaterThanOrEqual(60);
+    expect(words).toBeGreaterThanOrEqual(85);
     expect(words).toBeLessThanOrEqual(110);
     expect(ONESHOT_RESEARCH_FIRST).not.toMatch(/nokia|sms|ringtone|snake|game/i);
     for (const phrase of [
       'Research-first',
       'before coding',
-      'gather context',
-      'real-world object',
-      'do not invent it',
-      'lookup or search tool',
-      'established conventions',
+      'real product',
+      'real-world knowledge',
+      'authentic identity',
+      'default screen state',
+      'generic lookalike',
+      'established convention or closest real reference',
       'UI/UX',
       'accessibility',
       'keyboard control',
       'aria-labels',
+      'visible focus',
       'responsive',
       'SEO',
       'never ask the user questions you can answer yourself',
@@ -74,23 +76,47 @@ describe('oneshot quality bar gating', () => {
     const addedWords = `${ONESHOT_QUALITY_BAR} ${ONESHOT_RESEARCH_FIRST}`
       .trim()
       .split(/\s+/).length;
-    expect(addedWords).toBeLessThanOrEqual(200);
+    expect(addedWords).toBeLessThanOrEqual(420);
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
     const words = ONESHOT_QUALITY_BAR.trim().split(/\s+/).length;
-    expect(words).toBeGreaterThanOrEqual(100);
-    expect(words).toBeLessThanOrEqual(150);
+    expect(words).toBeGreaterThanOrEqual(280);
+    expect(words).toBeLessThanOrEqual(330);
     expect(ONESHOT_QUALITY_BAR).not.toMatch(/nokia|sms|ringtone|snake|game/i);
     for (const phrase of [
-      'visible heading',
-      'one-line lead',
-      'legend of the controls',
-      '1280x720',
-      '390 px',
+      'Quality bar (definition of done)',
+      'eyebrow',
+      'display headline',
+      'short lead',
+      'controls legend',
+      'two-column hero',
+      'focal object',
+      'about half the viewport height or taller',
+      'fixed-width text column',
+      'centred horizontally and vertically',
+      '1280x720, 1440x900 and 2560x1440',
+      'never top-anchored',
+      'empty band',
+      '55-75 characters per line',
+      'separate rows or cards',
+      'one paragraph',
+      'one neutral background family',
+      'one accent',
+      'pixel grid',
+      'integer bitmap font',
+      'integer upscaling',
+      'own home or menu screen',
+      'titled list of all its modes or features',
+      'one row highlighted',
+      'soft-key labels',
+      'not a clock, blank or single-mode screen',
+      'proportions, casing silhouette, control layout and labels',
+      'generic lookalike',
       '<button>',
       'aria-labels',
       'keyboard control',
+      'visible focus',
       'start/stop',
       'pause/restart',
       'clear/delete',
@@ -99,10 +125,45 @@ describe('oneshot quality bar gating', () => {
       'external assets',
       'CDN links',
       'TODO',
-      'silently check every item',
+      'review the page as a screenshot',
       'Keep the JSON reply format unchanged',
     ]) {
       expect(ONESHOT_QUALITY_BAR).toContain(phrase);
+    }
+  });
+
+  it('injects the measured default-screen, layout and research clauses only into gated packs', () => {
+    const gated = buildOneshotSystemPrompt(pack('create', ['index.html', 'style.css', 'app.js']));
+    for (const clause of [
+      'Research-first',
+      'own home or menu screen',
+      'a titled list of all its modes or features',
+      'one row highlighted',
+      'soft-key labels',
+      'separate rows or cards',
+      'focal object at generous scale',
+      'about half the viewport height or taller',
+      'centred horizontally and vertically',
+      '1280x720, 1440x900 and 2560x1440',
+      '55-75 characters per line',
+      'generic lookalike',
+    ]) {
+      expect(gated).toContain(clause);
+    }
+    expect(gated.startsWith(ONESHOT_SYSTEM_PROMPT)).toBe(true);
+    expect(gated.indexOf('Research-first')).toBeLessThan(
+      gated.indexOf('Quality bar (definition of done)'),
+    );
+
+    for (const p of [
+      pack('edit', ['index.html']),
+      pack('understand', ['index.html']),
+      pack('create', ['app.js', 'style.css']),
+    ]) {
+      const prompt = buildOneshotSystemPrompt(p);
+      expect(prompt).not.toContain('own home or menu screen');
+      expect(prompt).not.toContain('focal object at generous scale');
+      expect(prompt).not.toContain('Research-first');
     }
   });
 });

@@ -33,21 +33,38 @@ export const ONESHOT_SYSTEM_PROMPT =
   'that contains the change (1-5 lines) and do not touch unrelated lines.';
 
 /**
- * Compact generic definition of done for greenfield UI/page creation tasks
- * (validated on the Nokia 3310 one-shot probe: baseline-level page chrome,
- * heading/lead/legend, accessibility and feature completeness for ~190 extra
- * prompt tokens). Task-agnostic: no example app or domain wording.
+ * Compact generic definition of done for greenfield UI/page creation tasks:
+ * measured prompt text from the Nokia 3310 round-2 benchmark (`variant C`,
+ * `report_exact_next.json`, 308 words): editorial hierarchy, two-column hero
+ * with generous focal object, separate legend rows/cards, restrained palette,
+ * pixel-grid craft, explicit home/menu default screen, accessibility and
+ * feature completeness. Task-agnostic: no example app or domain wording.
  */
 export const ONESHOT_QUALITY_BAR =
-  'Quality bar (definition of done): deliver a finished, presentable page, not a bare widget. ' +
-  'The page must have a visible heading, a one-line lead, and a short on-screen legend of the controls; ' +
-  'the layout must fit a 1280x720 viewport without clipping or scrolling and stay usable at 390 px width. ' +
-  'Use real <button> elements with aria-labels, support full keyboard control, and make every requested ' +
-  'feature complete and interactive: start/stop and pause/restart where they apply, clear/delete and ' +
-  'confirmation, plus score or status feedback wherever the feature implies one. ' +
-  'Use no external assets or CDN links; leave no TODOs or placeholders. ' +
-  'Before replying, silently check every item above and fix any gap in the same response. ' +
-  'Keep the JSON reply format unchanged.';
+  'Quality bar (definition of done): deliver a finished, designed page, not a bare widget or ' +
+  'generic dashboard card. Composition: an editorial hierarchy — small uppercase eyebrow, ' +
+  'large bold display headline, short lead and short controls legend; on wide screens a ' +
+  'two-column hero with the focal object at generous scale (about half the viewport height or ' +
+  'taller) beside a fixed-width text column, the composition centred horizontally and ' +
+  'vertically so 1280x720, 1440x900 and 2560x1440 look balanced, never top-anchored with a ' +
+  'large empty band. Typography: left-align prose in a narrow column, measure about 55-75 ' +
+  'characters per line; never stretch the lead across the page. Structure: present the ' +
+  'controls legend as separate rows or cards (keycaps in a fixed label column plus one ' +
+  'sentence each), never one paragraph or a wall of inline keycaps; card-style secondary ' +
+  'panels. Craft: a restrained palette (one neutral background family, one accent), depth from ' +
+  'gradients, inner shadows and highlights, only the focal object saturated. Simulated screens ' +
+  'and pixel art: native pixel grid, integer bitmap font, integer upscaling, legible in every ' +
+  "state; open on the product's own home or menu screen — a titled list of all its modes or " +
+  'features with one row highlighted and soft-key labels — not a clock, blank or single-mode ' +
+  'screen; match the real object or interface honestly from known reference details — ' +
+  'proportions, casing silhouette, control layout and labels — never a generic lookalike. Use ' +
+  'real <button> elements with aria-labels, full keyboard control and visible focus; make ' +
+  'every requested feature complete and interactive: start/stop and pause/restart where they ' +
+  'apply, clear/delete with confirmation, plus score or status feedback wherever the feature ' +
+  'implies one. No external assets or CDN links; no TODOs or placeholders. Before replying, ' +
+  'review the page as a screenshot and fix any empty band, over-long line, paragraph legend, ' +
+  'grid-misaligned text, generic lookalike or competing accent. Keep the JSON reply format ' +
+  'unchanged.';
 
 /**
  * The quality bar is gated to greenfield page creation: only `create`-mode
@@ -61,18 +78,21 @@ export function shouldIncludeQualityBar(pack: Pick<TaskPackOutput, 'mode' | 'fil
 }
 
 /**
- * Research-first discipline for greenfield UI/page creation: gather context
- * and real-world references autonomously instead of inventing them, apply
- * established UI/UX, accessibility, responsive and SEO practice, and
- * self-check every requirement before replying. Task-agnostic and cheap
- * (~78 words); gated with the quality bar below.
+ * Research-first discipline for greenfield UI/page creation: reproduce real
+ * products/interfaces from authentic knowledge instead of inventing a generic
+ * lookalike, apply established UI/UX, accessibility, responsive and SEO
+ * practice, and self-check every requirement before replying. Task-agnostic
+ * and measured in the Nokia 3310 round-2 benchmark (`variant C`,
+ * `report_exact_next.json`, 98 words); gated with the quality bar below.
  */
 export const ONESHOT_RESEARCH_FIRST =
-  'Research-first: before coding, inspect the pack, existing patterns and gather context. ' +
-  'When a real-world object, product or well-known UI is requested and you are unsure how it ' +
-  'looks or works, do not invent it — use any lookup or search tool available, otherwise follow ' +
-  'established conventions. Apply UI/UX, accessibility (keyboard control, aria-labels), ' +
-  'responsive and SEO best practices, and never ask the user questions you can answer yourself. ' +
+  'Research-first: before coding, inspect the pack and existing patterns. When the task names ' +
+  'a real product, device, brand, place or well-known interface, reproduce its authentic ' +
+  'identity from real-world knowledge — true proportions, control layout and labels, palette, ' +
+  'typography and default screen state — instead of a generic lookalike; if a detail is ' +
+  'uncertain, follow the established convention or closest real reference rather than ' +
+  'inventing. Apply UI/UX, accessibility (keyboard control, aria-labels, visible focus), ' +
+  'responsive and SEO best practice; never ask the user questions you can answer yourself. ' +
   'Before replying, re-read every requirement, self-check your work and fix any gap.';
 
 /**
