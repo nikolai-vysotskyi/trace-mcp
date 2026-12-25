@@ -422,10 +422,10 @@ baselines are not (Codex Max 95% CI 1.4–4.7M).
 ## Reproduction
 
 The committed data and its deterministic renderer are in this repository:
-`benchmarks/oneshot-runner/results-rc8.json` (the values reported below) and
-`benchmarks/oneshot-runner/summarize.mjs`. Re-collecting a run needs a paid
+`benchmarks/oneshot/results-rc8.json` (the values reported below) and
+`benchmarks/oneshot/summarize.mjs`. Re-collecting a run needs a paid
 model API key and the external harness described in
-`benchmarks/oneshot-runner/methodology.md` — its run-driver scripts are **not**
+`benchmarks/oneshot/methodology.md` — its run-driver scripts are **not**
 in the public checkout, so the commands below are the invocation recorded in
 the benchmark artifact directory, not a scripted path you can run from a clean
 clone.
@@ -494,11 +494,11 @@ live `~/.trace`, `~/.config/opencode` or port 3741.
 All measurement artifacts are dated 25 December 2026 unless noted; each
 number on this page is taken from one of them:
 
-- **`benchmarks/oneshot-runner/results-rc8.json`** — committed structured copy
+- **`benchmarks/oneshot/results-rc8.json`** — committed structured copy
   of the official rc.8 runner results and rc.6 baselines (headline table,
   baseline comparisons, per-run records, wall times and the Zodchi comparison);
-  rendered deterministically by `benchmarks/oneshot-runner/summarize.mjs`.
-  `benchmarks/oneshot-runner/methodology.md` and `schema.md` document
+  rendered deterministically by `benchmarks/oneshot/summarize.mjs`.
+  `benchmarks/oneshot/methodology.md` and `schema.md` document
   provenance, token accounting, task definitions and the record schema. The
   per-run markdown notes the numbers were first written in
   (`nokia-runner-benchmark-rc8.md`, `nokia-oneshot-rc6.md`,
