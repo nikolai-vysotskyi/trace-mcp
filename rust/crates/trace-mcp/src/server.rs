@@ -714,7 +714,11 @@ impl Server {
                 Ok(false)
             }
             Err(err) => {
-                write_tool_error_text(&err, text_out);
+                if let Some(payload) = registered.error_payload(&self.ctx, args, &err) {
+                    write_json_payload_text(&payload, text_out);
+                } else {
+                    write_tool_error_text(&err, text_out);
+                }
                 Ok(true)
             }
         }

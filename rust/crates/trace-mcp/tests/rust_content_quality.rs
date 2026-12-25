@@ -340,7 +340,10 @@ fn search_orders_by_score_and_paginates_without_gaps() {
         "search",
         json!({"query": "nope-xyz", "mode": "get"}),
     );
-    assert_eq!(miss, json!({"mode": "get"}));
+    assert_eq!(miss["mode"], "get");
+    assert!(miss.get("item").is_none());
+    assert_eq!(miss["_meta"]["verdict"], "absent");
+    assert_eq!(miss["_meta"]["reasons"], json!(["no_match"]));
 }
 
 #[test]
@@ -740,9 +743,10 @@ fn evidence_fields_resolve_to_indexed_files_and_lines() {
         symbol["source"].as_str().unwrap(),
         lines[start - 1..end].join("\n").trim()
     );
-    // Advisory per-call metadata is dropped from the payload; the core fields
-    // above (identity, exact line range, source) are everything needed to edit.
-    assert!(symbol.get("_meta").is_none());
+    // Retrieval verdict metadata is additive; the core fields above (identity,
+    // exact line range, source) are everything needed to edit.
+    assert_eq!(symbol["_meta"]["verdict"], "found");
+    assert_eq!(symbol["_meta"]["reasons"], json!([]));
     assert!(symbol.get("_hints").is_none());
 
     // find_usages: each reference cites its file, symbol line and resolution.
@@ -1655,7 +1659,14 @@ fn error_payload(server: &Server, name: &str, args: Value) -> (String, String) {
     let object = payload
         .as_object()
         .unwrap_or_else(|| panic!("{name} error payload not an object: {text}"));
-    assert_eq!(object.len(), 1, "unexpected top-level keys: {text}");
+    let unexpected: Vec<&String> = object
+        .keys()
+        .filter(|key| key.as_str() != "error" && key.as_str() != "_meta")
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "unexpected top-level keys {unexpected:?}: {text}"
+    );
     let error = object["error"].as_object().expect("error object");
     let code = error["code"].as_str().expect("error code").to_string();
     let message = error["message"]
@@ -2238,7 +2249,10 @@ fn protocol_and_disabled_tool_errors_are_clear() {
         }
     }
     assert_eq!(entries[0]["tool"], "get_outline");
-    assert_eq!(entries[0]["result"], direct);
+    // Batch compaction drops the verdict metadata (no `_meta` in batch sub-results).
+    let mut direct_cmp = direct.clone();
+    direct_cmp.as_object_mut().unwrap().remove("_meta");
+    assert_eq!(entries[0]["result"], direct_cmp);
     assert!(entries[1]["error"]
         .as_str()
         .unwrap()

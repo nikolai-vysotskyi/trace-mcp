@@ -9,12 +9,13 @@ use serde_json::{json, Map, Value};
 
 use trace_core::{Result, TraceError};
 
+use crate::tools::verdict;
 use crate::tools::{Tool, ToolContext};
 
 use super::common::{self, strip_nulls};
 use super::resolve::{self, FlexResolution};
 
-pub const GET_SYMBOL_DESCRIPTION: &str = "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output.";
+pub const GET_SYMBOL_DESCRIPTION: &str = "Look up one symbol by symbol_id or FQN and return its source. Use instead of Read for a single function, class, or method; for multiple symbols prefer get_context_bundle. Read-only. `max_lines` caps output. `_meta.verdict` says found|absent|partial|degraded.";
 
 pub struct GetSymbolTool;
 
@@ -125,6 +126,11 @@ impl Tool for GetSymbolTool {
 
         let freshness = common::compute_file_freshness(&ctx.project_root, &file);
 
+        let mut signals = verdict::base_signals(&verdict::StoreCoverage::read(conn));
+        signals.match_count = 1;
+        signals.truncated = truncated;
+        signals.stale = Some(freshness != "fresh");
+
         let mut payload = Map::new();
         payload.insert("symbol_id".into(), json!(symbol.symbol_id));
         payload.insert("name".into(), json!(symbol.name));
@@ -143,8 +149,35 @@ impl Tool for GetSymbolTool {
             payload.insert("git_mismatch".into(), json!(true));
         }
         payload.insert("_freshness".into(), json!(freshness));
+        verdict::apply_verdict(&mut payload, &signals, false);
 
         Ok(strip_nulls(Value::Object(payload)))
+    }
+
+    fn error_payload(&self, ctx: &ToolContext, args: &Value, err: &TraceError) -> Option<Value> {
+        if !err.is_not_found() {
+            return None;
+        }
+        let args = args.as_object()?;
+        let input = args
+            .get("symbol_id")
+            .or_else(|| args.get("fqn"))
+            .and_then(Value::as_str)?;
+        let raw_file = if let Some((file, _)) = input.split_once("::") {
+            Some(file.to_string())
+        } else if input.contains('/') || input.contains('\\') {
+            Some(input.to_string())
+        } else {
+            None
+        };
+        let conn = ctx.store.connection();
+        let ambiguous = matches!(
+            resolve::resolve_symbol_flexible(conn, Some(&ctx.project_root), input),
+            Ok(FlexResolution::Ambiguous { .. })
+        );
+        let signals =
+            verdict::lookup_error_signals(conn, &ctx.project_root, ambiguous, raw_file.as_deref());
+        Some(verdict::error_payload(err, &signals))
     }
 }
 

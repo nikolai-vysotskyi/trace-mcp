@@ -30,6 +30,12 @@ import {
   type SearchItemFull,
 } from '../../_common/detail-level.js';
 import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
+import {
+  baseSignals,
+  coverageFromStats,
+  mergeVerdictMeta,
+  readStoreCoverage,
+} from '../../_common/result-verdict.js';
 import { createSearchToolRetriever } from '../../../retrieval/retrievers/search-tool-retriever.js';
 import { runRetriever } from '../../../retrieval/types.js';
 import { SEARCH_MODE_NAMES } from '../../../retrieval/modes/registry.js';
@@ -48,7 +54,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
 
   server.tool(
     'search',
-    'Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: "toon"` supported.',
+    'Search symbols by name, kind, or text. Use instead of Grep for functions, classes, methods; for raw text use search_text, for symbol references use find_usages. Read-only. `fusion=true` ranks best; `implements`/`extends` filter; `output_format: "toon"` supported. `_meta.verdict` says found|absent|partial|degraded.',
     {
       query: z.string().min(1).max(500).describe('Search query'),
       kind: z
@@ -181,13 +187,22 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
             isError: true,
           };
         }
+        const namedCoverage = readStoreCoverage(store);
+        const namedSignals = baseSignals(namedCoverage, {
+          matchCount: result.items.length,
+          truncated: result.total > result.items.length,
+          stale: null,
+        });
+        const namedPayload: Record<string, unknown> = {
+          retriever: result.mode,
+          items: result.items,
+          total: result.total,
+        };
+        namedPayload._meta = mergeVerdictMeta(namedPayload._meta, namedSignals, {
+          minimal: isMinimal(detail_level),
+        });
         return {
-          content: [
-            {
-              type: 'text',
-              text: encode({ retriever: result.mode, items: result.items, total: result.total }),
-            },
-          ],
+          content: [{ type: 'text', text: encode(namedPayload) }],
         };
       }
 
@@ -205,17 +220,21 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
           filePattern: file_pattern,
           maxResults: limit ?? 20,
         });
+        const fallbackSignals = baseSignals(coverageFromStats(store, stats), {
+          matchCount: fbResult.matches.length,
+          fallbackScan: true,
+          stale: null,
+        });
+        const fallbackPayload: Record<string, unknown> = {
+          ...fbResult,
+          search_mode: 'zero_index_fallback',
+          _hint: emptyIndexHint(projectRoot, 'full symbol search'),
+        };
+        fallbackPayload._meta = mergeVerdictMeta(fallbackPayload._meta, fallbackSignals, {
+          minimal: isMinimal(detail_level),
+        });
         return {
-          content: [
-            {
-              type: 'text',
-              text: encode({
-                ...fbResult,
-                search_mode: 'zero_index_fallback',
-                _hint: emptyIndexHint(projectRoot, 'full symbol search'),
-              }),
-            },
-          ],
+          content: [{ type: 'text', text: encode(fallbackPayload) }],
         };
       }
 
@@ -276,10 +295,18 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
 
       // ─── get mode: exact lookup, no search ─────────────────────
       if (retrieverResult.kind === 'get') {
-        const payload = {
+        const item = retrieverResult.payload.item;
+        const payload: Record<string, unknown> = {
           mode: 'get' as const,
-          item: retrieverResult.payload.item,
+          item,
         };
+        const getSignals = baseSignals(coverageFromStats(store, stats), {
+          matchCount: item != null ? 1 : 0,
+          stale: null,
+        });
+        payload._meta = mergeVerdictMeta(payload._meta, getSignals, {
+          minimal: isMinimal(detail_level),
+        });
         return { content: [{ type: 'text', text: encode(payload) }] };
       }
 
@@ -415,6 +442,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
         }
       }
 
+      let responseStale: boolean | null = null;
       // Attach per-item freshness + summary + retrieval confidence in _meta
       if (Array.isArray(response.items) && response.items.length > 0) {
         const items = response.items as Array<{
@@ -444,6 +472,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
           enriched.summary.repo_is_stale =
             enriched.summary.repo_is_stale || repoFreshness.repo_is_stale;
         }
+        responseStale = enriched.summary.repo_is_stale;
         const top = enriched.items[0];
         const confidence = computeRetrievalConfidence({
           scores: enriched.items.map((i) => Number(i.score ?? 0)),
@@ -460,7 +489,28 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
             ? { confidence: confidence.confidence, confidence_signals: confidence.signals }
             : {}),
         };
+      } else {
+        // Zero-item path: repo-level staleness still matters to the verdict so
+        // an empty result on a stale index is not reported as confidently absent.
+        const repoFreshness = computeRepoFreshness(projectRoot, store);
+        responseStale = repoFreshness ? repoFreshness.repo_is_stale : null;
       }
+      // Uniform retrieval verdict (P0.4): verdict + reasons (+ coverage unless minimal).
+      const responseItems = Array.isArray(response.items) ? (response.items as unknown[]) : [];
+      const responseTotal =
+        typeof response.total === 'number' ? response.total : responseItems.length;
+      const responseOffset = offset ?? 0;
+      const fallbackTextUsed =
+        Array.isArray(response.fallback_text_matches) && response.fallback_text_matches.length > 0;
+      const verdictSignals = baseSignals(coverageFromStats(store, stats), {
+        matchCount: responseItems.length,
+        truncated: responseTotal > responseOffset + responseItems.length,
+        stale: responseStale,
+        fallbackScan: fallbackTextUsed,
+      });
+      response._meta = mergeVerdictMeta(response._meta, verdictSignals, {
+        minimal: isMinimal(detail_level),
+      });
       return { content: [{ type: 'text', text: encode(response) }] };
     },
   );

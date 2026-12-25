@@ -23,12 +23,19 @@
       "top1_strength": 1.0,
       "top_gap": 0.104
     },
+    "coverage": {
+      "indexed_files": 4,
+      "indexed_symbols": 20,
+      "stale": false
+    },
     "freshness": {
       "edited_uncommitted": 0,
       "fresh": 4,
       "repo_is_stale": false,
       "stale_index": 0
-    }
+    },
+    "reasons": [],
+    "verdict": "found"
   },
   "buckets": {
     "high": [

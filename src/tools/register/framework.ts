@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { optionalNonEmptyString } from './_zod-helpers.js';
 import { formatToolError } from '../../errors.js';
-import { enrichItemsWithFreshness } from '../../scoring/freshness.js';
+import { computeRepoFreshness, enrichItemsWithFreshness } from '../../scoring/freshness.js';
 import { computeRetrievalConfidence } from '../../scoring/retrieval-confidence.js';
 import type { ServerContext } from '../../server/types.js';
 import { getModuleGraph } from '../analysis/module-graph.js';
@@ -23,13 +23,20 @@ import { getTestsFor } from '../framework/tests.js';
 import { CALL_GRAPH_METHODOLOGY } from '../shared/confidence.js';
 import { buildNegativeEvidence } from '../shared/evidence.js';
 import { probeSymbolName } from '../shared/evidence-text-probe.js';
-import { buildEmptyResultNote } from '../shared/empty-note.js';
+import { buildEmptyResultCaveat, buildEmptyResultNote } from '../shared/empty-note.js';
 import {
   compactUsageRefs,
   DetailLevelSchema,
   isMinimal,
   type UsageRefFull,
 } from '../_common/detail-level.js';
+import {
+  baseSignals,
+  coverageFromStats,
+  lookupErrorSignals,
+  mergeVerdictMeta,
+  readStoreCoverage,
+} from '../_common/result-verdict.js';
 
 export function registerFrameworkTools(server: McpServer, ctx: ServerContext): void {
   const { store, projectRoot, guardPath, j, jh, has } = ctx;
@@ -265,7 +272,7 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
 
   server.tool(
     'find_usages',
-    'Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only.',
+    'Find all references to a symbol or file (imports, calls, renders, dispatches). Use instead of Grep for semantic usages; for raw text use search_text, for a call graph use get_call_graph. Phantom text_matched edges are dropped by default; `include_ambiguous_text_matched: true` keeps them. Read-only. `_meta.verdict` says found|absent|partial|degraded.',
     {
       symbol_id: optionalNonEmptyString(512).describe('Symbol ID to find references for'),
       fqn: optionalNonEmptyString(512).describe('Fully qualified name to find references for'),
@@ -298,8 +305,18 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
         limit,
       });
       if (result.isErr()) {
+        const targetInput = symbol_id ?? fqn;
+        const sep = targetInput?.indexOf('::') ?? -1;
+        const rawFile = file_path ?? (sep >= 0 ? targetInput!.slice(0, sep) : null);
+        const errorSignals = lookupErrorSignals(store, projectRoot, { rawFile });
+        const errorPayload: Record<string, unknown> = {
+          ...(formatToolError(result.error) as Record<string, unknown>),
+        };
+        errorPayload._meta = mergeVerdictMeta(errorPayload._meta, errorSignals, {
+          minimal: isMinimal(detail_level),
+        });
         return {
-          content: [{ type: 'text', text: j(formatToolError(result.error)) }],
+          content: [{ type: 'text', text: j(errorPayload) }],
           isError: true,
         };
       }
@@ -314,32 +331,60 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
         const anchor = symbol_id ?? fqn ?? file_path;
         const sym = symbol_id ? store.getSymbolBySymbolId(symbol_id) : undefined;
         const probe = probeSymbolName(store, projectRoot, anchor);
-        const note = buildEmptyResultNote(
+        const caveat = buildEmptyResultCaveat(
           store,
           projectRoot,
           result.value.target.file ?? file_path,
         );
+        const evidence = buildNegativeEvidence({
+          indexedFiles: stats.totalFiles,
+          indexedSymbols: stats.totalSymbols,
+          toolName: 'find_usages',
+          verdict: 'indexed_no_edges',
+          symbol: anchor,
+          symbolKind: sym?.kind,
+          textOccurrences: probe.occurrences,
+        });
         const enriched = {
           ...result.value,
-          evidence: buildNegativeEvidence({
-            indexedFiles: stats.totalFiles,
-            indexedSymbols: stats.totalSymbols,
-            toolName: 'find_usages',
-            verdict: 'indexed_no_edges',
-            symbol: anchor,
-            symbolKind: sym?.kind,
-            textOccurrences: probe.occurrences,
-          }),
-          ...(note ? { empty_result_note: note } : {}),
+          evidence,
+          ...(caveat ? { empty_result_note: caveat.note } : {}),
         };
-        return { content: [{ type: 'text', text: jh('find_usages', enriched) }] };
+        const repoFreshness = computeRepoFreshness(projectRoot, store);
+        const zeroSignals = baseSignals(coverageFromStats(store, stats), {
+          matchCount: 0,
+          notIndexed: caveat?.reason === 'not_indexed',
+          stale: caveat?.reason === 'index_stale' ? true : (repoFreshness?.repo_is_stale ?? null),
+          edgeCaveat:
+            caveat &&
+            (caveat.reason === 'no_call_edges' ||
+              caveat.reason === 'sparse_call_edges' ||
+              caveat.reason === 'low_edge_resolution')
+              ? caveat.reason
+              : null,
+          resolverGap: evidence.verdict === 'resolver_gap_suspected',
+        });
+        const zeroPayload: Record<string, unknown> = { ...enriched };
+        zeroPayload._meta = mergeVerdictMeta(zeroPayload._meta, zeroSignals, {
+          minimal: isMinimal(detail_level),
+        });
+        return {
+          content: [{ type: 'text', text: jh('find_usages', zeroPayload) }],
+        };
       }
+      const usageCoverage = readStoreCoverage(store);
       if (isMinimal(detail_level)) {
-        const minimal = {
+        const minimalSignals = baseSignals(usageCoverage, {
+          matchCount: result.value.references.length,
+          truncated: !!result.value.truncated || !!result.value._budget_exceeded,
+          stale: null,
+        });
+        const minimal: Record<string, unknown> = {
           ...result.value,
           references: compactUsageRefs(result.value.references as unknown as UsageRefFull[]),
           detail_level: 'minimal' as const,
         };
+        minimal._meta = mergeVerdictMeta(minimal._meta, minimalSignals, { minimal: true });
         return { content: [{ type: 'text', text: jh('find_usages', minimal) }] };
       }
       const freshened = enrichItemsWithFreshness(store, projectRoot, result.value.references);
@@ -348,7 +393,12 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
         scores: freshened.items.map(() => 1),
         freshnessSummary: freshened.summary,
       });
-      const withFreshness = {
+      const usageSignals = baseSignals(usageCoverage, {
+        matchCount: freshened.items.length,
+        truncated: !!result.value.truncated || !!result.value._budget_exceeded,
+        stale: freshened.summary.repo_is_stale,
+      });
+      const withFreshness: Record<string, unknown> = {
         ...result.value,
         references: freshened.items,
         _meta: {
@@ -358,6 +408,7 @@ export function registerFrameworkTools(server: McpServer, ctx: ServerContext): v
             : {}),
         },
       };
+      withFreshness._meta = mergeVerdictMeta(withFreshness._meta, usageSignals);
       return { content: [{ type: 'text', text: jh('find_usages', withFreshness) }] };
     },
   );

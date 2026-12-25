@@ -338,9 +338,18 @@
             "lineEnd": 61
           }
         ],
-        "_freshness": "fresh"
+        "_freshness": "fresh",
+        "_meta": {
+          "verdict": "found",
+          "reasons": [],
+          "coverage": {
+            "indexed_files": 8,
+            "indexed_symbols": 42,
+            "stale": false
+          }
+        }
       },
-      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,\"function createAuthService(): AuthService\",59,61\n_freshness: fresh"
+      "toon": "path: src/auth.ts\nlanguage: typescript\nsymbols[13]{symbolId,name,kind,signature,lineStart,lineEnd}:\n  \"src/auth.ts::User#interface\",User,interface,interface User,5,9\n  \"src/auth.ts::UserId#type\",UserId,type,type UserId = string,11,11\n  \"src/auth.ts::Role#enum\",Role,enum,enum Role,13,16\n  \"src/auth.ts::MAX_ATTEMPTS#variable\",MAX_ATTEMPTS,variable,const MAX_ATTEMPTS = 5,18,18\n  \"src/auth.ts::AuthService#class\",AuthService,class,class AuthService implements TokenSource,23,51\n  \"src/auth.ts::AuthService::login#method\",login,method,\"async login(email: string, password: string): Promise<User | null>\",26,34\n  \"src/auth.ts::AuthService::logout#method\",logout,method,\"logout(userId: UserId): void\",36,38\n  \"src/auth.ts::AuthService::findUser#method\",findUser,method,\"private async findUser(email: string): Promise<User | null>\",40,42\n  \"src/auth.ts::AuthService::checkPassword#method\",checkPassword,method,\"private checkPassword(user: User, password: string): boolean\",44,46\n  \"src/auth.ts::AuthService::clearSession#method\",clearSession,method,\"private clearSession(userId: UserId): void\",48,50\n  \"src/auth.ts::normalizeEmail#function\",normalizeEmail,function,\"function normalizeEmail(email: string): string\",53,55\n  \"src/auth.ts::verify#function\",verify,function,\"const verify = (token: string): boolean => verifyToken(token)\",57,57\n  \"src/auth.ts::createAuthService#function\",createAuthService,function,\"function createAuthService(): AuthService\",59,61\n_freshness: fresh\n_meta:\n  verdict: found\n  reasons: []\n  coverage:\n    indexed_files: 8\n    indexed_symbols: 42\n    stale: false"
     },
     {
       "name": "search_login",
@@ -374,10 +383,17 @@
             "top_gap": 1.0,
             "identity_match": 1.0,
             "freshness": 1.0
+          },
+          "verdict": "found",
+          "reasons": [],
+          "coverage": {
+            "indexed_files": 8,
+            "indexed_symbols": 42,
+            "stale": false
           }
         }
       },
-      "toon": "items[1]{symbol_id,name,kind,fqn,signature,file,line,score,_freshness}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",src/auth.ts,26,0.886,fresh\ntotal: 1\nsearch_mode: fts\nmode: single\n_meta:\n  freshness:\n    fresh: 1\n    edited_uncommitted: 0\n    stale_index: 0\n    repo_is_stale: false\n  confidence: 1\n  confidence_signals:\n    top1_strength: 1\n    top_gap: 1\n    identity_match: 1\n    freshness: 1"
+      "toon": "items[1]{symbol_id,name,kind,fqn,signature,file,line,score,_freshness}:\n  \"src/auth.ts::AuthService::login#method\",login,method,AuthService.login,\"async login(email: string, password: string): Promise<User | null>\",src/auth.ts,26,0.886,fresh\ntotal: 1\nsearch_mode: fts\nmode: single\n_meta:\n  freshness:\n    fresh: 1\n    edited_uncommitted: 0\n    stale_index: 0\n    repo_is_stale: false\n  confidence: 1\n  confidence_signals:\n    top1_strength: 1\n    top_gap: 1\n    identity_match: 1\n    freshness: 1\n  verdict: found\n  reasons: []\n  coverage:\n    indexed_files: 8\n    indexed_symbols: 42\n    stale: false"
     }
   ]
 }

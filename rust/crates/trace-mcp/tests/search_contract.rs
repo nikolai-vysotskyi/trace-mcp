@@ -184,12 +184,15 @@ fn get_mode_matches_contract_snapshot_and_path_auto_selection() {
     assert_eq!(auto["mode"], "get");
     assert!(auto["item"].is_object());
 
-    // Unknown exact lookup yields `{mode:"get"}` after null stripping.
+    // Unknown exact lookup yields `{mode:"get"}` + verdict metadata.
     let missing = assert_ok(
         &server,
         json!({ "query": "does/not/exist.ts", "mode": "get" }),
     );
-    assert_eq!(missing, json!({ "mode": "get" }));
+    assert_eq!(missing["mode"], "get");
+    assert!(missing.get("item").is_none());
+    assert_eq!(missing["_meta"]["verdict"], "absent");
+    assert_eq!(missing["_meta"]["reasons"], json!(["no_match"]));
 }
 
 #[test]

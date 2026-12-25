@@ -63,6 +63,7 @@ pub mod family_analysis;
 pub mod family_core;
 pub mod navigation;
 pub mod search;
+pub(crate) mod verdict;
 pub use search::SearchTool;
 pub mod verify_patch;
 
@@ -98,6 +99,12 @@ pub trait Tool: Send + Sync {
         None
     }
     fn call(&self, ctx: &ToolContext, args: &Value) -> Result<Value>;
+    /// Optional error payload for a failed `call`. Tools that publish a
+    /// retrieval verdict return the same `{"error":{"code","message"}}` body
+    /// plus `_meta` here; returning `None` keeps the default error text path.
+    fn error_payload(&self, _ctx: &ToolContext, _args: &Value, _err: &TraceError) -> Option<Value> {
+        None
+    }
     /// Whether `output_format: "toon"` is encoded by the server for this tool.
     fn supports_toon(&self) -> bool {
         false
@@ -192,6 +199,16 @@ impl RegisteredTool {
     /// `args` shape and looked this entry up).
     pub(crate) fn call_tool(&self, ctx: &ToolContext, args: &Value) -> Result<Value> {
         self.tool.call(ctx, args)
+    }
+
+    /// Optional verdict-bearing error payload for a failed call.
+    pub(crate) fn error_payload(
+        &self,
+        ctx: &ToolContext,
+        args: &Value,
+        err: &TraceError,
+    ) -> Option<Value> {
+        self.tool.error_payload(ctx, args, err)
     }
 
     /// `load_tools` entry in its response `tools` array (`input_schema` is

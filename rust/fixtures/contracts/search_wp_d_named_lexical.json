@@ -15,6 +15,14 @@
       "why": "Get the symbol + its imports in one call"
     }
   ],
+  "_meta": {
+    "coverage": {
+      "indexed_files": 4,
+      "indexed_symbols": 20
+    },
+    "reasons": [],
+    "verdict": "found"
+  },
   "items": [
     {
       "file": "src/auth.ts",

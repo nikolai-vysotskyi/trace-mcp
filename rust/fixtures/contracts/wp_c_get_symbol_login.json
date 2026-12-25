@@ -1,5 +1,14 @@
 {
   "_freshness": "fresh",
+  "_meta": {
+    "coverage": {
+      "indexed_files": 6,
+      "indexed_symbols": 25,
+      "stale": false
+    },
+    "reasons": [],
+    "verdict": "found"
+  },
   "file": "src/auth.ts",
   "fqn": "AuthService.login",
   "kind": "method",

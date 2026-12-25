@@ -8,12 +8,13 @@ use tree_sitter::{Node, Parser, Tree};
 
 use trace_core::{FileRow, Result, TraceError};
 
+use crate::tools::verdict;
 use crate::tools::{Tool, ToolContext};
 
 use super::common::{self, strip_nulls};
 use super::resolve;
 
-pub const GET_OUTLINE_DESCRIPTION: &str = "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported.";
+pub const GET_OUTLINE_DESCRIPTION: &str = "Signatures for every symbol in a file — cheaper than Read before editing. Follow up with get_symbol for the source of one symbol; `nested: true` expands large top-level symbols into inner declarations (max depth 3). Read-only. `detail_level` and `output_format: \"toon\"` supported. `_meta.verdict` says found|absent|partial|degraded.";
 
 const MAX_NESTING_DEPTH: usize = 3;
 const TS_FUNCTION_NODE_TYPES: &[&str] = &[
@@ -180,14 +181,34 @@ impl Tool for GetOutlineTool {
         payload.insert("language".into(), json!(file.language));
         payload.insert("symbols".into(), symbols_json);
 
+        let freshness = common::compute_file_freshness(&ctx.project_root, &file);
         if minimal {
             payload.insert("detail_level".into(), json!("minimal"));
         } else {
-            let level = common::compute_file_freshness(&ctx.project_root, &file);
-            payload.insert("_freshness".into(), json!(level));
+            payload.insert("_freshness".into(), json!(freshness));
         }
 
+        let unsupported_language = symbols.is_empty()
+            && (file.language.is_none()
+                || !trace_parse::ParserRegistry::new().supports(&file.path));
+        let mut signals = verdict::base_signals(&verdict::StoreCoverage::read(conn));
+        signals.match_count = symbols.len();
+        signals.stale = Some(freshness != "fresh");
+        signals.unsupported_language = unsupported_language;
+        verdict::apply_verdict(&mut payload, &signals, minimal);
+
         Ok(strip_nulls(Value::Object(payload)))
+    }
+
+    fn error_payload(&self, ctx: &ToolContext, args: &Value, err: &TraceError) -> Option<Value> {
+        if !err.is_not_found() {
+            return None;
+        }
+        let args = args.as_object()?;
+        let raw_file = args.get("path").and_then(Value::as_str);
+        let conn = ctx.store.connection();
+        let signals = verdict::lookup_error_signals(conn, &ctx.project_root, false, raw_file);
+        Some(verdict::error_payload(err, &signals))
     }
 }
 

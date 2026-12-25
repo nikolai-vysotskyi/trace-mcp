@@ -154,7 +154,7 @@
       "verify_patch"
     ],
     "schema_diff_count": 11,
-    "value_diff_count": 2,
+    "value_diff_count": 6,
     "diff_paths": [
       "added:/tools/get_component_tree",
       "added:/tools/get_context_bundle/tool/inputSchema/properties/focus",
@@ -167,8 +167,12 @@
       "added:/tools/get_task_context/tool/inputSchema/properties/files",
       "added:/tools/get_task_context/tool/inputSchema/properties/mode",
       "added:/tools/verify_patch",
+      "changed:/tools/find_usages/tool/description",
+      "changed:/tools/get_outline/tool/description",
+      "changed:/tools/get_symbol/tool/description",
       "changed:/tools/get_task_context/tool/description",
-      "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description"
+      "changed:/tools/get_task_context/tool/inputSchema/properties/token_budget/description",
+      "changed:/tools/search/tool/description"
     ]
   },
   "exchanges": [
