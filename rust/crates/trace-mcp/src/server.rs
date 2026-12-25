@@ -710,9 +710,30 @@ impl Server {
                     text_out.push_str(&raw);
                     return Ok(false);
                 }
-                let wants_toon = args.get("output_format").and_then(Value::as_str) == Some("toon");
-                if wants_toon && registered.supports_toon_flag() {
-                    crate::toon::encode_into(&payload, text_out);
+                let output_format = args.get("output_format").and_then(Value::as_str);
+                let toon_flag = output_format == Some("toon") || output_format == Some("auto");
+                if toon_flag && registered.supports_toon_flag() {
+                    if output_format == Some("auto") {
+                        // TS `encodeResponseWithFormat`: emit TOON only when its
+                        // UTF-8 byte length is at most 85% of the JSON text
+                        // (integer comparison keeps the boundary deterministic).
+                        let toon_payload = registered.auto_toon_payload(&payload);
+                        let mut toon_text = String::new();
+                        crate::toon::encode_into(
+                            toon_payload.as_ref().unwrap_or(&payload),
+                            &mut toon_text,
+                        );
+                        let mut json_text = String::new();
+                        write_json_payload_text(&payload, &mut json_text);
+                        let json_bytes = json_text.len();
+                        if json_bytes > 0 && toon_text.len() * 100 <= json_bytes * 85 {
+                            text_out.push_str(&toon_text);
+                        } else {
+                            text_out.push_str(&json_text);
+                        }
+                    } else {
+                        crate::toon::encode_into(&payload, text_out);
+                    }
                 } else {
                     write_json_payload_text(&payload, text_out);
                 }

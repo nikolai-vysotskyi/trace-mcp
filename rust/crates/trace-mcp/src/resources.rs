@@ -7,9 +7,9 @@
 //! `src/tools/register/session.ts` and `src/tools/register/state.ts`.
 //! Payload builders use the slice's available tables (`files`, `symbols`,
 //! `edges`, `nodes`, `routes`, `components`, `migrations`, `orm_models`,
-//! `communities`, `community_members`); analyses that belong to later work
-//! packages (dead-code scanning, communities, git churn) return the same
-//! empty-but-valid shapes TS returns on a fresh index. See
+//! `communities`, `community_members`); `project://dead-code` and
+//! `project://untested` run the real analyses, while unported summaries keep
+//! the same empty-but-valid shapes TS returns on a fresh index. See
 //! `docs/rust-wp-g.md` for the documented gaps.
 
 use std::collections::{HashMap, HashSet};
@@ -144,17 +144,9 @@ pub fn read_resource(
             "project://communities" => resource_payload_text(&project_communities(store)?)?,
             "project://insights" => resource_payload_text(&project_insights(store, now)?)?,
             "project://dead-code" => {
-                static CACHE: OnceLock<String> = OnceLock::new();
-                CACHE
-                    .get_or_init(|| serde_json::to_string(&project_dead_code()).unwrap_or_default())
-                    .clone()
+                resource_payload_text(&project_dead_code(store, project_root)?)?
             }
-            "project://untested" => {
-                static CACHE: OnceLock<String> = OnceLock::new();
-                CACHE
-                    .get_or_init(|| serde_json::to_string(&project_untested()).unwrap_or_default())
-                    .clone()
-            }
+            "project://untested" => resource_payload_text(&project_untested(store)?)?,
             "project://surprises" => {
                 static CACHE: OnceLock<String> = OnceLock::new();
                 CACHE
@@ -1043,51 +1035,30 @@ fn render_insights_markdown(
 
 // ── Dead code / untested / surprises ─────────────────────────────────────
 
-/// `project://dead-code` payload. Multi-signal dead-code analysis is not
-/// ported yet; the response keeps the TS methodology block and empty result.
-pub fn project_dead_code() -> Value {
-    json!({
-        "dead_symbols": [],
-        "total_exports": 0,
-        "total_dead": 0,
-        "threshold": 0.5,
-        "_methodology": {
-            "algorithm": "multi_signal_export_analysis",
-            "signals": [
-                "import_graph: symbol name absent from all import specifiers across the project",
-                "call_graph: symbol node has no incoming calls/references edges",
-                "barrel_exports: symbol name not re-exported from any barrel file (index.ts, __init__.py, mod.rs)",
-                "intra_file_usage: symbol name not referenced elsewhere in its own file (word-boundary match outside the declaration range)",
-                "entry_point_multiplier: post-hoc downgrade in [0.3, 1.0] for symbols matching a known framework entry-point file pattern or name (vscode activate, React App, Next.js route loader, package.json bin/main targets, ...)"
-            ],
-            "confidence_formula": "(signals_fired / signals_evaluated) * entry_point_multiplier — signals_evaluated = 4 when the symbol file is readable for intra_file_usage, else 3 (1=low, 2=medium, 3+=multi_signal)",
-            "limitations": [
-                "dynamic dispatch and reflection are not tracked",
-                "framework-aware filter drops symbols carrying stereotype decorators (@Controller, @Service, @Injectable, etc.) — see _warnings for the count and FRAMEWORK_ENTRY_POINT_DECORATORS for the full list",
-                "file-system routing (Next.js pages, Nuxt) is not traced, but matching files get a confidence multiplier <1.0 instead of being hard-skipped",
-                "string-based references (e.g. dynamic imports with computed paths) are missed",
-                "methods are excluded — only top-level exports are evaluated",
-                "import_graph signal is blind for Go, Ruby, PHP, Rust, C, C++ and other languages that emit import edges without named specifiers — see _warnings for affected languages",
-                "intra_file_usage signal only runs when projectRoot is provided and the file is under 2 MB; otherwise the symbol falls through to edge-only evidence"
-            ]
-        }
-    })
+/// `project://dead-code` payload: real multi-signal dead-code detection
+/// (threshold 0.5, top 50), matching TS `getDeadCodeV2` as the resource calls it.
+pub fn project_dead_code(store: &Store, project_root: &Path) -> Result<Value> {
+    crate::tools::family_core::dead_code::resource_dead_code(store, project_root)
 }
 
-/// `project://untested` payload (export analysis not ported; empty TS shape).
-pub fn project_untested() -> Value {
-    json!({
-        "exports": {
-            "dead_exports": [],
-            "total_exports": 0,
-            "total_dead": 0,
-        },
+/// `project://untested` payload: `{ exports: getDeadExports(store),
+/// untested: getUntestedExports(store) }`, serialized through TS `j()` (which
+/// drops null-valued keys such as absent `file_pattern`/`line`/`signature`).
+pub fn project_untested(store: &Store) -> Result<Value> {
+    use crate::tools::navigation::common::strip_nulls;
+
+    let exports = crate::tools::family_core::dead_code::resource_dead_exports(store)?;
+    let (untested_items, total_exports) =
+        crate::tools::family_analysis::compute_untested_exports(store, None)?;
+    let total_untested = untested_items.len();
+    Ok(strip_nulls(json!({
+        "exports": exports,
         "untested": {
-            "untested": [],
-            "total_exports": 0,
-            "total_untested": 0,
+            "untested": untested_items,
+            "total_exports": total_exports,
+            "total_untested": total_untested,
         },
-    })
+    })))
 }
 
 /// `project://surprises` payload (empty until `detect_communities` runs).

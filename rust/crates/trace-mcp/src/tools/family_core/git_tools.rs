@@ -479,7 +479,7 @@ fn call_get_git_churn(ctx: &ToolContext, args: &Value) -> Result<Value> {
     if let Some(p) = &file_pattern {
         check_max_len(p, "file_pattern", 256)?;
     }
-    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon"])?;
+    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?;
 
     if !is_git_repo(&ctx.project_root) {
         return Ok(json!({
@@ -709,7 +709,7 @@ fn call_get_risk_hotspots(ctx: &ToolContext, args: &Value) -> Result<Value> {
     check_range(limit, "limit", 1, 100)?;
     let min_cyclomatic = optional_i64(args, "min_cyclomatic")?.unwrap_or(3);
     check_range(min_cyclomatic, "min_cyclomatic", 1, 9_007_199_254_740_991)?;
-    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon"])?;
+    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?;
 
     let results = compute_hotspot_entries(
         &ctx.store,
@@ -1439,7 +1439,7 @@ fn call_get_complexity_report(ctx: &ToolContext, args: &Value) -> Result<Value> 
     check_range(limit, "limit", 1, 200)?;
     let sort_by = optional_enum(args, "sort_by", &["cyclomatic", "nesting", "params"])?
         .unwrap_or_else(|| "cyclomatic".to_string());
-    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon"])?;
+    let _ = optional_enum(args, "output_format", &["json", "markdown", "toon", "auto"])?;
 
     let sort_col = match sort_by.as_str() {
         "nesting" => "s.max_nesting",
