@@ -576,6 +576,103 @@ describe('BenchmarkLab', () => {
     expect(screen.queryByText(/Run failed/)).toBeNull();
   });
 
+  it('clears a prior export error when another history run is opened', async () => {
+    const second = {
+      ...RUN,
+      run_id: 'lab-20260925-000000-bbbbbb',
+      started_at: '2026-09-25T00:05:00.000Z',
+      results: [
+        {
+          ...RUN.results[0],
+          arms: {
+            'file-reading': { ...RUN.results[0].arms['file-reading'], tokens: 1000 },
+            minimal: { ...RUN.results[0].arms.minimal, tokens: 300 },
+          },
+        },
+      ],
+      aggregates: [
+        { ...RUN.aggregates[0], total_tokens: 1000 },
+        { ...RUN.aggregates[1], total_tokens: 300 },
+      ],
+    };
+    const secondSummary = {
+      ...SUMMARY,
+      run_id: second.run_id,
+      started_at: second.started_at,
+      aggregates: second.aggregates,
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/benchmark-lab/arms')) return ARMS;
+      if (url.endsWith('/api/benchmark-lab/fixtures')) return FIXTURES;
+      if (url.endsWith('/api/benchmark-lab/runs')) return { runs: [SUMMARY, secondSummary] };
+      if (url.includes(`/api/benchmark-lab/runs?id=${encodeURIComponent(second.run_id)}`)) {
+        return { run: second };
+      }
+      if (url.includes('/api/benchmark-lab/runs?id=')) return { run: RUN };
+      if (url.includes('/api/benchmark-lab/export')) {
+        return new Response(JSON.stringify({ error: 'disk full' }), { status: 500 });
+      }
+      throw new Error(`unexpected GET ${url}`);
+    });
+    render(<BenchmarkLab />);
+    fireEvent.click(await screen.findByRole('button', { name: /2026-09-26/ }));
+    await screen.findByText(/minimal preset returned 200 tokens/);
+    fireEvent.click(screen.getByRole('button', { name: 'Export markdown' }));
+    expect(await screen.findByText(/Couldn.t export the run: disk full/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /2026-09-25/ }));
+    await screen.findByText(/minimal preset returned 300 tokens/);
+    expect(screen.queryByText(/Couldn.t export the run/)).toBeNull();
+  });
+
+  it('clears a prior run error when a history run is opened', async () => {
+    mockFetch((url) => {
+      if (url.endsWith('/api/benchmark-lab/arms')) return ARMS;
+      if (url.endsWith('/api/benchmark-lab/fixtures')) return FIXTURES;
+      if (url.includes('/api/benchmark-lab/runs?id=')) return { run: RUN };
+      if (url.endsWith('/api/benchmark-lab/runs')) return { runs: [SUMMARY] };
+      if (url.endsWith('/api/benchmark-lab/run')) {
+        return new Response(JSON.stringify({ error: 'no index DB' }), { status: 500 });
+      }
+      throw new Error(`unexpected GET ${url}`);
+    });
+    render(<BenchmarkLab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run benchmark' }));
+    expect(await screen.findByText(/Run failed: no index DB/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /2026-09-26/ }));
+    await screen.findByText(/minimal preset returned 200 tokens/);
+    expect(screen.queryByText(/Run failed/)).toBeNull();
+  });
+
+  it('clears an open error after a successful export', async () => {
+    const secondSummary = {
+      ...SUMMARY,
+      run_id: 'lab-20260925-000000-bbbbbb',
+      started_at: '2026-09-25T00:05:00.000Z',
+    };
+    mockFetch((url) => {
+      if (url.endsWith('/api/benchmark-lab/arms')) return ARMS;
+      if (url.endsWith('/api/benchmark-lab/fixtures')) return FIXTURES;
+      if (url.endsWith('/api/benchmark-lab/runs')) return { runs: [SUMMARY, secondSummary] };
+      if (url.includes(`/api/benchmark-lab/runs?id=${encodeURIComponent(secondSummary.run_id)}`)) {
+        return new Response(JSON.stringify({ error: 'run file is gone' }), { status: 500 });
+      }
+      if (url.includes('/api/benchmark-lab/runs?id=')) return { run: RUN };
+      if (url.includes('/api/benchmark-lab/export')) return '## markdown';
+      throw new Error(`unexpected GET ${url}`);
+    });
+    render(<BenchmarkLab />);
+    fireEvent.click(await screen.findByRole('button', { name: /2026-09-26/ }));
+    await screen.findByText(/minimal preset returned 200 tokens/);
+    fireEvent.click(screen.getByRole('button', { name: /2026-09-25/ }));
+    expect(await screen.findByText(/Couldn.t open that run: run file is gone/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export markdown' }));
+    await waitFor(() => expect(screen.queryByText(/Couldn.t open that run/)).toBeNull());
+    expect(screen.getByText('## markdown')).toBeTruthy();
+  });
+
   it('shows per-question answered/missed indicators and the reason a mode missed', async () => {
     mockFetch((url) => {
       if (url.endsWith('/api/benchmark-lab/arms')) return ARMS;
@@ -639,6 +736,37 @@ describe('BenchmarkLab', () => {
       'Recall the decision matching “baz”',
     );
     expect(armShortLabel('file-reading', tb)).toBe('baseline');
+  });
+
+  it('omits the "fewer" ratio when the mode spent the same or more than reading files', () => {
+    const result = RUN.results[0];
+    const makeRun = (armTokens: number, controlTokens: number) => ({
+      ...RUN,
+      results: [
+        {
+          ...result,
+          arms: {
+            'file-reading': { ...result.arms['file-reading'], tokens: controlTokens },
+            minimal: { ...result.arms.minimal, tokens: armTokens },
+          },
+        },
+      ],
+      aggregates: [
+        { ...RUN.aggregates[0], total_tokens: controlTokens },
+        { ...RUN.aggregates[1], total_tokens: armTokens },
+      ],
+    });
+
+    const expensive = runHeadline(makeRun(1000, 200) as never);
+    expect(expensive.kind).toBe('tool');
+    if (expensive.kind === 'tool') {
+      expect(expensive.ratio).toBeNull();
+      expect(expensive.paired).toEqual({ armTokens: 1000, controlTokens: 200, count: 1 });
+    }
+
+    const parity = runHeadline(makeRun(500, 500) as never);
+    expect(parity.kind).toBe('tool');
+    if (parity.kind === 'tool') expect(parity.ratio).toBeNull();
   });
 
   it('renders daemon down pane if fixtures endpoint fails (TRA-2298)', async () => {

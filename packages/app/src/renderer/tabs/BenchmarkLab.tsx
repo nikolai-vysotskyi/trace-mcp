@@ -379,8 +379,13 @@ export function runHeadline(run: LabRun): RunHeadline {
     control && raw.count > 0
       ? { armTokens: raw.armTokens, controlTokens: raw.controlTokens, count: raw.count }
       : null;
+  // The headline sentence says "fewer tokens than reading files", so only
+  // expose a ratio when the paired token sum is strictly smaller. At parity
+  // or when the mode spent more (a context pack can cost more than the one
+  // small file the baseline read) leave ratio null and use the neutral
+  // headline; the savings badge carries the "more" direction instead.
   const ratio =
-    paired && paired.armTokens > 0 && paired.controlTokens > 0
+    paired && paired.armTokens > 0 && paired.controlTokens > paired.armTokens
       ? paired.controlTokens / paired.armTokens
       : null;
   return {
@@ -490,6 +495,7 @@ export function BenchmarkLab() {
   useUsefulPaint('benchmark-lab', loaded || failed);
 
   const openRun = useCallback(async (id: string) => {
+    setError(null);
     try {
       const res = await daemonFetch(`${BASE}/api/benchmark-lab/runs?id=${encodeURIComponent(id)}`);
       if (!res.ok) throw new Error(await responseError(res));
@@ -497,7 +503,7 @@ export function BenchmarkLab() {
       setSelected(json.run);
       setMarkdown(null);
       setCopied(false);
-      setError((prev) => (prev?.kind === 'open' ? null : prev));
+      setError(null);
     } catch (err) {
       setError({ kind: 'open', detail: err instanceof Error ? err.message : String(err) });
     }
@@ -561,6 +567,7 @@ export function BenchmarkLab() {
 
   const exportMarkdown = useCallback(async () => {
     if (!selected) return;
+    setError(null);
     try {
       const res = await daemonFetch(
         `${BASE}/api/benchmark-lab/export?id=${encodeURIComponent(selected.run_id)}`,
@@ -568,7 +575,7 @@ export function BenchmarkLab() {
       if (!res.ok) throw new Error(await responseError(res));
       setMarkdown(await res.text());
       setCopied(false);
-      setError((prev) => (prev?.kind === 'export' ? null : prev));
+      setError(null);
     } catch (err) {
       setError({ kind: 'export', detail: err instanceof Error ? err.message : String(err) });
     }
