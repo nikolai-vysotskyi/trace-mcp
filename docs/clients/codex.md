@@ -17,9 +17,9 @@ Hook payloads were validated against **codex-cli 0.179.0** on 2026-12-23 and the
 |---|---|
 | `.mcp.json` | Registers the `trace` MCP server with one lean entry: `{"trace": {"command": "trace-mcp"}}` |
 | `PreToolUse` hook (catch-all, `TRACE_MCP_GUARD_NAV_MIN=1`) | One guard invocation for every tool: blocks shell exploration of source trees (`cat`, `rg`, `find`, `grep`, `ls`, `sed`, `head`/`tail`, `git show`/`diff` on code); blocks native `apply_patch` on source files and `.trace-mcp/**` guard state; rewrites `get_task_context`/`verify_patch` arguments; enforces the post-pack and post-apply stop gates |
-| `PostToolUse` hook (catch-all) | Records per-session state: a delivered task pack (`packId`, edit-intent → `patch`, otherwise `answer`) and an applied `verify_patch` (`ok: true, applied: true`) |
+| `PostToolUse` hook (catch-all) | Records per-session state structurally: a delivered task pack (a `get_task_context` payload — direct or a `batch` entry — carrying `packId` plus pack fields, or the pack markdown view; edit-intent → `patch`, otherwise `answer`) and an applied `verify_patch` (`ok: true, applied: true`). A `verify_patch` echo of `packId`, or a `packId` literal inside source text, never arms the gate |
 | `SessionStart` hook | Injects a compact enforced-routing contract as `additionalContext` |
-| `UserPromptSubmit` hook | Injects matching decision memory; resets guard streaks and pack/verify state; records edit intent and the per-prompt pack budget (4000 for a small edit, 8000 otherwise) |
+| `UserPromptSubmit` hook | Injects matching decision memory; resets guard streaks and pack/verify state; records edit intent (imperative/request edit verbs only — questions like "How does the update pipeline work?" stay answer-kind) and the per-prompt pack budget (4000 for a small edit, 8000 otherwise) |
 | `SessionEnd` hook | Cleans per-session guard state |
 | `rules/trace-mcp.rules` | Codex execpolicy backstop (prefix rules forbidding `cat`, `head`, `tail`, `sed`, `grep`/`rg`/`ag`, `find`) — host-level, independent of hook trust |
 | `skills/` | Four on-demand skills: `trace-mcp`, `trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit` |
@@ -82,7 +82,7 @@ Inside Codex, `/mcp` should show the `trace` server connected, and `/hooks` list
 
 Codex's native code exploration is shell (`cat`, `rg`, `find`) and its edit tool is `apply_patch`. The guard, the execpolicy rules, and the SessionStart/AGENTS.md guidance enforce one flow:
 
-1. **Orient once:** `get_task_context({ task, mode: "pack", token_budget: 4000 })` for a small single-file edit, `token_budget: 8000` otherwise. The guard rewrites the call to `mode: "pack"` and the per-prompt budget (`4000` when `UserPromptSubmit` saw an edit verb without test/feature wording, else `8000`); an explicit `mode: "context"` is left alone. Do not batch `get_project_map`/`get_outline`/`search` first.
+1. **Orient once:** `get_task_context({ task, mode: "pack", token_budget: 4000 })` for a small single-file edit, `token_budget: 8000` otherwise. The guard rewrites the call to `mode: "pack"` and the per-prompt budget (`4000` when `UserPromptSubmit` saw an imperative/request edit verb without test/feature wording, else `8000`); an explicit `mode: "context"` is left alone. Do not batch `get_project_map`/`get_outline`/`search` first.
 2. **Edit tasks:** after the pack, ONE `verify_patch({ pack_id, patch: { files | edits }, apply_on_pass: true })` call with the complete change. The guard defaults `apply_on_pass` to `true`. On `ok: false`, fix and retry (max `pack.maxAttempts`).
 3. **Comprehension tasks:** after the pack, answer from the pack — the post-pack stop denies any further tool call.
 4. **Stop:** after `ok: true` + `applied: true`, reply with a short summary; the post-apply latch denies further tools.
@@ -121,7 +121,7 @@ trace-mcp's shipped default is the `minimal` preset: **19 tools, ~4.8K tokens in
 - Cross-file renames: `check_rename` → `apply_rename`, not a blind search/replace `apply_patch`.
 - After changes: `get_tests_for`, `scan_security` on security-sensitive changes, and `check_quality_gates({ scope: "changed", use_default_gates: true })` only when a gate check is actually wanted.
 - If a trace query returns empty, read its confidence/caveat or `_meta` fields before concluding the relationship does not exist (the graph may not see dynamic dispatch or the file may not be indexed).
-- Tool inputs accept the legacy aliases models actually send — `register_edit` accepts `file_path`/`file`/`path`/`filePath` plus `files`/`edits` arrays; `scan_security` defaults `rules` to all rules and accepts `path`/`file_path`/`file`/`files`/`paths` (and `scope: "changed"`). Batch bypasses zod, so handlers normalize these shapes themselves.
+- Tool inputs accept the legacy aliases models actually send — `register_edit` accepts `file_path`/`file`/`path`/`filePath` plus `files`/`edits` arrays (a bare string counts as one path, never iterated character by character); `scan_security` defaults `rules` to all rules and accepts `path`/`file_path`/`file`/`files`/`paths` (and `scope: "changed"`, which scans only git-changed files — with none changed it scans nothing and adds a `_warnings` note instead of widening to the whole project). Batch bypasses zod, so handlers normalize these shapes themselves.
 - Skills (`trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit`) carry the detailed workflows and are auto-discovered by Codex from the plugin.
 
 ### AGENTS.md guidance
@@ -138,9 +138,9 @@ Supported events: `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PreCompact`
 
 **Other hooks used by this plugin:**
 
-- `PostToolUse` (input includes `tool_response`) → records pack delivery / verified apply in the per-session guard dir; output is empty and never blocks.
+- `PostToolUse` (input includes `tool_response`) → records pack delivery / verified apply in the per-session guard dir; output is empty and never blocks. Matching is structural: `.pack-done` arms only from a `get_task_context` pack payload (direct or a `batch` entry, object or pack markdown view), and `.verify-applied` only from a `verify_patch` result with `ok: true` + `applied: true` — a `verify_patch` response that echoes `packId`, or a `packId` literal inside quoted source text, does not arm the post-pack stop.
 - `SessionStart` (`startup|resume|clear|compact|fork`) → `hookSpecificOutput.hookEventName: "SessionStart"`, `additionalContext`.
-- `UserPromptSubmit` (input includes `prompt`) → `hookSpecificOutput.hookEventName: "UserPromptSubmit"`, `additionalContext`; writes `.edit-intent`, `.pack-budget`, `.nav-force` state and clears `.pack-done`/`.verify-applied` for the new prompt.
+- `UserPromptSubmit` (input includes `prompt`) → `hookSpecificOutput.hookEventName: "UserPromptSubmit"`, `additionalContext`; writes `.edit-intent`, `.pack-budget`, `.nav-force` state and clears `.pack-done`/`.verify-applied` for the new prompt. Edit intent is recorded only for imperative/request edit verbs (`fix …`, `please update …`, `can you add …`, Russian imperatives), so comprehension prompts stay answer-kind.
 - `SessionEnd` → exit 0, cleanup only.
 
 **PreCompact/PostCompact:** Codex supports these events, but their command output schema has no `additionalContext` channel (only `continue`, `stopReason`, `suppressOutput`, `systemMessage`). The Claude Code plugin's pre-compact snapshot injection cannot be equivalently ported, so it is not registered in the Codex plugin.
@@ -157,8 +157,8 @@ It validates shell syntax, JSON manifests (catch-all PreToolUse + PostToolUse gr
 
 - PreToolUse `Bash` deny with a live heartbeat and allow-with-context fallback without one;
 - `apply_patch` on a source file denied, on a non-code `.md` allowed, on `.trace-mcp/**` denied; shell write to `.trace-mcp/guard-mode` denied; `apply_patch` falls back to allow when trace-mcp is unavailable;
-- `UserPromptSubmit` edit prompt → `.edit-intent` + budget `4000`; `get_task_context` rewritten to `mode: "pack"`, `token_budget: 4000`, `max_tokens` dropped; nested `batch` args rewritten; explicit `mode: "context"` untouched;
-- `PostToolUse` pack delivery → `.pack-done` + `.pack-kind: "patch"`; post-pack stop denies Bash, allows `verify_patch` (defaulting `apply_on_pass: true`), denies a mixed batch; applied `verify_patch` → `.verify-applied` latch denies further calls; a new prompt clears the latches and a question prompt gets budget `8000`;
+- `UserPromptSubmit` edit prompt → `.edit-intent` + budget `4000`; comprehension prompts that merely name `update`/`patch`/`add` stay answer-kind (budget `8000`); `get_task_context` rewritten to `mode: "pack"`, `token_budget: 4000`, `max_tokens` dropped; nested `batch` args rewritten; explicit `mode: "context"` untouched;
+- `PostToolUse` pack delivery → `.pack-done` + `.pack-kind: "patch"`; post-pack stop denies Bash, allows `verify_patch` (defaulting `apply_on_pass: true`), denies a mixed batch; applied `verify_patch` → `.verify-applied` latch denies further calls; a new prompt clears the latches and a question prompt gets budget `8000`; a `verify_patch` failure echoing `packId`, a `batch` with no pack entry, and a `packId` literal quoted in a source snippet do not arm `.pack-done`;
 - SessionStart context, UserPromptSubmit decision memory + nav-force, SessionEnd cleanup.
 
 Execpolicy rules checked with codex-cli 0.179.0:

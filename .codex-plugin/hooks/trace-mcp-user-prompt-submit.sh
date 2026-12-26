@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.3.0
+# trace-mcp-user-prompt-submit v0.3.1
 # trace-mcp UserPromptSubmit hook
 #
 # Two jobs, in this order:
@@ -79,18 +79,34 @@ fi
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
       "$UPS_READS_DIR/.verify-applied" "$UPS_READS_DIR/.pack-pending" 2>/dev/null || true
 
+# One line for sentence-start matching (newlines become spaces).
+UPS_PROMPT_FLAT=$(printf '%s' "$PROMPT" | tr '\r\n' '  ')
+
 # Explicit "don't touch the code" instruction wins over edit verbs.
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'"'"'t (change|modify|edit|touch)|no (code )?changes)'
-# Imperative/infinitive edit verbs (EN + RU), delimited by whitespace or
-# punctuation so nouns like "address", "prefix", "fixture", "настройки" or
-# "реализация" never flip a question to edit intent.
-UPS_EDIT_VERB_RE='(^|[[:space:][:punct:]])(add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)([[:space:][:punct:]]|$)'
+
+# English edit verbs count only in IMPERATIVE or REQUEST position: the same
+# words are nouns / named symbols in comprehension prompts ("How does the
+# update pipeline work?", "Explain the patch in foo.ts", "What does add() do").
+#   imperative: start of the prompt or of a new sentence/clause/bullet,
+#               optionally after a softener ("also add", "then fix", "please
+#               update");
+#   request:    after a polite / modal request phrase anywhere ("can you add",
+#               "we need to fix", "make sure to update").
+UPS_EDIT_VERB_EN='(add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)'
+UPS_EDIT_SOFTENER='(please|also|then|now|and|first|next|can you|could you|would you|will you|can we|could we|i want you to|i'"'"'d like you to)'
+UPS_EDIT_IMP_EN="(^[[:space:]]*|[.!?;:,][[:space:]]+)([-*][[:space:]]+)?(${UPS_EDIT_SOFTENER},?[[:space:]]+)?${UPS_EDIT_VERB_EN}([[:space:][:punct:]]|\$)"
+UPS_EDIT_REQUEST_EN="(^|[[:space:]])(please,?|can you|could you|would you|will you|can we|could we|i want you to|i'd like you to|you should|we should|we need to|you need to|need to|must|make sure to|don't forget to|remember to)[[:space:]]+${UPS_EDIT_VERB_EN}([[:space:][:punct:]]|\$)"
+# Russian imperatives/infinitives in this list have no noun homographs and stay
+# position-free; delimited by whitespace or punctuation so "настройки",
+# "реализация" or "исправление" never flip a question to edit intent.
 UPS_EDIT_VERB_RE_RU='(^|[[:space:][:punct:]])(добавь|добавьте|добавить|поправь|поправьте|поправить|исправь|исправьте|исправить|расширь|расширьте|расширить|обнови|обновите|обновить|создай|создайте|создать|реализуй|реализуйте|реализовать|удали|удалите|удалить|переименуй|переименуйте|переименовать|измени|измените|изменить|поменяй|поменяйте|поменять|замени|замените|заменить|внедри|внедрите|внедрить|настрой|настройте|настроить|почини|почините|починить|допиши|допишите|дописать|впиши|впишите|вписать)([[:space:][:punct:]]|$)'
 
 UPS_EDIT_INTENT=0
-if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
-  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE" \
-     || printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE_RU"; then
+if ! printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
+  if printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_IMP_EN" \
+     || printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_REQUEST_EN" \
+     || printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_VERB_RE_RU"; then
     UPS_EDIT_INTENT=1
   fi
 fi

@@ -32,8 +32,10 @@ export interface RegisterEditArgs {
   file?: string;
   path?: string;
   filePath?: string;
-  files?: string[];
-  edits?: Array<{ file?: string; path?: string; file_path?: string; filePath?: string } | string>;
+  files?: string[] | string;
+  edits?:
+    | Array<{ file?: string; path?: string; file_path?: string; filePath?: string } | string>
+    | string;
 }
 
 /**
@@ -43,26 +45,41 @@ export interface RegisterEditArgs {
  * `{file, path}`, `{file_path}`, `{files: [...]}` and `{edits: [{file|path}]}`.
  * `batch` bypasses the tool's zod schema, so normalization happens here and the
  * registered schema only documents the accepted shapes for direct callers.
+ * Because zod is bypassed, `files` / `edits` can arrive as a single string —
+ * iterating a string yields its characters (`s`, `r`, `c`, `/`, …), so a
+ * non-array value is treated as ONE entry, like the other path aliases.
  */
 export function collectRegisterEditPaths(args: RegisterEditArgs): string[] {
   const out: string[] = [];
   const push = (p: unknown) => {
     if (typeof p === 'string' && p.trim()) out.push(p.trim());
   };
-  push(args.file_path);
-  push(args.file);
-  push(args.path);
-  push(args.filePath);
-  for (const f of args.files ?? []) push(f);
-  for (const e of args.edits ?? []) {
-    if (typeof e === 'string') push(e);
-    else if (e && typeof e === 'object') {
+  const asList = (value: unknown): unknown[] => {
+    if (Array.isArray(value)) return value;
+    return value == null ? [] : [value];
+  };
+  const pushEntry = (entry: unknown) => {
+    if (typeof entry === 'string') {
+      push(entry);
+    } else if (entry && typeof entry === 'object') {
+      const e = entry as {
+        file?: unknown;
+        path?: unknown;
+        file_path?: unknown;
+        filePath?: unknown;
+      };
       push(e.file);
       push(e.path);
       push(e.file_path);
       push(e.filePath);
     }
-  }
+  };
+  push(args.file_path);
+  push(args.file);
+  push(args.path);
+  push(args.filePath);
+  for (const f of asList(args.files)) pushEntry(f);
+  for (const e of asList(args.edits)) pushEntry(e);
   return [...new Set(out)];
 }
 

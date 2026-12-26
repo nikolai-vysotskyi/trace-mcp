@@ -233,7 +233,7 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'scan_security',
-    'Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. `rules` defaults to all rules; `scope` is a directory or "changed" for git-changed files (batch callers may also pass file/path/files/paths to limit the scan). For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence }.',
+    'Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. `rules` defaults to all rules; `scope` is a directory or "changed" for git-changed files (none changed → nothing scanned + `_warnings`, never a whole-project scan); batch callers may also pass file/path/files/paths to limit the scan. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence, _warnings? }.',
     {
       scope: optionalNonEmptyString(512).describe(
         'Directory to scan (default: whole project), or "changed" for git-changed files',
@@ -309,8 +309,15 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
         }
       }
       const rawScope = typeof args.scope === 'string' ? args.scope.trim().toLowerCase() : '';
+      // `scope:"changed"` with zero git-changed files (clean worktree, or git
+      // unavailable / no HEAD) must scan NOTHING and say so — dropping the
+      // restriction here turned it into a whole-project scan whose findings
+      // the agent would attribute to its change.
+      let changedScopeNoFiles = false;
       if (rawScope === 'changed') {
-        explicitFiles.push(...gitChangedFiles(projectRoot));
+        const changed = gitChangedFiles(projectRoot);
+        explicitFiles.push(...changed);
+        changedScopeNoFiles = changed.length === 0;
       } else if (rawScope && !scopeKeywords.has(rawScope)) {
         if (looksLikeFile(args.scope!.trim())) explicitFiles.push(args.scope!.trim());
         else scope = scope ?? args.scope!.trim();
@@ -335,18 +342,28 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
       // Default only when rules was omitted; an explicit empty/invalid list
       // still returns the documented validation error.
       const rules = args.rules == null ? undefined : normalizeSecurityRules(args.rules);
+      // An explicit empty `filePaths` restricts the scan to zero files (see
+      // scanSecurity); pass it when `scope:"changed"` matched nothing so the
+      // scan cannot widen back to the whole tree.
+      const restrictToExplicit = explicitFiles.length > 0 || changedScopeNoFiles;
       const result = scanSecurity(store, projectRoot, {
         scope,
         rules: rules as RuleName[] | undefined,
         severityThreshold: severity,
         includeLowConfidence: args.include_low_confidence === true,
-        ...(explicitFiles.length > 0 ? { filePaths: explicitFiles } : {}),
+        ...(restrictToExplicit ? { filePaths: explicitFiles } : {}),
       });
       if (result.isErr()) {
         return {
           content: [{ type: 'text', text: j(formatToolError(result.error)) }],
           isError: true,
         };
+      }
+      if (changedScopeNoFiles && explicitFiles.length === 0) {
+        result.value._warnings = [
+          ...(result.value._warnings ?? []),
+          'scope:"changed" matched no git-changed files (clean worktree, or git unavailable / no HEAD); nothing was scanned. Use scope:"project" or pass files/paths to scan the tree.',
+        ];
       }
       if (args.output_format === 'sarif') {
         return { content: [{ type: 'text', text: j(securityFindingsToSarif(result.value)) }] };

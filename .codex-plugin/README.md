@@ -10,9 +10,9 @@ One-step install of the trace-mcp MCP server, its Codex hooks, an execpolicy bac
   - blocks native `apply_patch` on source files (routing to `get_task_context` + `verify_patch`) and any `apply_patch`/shell write to `.trace-mcp/**` guard state; non-code patches stay allowed;
   - rewrites `get_task_context` (and nested `batch` calls) to `mode: "pack"` with the per-prompt `token_budget` (4000 for a small single-file edit, 8000 otherwise) and defaults `verify_patch`'s `apply_on_pass` to `true` via `updatedInput`;
   - enforces the post-pack stop (comprehension → answer from the pack; edit → one `verify_patch` only) and the post-apply latch (after `ok:true`, no more tool calls).
-- **PostToolUse hook** — records a delivered pack (`packId`) and an applied `verify_patch` (`ok:true, applied:true`) in the per-session guard state.
+- **PostToolUse hook** — records a delivered pack (a structural `get_task_context` pack payload — direct or a `batch` entry — carrying `packId` plus pack fields, or the pack markdown view) and an applied `verify_patch` (`ok:true, applied:true`) in the per-session guard state. A `verify_patch` echo of `packId` or a `packId` literal inside quoted source text never arms the stop gate.
 - **SessionStart guidance** — injects a compact enforced-routing contract as `additionalContext` (226 tokens / 246 with JSON envelope, measured 2026-12-26).
-- **UserPromptSubmit hook** — injects matching decision memory (top 2), resets guard streaks and pack/verify latches, records edit intent, and picks the 4000/8000 pack budget.
+- **UserPromptSubmit hook** — injects matching decision memory (top 2), resets guard streaks and pack/verify latches, records edit intent (imperative/request edit verbs only — questions like "How does the update pipeline work?" stay answer-kind), and picks the 4000/8000 pack budget.
 - **SessionEnd hook** — removes per-session guard state.
 - **Execpolicy backstop** — `rules/trace-mcp.rules` forbids `cat`, `head`, `tail`, `sed`, `grep`/`rg`/`ag` and `find` at the host level, independent of hook trust. `trace-mcp init --mcp-client codex` installs it to `$CODEX_HOME/rules/trace-mcp.rules`.
 - **Skills** — `skills/` ships `trace-mcp`, `trace-mcp-refactoring`, `trace-mcp-codemod`, and `trace-mcp-pre-commit`; Codex discovers them from the plugin manifest's `skills: "./skills/"`.
@@ -88,11 +88,13 @@ codex execpolicy check -r rules/trace-mcp.rules npm test         # matchedRules:
 
 ## Validation evidence (2026-12-23 → 2026-12-26, macOS, codex-cli 0.179.0)
 
-1. **Offline validator** — `bash .codex-plugin/hooks/validate-codex-hooks.sh` (33 checks) covers shell syntax, JSON schema/wiring (catch-all `PreToolUse`/`PostToolUse`, `rules/trace-mcp.rules`), that every hook command stays inside `${PLUGIN_ROOT}/hooks/`, skills frontmatter, and synthetic hook executions in an isolated temp dir:
+1. **Offline validator** — `bash .codex-plugin/hooks/validate-codex-hooks.sh` (42 checks) covers shell syntax, JSON schema/wiring (catch-all `PreToolUse`/`PostToolUse`, `rules/trace-mcp.rules`), that every hook command stays inside `${PLUGIN_ROOT}/hooks/`, skills frontmatter, and synthetic hook executions in an isolated temp dir:
    - PreToolUse `Bash` guard with a live heartbeat → `deny` + reason + context; without a heartbeat → allow-with-context fallback;
    - `apply_patch` on a source file → deny routed to `get_task_context` + `verify_patch`; on a `.md` → silent allow; on `.trace-mcp/**` → deny; shell write to `.trace-mcp/guard-mode` → deny; `apply_patch` falls back to allow-with-context when trace-mcp is unavailable;
    - edit prompt → `.edit-intent` + budget `4000`; `get_task_context` rewritten (`mode: "pack"`, `token_budget: 4000`, `max_tokens` dropped); nested `batch` args rewritten; `mode: "context"` untouched;
+   - comprehension prompts that merely contain `update`/`patch`/`add` ("How does the update pipeline work?", "Explain the patch in foo.ts", "What does add() do") stay answer-kind; polite/imperative edit requests (`Can you add a test…?`, `In src/app.ts, update…`, `Could you please fix…`) keep edit intent;
    - delivered pack (`PostToolUse`) → `.pack-done` + `.pack-kind: "patch"`; post-pack stop denies Bash, allows `verify_patch` with `apply_on_pass: true`, denies a batch mixing `verify_patch` with another call; applied `verify_patch` → `.verify-applied` denies further trace calls; a new prompt clears the latches (question → budget `8000`);
+   - a `verify_patch` failure echoing `packId`, a `batch` containing only `verify_patch`, a context-mode payload quoting a `packId` literal, and a `packId`-only object do not arm `.pack-done`; a `batch` with a `get_task_context` pack entry does; only `ok:true` + `applied:true` latches `.verify-applied`;
    - SessionStart context, UserPromptSubmit decision memory + nav-force, SessionEnd cleanup.
 2. **Execpolicy** — `codex execpolicy check -r .codex-plugin/rules/trace-mcp.rules …` (0.179.0): `cat`, `head`, `tail`, `sed`, `find`, `grep` and `rg` → `forbidden`; `npm test` → no match.
 3. **Isolated `CODEX_HOME` install** (2026-12-23, 0.179.0) — `codex plugin marketplace add <temp-market>` + `codex plugin add trace-mcp@<temp-market> --json` succeeded; cached tree contained `plugin.json`, `.mcp.json`, `hooks/*.sh`, `skills/*/SKILL.md`.

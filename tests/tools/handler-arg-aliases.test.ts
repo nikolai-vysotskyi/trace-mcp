@@ -11,6 +11,7 @@
  *  - `register_edit` threw `TypeError` reading `paths[1]` on `{file, path}` —
  *    3/3 benchmark calls failed.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -96,10 +97,24 @@ describe('scan_security — legacy argument shapes', () => {
     expect(findings.some((f) => f.rule_id === 'CWE-89' && f.file === 'src/route.ts')).toBe(true);
   });
 
-  it('undefined rules and scope:"changed" do not throw (non-git dir falls back to all files)', async () => {
+  it('undefined rules + scope:"changed" with an explicit file_path scans that file', async () => {
     const res = await handler({ file_path: 'src/route.ts', scope: 'changed' });
     expect(res.isError).toBeFalsy();
     expect(parse(res).files_scanned).toBeGreaterThanOrEqual(1);
+  });
+
+  it('scope:"changed" with no changed files scans nothing and warns (never widens to whole project)', async () => {
+    // Non-git dir → gitChangedFiles returns []. Previously the restriction
+    // was dropped and the whole project was scanned, so findings from
+    // untouched files looked like findings on the change.
+    const res = await handler({ scope: 'changed' });
+    expect(res.isError).toBeFalsy();
+    const data = parse(res);
+    expect(data.files_scanned).toBe(0);
+    expect(data.findings).toEqual([]);
+    const warnings = data._warnings as string[];
+    expect(Array.isArray(warnings)).toBe(true);
+    expect(warnings.some((w) => w.includes('no git-changed files'))).toBe(true);
   });
 
   it('{file, files, scope:"file"} restricts the scan to those files', async () => {
@@ -113,6 +128,79 @@ describe('scan_security — legacy argument shapes', () => {
     expect(res.isError).toBeFalsy();
     const findings = parse(res).findings as Array<{ rule_id: string }>;
     expect(findings.every((f) => f.rule_id === 'CWE-89')).toBe(true);
+  });
+});
+
+describe('scan_security — scope:"changed" on a clean git worktree', () => {
+  const dir = path.join(tmpdir(), `trace-mcp-scan-git-${process.pid}`);
+  let store: Store;
+  let handler: ToolHandler;
+
+  const git = (args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@test.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@test.com',
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+    });
+
+  beforeEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(path.join(dir, 'src'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'src/route.ts'),
+      'function h(req: any) {\n  db.query(`SELECT * FROM u WHERE id = ${req.params.id}`);\n}\n',
+    );
+    git(['init', '-q']);
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'init']);
+    store = createTestStore();
+    store.insertFile('src/route.ts', 'typescript', 'h1', 100);
+    handler = captureHandlers((server) => {
+      const ctx = baseCtx({
+        store,
+        projectRoot: dir,
+        j: (v: unknown) => JSON.stringify(v),
+      }) as unknown as ServerContext;
+      registerGitTools(server, ctx);
+    }).get('scan_security')!;
+    expect(handler).toBeDefined();
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('scans nothing with a warning when the worktree is clean, then the modified file after an edit', async () => {
+    const clean = await handler({ scope: 'changed' });
+    expect(clean.isError).toBeFalsy();
+    const cleanData = parse(clean);
+    expect(cleanData.files_scanned).toBe(0);
+    expect(cleanData.findings).toEqual([]);
+    expect((cleanData._warnings as string[]).some((w) => w.includes('no git-changed files'))).toBe(
+      true,
+    );
+
+    // Now change the tracked file: scope:"changed" must scan exactly that file.
+    writeFileSync(
+      path.join(dir, 'src/route.ts'),
+      'function h(req: any) {\n  db.query(`SELECT * FROM u WHERE id = ${req.params.id}`);\n}\n// touched\n',
+    );
+    const dirty = await handler({ scope: 'changed' });
+    const dirtyData = parse(dirty);
+    expect(dirtyData.files_scanned).toBe(1);
+    expect(
+      (dirtyData.findings as Array<{ rule_id: string; file: string }>).some(
+        (f) => f.rule_id === 'CWE-89' && f.file === 'src/route.ts',
+      ),
+    ).toBe(true);
+    expect((dirtyData._warnings as string[] | undefined) ?? []).toEqual([]);
   });
 });
 
@@ -189,6 +277,26 @@ describe('register_edit — legacy argument shapes', () => {
       collectRegisterEditPaths({ edits: [{ file: 'c.ts' }, { path: 'd.ts' }, 'e.ts'] }),
     ).toEqual(['c.ts', 'd.ts', 'e.ts']);
     expect(collectRegisterEditPaths({})).toEqual([]);
+  });
+
+  it('a string files/edits value is ONE path, not iterated character by character', () => {
+    // batch bypasses zod, so `files: "src/a.ts"` reaches the normalizer as a
+    // string; iterating it reindexed "s", "r", "c", "/", … instead of the file.
+    expect(collectRegisterEditPaths({ files: 'src/a.ts' })).toEqual(['src/a.ts']);
+    expect(collectRegisterEditPaths({ edits: 'src/a.ts' })).toEqual(['src/a.ts']);
+    // Non-string junk entries in the arrays are skipped, not thrown on.
+    expect(
+      collectRegisterEditPaths({ files: [null, 'src/a.ts', 7] as unknown as string[] }),
+    ).toEqual(['src/a.ts']);
+  });
+
+  it('{files: "src/a.ts"} / {edits: "src/b.ts"} from batch reindex the named file', async () => {
+    const res = await handler({ files: 'src/a.ts' });
+    expect(res.isError).toBe(true);
+    expect(res.content[0].text).toBe('blocked:src/a.ts');
+    const edits = await handler({ edits: 'src/b.ts' });
+    expect(edits.isError).toBe(true);
+    expect(edits.content[0].text).toBe('blocked:src/b.ts');
   });
 
   it('{file, path} (the benchmark failure) reindexes the path instead of throwing', async () => {

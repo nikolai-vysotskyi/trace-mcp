@@ -366,8 +366,9 @@ export async function seedCodexHookTrust(
 
 /**
  * Run all Codex-specific setup. Rules / guard-mode / hook trust are part of the
- * forcing tier (`installHooks !== false`); the AGENTS.md block is always
- * written for a selected Codex client.
+ * forcing tier (`installHooks !== false`, i.e. the user did not pass
+ * `--skip-hooks`; `init` must not gate this on the Claude-only enforcement
+ * level); the AGENTS.md block is always written for a selected Codex client.
  */
 export async function installCodexSetup(
   projectRoot: string,

@@ -58,6 +58,8 @@ export interface SecurityScanResult {
    * `includeLowConfidence: true` to get them in `findings` instead.
    */
   suppressed_low_confidence: number;
+  /** Advisory notes (e.g. `scope:"changed"` matched no git-changed files). */
+  _warnings?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1703,10 +1705,14 @@ export function scanSecurity(
         .prepare("SELECT path, language FROM files WHERE status = 'ok' OR status IS NULL")
         .all() as { path: string; language: string }[]);
 
-  // Optional exact-file restriction (path/file/files arguments). Normalize
+  // Optional exact-file restriction (path/file/files arguments, or the empty
+  // list from a `scope:"changed"` scan with no git changes). Normalize
   // separators + `./` so `app\x.php`, `./app/x.php` and `app/x.php` agree.
+  // An EXPLICIT empty array means "restrict to no files" — it must scan
+  // nothing rather than silently fall back to the whole project; only an
+  // omitted `filePaths` lifts the restriction.
   const onlyFiles =
-    opts.filePaths && opts.filePaths.length > 0
+    opts.filePaths !== undefined
       ? new Set(
           opts.filePaths.map((p) =>
             path
