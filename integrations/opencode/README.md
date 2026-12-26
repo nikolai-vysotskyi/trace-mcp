@@ -4,14 +4,24 @@ A real OpenCode integration for [trace-mcp](https://github.com/nikolai-vysotskyi
 
 - **Auto-registers the MCP server** as `trace` with the lean `minimal` preset
   (`trace-mcp serve --preset minimal`) — no manual config editing.
-- **Routes code exploration to trace tools** with an instructions file and an
-  OpenCode skill (`trace-mcp`), plus one-shot session/user-prompt hints.
+- **Routes code exploration to trace tools** with a slim instructions file
+  (~195 B), one-shot session/user-prompt hints and two commands. The v2 install
+  skips the skills catalog (the skill asset still ships for v1 / manual use).
+- **Keeps the first prompt lean**: the v2 plugin removes 22 native file tools
+  (`read`, `edit`, `write`, `grep`, `glob`, `list`, `shell`, `bash`, ...) from
+  the model catalog via `context.tool.transform`, and the installer appends a
+  53-rule host `permissions` backstop denying native read/edit on source code
+  (removed on uninstall).
 - **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** and
   native `write` / `edit` via OpenCode plugin hooks: the first source-code
   read, search or exploration is routed to `get_task_context({ mode: "pack" })`
-  (or `get_outline`), source writes are routed to one `verify_patch` call, and
-  after a successful apply the guard blocks further tool calls (STOP). `.env`
-  reads are always routed to `trace_get_env_vars`.
+  (or `get_outline`), source writes are routed to one `verify_patch` call.
+  After a pack is delivered, the guard allows only the final answer (no tool
+  calls) or `verify_patch`; all other tools are blocked regardless of whether
+  the prompt looks like a question or an edit. The pack's `token_budget` is
+  rewritten to 4000 for small single-file edits and 8000 otherwise (unclear
+  prompts default to 8000). After a successful apply the guard blocks further
+  tool calls (STOP). `.env` reads are always routed to `trace_get_env_vars`.
 - **Guides compaction** (`experimental.session.compacting`): preserves
   trace-mcp findings and appends the server's live session snapshot.
 - **Installs / verifies / uninstalls** with a zero-dependency script.
@@ -74,15 +84,29 @@ gets the native v2 shape, OpenCode 1.x (or a config with `plugin` /
     }
   },
   "instructions": ["/Users/you/.config/opencode/trace-mcp/instructions/trace-mcp.md"],
-  "skills": ["/Users/you/.config/opencode/trace-mcp/skills"],
+  // 53 host backstop rules: read/edit deny on 25 code extensions, .env read
+  // deny, .env.example read allow. No "skills" key: the catalog is skipped in v2.
+  "permissions": [
+    { "action": "read", "resource": "*.php", "effect": "deny" },
+    { "action": "edit", "resource": "*.php", "effect": "deny" }
+  ],
   "plugins": [
     {
       "package": "/Users/you/.config/opencode/trace-mcp/plugin",
-      "options": { "preset": "minimal", "bin": "trace-mcp" }
+      "options": {
+        "preset": "minimal",
+        "bin": "trace-mcp",
+        "guardOptions": { "stopAfterPack": true, "allowTargetedReads": false }
+      }
     }
   ]
 }
 ```
+
+The v2 installer appends the full permission rule set once at the end of an
+existing `permissions` array (last match wins) and removes only those rules on
+uninstall; user rules are preserved. The `skills` catalog is not listed in v2
+to keep the first prompt lean; the skill asset is still copied for v1.
 
 **OpenCode 1.x (`--format v1`)** — classic shape:
 
@@ -120,9 +144,15 @@ response with the complete change (all new files), retrying only compact
 failures up to `pack.maxAttempts` (default 3); on `ok: true` + `applied: true`
 the agent stops with a short summary. No `register_edit`, no incremental
 read/edit/shell loops, no shell tests, no shell redirection writes to source.
-Comprehension questions answer from the pack; `truncated: true` or a
-missing-file error permits targeted follow-up; older servers without
-`verify_patch` fall back to normal trace routing.
+The plugin rewrites the pack call's `token_budget` to the session budget:
+4000 for small single-file edits (no test/feature mention in the prompt) and
+8000 for comprehension or cross-file/test edits. After the pack, the guard
+blocks every tool call except `verify_patch`, so the model either answers from
+the pack with no tool call or submits the patch; the unified pack note, block
+message and system hint always offer both options. Edit-intent classification
+only chooses the soft pack budget. `truncated: true` or a missing-file
+error permits targeted follow-up; older servers without `verify_patch` fall back
+to normal trace routing.
 
 ## Plugin behavior
 
@@ -151,7 +181,13 @@ installer writes it) or, for v1, in the `[path, options]` tuple:
   "options": {
     "preset": "minimal",
     "guard": "strict",
-    "guardOptions": { "navigationMin": 1, "autoDegradeDenies": 5, "stateHintTurns": 30 },
+    "guardOptions": {
+      "navigationMin": 1,
+      "autoDegradeDenies": 5,
+      "stateHintTurns": 30,
+      "stopAfterPack": true,
+      "allowTargetedReads": false
+    },
     "injectRoutingHint": true,
     "injectFirstPromptHint": true,
     "compactionGuidance": true
@@ -164,15 +200,23 @@ installer writes it) or, for v1, in the `[path, options]` tuple:
 The guard scope: trace tools record a consultation (and consulted files).
 `get_task_context(mode:"pack")` and `verify_patch` are approved consultations; a
 pack covers its files so follow-up reads are not blocked, and the guard never
-forces `register_edit`. Native `read`/`grep`/`glob`/`list`/`bash` are allowed
-for non-code files, targeted reads (`offset`/`limit`), out-of-repo paths,
-builds/tests/git status, root listings and non-code shell reads (heredoc bodies
-are ignored when classifying shell commands). With the default
-`navigationMin: 1`, the first source read, search, source-dir listing, source
-exploration command or shell redirection into a source file is blocked with a
-message naming `get_task_context` / `verify_patch`; raise `navigationMin` to
-allow a short streak. Native `write`/`edit` of source (or `.html`/`.css`) files
-is always routed to `verify_patch`; non-code writes stay allowed. After
+forces `register_edit`. In the v2 install the plugin also hides 22 native file
+tools from the model catalog, and `allowTargetedReads: false` removes the
+`offset`/`limit` targeted-read escape. Native `read`/`grep`/`glob`/`list`/`bash`
+remain allowed for non-code files, out-of-repo paths, builds/tests/git status,
+root listings and non-code shell reads (heredoc bodies are ignored when
+classifying shell commands; runner output piped through read filters is
+allowed). Source-dir detection covers framework trees (`routes`, `config`,
+`database`, `resources`, `templates`, `migrations`, `bootstrap`, `public`, ...)
+in addition to `src`/`app`/`tests`. With the default `navigationMin: 1`, the
+first source read, search, source-dir listing, source exploration command or
+shell redirection into a source file is blocked with a message naming
+`get_task_context` / `verify_patch`; raise `navigationMin` to allow a short
+streak. Native `write`/`edit` of source (or `.html`/`.css`) files is always
+routed to `verify_patch`; non-code writes stay allowed. After a pack returns a
+`packId`, `stopAfterPack: true` blocks every tool except `verify_patch` (a
+final answer needs no tool call); the pack call's `token_budget` is rewritten
+to 4000 for clear small single-file edits and 8000 otherwise. After
 `verify_patch` returns `ok: true` + `applied: true` (detected from the tool
 result, including Code Mode `execute`), further native and trace tool calls are
 blocked with a STOP hint until the next user prompt. `.env` access is always

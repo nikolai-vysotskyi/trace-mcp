@@ -104,17 +104,14 @@ describe('classic plugin: prompt and system hints', () => {
     assert.match(joined, /mode:"pack"/);
     assert.match(joined, /trace_verify_patch/);
     assert.match(joined, /apply_on_pass:true/);
-    assert.match(joined, /no project_map\/outline\/search\/read\/grep\/shell first/);
+    assert.match(joined, /for edits or answer from the pack/);
     // v1 installs expose flat trace_ tools, never Code Mode syntax
     assert.doesNotMatch(joined, /tools\["trace"\]|tools\.trace\.|\bexecute\b|In Code Mode/);
     // queued hint consumed once; routing hint remains
     const out2: { system: string[] } = { system: [] };
     await hooks['experimental.chat.system.transform']!({ sessionID: 's1' }, out2);
     assert.ok(out2.system.length >= 1);
-    assert.doesNotMatch(
-      out2.system.join('\n'),
-      /no project_map\/outline\/search\/read\/grep\/shell first/,
-    );
+    assert.doesNotMatch(out2.system.join('\n'), /for edits or answer from the pack/);
   });
 
   it('relationship prompts add relationship guidance to the system prompt', async () => {

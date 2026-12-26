@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
+  DONE_HINT,
+  PACK_STOP_MESSAGE,
   RELATIONSHIP_HINT,
   ROUTING_HINT,
   buildCompactionContext,
@@ -31,8 +33,19 @@ describe('routing hints', () => {
     assert.match(rel ?? '', /relationship question/i);
     assert.match(rel ?? '', /find_usages/);
     assert.match(RELATIONSHIP_HINT, /get_call_graph/);
-    assert.match(ROUTING_HINT, /get_env_vars/);
+    assert.match(ROUTING_HINT, /tools\.trace\./);
     assert.match(ROUTING_HINT, /verify_patch/);
+  });
+
+  it('provides one unified post-pack stop hint for every session', () => {
+    assert.match(PACK_STOP_MESSAGE, /Pack already delivered/);
+    assert.match(PACK_STOP_MESSAGE, /no more tool calls/);
+    assert.match(PACK_STOP_MESSAGE, /Answer now from the pack/);
+    assert.match(PACK_STOP_MESSAGE, /verify_patch/);
+    assert.match(PACK_STOP_MESSAGE, /apply_on_pass:true/);
+    assert.match(PACK_STOP_MESSAGE, /single-line `old` anchors/);
+    assert.match(DONE_HINT, /verify_patch applied/);
+    assert.match(DONE_HINT, /STOP/);
   });
 });
 

@@ -14,8 +14,8 @@ import {
  * budget so routing edits cannot silently restore the old overhead.
  */
 const BUDGETS = {
-  /** 1.2 KB cap for `instructions/trace-mcp.md` (1,200 bytes). */
-  instructionsBytes: 1200,
+  /** Slim instructions file (195 B after the lean-prompt pass; was 1,199 B). */
+  instructionsBytes: 300,
   /** Trimmed skill (was 5,391 bytes before Code Mode compaction). */
   skillBytes: 3600,
   /** Per-request system hint (was 502 chars before compaction). */
@@ -31,7 +31,7 @@ const readAsset = (relative: string): { bytes: number; text: string } => {
 };
 
 describe('prompt-asset budgets', () => {
-  it('keeps instructions within 1.2KB and documents the one-shot flow', () => {
+  it('keeps instructions slim and states the one-shot routing contract', () => {
     const { bytes, text } = readAsset('../instructions/trace-mcp.md');
     assert.ok(
       bytes <= BUDGETS.instructionsBytes,
@@ -39,21 +39,13 @@ describe('prompt-asset budgets', () => {
     );
     assert.match(text, /tools\.trace\./);
     assert.match(text, /execute/);
-    assert.match(text, /FIRST `get_task_context/);
-    assert.match(text, /mode":"pack"/);
-    assert.match(text, /COMPLETE patch in ONE `verify_patch/);
-    assert.match(text, /ALL new files from `pack\.files`/);
-    assert.match(text, /apply_on_pass":true/);
-    assert.match(text, /pack\.maxAttempts/);
-    assert.match(text, /truncated:true/);
-    assert.match(text, /register_edit/);
-    assert.match(text, /index\.html/);
-    assert.match(text, /style\.css/);
-    assert.match(text, /app\.js/);
-    assert.match(text, /Fallback \(no `verify_patch`\)/);
-    assert.match(text, /no placeholder patches/);
-    assert.match(text, /get_outline/);
+    assert.match(text, /pack first/);
+    assert.match(text, /verify_patch/);
+    assert.match(text, /ok:true→STOP/);
+    assert.match(text, /Native read\/edit\/grep\/glob\/shell on source are disabled/);
     assert.match(text, /get_env_vars/);
+    assert.doesNotMatch(text, /register_edit/);
+    assert.doesNotMatch(text, /index\.html/);
   });
 
   it('keeps the routing hints compact and adapter aware', () => {
@@ -81,33 +73,28 @@ describe('prompt-asset budgets', () => {
     );
     assert.match(ROUTING_HINT, /tools\.trace\./);
     assert.match(ROUTING_HINT, /execute/);
-    assert.match(ROUTING_HINT, /FIRST tools\.trace\.get_task_context/);
-    assert.match(ROUTING_HINT, /mode:"pack"/);
+    assert.match(ROUTING_HINT, /pack first/);
     assert.match(ROUTING_HINT, /verify_patch/);
-    assert.match(ROUTING_HINT, /ALL new files from pack\.files/);
-    assert.match(ROUTING_HINT, /apply_on_pass:true/);
-    assert.match(ROUTING_HINT, /pack\.maxAttempts/);
-    assert.match(ROUTING_HINT, /get_env_vars/);
-    assert.match(ROUTING_HINT, /trace-mcp connected/);
+    assert.match(ROUTING_HINT, /ok:true→STOP/);
     assert.match(ROUTING_HINT_V1, /FIRST trace_get_task_context/);
     assert.match(ROUTING_HINT_V1, /trace_verify_patch/);
     assert.match(ROUTING_HINT_V1, /mode:"pack"/);
     assert.match(ROUTING_HINT_V1, /trace_get_env_vars/);
     assert.match(RELATIONSHIP_HINT, /get_call_graph/);
     assert.match(RELATIONSHIP_HINT, /get_task_context\(pack\)/);
-    assert.match(first, /FIRST call get_task_context/);
+    assert.match(first, /FIRST in execute: tools\.trace\.get_task_context/);
     assert.match(first, /mode:"pack"/);
     assert.match(first, /verify_patch/);
-    assert.match(first, /ALL new files from pack\.files/);
     assert.match(first, /apply_on_pass:true/);
-    assert.match(first, /no project_map\/outline\/search\/read\/grep\/shell first/);
+    assert.match(first, /question → answer from the pack/);
+    assert.match(first, /no other calls/);
     assert.match(relationship, /relationship question/i);
 
     const firstV1 = buildFirstPromptHint('add a helper', 'v1') ?? '';
     const relationshipV1 = buildFirstPromptHint('who calls parseConfig?', 'v1') ?? '';
     assert.match(firstV1, /FIRST trace_get_task_context/);
     assert.match(firstV1, /trace_verify_patch/);
-    assert.match(firstV1, /no project_map\/outline\/search\/read\/grep\/shell first/);
+    assert.match(firstV1, /for edits or answer from the pack/);
     assert.ok(firstV1.length <= BUDGETS.firstPromptHintChars);
     assert.ok(relationshipV1.length <= BUDGETS.relationshipFirstPromptHintChars);
     for (const hint of [ROUTING_HINT_V1, RELATIONSHIP_HINT_V1, firstV1, relationshipV1]) {

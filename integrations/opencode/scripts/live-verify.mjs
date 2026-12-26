@@ -9,7 +9,8 @@
  *   - opencode --version (v2 expected; v1-only CLIs report the gap and exit 2)
  *   - the server log shows our plugin loaded and `mcp connected server=trace tools=N`
  *   - /api/config lists the trace MCP server
- *   - /api/skill discovers the trace-mcp skill
+ *   - /api/skill does NOT list the skill in v2 by design (catalog skipped); the
+ *     skill asset still exists under the installed tree
  *   - /api/command discovers trace-context and trace-impact
  *   - /api/mcp/resource exposes trace-mcp resources
  *
@@ -295,10 +296,25 @@ async function main() {
             (s) =>
               s.id === 'trace-mcp' || (typeof s.path === 'string' && s.path.includes('trace-mcp')),
           );
+          // The v2 installer skips the skills catalog to keep prompts lean, so
+          // the expected state is "not listed" (the skill asset is still copied).
+          const skillAsset = path.join(
+            home,
+            '.config',
+            'opencode',
+            'trace-mcp',
+            'skills',
+            'trace-mcp',
+            'SKILL.md',
+          );
           add(
             'api.skill',
-            !!ours,
-            ours ? `${ours.id} :: ${ours.path}` : 'trace-mcp skill not listed',
+            !ours && fs.existsSync(skillAsset),
+            ours
+              ? `unexpectedly listed: ${ours.id} :: ${ours.path}`
+              : fs.existsSync(skillAsset)
+                ? 'not listed in v2 by design; skill asset present'
+                : `skill asset missing: ${skillAsset}`,
           );
         } catch (err) {
           add('api.skill', false, err.message);

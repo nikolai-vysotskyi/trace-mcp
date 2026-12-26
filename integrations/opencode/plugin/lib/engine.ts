@@ -11,6 +11,7 @@ import {
   buildCompactionContext,
   buildFirstPromptHint,
   DONE_HINT,
+  PACK_STOP_MESSAGE,
   ROUTING_HINT,
   ROUTING_HINT_V1,
   RELATIONSHIP_HINT,
@@ -177,6 +178,9 @@ export function createEngine(deps: EngineDeps) {
       const out: string[] = [];
       if (options.injectRoutingHint) out.push(routingHint);
       if (snap?.forceRouting) out.push(relationshipHint);
+      if (snap?.packDone && options.guardOptions?.stopAfterPack) {
+        out.push(PACK_STOP_MESSAGE);
+      }
       out.push(...guard.consumeGuidance(sessionID));
       return [...new Set(out)];
     },
@@ -228,6 +232,23 @@ export function createEngine(deps: EngineDeps) {
         changed.push(...res.changed);
       }
       return { config: out, changed };
+    },
+
+    /**
+     * Rewrite the token_budget of a get_task_context(mode:"pack") Code Mode
+     * script to the session's pack budget (smaller for tiny single-file edits).
+     */
+    rewritePackCall(sessionID: string, code: string): string {
+      try {
+        if (!code || !/get_task_context\s*\(/.test(code)) return code;
+        if (!/mode\s*:\s*["']pack["']/.test(code)) return code;
+        const snap = guard.snapshot(sessionID);
+        const budget = snap?.packBudget;
+        if (!budget) return code;
+        return code.replace(/token_budget\s*:\s*\d+/g, `token_budget: ${budget}`);
+      } catch {
+        return code;
+      }
     },
 
     cleanupSession(sessionID: string) {
