@@ -15,6 +15,13 @@ import { logger } from '../logger.js';
 export interface ScannedClientCall {
   filePath: string;
   line: number;
+  /**
+   * Line of the match's last character — the URL literal always sits within
+   * [line, endLine]. Lets the endpoint-literal pass skip literals that are
+   * part of an inline call it would otherwise re-add as a second entry for
+   * the same call site (GH#2210).
+   */
+  endLine?: number;
   callType: string;
   method: string | null;
   urlPattern: string;
@@ -28,17 +35,110 @@ export interface ScannedClientCall {
 interface CallPattern {
   name: string;
   regex: RegExp;
-  extractMethod: (match: RegExpMatchArray) => string | null;
+  /**
+   * Extract the HTTP method. `content` + `matchEnd` (index right after the
+   * match) allow options-object inspection — `fetch('/x', { method: 'POST' })`
+   * carries the verb in its second argument, not in the call shape. Patterns
+   * that don't need them ignore the extra arguments.
+   */
+  extractMethod: (match: RegExpMatchArray, content: string, matchEnd: number) => string | null;
   extractUrl: (match: RegExpMatchArray) => string | null;
   confidence: number;
 }
 
+const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+
+/** `: 'POST'` / : "post" — the value position of a `method:` key. */
+const METHOD_VALUE_RE = /^\s*:\s*(['"`])([A-Za-z]+)\1/;
+
+/**
+ * Find the HTTP method in an object literal: a `method: 'POST'` key at the
+ * object's top level whose value is a valid HTTP verb (bare or quoted key).
+ * `openBrace` is the index of the object's `{` in `content`. The scan tracks
+ * brace/bracket/paren nesting and string literals, so a `method:` key inside
+ * a nested object (e.g. a JSON request body) cannot hijack the result.
+ * Returns null when no statically known method is present.
+ */
+function findMethodInObject(content: string, openBrace: number): string | null {
+  let i = openBrace + 1;
+  let depth = 1;
+
+  while (i < content.length && depth > 0) {
+    const ch = content[i];
+
+    // String literal — either a quoted key ("method": ...) or a value.
+    if (ch === '"' || ch === "'" || ch === '`') {
+      let k = i + 1;
+      while (k < content.length) {
+        if (content[k] === '\\') k += 2;
+        else if (content[k] === ch) break;
+        else k++;
+      }
+      if (depth === 1 && content.slice(i + 1, k) === 'method') {
+        const m = METHOD_VALUE_RE.exec(content.slice(k + 1, k + 65));
+        if (m) {
+          const candidate = m[2].toUpperCase();
+          if (HTTP_METHODS.has(candidate)) return candidate;
+        }
+      }
+      i = k + 1;
+      continue;
+    }
+
+    if (ch === '{' || ch === '[' || ch === '(') {
+      depth++;
+      i++;
+      continue;
+    }
+    if (ch === '}' || ch === ']' || ch === ')') {
+      depth--;
+      if (depth === 0) break;
+      i++;
+      continue;
+    }
+
+    // Bare identifier at the object's top level: `method: 'POST'`.
+    if (depth === 1 && /[A-Za-z_$]/.test(ch)) {
+      let j = i;
+      while (j < content.length && /[\w$]/.test(content[j])) j++;
+      const word = content.slice(i, j);
+      const m = METHOD_VALUE_RE.exec(content.slice(j, j + 65));
+      if (word === 'method' && m) {
+        const candidate = m[2].toUpperCase();
+        if (HTTP_METHODS.has(candidate)) return candidate;
+      }
+      i = j;
+      continue;
+    }
+
+    i++;
+  }
+  return null;
+}
+
+/**
+ * Extract the HTTP method from a call's options object — the second argument
+ * immediately after the URL literal: `fetch('/x', { method: 'POST' })`.
+ * `afterUrl` is the index right after the URL's closing quote. Returns null
+ * when the call carries no statically known method (no options object, or a
+ * non-literal / non-HTTP method value).
+ */
+function extractOptionsMethod(content: string, afterUrl: number): string | null {
+  const head = content.slice(afterUrl, afterUrl + 64);
+  const objStart = /^\s*,\s*\{/.exec(head);
+  if (!objStart) return null;
+  // objStart[0] ends on the `{` — its absolute index is the match end minus one.
+  const openBrace = afterUrl + objStart.index + objStart[0].length - 1;
+  return findMethodInObject(content, openBrace);
+}
+
 const CALL_PATTERNS: CallPattern[] = [
   // fetch('url') / fetch(`url`) — also matches $fetch('url') (Nuxt) since regex isn't anchored.
+  // The verb lives in the options object when present: fetch('/x', { method: 'POST' }).
   {
     name: 'fetch',
     regex: /fetch\s*\(\s*['"`]([^'"`\s]+)['"`]/g,
-    extractMethod: () => null,
+    extractMethod: (_m, content, matchEnd) => extractOptionsMethod(content, matchEnd),
     extractUrl: (m) => m[1],
     confidence: 0.8,
   },
@@ -46,11 +146,12 @@ const CALL_PATTERNS: CallPattern[] = [
   // Also catches project-specific wrappers that match `use*Fetch*` / `use*Api*`.
   // URL char class allows `${...}` so template-literal paths
   // (`useApiFetch(`/api/items/${id}`)`) are captured, then normalized downstream.
+  // The verb may sit in the options object: useFetch('/x', { method: 'POST' }).
   {
     name: 'nuxt-composable',
     regex:
       /\buse(?:Lazy)?(?:Async)?(?:[A-Z]\w*)?(?:Fetch|Api)(?:Mounted)?\s*(?:<[^>]*>)?\s*\(\s*['"`]([^'"`\s]+)['"`]/g,
-    extractMethod: () => null,
+    extractMethod: (_m, content, matchEnd) => extractOptionsMethod(content, matchEnd),
     extractUrl: (m) => m[1],
     confidence: 0.7,
   },
@@ -58,12 +159,14 @@ const CALL_PATTERNS: CallPattern[] = [
   //   $api('/login'), $api.get('/users'), $apiFetch('/x'), $http.post('/y'), $axios.get('/z')
   // The leading `$` + an api/http/axios/client-flavoured name disambiguates from
   // i18n/event helpers ($t, $emit). `$fetch` is already covered by the fetch
-  // pattern above. Optional `.method` is captured for precision.
+  // pattern above. Optional `.method` is captured for precision; without one,
+  // the options object is inspected: $api('/login', { method: 'POST' }).
   {
     name: 'nuxt-plugin-client',
     regex:
       /\$(?:api|http|axios|client|backend|apiFetch|httpClient)\w*\s*(?:\.\s*(get|post|put|patch|delete|head|options))?\s*\(\s*['"`]([^'"`\s]+)['"`]/gi,
-    extractMethod: (m) => (m[1] ? m[1].toUpperCase() : null),
+    extractMethod: (m, content, matchEnd) =>
+      m[1] ? m[1].toUpperCase() : extractOptionsMethod(content, matchEnd),
     extractUrl: (m) => m[2],
     confidence: 0.75,
   },
@@ -83,11 +186,17 @@ const CALL_PATTERNS: CallPattern[] = [
     extractUrl: (m) => m[2],
     confidence: 0.85,
   },
-  // axios({ url: 'url', method: 'GET' })
+  // axios({ url: 'url', method: 'GET' }) — the verb sits in the same config
+  // object as the URL, before or after it.
   {
     name: 'axios-config',
     regex: /axios\s*\(\s*\{[^}]*url\s*:\s*['"`]([^'"`\s]+)['"`]/g,
-    extractMethod: () => null,
+    extractMethod: (m, content) => {
+      // The regex anchors on `axios(` + `{`, so the first `{` after the match
+      // start is the config object's opening brace.
+      const open = content.indexOf('{', m.index);
+      return open === -1 ? null : findMethodInObject(content, open);
+    },
     extractUrl: (m) => m[1],
     confidence: 0.7,
   },
@@ -252,10 +361,16 @@ export async function scanClientCalls(repoRoot: string): Promise<ScannedClientCa
  * @param repoRoot         Repo to scan.
  * @param knownEndpoints   Endpoints to match against (pre-filter to cross-service
  *                         endpoints in the same project_group for best results).
+ * @param inlineCalls      Client calls already found by the inline call-pattern
+ *                         scan (scanClientCalls) for this same repo. A literal
+ *                         sitting inside one of those matches is part of that
+ *                         call — re-adding it would duplicate the call site as a
+ *                         second `literal-match` entry (GH#2210).
  */
 export async function scanEndpointLiterals(
   repoRoot: string,
   knownEndpoints: Array<{ method: string | null; path: string }>,
+  inlineCalls: ScannedClientCall[] = [],
 ): Promise<ScannedClientCall[]> {
   if (knownEndpoints.length === 0) return [];
 
@@ -275,11 +390,25 @@ export async function scanEndpointLiterals(
   }
   if (endpointSet.size === 0) return [];
 
+  // Lines already covered by an inline call-pattern match in the same file:
+  // the URL literal of `fetch('/x')` (or a multi-line call whose URL sits on a
+  // later line) is inside the match's [line, endLine] span.
+  const coveredLines = new Map<string, Set<number>>();
+  for (const call of inlineCalls) {
+    let lines = coveredLines.get(call.filePath);
+    if (!lines) {
+      lines = new Set<number>();
+      coveredLines.set(call.filePath, lines);
+    }
+    for (let l = call.line; l <= (call.endLine ?? call.line); l++) lines.add(l);
+  }
+
   // Literal URL regex: '/path', "/path", `/path` — must start with `/` and contain
   // characters typical for URL paths (not arbitrary text).
   const urlLiteralRegex = /['"`](\/[a-zA-Z0-9_\-./{}:$[\]]+)['"`]/g;
 
   const results: ScannedClientCall[] = [];
+  const seen = new Set<string>();
   await walkRepo(repoRoot, (relPath, content) => {
     urlLiteralRegex.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -288,9 +417,19 @@ export async function scanEndpointLiterals(
       const norm = normalize(literal);
       if (!endpointSet.has(norm)) continue;
 
+      const line = lineNumberAt(content, match.index);
+      if (coveredLines.get(relPath)?.has(line)) continue;
+
+      // Same literal twice on one line (e.g. a route table repeating a path)
+      // is one call site, not two.
+      const key = `${relPath}:${line}:${norm}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
       results.push({
         filePath: relPath,
-        line: lineNumberAt(content, match.index),
+        line,
+        endLine: line,
         callType: 'literal-match',
         method: null,
         urlPattern: literal,
@@ -452,15 +591,17 @@ function scanFileContent(filePath: string, content: string, results: ScannedClie
       const rawUrl = pattern.extractUrl(match);
       if (!rawUrl) continue;
 
-      const tail = content.slice(match.index + match[0].length, match.index + match[0].length + 4);
+      const matchEnd = match.index + match[0].length;
+      const tail = content.slice(matchEnd, matchEnd + 4);
       const url = resolveMatchedUrl(pattern, rawUrl, tail);
       if (!url) continue;
 
       results.push({
         filePath,
         line: lineNumberAt(content, match.index),
+        endLine: lineNumberAt(content, matchEnd - 1),
         callType: pattern.name,
-        method: pattern.extractMethod(match),
+        method: pattern.extractMethod(match, content, matchEnd),
         urlPattern: url,
         confidence: pattern.confidence,
       });

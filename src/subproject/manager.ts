@@ -436,7 +436,7 @@ export class SubprojectManager {
     // instead of O(N×C×E) when called once per service inside the loop above.
     this.topoStore.linkClientCallsToEndpoints();
 
-    await this.scanCrossServiceEndpointLiterals(registered);
+    await this.scanCrossServiceEndpointLiterals(registered, clientCallScanCache);
 
     // Build cross-service edges once for the whole discovery run. The per-service rebuild
     // was removed from scanAndLinkClientCalls, and the post-pass above only rebuilds when
@@ -451,6 +451,12 @@ export class SubprojectManager {
    * of OTHER services in the same project_group. Captures calls routed through factory
    * helpers / composables where the inline fetcher syntax would miss the URL
    * (e.g. Nuxt `useApiFetch(API.home())` with the path table in `useAppRoutes.ts`).
+   *
+   * @param inlineScans  Per-repoRoot results of the inline call-pattern scan
+   *                     (scanClientCalls). Literals inside those matches are
+   *                     already captured as client calls — skipping them keeps
+   *                     one entry per call site instead of a `fetch` + a
+   *                     duplicate `literal-match` (GH#2210).
    */
   private async scanCrossServiceEndpointLiterals(
     registered: Array<{
@@ -459,6 +465,7 @@ export class SubprojectManager {
       repoRoot: string;
       projectGroup: string | null;
     }>,
+    inlineScans?: Map<string, Awaited<ReturnType<typeof scanClientCalls>>>,
   ): Promise<void> {
     if (registered.length < 2) return;
 
@@ -495,7 +502,11 @@ export class SubprojectManager {
       });
       if (crossServiceEndpoints.length === 0) continue;
 
-      const literalCalls = await scanEndpointLiterals(repoRoot, crossServiceEndpoints);
+      const literalCalls = await scanEndpointLiterals(
+        repoRoot,
+        crossServiceEndpoints,
+        inlineScans?.get(repoRoot) ?? [],
+      );
       if (literalCalls.length === 0) continue;
 
       // Attribute calls to the first repo in this root group. When services share
