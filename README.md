@@ -86,6 +86,23 @@ Cheaper is not the same as better, so the same 60 pull requests were reviewed tw
 
 Two tasks — Nokia 3310 from scratch and an existing Laravel app — with paired `WITHOUT trace-mcp` baselines, one model and one harness per arm. Figures are **total tokens** (input + cache + output + reasoning) as the provider reported them; the pack is the repo context sent to the model in one call — 16k tokens by default, or 8k with the smaller pack. The full method, demos, per-run tables, samples and caveats are on the [benchmarks page](https://trace-mcp.com/benchmarks.html).
 
+<table>
+  <tr>
+    <th align="center" width="50%">WITHOUT trace-mcp</th>
+    <th align="center" width="50%">WITH trace-mcp</th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://trace-mcp.com/demos/nokia/without-trace-mcp/"><img src="docs/images/bench-nokia-without.webp" alt="Nokia 3310 demo built without trace-mcp — a phone with LCD screen and keypad beside a Russian guide panel" width="420" /></a></td>
+    <td align="center"><a href="https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/"><img src="docs/images/bench-nokia-with.webp" alt="Nokia 3310 demo built with trace-mcp oneshot — a clean phone with a 02:30 LCD clock, MENU and SMS soft keys and a numeric keypad" width="420" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>1,972,823</strong> total tokens &middot; 30 steps &middot; 1 file<br/><a href="https://trace-mcp.com/demos/nokia/without-trace-mcp/">Play the demo &rarr;</a></td>
+    <td align="center"><strong>63,790.67</strong> mean tokens (median 51,311) &middot; 1&ndash;2 model calls &middot; 3 files<br/><a href="https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/">Play the median run &rarr;</a></td>
+  </tr>
+</table>
+
+<sub><strong>Same model, same 198-byte task:</strong> <code>opencode-go/deepseek-v4.1-flash#low</code> for every arm. WITHOUT is the agentic rc.6 baseline (n=1); WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10 (n=3, mean 63,790.67, median 51,311) — <strong>96.77%</strong> fewer total tokens on the mean. <code>node --check</code> passes; static eval only, no browser run. Existing Laravel app (626 files, 16k pack): understand the code <strong>98,110 &rarr; 13,441.67</strong> (86.30% fewer) and edit + verify <strong>166,515 &rarr; 15,487.67</strong> (90.70% fewer). <a href="https://trace-mcp.com/benchmarks.html">More examples, per-run data and caveats</a>.</sub>
+
 | Task | WITHOUT trace-mcp | Agentic rc.6 | `trace-mcp oneshot` rc.10 | Saved vs WITHOUT |
 |---|---:|---:|---:|---:|
 | Nokia 3310 from scratch (oneshot n=3; baseline n=1) | 1,972,823 | 4,805,813 mean (n=2) | **63,790.67 mean**, median 51,311 | **96.77%** fresh / **97.73%** archived |

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#eae6da">
+  <meta name="description" content="Интерактивный Nokia 3310: играйте в Змейку, набирайте SMS и слушайте монофонический сигнал с пиксельной визуализацией.">
+  <title>Nokia 3310 — Змейка, SMS и рингтон</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="layout">
+    <header class="intro">
+      <div class="model"><span></span> КАРМАННАЯ КЛАССИКА</div>
+      <h1>Nokia<br>3310<span>.</span></h1>
+      <p class="lead">Змейка, SMS и рингтон на карманном телефоне.</p>
+      <nav class="modes" aria-label="Режимы телефона">
+        <button type="button" data-mode="snake" aria-controls="snake" aria-pressed="true" aria-label="Открыть игру Змейка"><span aria-hidden="true">01</span> Змейка</button>
+        <button type="button" data-mode="sms" aria-controls="sms" aria-pressed="false" aria-label="Открыть редактор SMS"><span aria-hidden="true">02</span> SMS</button>
+        <button type="button" data-mode="ring" aria-controls="ring" aria-pressed="false" aria-label="Открыть визуализатор рингтона"><span aria-hidden="true">03</span> Рингтон</button>
+      </nav>
+      <p class="legend" id="legend">Стрелки или 2 / 4 / 6 / 8 — движение. <kbd>Enter</kbd> — старт или пауза.</p>
+    </header>
+
+    <section class="phone" aria-label="Телефон Nokia 3310" aria-describedby="legend">
+      <div class="face">
+        <div class="earpiece" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="wordmark" aria-hidden="true">NOKIA</div>
+        <div class="glass">
+          <div class="lcd">
+            <div class="lcd-top"><span class="signal" aria-hidden="true"><i></i><i></i><i></i><i></i></span><strong id="lcd-title">ЗМЕЙКА</strong><span class="battery" aria-hidden="true"></span></div>
+            <div class="screen-body">
+              <section id="snake" class="panel game" aria-label="Игровое поле">
+                <canvas id="board" width="120" height="54" aria-label="Пиксельное поле Змейки">Пиксельное поле Змейки</canvas>
+                <p id="game-message" class="game-message">ГОТОВЫ?</p>
+              </section>
+              <section id="sms" class="panel sms" aria-label="Редактор SMS" hidden>
+                <textarea id="draft" maxlength="160" rows="3" aria-label="Текст SMS" placeholder="Текст сообщения…" spellcheck="false"></textarea>
+                <div id="prompt" class="confirm" hidden></div>
+              </section>
+              <section id="ring" class="panel ring" aria-label="Визуализатор рингтона" hidden>
+                <div class="ring-name">Монофонический сигнал</div>
+                <div id="bars" class="bars" aria-hidden="true"></div>
+              </section>
+            </div>
+            <div id="readout" class="readout" role="status">Счёт 00 · Рекорд 00</div>
+            <div class="soft-labels" aria-hidden="true"><span id="primary-label">Старт</span><span id="secondary-label">Заново</span></div>
+          </div>
+        </div>
+        <div class="soft-keys">
+          <button type="button" class="soft" id="primary" aria-label="Начать игру"><span></span></button>
+          <button type="button" class="soft" id="secondary" aria-label="Перезапустить игру"><span></span></button>
+        </div>
+        <div class="keypad" aria-label="Цифровая клавиатура">
+          <button type="button" data-key="1" aria-label="1, знаки препинания"><b>1</b><small>.,?!</small></button>
+          <button type="button" data-key="2" aria-label="2, вверх, А Б В Г"><b>2</b><small>АБВГ</small></button>
+          <button type="button" data-key="3" aria-label="3, Д Е Ё Ж З"><b>3</b><small>ДЕЁЖЗ</small></button>
+          <button type="button" data-key="4" aria-label="4, влево, И Й К Л"><b>4</b><small>ИЙКЛ</small></button>
+          <button type="button" data-key="5" aria-label="5, М Н О П"><b>5</b><small>МНОП</small></button>
+          <button type="button" data-key="6" aria-label="6, вправо, Р С Т У"><b>6</b><small>РСТУ</small></button>
+          <button type="button" data-key="7" aria-label="7, Ф Х Ц Ч"><b>7</b><small>ФХЦЧ</small></button>
+          <button type="button" data-key="8" aria-label="8, вниз, Ш Щ Ъ Ы"><b>8</b><small>ШЩЪЫ</small></button>
+          <button type="button" data-key="9" aria-label="9, Ь Э Ю Я"><b>9</b><small>ЬЭЮЯ</small></button>
+          <button type="button" data-key="*" aria-label="Звёздочка, удалить символ"><b>*</b><small>⌫</small></button>
+          <button type="button" data-key="0" aria-label="0, пробел"><b>0</b><small>␣</small></button>
+          <button type="button" data-key="#" aria-label="Решётка, сменить регистр"><b>#</b><small>Аа</small></button>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

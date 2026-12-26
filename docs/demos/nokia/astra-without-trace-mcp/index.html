@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>RetroCell — Nokia 3310</title>
+  <link rel="stylesheet" href="style.css" />
+  <header>
+    <b
+      ><svg viewBox="0 0 13 12">
+        <path
+          d="M2 0h1v1H2zm8 0h1v1h-1zM3 1h1v1H3zm6 0h1v1H9zM2 3h2V2h5v1h2v2h2v4h-2V7h-1v3H3V7H2v2H0V5h2zm2 1v2h1V4zm4 0v2h1V4zM1 10h2v1H1zm9 0h2v1h-2z"
+          fill-rule="evenodd"
+        /></svg
+      >RetroCell</b
+    ><button id="sound"></button>
+  </header>
+  <main>
+    <section>
+      <small>2000 ГОД</small>
+      <h1>Nokia <br />3310</h1>
+      <div id="colors"></div>
+      <div id="shade"></div>
+    </section>
+    <article>
+      <div id="phone">
+        <svg class="body" viewBox="0 0 320 700">
+          <defs>
+            <linearGradient id="edge">
+              <stop stop-color="#080d1b" />
+              <stop offset=".04" stop-color="#62677a" />
+              <stop offset=".12" stop-color="#111527" />
+              <stop offset=".92" stop-color="#101426" />
+              <stop offset=".97" stop-color="#53596b" />
+              <stop offset="1" stop-color="#050713" />
+            </linearGradient>
+            <linearGradient id="shell">
+              <stop stop-color="var(--dark)" />
+              <stop offset=".023" stop-color="var(--mid)" />
+              <stop offset=".067" stop-color="var(--light)" />
+              <stop offset=".145" stop-color="var(--mid)" />
+              <stop offset=".52" stop-color="var(--base)" />
+              <stop offset=".87" stop-color="var(--base)" />
+              <stop offset=".951" stop-color="var(--mid)" />
+              <stop offset="1" stop-color="var(--dark)" />
+            </linearGradient>
+            <linearGradient id="glow" x2="0" y2="1">
+              <stop stop-color="white" stop-opacity=".57" />
+              <stop offset=".018" stop-color="white" stop-opacity=".15" />
+              <stop offset=".14" stop-color="white" stop-opacity="0" />
+              <stop offset=".9" stop-opacity="0" />
+              <stop offset=".978" stop-opacity=".19" />
+              <stop offset="1" stop-opacity=".78" />
+            </linearGradient>
+            <linearGradient id="silver" x2=".32" y2="1">
+              <stop stop-color="#fafaf7" />
+              <stop offset=".3" stop-color="#b1b4bc" />
+              <stop offset=".69" stop-color="#d4d5d6" />
+              <stop offset=".88" stop-color="#969bac" />
+              <stop offset="1" stop-color="#e5e6ec" />
+            </linearGradient>
+            <filter id="grain">
+              <feTurbulence
+                baseFrequency=".77"
+                numOctaves="3"
+                stitchTiles="stitch"
+              />
+            </filter>
+            <path
+              id="outline"
+              d="M9 88Q10 29 54 16Q160 -9 266 16Q310 29 311 88Q320 214 305 346Q292 498 296 582Q301 665 247 679Q160 701 73 679Q19 665 24 582Q28 498 15 346Q0 214 9 88Z"
+            />
+            <path
+              id="trim"
+              d="M27 137Q29 110 55 104Q160 81 265 104Q291 110 293 137Q299 228 286 302Q279 354 212 397Q160 430 108 397Q41 354 34 302Q21 228 27 137"
+            />
+          </defs>
+          <use
+            href="#outline"
+            transform="translate(-4 1) scale(1.025 1.012)"
+            fill="url(#edge)"
+            stroke="#050919"
+            stroke-width="2"
+          />
+          <use
+            href="#outline"
+            fill="url(#shell)"
+            stroke="var(--dark)"
+            stroke-width="2"
+          />
+          <use href="#outline" fill="url(#glow)" />
+          <use href="#trim" stroke="var(--dark)" stroke-width="5" />
+          <use
+            href="#trim"
+            fill="url(#silver)"
+            stroke="#ffffff88"
+            stroke-width="2"
+          />
+          <path
+            d="M37 151Q36 131 57 126Q160 108 263 126Q284 131 283 151L280 271Q280 292 260 295Q160 309 60 295Q40 292 40 271Z"
+            fill="#151928"
+            stroke="#858995"
+            stroke-width="2"
+          />
+          <rect
+            x="93"
+            y="90"
+            width="134"
+            height="39"
+            rx="16"
+            fill="#191e30"
+            stroke="#777c89"
+            stroke-width="1.5"
+          />
+          <text
+            x="160"
+            y="118"
+            text-anchor="middle"
+            fill="#f8f8fd"
+            font-family="Arial"
+            font-weight="1000"
+            font-size="24"
+            textLength="106"
+            lengthAdjust="spacingAndGlyphs"
+            stroke="white"
+            stroke-width="1"
+          >
+            NOKIA
+          </text>
+          <rect
+            x="14"
+            y="22"
+            width="292"
+            height="636"
+            filter="url(#grain)"
+            opacity=".052"
+            style="mix-blend-mode: overlay"
+          />
+          <ellipse
+            cx="160"
+            cy="656"
+            rx="5"
+            ry="4"
+            fill="#06091a"
+            stroke="#ffffff40"
+          />
+        </svg>
+        <div id="speaker"></div>
+        <div class="lcd">
+          <canvas width="84" height="48" aria-label="Экран телефона"></canvas>
+        </div>
+        <button class="key ok" data-key="Enter" aria-label="Выбрать">
+          <i></i>
+        </button>
+        <button
+          class="key back"
+          data-key="Backspace"
+          aria-label="Назад или стереть"
+        ></button>
+        <div class="key rocker">
+          <button data-key="ArrowUp" aria-label="Вверх">▲</button
+          ><button data-key="ArrowDown" aria-label="Вниз">▼</button>
+        </div>
+        <div id="pad"></div>
+      </div>
+    </article>
+    <aside>
+      <h2>Функции</h2>
+      <nav></nav>
+      <button id="help">Управление</button>
+    </aside>
+  </main>
+  <dialog>
+    <button id="close" aria-label="Закрыть">×</button>
+    <h3>Управление</h3>
+    <p>Нажимайте кнопки телефона или используйте клавиатуру.</p>
+    <p>
+      <strong>▲ ▼</strong> или стрелки переключают функции. Центральная кнопка с
+      синей полосой или Enter подтверждает выбор. C на телефоне или Backspace
+      возвращает назад.
+    </p>
+    <p>
+      <strong>Змейка</strong> — стрелки или 2, 4, 6, 8. Enter ставит игру на
+      паузу.
+    </p>
+    <p>
+      <strong>SMS</strong> — печатайте с клавиатуры или нажимайте цифру
+      несколько раз для выбора буквы. 0 вводит пробел, # меняет регистр и язык,
+      * добавляет символы. C стирает букву. Enter сохраняет черновик в браузере.
+      Отправки нет.
+    </p>
+    <p>
+      <strong>Рингтон</strong> — Enter включает и останавливает мелодию. Стрелки
+      меняют темп.
+    </p>
+  </dialog>
+  <script src="main.js"></script>
+</html>

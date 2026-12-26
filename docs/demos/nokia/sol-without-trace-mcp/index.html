@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6f6ef">
+<title>Nokia 3310 — Снова в 2000-м</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="site">
+  <header class="top">
+    <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i></span><span>NOKIA <b>3310</b></span></div>
+    <span class="top-note">ИНТЕРАКТИВНЫЙ ЭКСПОНАТ</span>
+    <span class="online"><i></i> В СЕТИ</span>
+  </header>
+  <main class="layout">
+    <section class="stage" aria-label="Виртуальный телефон Nokia 3310">
+      <div class="stage-top"><span>ОБЪЕКТ / 01</span><span>ФИНЛЯНДИЯ · 2000</span></div>
+      <div class="device">
+        <div class="speaker" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="face">
+          <div class="wordmark">NOKIA</div>
+          <div class="screen-frame">
+            <div class="lcd">
+              <div class="lcd-head"><span class="signal" aria-label="Сигнал"><i></i><i></i><i></i><i></i></span><span id="lcd-title">ЗМЕЙКА</span><span class="battery" aria-label="Батарея"></span></div>
+              <canvas id="pixels" width="112" height="60" role="img" aria-label="Игровое поле"></canvas>
+              <div id="lcd-message" hidden></div>
+              <div class="lcd-foot"><span id="lcd-left">СЧЁТ 000</span><span id="lcd-right">РЕК 000</span></div>
+            </div>
+          </div>
+          <div class="controls">
+            <button class="clear" id="clear" aria-label="Назад или удалить">C</button>
+            <button class="confirm" id="confirm" aria-label="Подтвердить"><i></i></button>
+            <button class="rocker up" data-dir="up" aria-label="Вверх">▲</button>
+            <button class="rocker down" data-dir="down" aria-label="Вниз">▼</button>
+          </div>
+          <div class="keypad" id="keypad" aria-label="Клавиатура телефона"></div>
+        </div>
+        <span class="microphone" aria-hidden="true"></span>
+      </div>
+      <div class="stage-bottom"><span><i></i> МОДЕЛЬ 3310</span><span>ВИД СПЕРЕДИ</span></div>
+    </section>
+    <section class="intro" aria-labelledby="main-title">
+      <div class="eyebrow"><i></i> КАРМАННАЯ КЛАССИКА</div>
+      <h1 id="main-title">Снова<br>в 2000-м<span>.</span></h1>
+      <p class="lede">Монохромный экран, двенадцать клавиш и три повода вспомнить, каким был телефон до смартфонов.</p>
+      <div class="modes" aria-label="Режимы телефона">
+        <button class="mode" data-mode="snake" aria-pressed="true"><span class="mode-icon"><canvas id="snake-icon" width="24" height="24" aria-hidden="true"></canvas></span><span><strong>Змейка</strong><small>Собирайте точки и бейте рекорд</small></span><span class="mode-arrow" aria-hidden="true">↗</span></button>
+        <button class="mode" data-mode="sms" aria-pressed="false"><span class="mode-icon"><i class="mail-icon" aria-hidden="true"></i></span><span><strong>SMS</strong><small>Наберите сообщение по старинке</small></span><span class="mode-arrow" aria-hidden="true">↗</span></button>
+        <button class="mode" data-mode="ring" aria-pressed="false"><span class="mode-icon"><i class="wave-icon" aria-hidden="true"></i></span><span><strong>Рингтон</strong><small>Посмотрите, как звучит монофония</small></span><span class="mode-arrow" aria-hidden="true">↗</span></button>
+      </div>
+      <div class="panel" id="snake-panel">
+        <button class="action" id="play">Начать игру <span aria-hidden="true">→</span></button>
+        <div class="hint"><span class="key-hint">↑</span><span class="key-hint">←</span><span class="key-hint">↓</span><span class="key-hint">→</span><span class="hint-copy">или 2 · 4 · 6 · 8</span></div>
+      </div>
+      <div class="panel sms-panel" id="sms-panel" hidden>
+        <label class="sr-only" for="sms">Текст SMS</label>
+        <textarea id="sms" rows="2" maxlength="160" placeholder="Напишите сообщение…"></textarea>
+        <div class="panel-row"><button class="action" id="copy">Копировать <span aria-hidden="true">↗</span></button><span class="hint" id="sms-status" role="status">0 / 160</span></div>
+      </div>
+      <div class="panel" id="ring-panel" hidden>
+        <button class="action" id="ring-play">Воспроизвести <span aria-hidden="true">▶</span></button>
+        <span class="hint" id="ring-status" role="status">МОНОФОНИЯ</span>
+      </div>
+    </section>
+  </main>
+  <footer><span>3310 <i></i> ЦИФРОВАЯ РЕТРОКОЛЛЕКЦИЯ</span><span>СДЕЛАНО ДЛЯ НОСТАЛЬГИИ <b>✳</b></span></footer>
+</div>
+</body>
+</html>
