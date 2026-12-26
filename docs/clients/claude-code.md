@@ -128,8 +128,12 @@ classifier. The defaults are now:
 - **One-shot pack flow.** `get_task_context(mode:"pack")` gets the per-prompt
   `token_budget` (4000 for small edit prompts, 8000 for comprehension and
   test/feature edits; markdown is forced to JSON so the response carries
-  `packId`). `UserPromptSubmit` requires word-boundary edit verbs and skips
-  explain/question prompts, so `explain the dispatch table` is not an edit.
+  `packId`). The latch derives edit vs answer from the pack's own `mode`
+  (`edit`/`create` → edit, `understand` → answer); `UserPromptSubmit` edit
+  intent is the pre-pack fallback (word-boundary edit verbs, anchored
+  question/explanation leads, and only an imperative follow-up with an object
+  — `explain the root cause and fix the bug` is an edit while `explain the
+  create and update flows` is not).
   After a pack is delivered the guard blocks every tool except
   `verify_patch` for edit prompts — and every tool at all for comprehension
   prompts, where the model should answer from the pack. After

@@ -425,6 +425,10 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
           'which file defines the guard',
           'why does the guard deny this call',
           'who calls resolvePreset',
+          'explain how add and delete work',
+          'explain the create and update flows',
+          'what do create, update, and delete do',
+          'explain how to update the flow',
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('0');

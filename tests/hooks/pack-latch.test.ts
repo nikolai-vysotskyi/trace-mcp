@@ -69,6 +69,61 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     expect(res.stdout).toMatch(/Answer now/i);
   });
 
+  it('trusts the pack mode over the prompt heuristic', () => {
+    fs.mkdirSync(readsDir, { recursive: true });
+    // Prompt heuristic wrongly says edit, pack says understand → answer latch.
+    fs.writeFileSync(path.join(readsDir, '.edit-intent'), '1\n');
+    const understand = run({
+      session_id: sessionId,
+      tool_name: 'mcp__plugin_trace-mcp_trace__get_task_context',
+      tool_input: { task: 'explain the flow', mode: 'pack' },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              packId: '0123456789abcdef',
+              mode: 'understand',
+              files: [],
+              checks: [],
+            }),
+          },
+        ],
+      },
+    });
+    expect(understand.status).toBe(0);
+    expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim()).toBe('answer');
+    expect(understand.stdout).toMatch(/Answer now/i);
+    expect(understand.stdout).not.toContain('verify_patch');
+
+    // Prompt heuristic says answer, pack says edit/create → edit latch.
+    for (const mode of ['edit', 'create']) {
+      fs.rmSync(path.join(readsDir, '.pack-kind'), { force: true });
+      fs.writeFileSync(path.join(readsDir, '.edit-intent'), '0\n');
+      const res = run({
+        session_id: sessionId,
+        tool_name: 'mcp__plugin_trace-mcp_trace__get_task_context',
+        tool_input: { task: 'do the work', mode: 'pack' },
+        tool_response: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                packId: '0123456789abcdef',
+                mode,
+                files: [],
+                checks: [],
+              }),
+            },
+          ],
+        },
+      });
+      expect(res.status).toBe(0);
+      expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim(), mode).toBe('edit');
+      expect(res.stdout).toContain('verify_patch');
+    }
+  });
+
   it('ignores markdown packs that carry no packId', () => {
     fs.mkdirSync(readsDir, { recursive: true });
     fs.writeFileSync(path.join(readsDir, '.edit-intent'), '1\n');
