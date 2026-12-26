@@ -376,6 +376,7 @@ describe('v2 plugin: tool guard', () => {
     const systemText = ctx.system.map((p: any) => p.text).join('\n');
     assert.match(systemText, /Pack already delivered/);
     assert.match(systemText, /verify_patch/);
+    assert.equal((systemText.match(/Pack already delivered/g) ?? []).length, 1);
 
     // Edit task: a corrective verify_patch is allowed after the pack, other calls are blocked.
     const edit = makeV2Harness({ options: { guardOptions: { stopAfterPack: true } } });

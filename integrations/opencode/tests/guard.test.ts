@@ -691,6 +691,11 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     guard.onPrompt('s1', 'add a helper but do not change files, only explain');
     assert.equal(guard.snapshot('s1')?.editIntent, false);
     assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+
+    // Unclear prompts default to the large budget.
+    guard.onPrompt('s1', 'please review the gate behaviour');
+    assert.equal(guard.snapshot('s1')?.editIntent, false);
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
   });
 
   it('stops comprehension sessions after a pack returns a packId', () => {
@@ -710,7 +715,9 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.match(noteResult.note ?? '', /Pack already delivered/);
     assert.match(noteResult.note ?? '', /Answer now from the pack/);
     assert.match(noteResult.note ?? '', /verify_patch/);
-    assert.match(guard.consumeGuidance('s1').join('\n'), /Pack already delivered/);
+    // The system hint is injected once from the packDone snapshot; the pack
+    // note must not also be queued into guidance.
+    assert.doesNotMatch(guard.consumeGuidance('s1').join('\n'), /Pack already delivered/);
 
     const blockRead = guard.beforeTool('s1', 'read', { filePath: CODE });
     assert.equal(blockRead.action, 'deny');
@@ -789,8 +796,8 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     const packCode =
       'return await tools.trace.get_task_context({ task: "add", mode: "pack", token_budget: 4000 });';
     assert.equal(guard.beforeTool('s1', 'execute', { code: packCode }).action, 'allow');
-    // Nested trace event and outer execute event both return the note; queued
-    // guidance is pushed once.
+    // Nested trace event and outer execute event both return the note; the
+    // note is not also queued into guidance (systemHints injects it once).
     const nested = guard.afterTool(
       's1',
       'trace_get_task_context',
@@ -803,7 +810,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.match(outer.note ?? '', /verify_patch/);
     assert.equal(
       guard.consumeGuidance('s1').filter((g) => /Pack already delivered/.test(g)).length,
-      1,
+      0,
     );
     assert.equal(guard.snapshot('s1')?.packKind, 'patch');
 
@@ -834,6 +841,9 @@ describe('guard: hard routing for edits and post-apply stop', () => {
       ['We should also add a test', true, 8000, 'patch'],
       ['Replace the timeout in Config with 30', true, 4000, 'patch'],
       ['Make the handler return 404', true, 4000, 'patch'],
+      ['убери лишнюю проверку', true, 4000, 'patch'],
+      ['сделай обработчик возвращающим 404', true, 4000, 'patch'],
+      ['переделай гейт доступа', true, 4000, 'patch'],
       ['How does the patch verification work?', false, 8000, 'answer'],
     ] as const;
     for (const [prompt, editIntent, budget, packKind] of cases) {

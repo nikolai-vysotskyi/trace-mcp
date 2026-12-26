@@ -773,10 +773,11 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
           }
           // Return the unified stop note on BOTH the nested trace event and
           // the outer execute event, so the model-visible tool result carries
-          // it. The note never depends on edit-intent classification.
+          // it. The note never depends on edit-intent classification and is
+          // not also queued as guidance: systemHints injects it once from the
+          // packDone snapshot.
           if (options.mode !== 'off' && options.stopAfterPack) {
             note = PACK_STOP_MESSAGE;
-            if (first) s.pendingGuidance.push(note);
           }
         }
       }
