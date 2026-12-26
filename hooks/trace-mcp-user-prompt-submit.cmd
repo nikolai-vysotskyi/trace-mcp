@@ -78,7 +78,7 @@ powershell -NoProfile -Command ^
   "  elseif (($prompt.Length -le 140) -and (-not $prompt.Contains('?')) -and ($prompt -notmatch $questionLeadRe) -and ($prompt -match $editVerbRe)) { $editIntent = 1 }" ^
   "}" ^
   "[System.IO.File]::WriteAllText((Join-Path $navDir '.edit-intent'), [string]$editIntent);" ^
-  "$packBudget = 8000; if ($editIntent -eq 1) { $packBudget = 4000 };" ^
+  "$packBudget = 8000; if ($editIntent -eq 1 -and $prompt.Length -le 200 -and $prompt -notmatch '(\u0442\u0435\u0441\u0442|test|feature|\u0441\u043f\u0435\u0446\u0438\u0444)') { $packBudget = 4000 };" ^
   "[System.IO.File]::WriteAllText((Join-Path $navDir '.pack-budget'), [string]$packBudget);" ^
   "if ($env:PACK_RESET_ONLY -eq '1' -or -not $env:TRACE_MCP_BIN) { exit 0 };" ^
   "$query = ($prompt -replace \"`n\",' ').Substring(0, [Math]::Min(200, $prompt.Length));" ^

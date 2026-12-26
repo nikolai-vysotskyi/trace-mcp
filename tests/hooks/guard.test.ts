@@ -2392,17 +2392,23 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
       expect(decision.reason ?? '').toContain('no other tool calls');
     };
 
-    const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
-    expect(read.allowed).toBe(false);
-    unified(read);
-
+    // Bash and .env never pass; two reads cover what the pack left out.
     const bash = forcing('Bash', { command: 'npm test' });
     expect(bash.allowed).toBe(false);
     unified(bash);
+    expect(forcing('Read', { file_path: path.join(projectDir, '.env') }).allowed).toBe(false);
 
-    const search = forcing('mcp__trace__search', { query: 'demo' });
-    expect(search.allowed).toBe(false);
-    unified(search);
+    expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
+      true,
+    );
+    // Native lookups never reach secrets: no globs, no non-code files.
+    fs.writeFileSync(path.join(projectDir, '.env'), 'KEY=1\n');
+    expect(forcing('Grep', { pattern: 'KEY', path: path.join(projectDir, '.env') }).allowed).toBe(
+      false,
+    );
+    expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
+    expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
+    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);

@@ -30,7 +30,12 @@ use super::task_context::{
 
 pub(super) const PACK_DEFAULT_TOKEN_BUDGET: i64 = 3000;
 pub(super) const PACK_EXISTING_REPO_TOKEN_BUDGET: i64 = 16_000;
-pub(super) const PACK_MIN_TOKEN_BUDGET: i64 = 100;
+pub(super) const PACK_SOURCE_EXTENSIONS: &[&str] = &[
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt", "rb", "php", "cs",
+    "cpp", "c", "h", "swift", "scala", "vue", "svelte",
+];
+const PACK_MAX_EXTRA_FILES: usize = 4;
+const PACK_MIN_TOKEN_BUDGET: i64 = 100;
 pub(super) const PACK_MAX_TOKEN_BUDGET: i64 = 30_000;
 pub(super) const PACK_DEFAULT_MAX_ATTEMPTS: i64 = 3;
 pub(super) const PACK_MAX_FILES: usize = 20;
@@ -842,8 +847,12 @@ fn pack_readable_existing_abs(
     rel_path: &str,
     row: Option<&FileRow>,
 ) -> Option<std::path::PathBuf> {
-    let row = row?;
-    if pack_is_rejected_path(rel_path, Some(row)) {
+    if pack_is_rejected_path(rel_path, row) {
+        return None;
+    }
+    // A file the index missed (a stale include list) is still readable when git
+    // tracks it; untracked and ignored files stay out.
+    if row.is_none() && !pack_git_tracked(root, rel_path) {
         return None;
     }
     let abs = root.join(rel_path);
@@ -936,6 +945,23 @@ fn pack_basename_lower(file_path: &str) -> String {
         .next()
         .unwrap_or(file_path)
         .to_lowercase()
+}
+
+fn pack_git_tracked(root: &Path, rel_path: &str) -> bool {
+    // Source files only: a config or credential file must stay index-gated.
+    let ext = rel_path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if !PACK_SOURCE_EXTENSIONS.contains(&ext) {
+        return false;
+    }
+    let args = [
+        "--literal-pathspecs",
+        "ls-files",
+        "--error-unmatch",
+        "--",
+        rel_path,
+    ]
+    .map(String::from);
+    common::run_git(root, &args, PACK_GIT_TIMEOUT_MS, 4096).is_ok()
 }
 
 fn pack_git_head(root: &Path) -> Option<String> {
@@ -2055,6 +2081,9 @@ fn build_structural_outline_parts(
 }
 
 struct SummaryTargetContext {
+    /// Set for edit packs: editable files keep their comments, because a patch
+    /// `old` string copied from a stripped body never matches the file.
+    edit_mode: bool,
     query_prefixes: HashSet<String>,
     preferred_symbols_by_file: HashMap<String, Vec<String>>,
     preferred_route_lines: HashSet<String>,
@@ -2184,7 +2213,12 @@ fn build_target_symbol_snippets(
     if full_content.is_empty() {
         return String::new();
     }
-    let language = row.language.as_deref();
+    // "markdown" is never compacted.
+    let language = if target_ctx.edit_mode && full_eligible {
+        Some("markdown")
+    } else {
+        row.language.as_deref()
+    };
     let lines: Vec<&str> = full_content.split('\n').collect();
     let symbols: Vec<SymbolRow> = store.get_symbols_by_file(row.id).unwrap_or_default();
     if symbols.is_empty() {
@@ -2349,21 +2383,53 @@ fn build_target_symbol_snippets(
             break;
         }
     }
+    let body_of = |candidate: &TargetCandidate| {
+        let raw = join_source_lines(&lines, candidate.start_line, candidate.end_line);
+        compact_code_lines(&raw, language).trim().to_string()
+    };
+    let mut emitted: HashSet<&str> = HashSet::new();
     let mut bodies: Vec<String> = Vec::new();
     for candidate in selected {
-        let raw = join_source_lines(&lines, candidate.start_line, candidate.end_line);
-        let body = compact_code_lines(&raw, language).trim().to_string();
+        let body = body_of(candidate);
         if body.is_empty() {
             continue;
         }
-        bodies.push(head_tail_body_snippet(
-            &body,
-            PACK_TARGET_SYMBOL_MAX_CHARS,
-            PACK_TARGET_SYMBOL_HEAD_CHARS,
-            PACK_TARGET_SYMBOL_TAIL_CHARS,
-        ));
+        if emitted.insert(&candidate.symbol_id) {
+            bodies.push(head_tail_body_snippet(
+                &body,
+                PACK_TARGET_SYMBOL_MAX_CHARS,
+                PACK_TARGET_SYMBOL_HEAD_CHARS,
+                PACK_TARGET_SYMBOL_TAIL_CHARS,
+            ));
+        }
+        if !target_ctx.edit_mode {
+            continue;
+        }
+        // Small same-file helpers go right after their caller, so the summary cut
+        // does not drop them. shortcut: textual `name(` match, one level; use call
+        // edges if namesakes on other objects start to matter.
+        for callee in &candidates {
+            if emitted.contains(callee.symbol_id.as_str()) || !calls_name(&body, &callee.name) {
+                continue;
+            }
+            let callee_body = body_of(callee);
+            if !callee_body.is_empty() && utf16_len(&callee_body) <= PACK_TARGET_SYMBOL_HEAD_CHARS {
+                emitted.insert(&callee.symbol_id);
+                bodies.push(callee_body);
+            }
+        }
     }
     bodies.join("\n")
+}
+
+fn calls_name(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(at, _)| {
+        body[at + name.len()..].starts_with('(')
+            && !body[..at]
+                .chars()
+                .next_back()
+                .is_some_and(is_source_ident_char)
+    })
 }
 
 /// Alternative representation for a non-full pack file: structural outline +
@@ -3488,9 +3554,19 @@ fn pack_rank_candidates(
 
     let mut selected: Vec<RankedCandidate> = Vec::new();
     let mut seen_hashes: HashSet<String> = HashSet::new();
+    // With known targets, every extra file costs them budget in headers and
+    // outlines, so only a few unrelated ones ride along.
+    let has_targets = pool_ranked.iter().any(|c| c.priority);
+    let mut extras = 0usize;
     for candidate in &pool_ranked {
         if selected.len() >= PACK_MAX_FILES {
             break;
+        }
+        if has_targets && !candidate.priority && !candidate.hinted {
+            if extras >= PACK_MAX_EXTRA_FILES {
+                continue;
+            }
+            extras += 1;
         }
         let hash = existing_content_sha(root, store, &candidate.path);
         if let Some(hash) = hash {
@@ -3988,6 +4064,7 @@ fn build_summary_target_context(
         .flat_map(|term| lexical_prefix_variants(term))
         .collect();
     SummaryTargetContext {
+        edit_mode: false,
         query_prefixes,
         preferred_symbols_by_file,
         preferred_route_lines,
@@ -4146,7 +4223,7 @@ pub(super) fn compute_task_pack_with(
     let summary_max_chars = (token_budget.saturating_mul(PACK_SUMMARY_CHARS_PER_TOKEN))
         .max(PACK_SUMMARY_MAX_CHARS_FLOOR as i64) as usize;
     let all_routes = ctx.store.get_all_routes().unwrap_or_default();
-    let summary_target_ctx = build_summary_target_context(
+    let mut summary_target_ctx = build_summary_target_context(
         &ctx.store,
         task,
         pack_context_result.as_ref(),
@@ -4154,6 +4231,7 @@ pub(super) fn compute_task_pack_with(
         &route_hints,
         &identifier_hints,
     );
+    summary_target_ctx.edit_mode = mode == "edit";
     for state in states.iter_mut() {
         if state.status != "existing" {
             continue;

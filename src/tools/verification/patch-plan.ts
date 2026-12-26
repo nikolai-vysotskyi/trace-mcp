@@ -276,15 +276,20 @@ export function planPatch(
     if (current === null || current === undefined) {
       return { ok: false, error: `file not found: ${edit.file}` };
     }
-    const count = current.split(edit.old).length - 1;
+    // Agents write "\n"; match the file's own line endings.
+    const crlf =
+      !current.includes(edit.old) && current.includes('\r\n') && !edit.old.includes('\r');
+    const eol = (text: string) => (crlf ? text.replace(/\r?\n/g, '\r\n') : text);
+    const needle = eol(edit.old);
+    const count = current.split(needle).length - 1;
     if (count === 0) {
       return { ok: false, error: `edit failed for ${edit.file}: old string not found` };
     }
     if (count > 1) {
       return { ok: false, error: `edit failed for ${edit.file}: old string occurs ${count} times` };
     }
-    const first = current.indexOf(edit.old);
-    const next = current.slice(0, first) + edit.new + current.slice(first + edit.old.length);
+    const first = current.indexOf(needle);
+    const next = current.slice(0, first) + eol(edit.new) + current.slice(first + needle.length);
     writes.set(edit.file, next);
   }
 

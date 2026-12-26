@@ -125,7 +125,7 @@ const DEFAULT_EXCLUDE: &[&str] = &[
 
 type Preset = (&'static [&'static str], &'static [&'static str]);
 
-fn framework_preset(name: &str) -> Option<Preset> {
+pub fn framework_preset(name: &str) -> Option<Preset> {
     match name {
         "laravel" => Some((
             &[
@@ -240,7 +240,7 @@ fn framework_preset(name: &str) -> Option<Preset> {
     }
 }
 
-fn language_preset(name: &str) -> Option<Preset> {
+pub fn language_preset(name: &str) -> Option<Preset> {
     match name.to_ascii_lowercase().as_str() {
         "typescript" => Some((
             &[
@@ -260,7 +260,13 @@ fn language_preset(name: &str) -> Option<Preset> {
             &["dist/**", "build/**"],
         )),
         "php" => Some((
-            &["app/**/*.php", "src/**/*.php", "tests/**/*.php"],
+            &[
+                "app/**/*.php",
+                "src/**/*.php",
+                "routes/**/*.php",
+                "resources/**/*.php",
+                "tests/**/*.php",
+            ],
             &["vendor/**"],
         )),
         "python" => Some((&["**/*.py"], &["venv/**", ".venv/**", "__pycache__/**"])),
@@ -270,7 +276,10 @@ fn language_preset(name: &str) -> Option<Preset> {
             &["app/**/*.rb", "lib/**/*.rb", "spec/**/*.rb", "test/**/*.rb"],
             &[],
         )),
-        "java" => Some((&["src/**/*.java"], &["target/**", "build/**", ".gradle/**"])),
+        "java" => Some((
+            &["src/**/*.java", "src/**/*.kt"],
+            &["target/**", "build/**", ".gradle/**"],
+        )),
         "kotlin" => Some((
             &["src/**/*.kt", "src/**/*.kts"],
             &["build/**", ".gradle/**"],

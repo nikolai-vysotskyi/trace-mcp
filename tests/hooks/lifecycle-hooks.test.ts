@@ -390,18 +390,28 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       it('gives an edit-intent prompt the 4000 budget (leading verb or short edit)', () => {
         for (const prompt of [
           'fix the crash',
-          'add tests for X',
           'update the config',
           'fix the clamp bug in DiscountHelper',
           'fix the bug where the parser crashes',
           'please fix the typo',
-          'can you add tests for the parser',
           'I need you to update the config',
           'исправь баг в парсере',
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('1');
           expect(read('.pack-budget'), prompt).toBe('4000');
+        }
+      });
+
+      it('keeps 8000 for test/feature and long multi-part edits', () => {
+        for (const prompt of [
+          'add tests for X',
+          'can you add tests for the parser',
+          `extend the access gate ${'and more '.repeat(30)}`,
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('1');
+          expect(read('.pack-budget'), prompt).toBe('8000');
         }
       });
 

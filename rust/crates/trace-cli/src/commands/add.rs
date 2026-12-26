@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trace_config::project_config::{framework_preset, language_preset};
 
 use serde_json::{json, Map, Value};
 use trace_core::{normalize_abs, Result, TraceError};
@@ -39,81 +40,6 @@ const BASE_EXCLUDE: &[&str] = &[
     "**/venv/**",
     "**/__pycache__/**",
 ];
-
-fn language_include(language: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    match language.to_ascii_lowercase().as_str() {
-        "typescript" => Some((
-            &[
-                "src/**/*.{ts,tsx}",
-                "lib/**/*.{ts,tsx}",
-                "test/**/*.{ts,tsx}",
-                "tests/**/*.{ts,tsx}",
-            ],
-            &["dist/**", "build/**"],
-        )),
-        "javascript" => Some((
-            &[
-                "src/**/*.{js,jsx}",
-                "lib/**/*.{js,jsx}",
-                "test/**/*.{js,jsx}",
-            ],
-            &["dist/**", "build/**"],
-        )),
-        "php" => Some((
-            &[
-                "app/**/*.php",
-                "src/**/*.php",
-                "routes/**/*.php",
-                "resources/**/*.php",
-            ],
-            &["vendor/**", "storage/**", "bootstrap/cache/**"],
-        )),
-        "python" => Some((&["**/*.py"], &["venv/**", ".venv/**", "__pycache__/**"])),
-        "ruby" => Some((
-            &["app/**/*.rb", "lib/**/*.rb", "test/**/*.rb", "spec/**/*.rb"],
-            &["tmp/**", "log/**"],
-        )),
-        "go" => Some((&["**/*.go"], &[])),
-        "rust" => Some((&["**/*.rs"], &["target/**"])),
-        "java" => Some((
-            &["src/**/*.java", "src/**/*.kt"],
-            &["target/**", "build/**"],
-        )),
-        _ => None,
-    }
-}
-
-fn framework_include(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    match name {
-        "laravel" => Some((
-            &[
-                "app/**/*.php",
-                "routes/**/*.php",
-                "database/migrations/**/*.php",
-                "config/**/*.php",
-            ],
-            &["vendor/**", "storage/**", "bootstrap/cache/**"],
-        )),
-        "nextjs" => Some((
-            &[
-                "src/**/*.{ts,tsx,js,jsx}",
-                "app/**/*.{ts,tsx,js,jsx}",
-                "pages/**/*.{ts,tsx,js,jsx}",
-                "components/**/*.{ts,tsx,js,jsx}",
-            ],
-            &[".next/**", "out/**"],
-        )),
-        "nuxt" => Some((
-            &["app/**/*.{vue,ts}", "components/**/*.vue", "pages/**/*.vue"],
-            &[".nuxt/**", ".output/**"],
-        )),
-        "express" | "react" | "nestjs" | "fastify" | "hono" | "trpc" | "socketio" => {
-            Some((&["src/**/*.{ts,tsx,js,jsx}"], &["dist/**", "build/**"]))
-        }
-        "prisma" => Some((&["prisma/**/*.prisma"], &[])),
-        _ => None,
-    }
-}
 
 fn collect_dep_names(map: &Map<String, Value>) -> Vec<String> {
     let mut names = Vec::new();
@@ -224,14 +150,14 @@ fn generated_section(
     let mut include: Vec<String> = Vec::new();
     let mut exclude: Vec<String> = BASE_EXCLUDE.iter().map(|s| s.to_string()).collect();
     for fw in frameworks {
-        if let Some((inc, exc)) = framework_include(fw) {
+        if let Some((inc, exc)) = framework_preset(fw) {
             include.extend(inc.iter().map(|s| s.to_string()));
             exclude.extend(exc.iter().map(|s| s.to_string()));
         }
     }
     if include.is_empty() {
         for lang in languages {
-            if let Some((inc, exc)) = language_include(lang) {
+            if let Some((inc, exc)) = language_preset(lang) {
                 include.extend(inc.iter().map(|s| s.to_string()));
                 exclude.extend(exc.iter().map(|s| s.to_string()));
             }
@@ -759,4 +685,16 @@ pub fn run(
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn add_indexes_laravel_tests() {
+        let section = generated_section(Path::new("."), &[], &["laravel".to_string()], None);
+        let include = section["include"].to_string();
+        assert!(include.contains("tests/**/*.php"), "{include}");
+    }
 }
