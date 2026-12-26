@@ -1104,7 +1104,7 @@ fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<
 
 /// Agents write "\n"; match and keep the file's own CRLF line endings.
 fn in_file_eol(current: &str, old: &str, new: &str) -> (String, String) {
-    if current.contains("\r\n") && !old.contains('\r') {
+    if !current.contains(old) && current.contains("\r\n") && !old.contains('\r') {
         let crlf = |text: &str| text.replace("\r\n", "\n").replace('\n', "\r\n");
         (crlf(old), crlf(new))
     } else {

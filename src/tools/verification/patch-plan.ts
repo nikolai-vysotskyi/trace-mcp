@@ -277,7 +277,8 @@ export function planPatch(
       return { ok: false, error: `file not found: ${edit.file}` };
     }
     // Agents write "\n"; match the file's own line endings.
-    const crlf = current.includes('\r\n') && !edit.old.includes('\r');
+    const crlf =
+      !current.includes(edit.old) && current.includes('\r\n') && !edit.old.includes('\r');
     const eol = (text: string) => (crlf ? text.replace(/\r?\n/g, '\r\n') : text);
     const needle = eol(edit.old);
     const count = current.split(needle).length - 1;

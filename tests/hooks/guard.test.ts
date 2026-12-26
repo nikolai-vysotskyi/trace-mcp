@@ -2408,10 +2408,7 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     );
     expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
     expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
-    // A directory Grep runs narrowed to code files, so .env is never matched.
-    const grep = forcing('Grep', { pattern: 'KEY', path: projectDir, glob: '*' });
-    expect(grep.allowed).toBe(true);
-    expect(JSON.stringify(grep)).toContain('*.{ts,tsx');
+    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);

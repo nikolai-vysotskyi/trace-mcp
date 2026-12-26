@@ -30,7 +30,11 @@ use super::task_context::{
 
 pub(super) const PACK_DEFAULT_TOKEN_BUDGET: i64 = 3000;
 pub(super) const PACK_EXISTING_REPO_TOKEN_BUDGET: i64 = 16_000;
-pub(super) const PACK_MAX_EXTRA_FILES: usize = 4;
+pub(super) const PACK_SOURCE_EXTENSIONS: &[&str] = &[
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt", "rb", "php", "cs",
+    "cpp", "c", "h", "swift", "scala", "vue", "svelte",
+];
+const PACK_MAX_EXTRA_FILES: usize = 4;
 const PACK_MIN_TOKEN_BUDGET: i64 = 100;
 pub(super) const PACK_MAX_TOKEN_BUDGET: i64 = 30_000;
 pub(super) const PACK_DEFAULT_MAX_ATTEMPTS: i64 = 3;
@@ -944,6 +948,11 @@ fn pack_basename_lower(file_path: &str) -> String {
 }
 
 fn pack_git_tracked(root: &Path, rel_path: &str) -> bool {
+    // Source files only: a config or credential file must stay index-gated.
+    let ext = rel_path.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if !PACK_SOURCE_EXTENSIONS.contains(&ext) {
+        return false;
+    }
     let args = [
         "--literal-pathspecs",
         "ls-files",

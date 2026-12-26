@@ -669,19 +669,16 @@ TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 # One-shot hints shared with the plugin wrappers and docs.
 # One unified post-pack note: classification-independent, so a question can
 # answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read a code file, Grep, or search/get_symbol.'
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol.'
 # Two corrective reads per pack, for what the pack left out. A flat deny costs
 # the same turn and can leave the edit impossible.
 pack_recovery() {
   local id saved="" used=0 target
   # This path skips the normal guard and its secret rules, so native reads are
-  # allowlisted to one named code file. A Grep over a directory also passes:
-  # the caller narrows it to code files before it runs.
+  # allowlisted to one named code file, never a directory, glob or symlink.
   if [[ "$TOOL_NAME" == "Read" || "$TOOL_NAME" == "Grep" ]]; then
     target=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null)
-    if [[ "$TOOL_NAME" != "Grep" || ! -d "${target:-.}" ]]; then
-      [[ "$target" =~ $CODE_EXT_RE && ! -L "$target" && ! -d "$target" ]] || return 1
-    fi
+    [[ "$target" =~ $CODE_EXT_RE && ! -L "$target" && ! -d "$target" ]] || return 1
   fi
   id=$(head -n1 "$PACK_DONE_FILE" 2>/dev/null)
   id=${id:-none}
@@ -711,7 +708,7 @@ if (( IS_TRACE_TOOL == 1 )); then
   if [[ -f "$PACK_DONE_FILE" ]]; then
     case "$TRACE_BARE" in
       verify_patch) exit 0 ;;
-      search|get_symbol|get_outline|get_task_context) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
+      search|get_symbol|get_outline) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
       *) deny "$TRACE_PACK_HINT" "" ;;
     esac
   fi
@@ -1500,21 +1497,7 @@ if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
 fi
 if [[ -f "$PACK_DONE_FILE" ]]; then
   case "$TOOL_NAME" in
-    Read) pack_recovery && exit 0 ;;
-    Grep)
-      if pack_recovery; then
-        _gt=$(printf '%s' "$INPUT" | jq -r '.tool_input.path // empty' 2>/dev/null)
-        if [[ -d "${_gt:-.}" ]]; then
-          # Never let an un-narrowed search through: no rewrite, no pass.
-          [[ ! -L "$_gt" ]] || deny "$TRACE_PACK_HINT" ""
-          _rw=$(printf '%s' "$INPUT" | jq -c '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
-            (.tool_input // {}) + {glob:"*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,pyi,go,rs,java,kt,kts,rb,php,cs,cpp,c,h,hpp,swift,scala,vue,svelte,astro}"}
-            | del(.type))}}' 2>/dev/null)
-          [[ -n "$_rw" ]] || deny "$TRACE_PACK_HINT" ""
-          printf '%s\n' "$_rw"
-        fi
-        exit 0
-      fi ;;
+    Read|Grep) pack_recovery && exit 0 ;;
   esac
   deny "$TRACE_PACK_HINT" ""
 fi
