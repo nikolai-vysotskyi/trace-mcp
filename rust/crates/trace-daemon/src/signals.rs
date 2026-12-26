@@ -6,9 +6,11 @@
 //! `Daemon::wait_for_shutdown` blocks instead of polling.
 
 use std::sync::atomic::{AtomicI32, Ordering};
+#[cfg(unix)]
 use std::sync::OnceLock;
 
 static SHUTDOWN_SIGNAL: AtomicI32 = AtomicI32::new(0);
+#[cfg(unix)]
 static SIGNAL_WAKE_FD: AtomicI32 = AtomicI32::new(-1);
 
 #[cfg(unix)]
