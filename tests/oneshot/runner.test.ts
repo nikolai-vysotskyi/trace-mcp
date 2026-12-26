@@ -160,8 +160,10 @@ describe('oneshot runner — create mode', () => {
     expect(messages).toHaveLength(2);
     expect(messages.map((m) => m.role)).toEqual(['system', 'user']);
     expect(messages[0]!.content).toContain('ONLY one JSON object');
-    // Greenfield page pack: the generic quality bar is appended to the system prompt.
-    expect(messages[0]!.content).toContain(ONESHOT_QUALITY_BAR);
+    // Greenfield generic page pack: the generic quality bar is appended to the system prompt.
+    expect(messages[0]!.content).toContain('Quality bar (definition of done)');
+    expect(messages[0]!.content).not.toContain('Simulated screens and pixel art');
+    expect(messages[0]!.content).not.toContain(ONESHOT_QUALITY_BAR);
 
     // User message carries the task once + the raw-text pack view (no JSON escaping or verifier fields).
     expect(messages[1]!.content).toContain('Task:\ncreate a landing page for a todo app');

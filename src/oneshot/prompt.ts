@@ -33,13 +33,14 @@ export const ONESHOT_SYSTEM_PROMPT =
   'that contains the change (1-5 lines) and do not touch unrelated lines.';
 
 /**
- * Compact generic definition of done for greenfield UI/page creation tasks:
- * measured prompt text from the Nokia 3310 round-2 benchmark (`variant C`,
- * `report_exact_next.json`, 308 words) plus a short self-critique clause:
- * editorial hierarchy, two-column hero with generous focal object, separate
- * legend rows/cards, restrained palette, pixel-grid craft, explicit home/menu
- * default screen, accessibility and feature completeness. Task-agnostic: no
- * example app or domain wording.
+ * Definition of done for greenfield UI/page creation tasks: measured prompt
+ * text from the Nokia 3310 round-2 benchmark (`variant C`,
+ * `report_exact_next.json`, 308 words) plus the appended self-critique clause.
+ * The simulated-screen/pixel-art paragraph and the default home/menu item in
+ * the self-check are scoped to tasks that request a simulated screen, device
+ * or pixel art; other create+HTML packs get the generic variant below, which
+ * keeps the composition, typography, legend, accessibility and feature rules
+ * without nudging pages toward device chrome or a clock/menu screen.
  */
 export const ONESHOT_QUALITY_BAR =
   'Quality bar (definition of done): deliver a finished, designed page, not a bare widget or ' +
@@ -70,6 +71,38 @@ export const ONESHOT_QUALITY_BAR =
   'home/menu screen, craft, and fit at 1280/1440 and 390 wide — fix anything below 9, then ' +
   'finish. Optionally include the per-area scores in a top-level "selfScore" field; the patch ' +
   'parser ignores unknown fields.';
+
+/** Simulated-screen/pixel-art paragraph from the measured variant C bar. */
+const QUALITY_BAR_SIMULATED_SCREEN_CLAUSE =
+  'Simulated screens and pixel art: native pixel grid, integer bitmap font, integer upscaling, ' +
+  "legible in every state; open on the product's own home or menu screen — a titled list of " +
+  'all its modes or features with one row highlighted and soft-key labels — not a clock, ' +
+  'blank or single-mode screen; match the real object or interface honestly from known ' +
+  'reference details — proportions, casing silhouette, control layout and labels — never a ' +
+  'generic lookalike.';
+
+/**
+ * Generic create+HTML quality bar: the measured bar without the simulated-
+ * screen/pixel-art paragraph and without the default home/menu item in the
+ * self-check, so non-device pages are not nudged toward casing, soft-key menus
+ * or clock screens.
+ */
+const ONESHOT_QUALITY_BAR_GENERIC = ONESHOT_QUALITY_BAR.replace(
+  `${QUALITY_BAR_SIMULATED_SCREEN_CLAUSE} `,
+  '',
+).replace('reference fidelity including the default home/menu screen', 'reference fidelity');
+
+/**
+ * Task wording that requests a simulated screen, device or pixel art. Matches
+ * common English terms plus Russian equivalents used in the benchmark task
+ * ("пиксельным экраном" = pixel screen).
+ */
+const SIMULATED_SCREEN_TASK_PATTERN =
+  /\b(?:simulat\w*|emulat\w*|pixel[\s-]?(?:art\w*|screen|display|grid|graphics|perfect)|device|handheld|retro[\s-]?(?:phone|device|console|handheld|game|screen|computer)|feature[\s-]?phone|smartphone|cell[\s-]?phone|flip[\s-]?phone|phone|nokia|iphone|android|keypad|pager|calculator|smartwatch|digital[\s-]?watch|game[\s-]?boy|console|arcade|lcd)\b|пиксел|экран|устройств/iu;
+
+function isSimulatedScreenTask(task: string | undefined): boolean {
+  return typeof task === 'string' && SIMULATED_SCREEN_TASK_PATTERN.test(task);
+}
 
 /**
  * The quality bar is gated to greenfield page creation: only `create`-mode
@@ -102,14 +135,20 @@ export const ONESHOT_RESEARCH_FIRST =
 
 /**
  * Patch-mode system prompt for a pack: the base JSON contract, plus the
- * research-first discipline and generic quality bar (definition of done) only
- * for greenfield HTML page packs. Edit packs, non-UI scaffolding and answer
- * mode keep the short base prompt. The quality bar stays last so its
- * "Keep the JSON reply format unchanged" reminder ends the instructions.
+ * research-first discipline and quality bar (definition of done) only for
+ * greenfield HTML page packs. Simulated-screen/device/pixel-art tasks get the
+ * measured variant C bar; other create+HTML packs get the generic variant
+ * (no simulated-screen paragraph or default home/menu self-check item). Edit
+ * packs, non-UI scaffolding and answer mode keep the short base prompt. The
+ * quality bar stays last so its final self-check / reply-format reminder ends
+ * the instructions.
  */
-export function buildOneshotSystemPrompt(pack: Pick<TaskPackOutput, 'mode' | 'files'>): string {
+export function buildOneshotSystemPrompt(
+  pack: Pick<TaskPackOutput, 'mode' | 'files'> & { task?: string },
+): string {
   if (!shouldIncludeQualityBar(pack)) return ONESHOT_SYSTEM_PROMPT;
-  return `${ONESHOT_SYSTEM_PROMPT} ${ONESHOT_RESEARCH_FIRST} ${ONESHOT_QUALITY_BAR}`;
+  const bar = isSimulatedScreenTask(pack.task) ? ONESHOT_QUALITY_BAR : ONESHOT_QUALITY_BAR_GENERIC;
+  return `${ONESHOT_SYSTEM_PROMPT} ${ONESHOT_RESEARCH_FIRST} ${bar}`;
 }
 
 export interface FormatPackForModelOptions {

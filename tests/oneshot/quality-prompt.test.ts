@@ -9,8 +9,12 @@ import {
   shouldIncludeQualityBar,
 } from '../../src/oneshot/index.js';
 
-function pack(mode: 'create' | 'edit' | 'understand', paths: string[]) {
-  return { mode, files: paths.map((path) => ({ path })) };
+function pack(
+  mode: 'create' | 'edit' | 'understand',
+  paths: string[],
+  task = 'create a landing page for a todo app',
+) {
+  return { mode, task, files: paths.map((path) => ({ path })) };
 }
 
 describe('oneshot quality bar gating', () => {
@@ -22,12 +26,13 @@ describe('oneshot quality bar gating', () => {
 
     const prompt = buildOneshotSystemPrompt(pack('create', ['index.html']));
     expect(prompt.startsWith(ONESHOT_SYSTEM_PROMPT)).toBe(true);
-    expect(prompt).toContain(ONESHOT_QUALITY_BAR);
+    expect(prompt).toContain('Quality bar (definition of done)');
     expect(prompt).toContain(ONESHOT_RESEARCH_FIRST);
     expect(prompt.indexOf(ONESHOT_RESEARCH_FIRST)).toBeLessThan(
-      prompt.indexOf(ONESHOT_QUALITY_BAR),
+      prompt.indexOf('Quality bar (definition of done)'),
     );
     expect(prompt.endsWith('the patch parser ignores unknown fields.')).toBe(true);
+    expect(prompt).not.toContain(ONESHOT_QUALITY_BAR);
   });
 
   it('keeps edit, understand, and non-HTML packs on the unchanged base prompt', () => {
@@ -96,6 +101,38 @@ describe('oneshot quality bar gating', () => {
     const gated = buildOneshotSystemPrompt(pack('create', ['index.html']));
     expect(gated).toContain('score the page honestly 1-10');
     expect(gated).toContain('fix anything below 9');
+    expect(gated).toContain('reference fidelity, craft');
+    expect(gated).not.toContain('home/menu screen');
+  });
+
+  it('scopes simulated-screen and default home/menu clauses to device or pixel-art tasks', () => {
+    const deviceTasks = [
+      'Создайте Nokia 3310 с пиксельным экраном, игрой Змейка, составлением SMS и визуализатором классического рингтона.',
+      'Build a retro handheld console page with pixel art',
+      'Create a simulated screen for a smartwatch',
+    ];
+    for (const task of deviceTasks) {
+      const prompt = buildOneshotSystemPrompt(pack('create', ['index.html'], task));
+      expect(prompt).toContain(ONESHOT_QUALITY_BAR);
+      expect(prompt).toContain('Simulated screens and pixel art');
+      expect(prompt).toContain('own home or menu screen');
+      expect(prompt).toContain('reference fidelity including the default home/menu screen');
+    }
+
+    for (const task of [
+      'create a landing page for a todo app',
+      'build a static documentation page for this library',
+    ]) {
+      const prompt = buildOneshotSystemPrompt(pack('create', ['index.html'], task));
+      expect(prompt).toContain('Quality bar (definition of done)');
+      expect(prompt).toContain('two-column hero');
+      expect(prompt).toContain('separate rows or cards');
+      expect(prompt).not.toContain('Simulated screens and pixel art');
+      expect(prompt).not.toContain('own home or menu screen');
+      expect(prompt).not.toContain('proportions, casing silhouette');
+      expect(prompt).not.toContain('reference fidelity including the default home/menu screen');
+      expect(prompt).not.toContain(ONESHOT_QUALITY_BAR);
+    }
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
@@ -152,9 +189,13 @@ describe('oneshot quality bar gating', () => {
   });
 
   it('injects the measured default-screen, layout and research clauses only into gated packs', () => {
-    const gated = buildOneshotSystemPrompt(pack('create', ['index.html', 'style.css', 'app.js']));
+    const deviceTask = 'Build a simulated pocket device with a pixel art screen';
+    const gated = buildOneshotSystemPrompt(
+      pack('create', ['index.html', 'style.css', 'app.js'], deviceTask),
+    );
     for (const clause of [
       'Research-first',
+      'Simulated screens and pixel art',
       'own home or menu screen',
       'a titled list of all its modes or features',
       'one row highlighted',
@@ -175,14 +216,15 @@ describe('oneshot quality bar gating', () => {
     );
 
     for (const p of [
-      pack('edit', ['index.html']),
-      pack('understand', ['index.html']),
-      pack('create', ['app.js', 'style.css']),
+      pack('edit', ['index.html'], deviceTask),
+      pack('understand', ['index.html'], deviceTask),
+      pack('create', ['app.js', 'style.css'], deviceTask),
     ]) {
       const prompt = buildOneshotSystemPrompt(p);
+      expect(prompt).not.toContain('Research-first');
+      expect(prompt).not.toContain('Simulated screens and pixel art');
       expect(prompt).not.toContain('own home or menu screen');
       expect(prompt).not.toContain('focal object at generous scale');
-      expect(prompt).not.toContain('Research-first');
     }
   });
 });
