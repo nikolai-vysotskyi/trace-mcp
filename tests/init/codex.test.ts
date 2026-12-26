@@ -3,6 +3,7 @@
  * AGENTS.md routing block, and hook trust seeding from `codex app-server`
  * `hooks/list`. Every test runs against temp dirs only — never ~/.codex.
  */
+import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -54,6 +55,84 @@ describe('templates stay in sync with the shipped plugin', () => {
     const match = md.match(/```md\n([\s\S]*?)\n```/);
     expect(match).not.toBeNull();
     expect(match![1]).toBe(CODEX_AGENTS_BLOCK);
+  });
+});
+
+describe('ablation A2: Codex guidance is routing-core only', () => {
+  // Calls the benchmark found dead every run: NO_GATES_CONFIGURED quality
+  // gates, empty/error test lookups, scanning noise and post-edit bookkeeping.
+  const DEAD_POST_EDIT_TOOLS =
+    /\b(scan_security|check_quality_gates|get_tests_for|register_edit|check_duplication)\b/;
+
+  it('keeps the routing core and A1 preset numbers, without the dead post-edit checklist', () => {
+    for (const token of [
+      'get_project_map({ summary_only: true })',
+      'get_task_context',
+      'get_outline',
+      'get_symbol',
+      'batch',
+      'find_usages',
+      'get_call_graph',
+      'get_change_impact',
+      '11 tools',
+      '~2.3K tokens',
+      'minimal',
+    ]) {
+      expect(CODEX_AGENTS_BLOCK, token).toContain(token);
+    }
+    expect(CODEX_AGENTS_BLOCK).not.toMatch(DEAD_POST_EDIT_TOOLS);
+  });
+
+  it('main trace-mcp skill is an optional short reference with valid frontmatter', () => {
+    const md = readFileSync(
+      path.join(REPO_ROOT, '.codex-plugin/skills/trace-mcp/SKILL.md'),
+      'utf8',
+    );
+    expect(md).toMatch(/^---\nname: trace-mcp\ndescription: .+\n---\n/);
+    expect(md).toMatch(/optional/i);
+    expect(md).toMatch(/do not (spend a tool call reading|read this file)/i);
+    expect(Buffer.byteLength(md)).toBeLessThan(2_000);
+    expect(md).not.toMatch(DEAD_POST_EDIT_TOOLS);
+  });
+
+  it('SessionStart context stays compact and carries the routing core', () => {
+    const out = execFileSync(
+      'bash',
+      [path.join(REPO_ROOT, '.codex-plugin/hooks/trace-mcp-session-start.sh')],
+      {
+        input:
+          '{"session_id":"a2-test","hook_event_name":"SessionStart","cwd":"/tmp","source":"startup"}',
+        encoding: 'utf8',
+        env: { ...process.env, TRACE_MCP_SESSION_START_OFF: '0' },
+      },
+    );
+    const ctx = JSON.parse(out).hookSpecificOutput.additionalContext as string;
+    expect(ctx.trim().split(/\s+/).length).toBeLessThanOrEqual(250);
+    for (const token of [
+      'get_project_map',
+      'get_task_context',
+      'get_outline',
+      'get_symbol',
+      'batch',
+      'find_usages',
+      'get_call_graph',
+      'get_change_impact',
+      '11 tools',
+      '~2.3K tokens',
+      'minimal',
+    ]) {
+      expect(ctx, token).toContain(token);
+    }
+    expect(ctx).not.toMatch(DEAD_POST_EDIT_TOOLS);
+  });
+
+  it('docs/clients/codex.md mirrors the trimmed guidance', () => {
+    const doc = readFileSync(path.join(REPO_ROOT, 'docs/clients/codex.md'), 'utf8');
+    expect(doc).not.toContain('After changes:');
+    expect(doc).not.toContain('after a native non-code edit, call');
+    expect(doc).not.toContain('points to skills instead of duplicating');
+    expect(doc).toContain('11 tools, ~2.3K tokens');
+    expect(doc).toContain('244 tokens');
   });
 });
 

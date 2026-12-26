@@ -22,7 +22,7 @@ Hook payloads were validated against **codex-cli 0.179.0** on 2026-12-23 and the
 | `UserPromptSubmit` hook | Injects matching decision memory; resets guard streaks and pack/verify state; picks the soft pack budget — `4000` only when the prompt starts with an imperative edit verb (no test/feature wording), otherwise `8000`. Edit intent never gates tools |
 | `SessionEnd` hook | Cleans per-session guard state |
 | `rules/trace-mcp.rules` | Codex execpolicy backstop (prefix rules forbidding `cat`, `head`, `tail`, `sed`, `grep`/`rg`/`ag`, `find`) — host-level, independent of hook trust |
-| `skills/` | Four on-demand skills: `trace-mcp`, `trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit` |
+| `skills/` | Four skills: `trace-mcp` is an optional reference (routing is injected by SessionStart/AGENTS.md and should not be read at runtime); `trace-mcp-refactoring`, `trace-mcp-codemod`, and `trace-mcp-pre-commit` are on-demand workflows |
 | `AGENTS.md` | Paste-in persistent instructions (Codex does not auto-load `AGENTS.md` from a plugin bundle; `trace-mcp init` writes the block) |
 
 Plugin hooks run from `hooks/` inside the plugin root and reference `${PLUGIN_ROOT}/hooks/...`. Keep scripts inside the plugin root: Codex installs a plugin by copying that directory into its cache, so `../hooks/...` paths escape the installed plugin and cannot run.
@@ -97,32 +97,33 @@ What is blocked and where:
 | Any tool call after a delivered pack (except `verify_patch`, always allowed) | PreToolUse post-pack stop (one unified note naming both the answer and `verify_patch` paths) |
 | Any tool call after `verify_patch` applied (except another `verify_patch`) | PreToolUse post-apply latch |
 
-Native shell remains available for builds, tests, git status/commit and system commands; `apply_patch` remains available for non-code files (`.md`, `.json`, `.yaml`, configs) — and after a native non-code edit, call `register_edit`. When the trace-mcp server is unavailable (heartbeat missing/stale or bypassed), the guard falls back to allow-with-context for native tools and native `apply_patch`, so the session is never left without a working edit path.
+Native shell remains available for builds, tests, git status/commit and system commands; `apply_patch` remains available for non-code files (`.md`, `.json`, `.yaml`, configs). When the trace-mcp server is unavailable (heartbeat missing/stale or bypassed), the guard falls back to allow-with-context for native tools and native `apply_patch`, so the session is never left without a working edit path.
 
 ### Routing reference
 
-- **Code questions → trace-mcp:** `search`, `get_outline`, `get_symbol`, `find_usages`, `get_call_graph`, `get_change_impact`, `get_tests_for`, `get_task_context`, `get_feature_context`, `batch`.
-- **Relationship questions** ("who calls X", "what breaks if Y", "which tests cover Z") route to trace-mcp from the first call (`UserPromptSubmit` flags `.nav-force`); with the Codex plugin the nav threshold is pinned to `1`, so every code-exploration attempt is routed.
-- **After a change:** `get_tests_for`, `scan_security` when untrusted input/auth is touched, `check_quality_gates({ scope: "changed", use_default_gates: true })` when a gate check is wanted (with no configured gates the tool returns `NO_GATES_CONFIGURED` and a warning telling you to pass `use_default_gates` or add `quality_gates.rules`).
+- **Code questions → trace-mcp:** `get_project_map({ summary_only: true })`, `get_task_context`, `get_outline` before reading a file, `get_symbol`, `search`, `find_usages`, and `batch` for 2+ independent calls.
+- **Relationship questions** ("who calls X", "what breaks if I change Y") route to trace-mcp from the first call (`UserPromptSubmit` flags `.nav-force`); with the Codex plugin the nav threshold is pinned to `1`, so every code-exploration attempt is routed (`find_usages`, `get_call_graph`, `get_change_impact`).
+- **Native shell** stays for builds, tests, git status/commit, system commands and non-code files (`.md`, `.json`, `.yaml`, config); `apply_patch` stays for non-code edits.
+- **Specialized tools** outside the default surface (test lookup, security scan, quality gates, refactor helpers, edit registration) remain registered and are reachable with `load_tools` when a task genuinely needs one — they are not part of the default post-edit flow.
 
 ### Lean device / context budget
 
-trace-mcp's shipped default is the `minimal` preset: **11 tools, ~2.1K tokens including server instructions** (schema ~1.9K + instructions ~0.15K). That is deliberate for limited context/device budgets:
+trace-mcp's shipped default is the `minimal` preset: **11 tools, ~2.3K tokens including server instructions** (schema ~2.1K + instructions ~0.15K; ~2.1K on the chars/4 estimate used elsewhere). That is deliberate for limited context/device budgets:
 
-1. Do not switch to `full` or call `load_tools` unless a needed tool is absent; then request only that tool (`load_tools({ tools: ["get_dead_code"] })`).
+1. Do not switch to `full` or call `load_tools` unless a needed tool is missing; then request only that tool (`load_tools({ tools: ["get_dead_code"] })`).
 2. Use `batch` for 2+ independent queries instead of serial tool round trips. The `batch` tool (max 10 calls) accepts `get_task_context` and `verify_patch` like any other tool, and the guard rewrites their args inside the batch too. A batch that mixes `verify_patch` with anything else is denied after a pack.
 3. Use `get_outline` before reading a code file and `get_symbol` for one symbol; avoid whole-file reads.
 4. Let the Codex client profile do its job: when Codex identifies itself, trace-mcp's `codex` profile hides `search_text` from `tools/list` **and** rejects it inside `batch` (it was callable by name through batch before) until reinstated with `load_tools`; instructions are retargeted to `shell`/`apply_patch`. Override with `TRACE_MCP_CLIENT_PROFILE=codex` (or `off` to disable) or `tools.client_profile` in `.trace.json`.
-5. Server `instructions` are additive to tool schemas — that is why the SessionStart hook stays compact and points to skills instead of duplicating the full routing table.
-6. The plugin's `SessionStart` hook is static (no CLI or network call) and adds a fixed measured payload: **226 tokens** for the `additionalContext` text (**246 tokens** for the full JSON), measured with `gpt-tokenizer`'s default encoder on 2026-12-26 — down from 377/412 on 2026-12-23. Opt out with `TRACE_MCP_SESSION_START_OFF=1`. `UserPromptSubmit` decision memory is capped at 2 decisions, 80-char titles / 160-char excerpts.
+5. Server `instructions` are additive to tool schemas — that is why the SessionStart hook stays compact and the `trace-mcp` skill is only an optional reference instead of duplicating the routing table.
+6. The plugin's `SessionStart` hook is static (no CLI or network call) and adds a fixed measured payload: **244 tokens** for the `additionalContext` text (**267 tokens** for the full JSON, 120 words), measured with `gpt-tokenizer`'s default encoder on 2026-12-26 — the earlier trim was 226/246, down from 377/412 on 2026-12-23. Opt out with `TRACE_MCP_SESSION_START_OFF=1`. `UserPromptSubmit` decision memory is capped at 2 decisions, 80-char titles / 160-char excerpts.
 
-### Quality routing
+### Optional specialist tools
 
 - Cross-file renames: `check_rename` → `apply_rename`, not a blind search/replace `apply_patch`.
-- After changes: `get_tests_for`, `scan_security` on security-sensitive changes, and `check_quality_gates({ scope: "changed", use_default_gates: true })` only when a gate check is actually wanted.
+- Tools like `get_tests_for`, `scan_security`, `check_quality_gates` and `register_edit` stay registered behind `load_tools`; load one only when a task explicitly needs it, not as a routine after every edit.
 - If a trace query returns empty, read its confidence/caveat or `_meta` fields before concluding the relationship does not exist (the graph may not see dynamic dispatch or the file may not be indexed).
 - Tool inputs accept the legacy aliases models actually send — `register_edit` accepts `file_path`/`file`/`path`/`filePath` plus `files`/`edits` arrays (a bare string counts as one path, never iterated character by character); `scan_security` defaults `rules` to all rules and accepts `path`/`file_path`/`file`/`files`/`paths` (and `scope: "changed"`, which scans only git-changed files; explicit file/path/files/paths aliases take precedence and limit the scan to exactly the named files — changed or not — as with any other scope, and a clean worktree with no aliases scans nothing plus a `_warnings` note instead of widening to the whole project). Batch bypasses zod, so handlers normalize these shapes themselves.
-- Skills (`trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit`) carry the detailed workflows and are auto-discovered by Codex from the plugin.
+- Skills (`trace-mcp-refactoring`, `trace-mcp-codemod`, `trace-mcp-pre-commit`) carry the detailed workflows and are auto-discovered by Codex from the plugin; `trace-mcp` itself is optional reference only.
 
 ### AGENTS.md guidance
 
@@ -185,7 +186,7 @@ Manual validation on an isolated `CODEX_HOME` (temp path, without touching `~/.c
 - **Execpolicy matches command tokens, not file types**: `cat README.md` is rejected by `rules/trace-mcp.rules` too (the guard alone would allow it). Remove a `prefix_rule` line if that trade-off is unwanted.
 - Not validated on Windows/PowerShell; hooks are bash and the guard requires `jq`.
 - The repo-level marketplace discovery caveat above: Codex 0.179.0 prefers `.claude-plugin/marketplace.json` over `.codex-plugin/marketplace.json` when both exist. Verify the installed source with `codex plugin list`.
-- Token/behaviour effect of the forced-routing tier on real tasks was not re-measured in this change; the benchmark numbers in the PR come from 0.179.0 sessions and are reported separately from this implementation.
+- The ablation-A2 guidance trim (2026-12-26) removes the post-edit quality/test/security/register-edit checklist and makes the main skill an optional reference; its token/behaviour effect is re-benchmarked separately, not re-measured here. The earlier 0.179.0 runtime validation predates this trim.
 
 ## Disabling hooks
 
