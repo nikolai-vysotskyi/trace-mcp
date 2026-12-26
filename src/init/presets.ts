@@ -231,7 +231,7 @@ export const LANGUAGE_PRESETS: Record<string, IncludePreset> = {
     exclude: [],
   },
   rust: {
-    include: ['src/**/*.rs'],
+    include: ['**/*.rs'],
     exclude: ['target/**'],
   },
   ruby: {

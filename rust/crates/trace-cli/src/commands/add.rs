@@ -74,7 +74,7 @@ fn language_include(language: &str) -> Option<(&'static [&'static str], &'static
             &["tmp/**", "log/**"],
         )),
         "go" => Some((&["**/*.go"], &[])),
-        "rust" => Some((&["src/**/*.rs"], &["target/**"])),
+        "rust" => Some((&["**/*.rs"], &["target/**"])),
         "java" => Some((
             &["src/**/*.java", "src/**/*.kt"],
             &["target/**", "build/**"],
@@ -208,6 +208,9 @@ fn detect_languages_and_frameworks(dir: &Path) -> (Vec<String>, Vec<String>) {
         if dir.join(file).exists() {
             add_lang(lang);
         }
+    }
+    if dir.join("rust/Cargo.toml").exists() {
+        add_lang("Rust");
     }
     (languages, frameworks)
 }

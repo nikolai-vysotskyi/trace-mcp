@@ -265,7 +265,7 @@ fn language_preset(name: &str) -> Option<Preset> {
         )),
         "python" => Some((&["**/*.py"], &["venv/**", ".venv/**", "__pycache__/**"])),
         "go" => Some((&["**/*.go"], &[])),
-        "rust" => Some((&["src/**/*.rs"], &["target/**"])),
+        "rust" => Some((&["**/*.rs"], &["target/**"])),
         "ruby" => Some((
             &["app/**/*.rb", "lib/**/*.rb", "spec/**/*.rb", "test/**/*.rb"],
             &[],
@@ -394,8 +394,13 @@ fn detect_languages(root: &Path) -> Vec<String> {
             add("Go");
         }
     }
-    if let Some(cargo) = read_text(&root.join("Cargo.toml")) {
-        if cargo.contains("edition") || cargo.contains("rust-version") {
+    if let Some(cargo) =
+        read_text(&root.join("Cargo.toml")).or_else(|| read_text(&root.join("rust/Cargo.toml")))
+    {
+        if cargo.contains("edition")
+            || cargo.contains("rust-version")
+            || cargo.contains("[workspace]")
+        {
             add("Rust");
         }
     }
