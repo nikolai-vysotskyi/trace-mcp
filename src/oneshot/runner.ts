@@ -29,6 +29,7 @@ import {
   type ChatCompletionResponse,
   type OneshotChatMessage,
 } from './client.js';
+import { cliFromBaseUrl } from './cli-transport.js';
 import { discoverOpencodeApiKey } from './credentials.js';
 import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
@@ -125,6 +126,8 @@ function resolveApiKey(
   env: NodeJS.ProcessEnv,
   baseUrl: string,
 ): ResolvedCredentials | CredentialsFailure {
+  // The CLI transports use the CLI's own login.
+  if (cliFromBaseUrl(baseUrl)) return { ok: true, apiKey: '', envName: baseUrl };
   const explicit = typeof opts.apiKeyEnv === 'string' ? opts.apiKeyEnv.trim() : '';
   if (explicit) {
     const value = env[explicit];
@@ -168,14 +171,17 @@ function resolveModelConfig(
   opts: RunOneshotOptions,
   env: NodeJS.ProcessEnv,
 ): { ok: true; config: ResolvedModelConfig } | { ok: false; error: string } {
-  const model =
-    (typeof opts.model === 'string' && opts.model.trim()) ||
-    (typeof env.TRACE_MCP_ONESHOT_MODEL === 'string' && env.TRACE_MCP_ONESHOT_MODEL.trim()) ||
-    DEFAULT_ONESHOT_MODEL;
   const baseUrl =
     (typeof opts.baseUrl === 'string' && opts.baseUrl.trim()) ||
     (typeof env.TRACE_MCP_ONESHOT_BASE_URL === 'string' && env.TRACE_MCP_ONESHOT_BASE_URL.trim()) ||
     DEFAULT_ONESHOT_BASE_URL;
+  // A CLI transport keeps the CLI's own model unless one is passed here: the
+  // env default names an API model the CLI would not know.
+  const model = cliFromBaseUrl(baseUrl)
+    ? (opts.model?.trim() ?? '')
+    : (typeof opts.model === 'string' && opts.model.trim()) ||
+      (typeof env.TRACE_MCP_ONESHOT_MODEL === 'string' && env.TRACE_MCP_ONESHOT_MODEL.trim()) ||
+      DEFAULT_ONESHOT_MODEL;
   const rawEffort =
     typeof opts.effort === 'string' && opts.effort.trim().length > 0
       ? opts.effort.trim()

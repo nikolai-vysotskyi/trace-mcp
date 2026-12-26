@@ -11,6 +11,7 @@
  * caller opts out), while direct callers of `requestChatCompletion` still hit
  * the gate unchanged. Loopback / private-network endpoints are local.
  */
+import { cliFromBaseUrl, runCliCompletion } from './cli-transport.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -198,6 +199,9 @@ const CONSENT_PROVIDER_HOSTS: ReadonlyArray<[host: string, provider: string]> = 
 
 /** Provider label for consent: known provider name for well-known hosts, else the hostname. */
 export function consentProviderForBaseUrl(baseUrl: string): string {
+  // The CLI transports send the same prompt to the vendor behind the CLI.
+  const cli = cliFromBaseUrl(baseUrl);
+  if (cli) return cli === 'claude' ? 'anthropic' : 'openai';
   let host: string;
   try {
     host = new URL(baseUrl).hostname.toLowerCase();
@@ -289,7 +293,9 @@ export async function ensureOneshotOutboundConsent(
   // (metadata IPs, hosts resolving to private/metadata addresses, disallowed
   // schemes, or a transient DNS failure): fail closed and let the explicit
   // gate/request error instead of recording consent.
-  const guard = await checkOutboundUrl(baseUrl, { allowPrivateNetworks: false });
+  const guard = cliFromBaseUrl(baseUrl)
+    ? { ok: true }
+    : await checkOutboundUrl(baseUrl, { allowPrivateNetworks: false });
   if (!guard.ok) {
     return { local: false, autoApproved: false, persisted: false, provider };
   }
@@ -313,14 +319,35 @@ export async function ensureOneshotOutboundConsent(
 export async function requestChatCompletion(
   req: ChatCompletionRequest,
 ): Promise<ChatCompletionResponse> {
+  const cli = cliFromBaseUrl(req.baseUrl);
   const url = chatEndpoint(req.baseUrl);
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+  if (!cli && !url.startsWith('http://') && !url.startsWith('https://')) {
     throw new OneshotModelError(`invalid base URL: ${req.baseUrl}`);
   }
   if (req.consentResolved !== true) {
     const consent = checkOneshotOutboundConsent(req.baseUrl, req.env);
     if (!consent.ok) {
       throw new OneshotModelError(consent.error);
+    }
+  }
+  if (cli) {
+    const role = (name: string) =>
+      req.messages
+        .filter((m) => m.role === name)
+        .map((m) => m.content)
+        .join('\n\n');
+    try {
+      return await runCliCompletion({
+        cli,
+        model: req.model,
+        system: role('system'),
+        user: role('user'),
+        effort: req.reasoningEffort,
+        timeoutMs: req.timeoutMs,
+        env: req.env,
+      });
+    } catch (err) {
+      throw new OneshotModelError(err instanceof Error ? err.message : String(err));
     }
   }
   const body: Record<string, unknown> = {
