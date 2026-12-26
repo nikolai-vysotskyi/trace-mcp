@@ -2,7 +2,7 @@
 title: "MCP Tools Reference — code-intelligence tools by task and framework"
 description: "The trace-mcp MCP tools you reach for most, grouped by task: navigation, refactoring, impact analysis, security and framework-aware queries."
 category: reference
-updated: 2026-12-25
+updated: 2026-12-26
 schema: tools-reference
 ---
 

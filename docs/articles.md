@@ -231,7 +231,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token Benchmarks — One-Shot Runner and MCP Savings, Measured</a></h3>
 <p class="article-card-desc">Measured token cost of trace-mcp oneshot on a Nokia 3310 task and a private existing app, with demos, charts, baselines and caveats.</p>
@@ -378,7 +378,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/tools-reference.html">MCP Tools Reference — code-intelligence tools by task and framework</a></h3>
 <p class="article-card-desc">The trace-mcp MCP tools you reach for most, grouped by task: navigation, refactoring, impact analysis, security and framework-aware queries.</p>

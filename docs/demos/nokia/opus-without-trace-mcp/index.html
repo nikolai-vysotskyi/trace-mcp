@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Сойка С-12: кнопочный телефон</title>
+<meta name="theme-color" content="#34433b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23b98a77' d='M0 0h8v8H0z'/%3E%3Cpath fill='%232b7fd4' d='M1 1h1v6H1zM4 1h1v6H4z'/%3E%3Cpath fill='%23191b20' d='M2 1h1v6H2zM5 1h1v6H5z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section class="phone" aria-label="Телефон Сойка С-12">
+    <div class="grille" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="bezel">
+      <div class="glass"><canvas id="lcd" role="img" aria-label="Экран телефона"></canvas></div>
+      <p class="brand">Сойка <span>С-12</span></p>
+    </div>
+    <div id="say" class="sr" role="status" aria-live="polite"></div>
+    <div class="nav">
+      <button class="soft l" data-k="L" aria-label="Левая кнопка: действие слева на экране"><b></b></button>
+      <div class="pad">
+        <button data-k="up" aria-label="Вверх"></button><button data-k="left" aria-label="Влево"></button>
+        <button data-k="right" aria-label="Вправо"></button><button data-k="down" aria-label="Вниз"></button>
+        <button class="ok" data-k="OK">OK</button>
+      </div>
+      <button class="soft r" data-k="R" aria-label="Кнопка C: назад или стереть">C</button>
+    </div>
+    <div class="keys">
+      <button data-k="1"><b>1</b><s>. , ! ?</s></button><button data-k="2"><b>2</b><s>абвг<br>abc</s></button><button data-k="3"><b>3</b><s>дежз<br>def</s></button>
+      <button data-k="4"><b>4</b><s>ийкл<br>ghi</s></button><button data-k="5"><b>5</b><s>мноп<br>jkl</s></button><button data-k="6"><b>6</b><s>рсту<br>mno</s></button>
+      <button data-k="7"><b>7</b><s>фхцч<br>pqrs</s></button><button data-k="8"><b>8</b><s>шщъы<br>tuv</s></button><button data-k="9"><b>9</b><s>ьэюя<br>wxyz</s></button>
+      <button data-k="*" aria-label="Звёздочка: символы"><b>*</b><s>знаки</s></button><button data-k="0"><b>0</b><s>пробел</s></button><button data-k="#" aria-label="Решётка: регистр и язык"><b>#</b><s>Аа / En</s></button>
+    </div>
+  </section>
+  <aside>
+    <h1>Сойка С-12</h1>
+    <p>Нажимайте кнопки телефона или играйте с клавиатуры.</p>
+    <dl>
+      <div><dt>Стрелки</dt><dd>меню и змейка</dd></div>
+      <div><dt>Enter</dt><dd>левая кнопка</dd></div>
+      <div><dt>Пробел</dt><dd>OK, пауза</dd></div>
+      <div><dt>Backspace</dt><dd>назад, стереть</dd></div>
+      <div><dt>0–9 * #</dt><dd>кнопки телефона</dd></div>
+      <div><dt>Буквы</dt><dd>сразу в текст SMS</dd></div>
+    </dl>
+    <p>Двенадцать перьев динамика — это октава: каждая нота мелодии зажигает своё.</p>
+    <p>SMS никуда не уходят, а отвечают на них вымышленные контакты.</p>
+  </aside>
+</main>
+<script src="js/font.js"></script><script src="js/lcd.js"></script><script src="js/audio.js"></script>
+<script src="js/snake.js"></script><script src="js/phone.js"></script>
+</body>
+</html>
