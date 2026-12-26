@@ -25,9 +25,9 @@ A real OpenCode integration in [`integrations/opencode/`](https://github.com/nik
 - **Guards native `read` / `grep` / `glob` / `list` / `bash` exploration** with
   OpenCode plugin hooks: hard routing (default `navigationMin: 1`) or an
   immediate relationship question resolves to a block whose message names the
-  trace tool to call. After a pack, comprehension sessions must answer and edit
-  sessions may only call `verify_patch`; after an applied `verify_patch`, all
-  further tools are blocked. `.env` reads are always routed to
+  trace tool to call. After a pack, only the final answer (no tool calls) or
+  `verify_patch` is allowed for both question and edit prompts; after an applied
+  `verify_patch`, all further tools are blocked. `.env` reads are always routed to
   `trace_get_env_vars`.
 - **Guides compaction** with routing guidance plus the live trace-mcp snapshot
   when it is fresh (under 10 minutes).
@@ -166,8 +166,8 @@ implementation / code-change tasks:
    call: `patch.files` maps path to full new content, `patch.edits` is an array
    of `{ file, old, new }` exact unique replacements, with
    `apply_on_pass: true`. A successful pack returns a note in the tool result
-   and system prompt; comprehension sessions stop here (answer from the pack),
-   edit sessions may only call `verify_patch`.
+   and system prompt; after the pack only the final answer (no tool call) or
+   `verify_patch` is allowed, whichever fits the task.
 3. `verify_patch` applies the patch in an isolated copy, runs detected/configured
    checks, and returns compact `ok`/`checks`/`error`/`next`; it writes the real
    workspace only when checks pass.
@@ -210,8 +210,8 @@ files so follow-up reads are not blocked, and the guard never forces
 `register_edit`. With the installer's `guardOptions` (`stopAfterPack: true`,
 `allowTargetedReads: false`), native file tools are hidden from the v2 catalog,
 targeted reads no longer bypass the gate, and after a pack returns a `packId`
-comprehension sessions must answer while edit sessions may only call
-`verify_patch`. Native `read`/`grep`/`glob`/`list`/`bash` stay allowed for
+only the final answer (no tool call) or `verify_patch` is allowed, regardless of
+edit-intent classification. Native `read`/`grep`/`glob`/`list`/`bash` stay allowed for
 non-code files, out-of-repo paths, and builds/tests/git status (heredoc bodies
 are ignored when classifying shell commands; runner output piped through read
 filters stays allowed). Source-dir detection also recognises framework trees

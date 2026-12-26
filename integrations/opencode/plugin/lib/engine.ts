@@ -8,11 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ANSWER_NOW_MESSAGE,
   buildCompactionContext,
   buildFirstPromptHint,
   DONE_HINT,
-  PATCH_NOW_MESSAGE,
+  PACK_STOP_MESSAGE,
   ROUTING_HINT,
   ROUTING_HINT_V1,
   RELATIONSHIP_HINT,
@@ -180,7 +179,7 @@ export function createEngine(deps: EngineDeps) {
       if (options.injectRoutingHint) out.push(routingHint);
       if (snap?.forceRouting) out.push(relationshipHint);
       if (snap?.packDone && options.guardOptions?.stopAfterPack) {
-        out.push(snap.packKind === 'answer' ? ANSWER_NOW_MESSAGE : PATCH_NOW_MESSAGE);
+        out.push(PACK_STOP_MESSAGE);
       }
       out.push(...guard.consumeGuidance(sessionID));
       return [...new Set(out)];

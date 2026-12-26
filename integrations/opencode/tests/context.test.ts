@@ -4,11 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
-  ANSWER_NOW_MESSAGE,
   DONE_HINT,
   PACK_ANSWER_HINT,
   PACK_PATCH_HINT,
-  PATCH_NOW_MESSAGE,
+  PACK_STOP_MESSAGE,
   RELATIONSHIP_HINT,
   ROUTING_HINT,
   buildCompactionContext,
@@ -46,10 +45,12 @@ describe('routing hints', () => {
     assert.match(PACK_PATCH_HINT, /verify_patch/);
     assert.match(PACK_PATCH_HINT, /single-line `old` anchors/);
     assert.match(PACK_PATCH_HINT, /apply_on_pass:true/);
-    assert.match(ANSWER_NOW_MESSAGE, /Pack already delivered/);
-    assert.match(ANSWER_NOW_MESSAGE, /no more tool calls/);
-    assert.match(PATCH_NOW_MESSAGE, /verify_patch/);
-    assert.match(PATCH_NOW_MESSAGE, /single-line `old` anchors/);
+    assert.match(PACK_STOP_MESSAGE, /Pack already delivered/);
+    assert.match(PACK_STOP_MESSAGE, /no more tool calls/);
+    assert.match(PACK_STOP_MESSAGE, /Answer now from the pack/);
+    assert.match(PACK_STOP_MESSAGE, /verify_patch/);
+    assert.match(PACK_STOP_MESSAGE, /apply_on_pass:true/);
+    assert.match(PACK_STOP_MESSAGE, /single-line `old` anchors/);
     assert.match(DONE_HINT, /verify_patch applied/);
     assert.match(DONE_HINT, /STOP/);
   });

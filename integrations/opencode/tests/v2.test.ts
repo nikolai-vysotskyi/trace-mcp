@@ -354,19 +354,28 @@ describe('v2 plugin: tool guard', () => {
     assert.equal((outer.result.content[0].text.match(/\[trace-mcp guard\]/g) ?? []).length, 1);
     assert.throws(
       () => beforeComp('read', { path: path.join(comp.repo, 'src', 'app.ts') }, 'r1'),
-      /Pack already delivered for this question/,
+      /Pack already delivered/,
     );
     assert.throws(
       () =>
         beforeComp('execute', { code: 'return await tools.trace.get_symbol({ fqn: "a" });' }, 'e1'),
-      /Pack already delivered for this question/,
+      /Pack already delivered/,
+    );
+    // verify_patch is allowed even in a comprehension session.
+    assert.doesNotThrow(() =>
+      beforeComp(
+        'execute',
+        {
+          code: 'return await tools.trace.verify_patch({ pack_id: "abcdef123456", patch: { files: {} }, apply_on_pass: true });',
+        },
+        'v1',
+      ),
     );
     const ctx = { sessionID: 's1', system: [] as any[] };
     comp.hooks['session:context'](ctx);
-    assert.match(
-      ctx.system.map((p: any) => p.text).join('\n'),
-      /Pack already delivered for this question/,
-    );
+    const systemText = ctx.system.map((p: any) => p.text).join('\n');
+    assert.match(systemText, /Pack already delivered/);
+    assert.match(systemText, /verify_patch/);
 
     // Edit task: a corrective verify_patch is allowed after the pack, other calls are blocked.
     const edit = makeV2Harness({ options: { guardOptions: { stopAfterPack: true } } });
@@ -383,12 +392,12 @@ describe('v2 plugin: tool guard', () => {
     assert.match(editOuter.result.output.content[0].text, /verify_patch/);
     assert.throws(
       () => beforeEdit('read', { path: path.join(edit.repo, 'src', 'app.ts') }, 'r1'),
-      /Pack already delivered and sufficient/,
+      /Pack already delivered/,
     );
     assert.throws(
       () =>
         beforeEdit('execute', { code: 'return await tools.trace.get_symbol({ fqn: "a" });' }, 'e1'),
-      /Pack already delivered and sufficient/,
+      /Pack already delivered/,
     );
     assert.doesNotThrow(() =>
       beforeEdit(

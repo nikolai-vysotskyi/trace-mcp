@@ -16,11 +16,12 @@ A real OpenCode integration for [trace-mcp](https://github.com/nikolai-vysotskyi
   native `write` / `edit` via OpenCode plugin hooks: the first source-code
   read, search or exploration is routed to `get_task_context({ mode: "pack" })`
   (or `get_outline`), source writes are routed to one `verify_patch` call.
-  After a pack is delivered, the guard stops comprehension sessions (answer
-  from the pack) and allows only `verify_patch` in edit sessions; the pack's
-  `token_budget` is rewritten to 4000 for small single-file edits and 8000
-  otherwise. After a successful apply the guard blocks further tool calls
-  (STOP). `.env` reads are always routed to `trace_get_env_vars`.
+  After a pack is delivered, the guard allows only the final answer (no tool
+  calls) or `verify_patch`; all other tools are blocked regardless of whether
+  the prompt looks like a question or an edit. The pack's `token_budget` is
+  rewritten to 4000 for small single-file edits and 8000 otherwise (unclear
+  prompts default to 8000). After a successful apply the guard blocks further
+  tool calls (STOP). `.env` reads are always routed to `trace_get_env_vars`.
 - **Guides compaction** (`experimental.session.compacting`): preserves
   trace-mcp findings and appends the server's live session snapshot.
 - **Installs / verifies / uninstalls** with a zero-dependency script.
@@ -145,11 +146,12 @@ the agent stops with a short summary. No `register_edit`, no incremental
 read/edit/shell loops, no shell tests, no shell redirection writes to source.
 The plugin rewrites the pack call's `token_budget` to the session budget:
 4000 for small single-file edits (no test/feature mention in the prompt) and
-8000 for comprehension or cross-file/test edits. Comprehension questions answer
-from the pack and are stopped by the guard after the pack; edit sessions may
-only call `verify_patch` next. `truncated: true` or a missing-file error
-permits targeted follow-up; older servers without `verify_patch` fall back to
-normal trace routing.
+8000 for comprehension or cross-file/test edits. After the pack, the guard
+blocks every tool call except `verify_patch`, so the model either answers from
+the pack with no tool call or submits the patch; the edit-intent classification
+only chooses the soft pack note and budget. `truncated: true` or a missing-file
+error permits targeted follow-up; older servers without `verify_patch` fall back
+to normal trace routing.
 
 ## Plugin behavior
 
@@ -211,9 +213,9 @@ shell redirection into a source file is blocked with a message naming
 `get_task_context` / `verify_patch`; raise `navigationMin` to allow a short
 streak. Native `write`/`edit` of source (or `.html`/`.css`) files is always
 routed to `verify_patch`; non-code writes stay allowed. After a pack returns a
-`packId`, `stopAfterPack: true` stops comprehension sessions (answer now) and
-allows only `verify_patch` in edit sessions; the pack call's `token_budget` is
-rewritten to 4000 for small single-file edits and 8000 otherwise. After
+`packId`, `stopAfterPack: true` blocks every tool except `verify_patch` (a
+final answer needs no tool call); the pack call's `token_budget` is rewritten
+to 4000 for clear small single-file edits and 8000 otherwise. After
 `verify_patch` returns `ok: true` + `applied: true` (detected from the tool
 result, including Code Mode `execute`), further native and trace tool calls are
 blocked with a STOP hint until the next user prompt. `.env` access is always

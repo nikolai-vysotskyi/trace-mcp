@@ -19,13 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  ANSWER_NOW_MESSAGE,
-  DONE_HINT,
-  PACK_ANSWER_HINT,
-  PACK_PATCH_HINT,
-  PATCH_NOW_MESSAGE,
-} from './context.ts';
+import { DONE_HINT, PACK_ANSWER_HINT, PACK_PATCH_HINT, PACK_STOP_MESSAGE } from './context.ts';
 import {
   bareTraceToolName,
   canonicalMarkerKey,
@@ -606,11 +600,11 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       s.packKind = 'none';
       s.pendingPack = false;
       s.editIntent = looksLikeEditTask(text);
-      s.packBudget = !s.editIntent
-        ? options.packBudgetLarge
-        : /(тест|test|feature|специф)/i.test(text)
-          ? options.packBudgetLarge
-          : options.packBudgetSmall;
+      // Soft choice only: default to the large budget on unclear prompts, and
+      // use the small budget only for a clear single-file edit that does not
+      // mention tests/features.
+      const smallEdit = s.editIntent && !/(тест|test|feature|специф)/i.test(text);
+      s.packBudget = smallEdit ? options.packBudgetSmall : options.packBudgetLarge;
       s.verifyApplied = false;
       s.mutationDenies = [];
       s.forceRouting = looksLikeRelationshipQuestion(text);
@@ -635,8 +629,9 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
 
       const doneDeny = (): GuardDecision => decide(s, 'post-apply', DONE_HINT, '', { force: true });
 
-      // Post-pack stop: after a pack is delivered, the only allowed next action
-      // is verify_patch (edit tasks) or the final answer (comprehension).
+      // Post-pack stop, independent of edit-intent classification: after a
+      // pack is delivered the only allowed tool call is verify_patch; any
+      // other call is blocked, and a final answer needs no tool call.
       if (options.mode !== 'off' && options.stopAfterPack && (s.packDone || s.verifyApplied)) {
         const code = argString(args && typeof args === 'object' ? args : {}, 'code') ?? '';
         const traceMatch = matchTraceTool(norm, options.serverNames);
@@ -650,15 +645,11 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         if (s.verifyApplied) {
           if (!isVerify) return doneDeny();
         } else if (!isVerify) {
-          // Use decide() so advisory mode stays non-blocking and strict-mode
-          // denials count toward auto-degrade. verify_patch is always allowed
-          // (even for a pack classified as comprehension).
-          return decide(
-            s,
-            'post-apply',
-            s.packKind === 'answer' ? ANSWER_NOW_MESSAGE : PATCH_NOW_MESSAGE,
-            '',
-          );
+          // Classification does not gate follow-ups: for both comprehension
+          // and edit sessions only verify_patch is allowed (or the model
+          // answers with no tool call). Use decide() so advisory stays
+          // non-blocking and strict denials count toward auto-degrade.
+          return decide(s, 'post-apply', PACK_STOP_MESSAGE, '');
         }
       }
 
