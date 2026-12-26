@@ -37,7 +37,7 @@ if [[ "${TRACE_MCP_PLUGIN_HINTS_OFF:-0}" == "1" ]]; then
   exit 0
 fi
 
-FALLBACK="${TRACE_MCP_GUARD_FALLBACK:-[trace-mcp] Prefer trace tools over Read/Grep/Glob/Bash for code exploration: search, get_outline, get_symbol, find_usages, get_change_impact, get_tests_for.}"
+FALLBACK="${TRACE_MCP_GUARD_FALLBACK:-[trace-mcp] Use trace tools for code: search, get_outline, get_symbol, find_usages, get_task_context.}"
 
 # Static JSON fallback: the hint has no quotes or backslashes by design.
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$FALLBACK"

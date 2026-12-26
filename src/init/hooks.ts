@@ -95,6 +95,12 @@ interface HookDescriptor {
   /** If true, use plain command (no CLAUDE_TOOL_NAME env var) */
   plainCommand?: boolean;
   /**
+   * Host `permissions.deny` rules merged into the client settings alongside
+   * the hook (Claude Code rule syntax, e.g. `Bash(cat:*)` or a Read glob).
+   * Removed again on uninstall.
+   */
+  permissionsDeny?: readonly string[];
+  /**
    * Aux file basenames to copy alongside the main script into the same hooks dir.
    * Used for platform-specific helpers like Windows .ps1 companions.
    * Per entry: { file: 'trace-mcp-guard-read.ps1', platforms: ['win32'] }
@@ -103,12 +109,163 @@ interface HookDescriptor {
   auxFiles?: Array<{ file: string; platforms?: NodeJS.Platform[] }>;
 }
 
+/**
+ * Code extensions the Claude Code `permissions.deny` backstop blocks for Read.
+ * Mirrors the OpenCode backstop list (integrations/opencode/plugin/lib/config.ts)
+ * so both clients protect the same source surface. Non-code files (`.md`,
+ * `.json`, `.yaml`, `.toml`, `.txt`, lockfiles — anything not listed) stay
+ * readable.
+ */
+export const CLAUDE_CODE_EXTENSIONS: readonly string[] = [
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'pyi',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'kts',
+  'rb',
+  'php',
+  'cs',
+  'cpp',
+  'c',
+  'h',
+  'hpp',
+  'swift',
+  'scala',
+  'vue',
+  'svelte',
+  'astro',
+];
+
+/**
+ * Source directories whose contents the Read deny covers even when the file has
+ * no code extension (framework routes/templates/migrations, test fixtures...).
+ * Deliberately excludes `docs` and `config` so documentation and configuration
+ * reads stay allowed.
+ */
+export const CLAUDE_SOURCE_DIRS: readonly string[] = [
+  'src',
+  'lib',
+  'packages',
+  'apps',
+  'app',
+  'server',
+  'client',
+  'pkg',
+  'internal',
+  'modules',
+  'services',
+  'pipelines',
+  'cmd',
+  'tests',
+  'test',
+  'specs',
+  'spec',
+  'features',
+  'feature',
+  'routes',
+  'database',
+  'templates',
+  'migrations',
+  'bootstrap',
+  'public',
+  'traits',
+  'entities',
+  'domain',
+  'infra',
+];
+
+/**
+ * The static host-layer backstop for Claude Code (verified in 2.1.358):
+ *
+ *   - Read glob rules for code extensions and source trees — code files and
+ *     source trees can only be read through trace-mcp; docs/config stay
+ *     readable;
+ *   - `Bash(cat:*)` / `Bash(grep:*)` / `Bash(rg:*)` / `Bash(find:*)` — the
+ *     shell shapes the guard's classifier blocks anyway, enforced by the host
+ *     even if the hook fails or is skipped;
+ *   - Edit/Write glob rules for the .trace-mcp state dir — the guard state
+ *     (`guard-mode`) is not agent-writable.
+ *
+ * Rule syntax is the verified `Tool(specifier)` form; the `Read(file_path=...)`
+ * key=value form is inert in 2.1.358. Note that a Read deny short-circuits the
+ * PreToolUse hook for that Read (the model sees the bare permission message);
+ * Bash denies still run the hook first.
+ */
+export function buildClaudeGuardDenyRules(): string[] {
+  const rules: string[] = [];
+  for (const ext of CLAUDE_CODE_EXTENSIONS) rules.push(`Read(**/*.${ext})`);
+  for (const dir of CLAUDE_SOURCE_DIRS) rules.push(`Read(**/${dir}/**)`);
+  rules.push('Bash(cat:*)', 'Bash(grep:*)', 'Bash(rg:*)', 'Bash(find:*)');
+  rules.push('Edit(**/.trace-mcp/**)', 'Write(**/.trace-mcp/**)');
+  return rules;
+}
+
+/**
+ * Merge `permissions.deny` rules into a settings object, keeping every
+ * existing permission (allow/ask/defaultMode/other deny rules) intact.
+ * Returns true when the object changed.
+ */
+export function mergeClaudePermissionDeny(
+  settings: Record<string, unknown>,
+  rules: readonly string[],
+): boolean {
+  const current = settings.permissions;
+  const perms: Record<string, unknown> =
+    current && typeof current === 'object' && !Array.isArray(current)
+      ? { ...(current as Record<string, unknown>) }
+      : {};
+  const existingRaw = Array.isArray(perms.deny) ? perms.deny : [];
+  const existing = existingRaw.filter((r): r is string => typeof r === 'string');
+  const have = new Set(existing);
+  const added = rules.filter((r) => !have.has(r));
+  if (added.length === 0 && existing.length === existingRaw.length) return false;
+  perms.deny = [...existing, ...added];
+  settings.permissions = perms;
+  return added.length > 0;
+}
+
+/**
+ * Remove our `permissions.deny` rules from a settings object on uninstall,
+ * preserving unrelated rules and other permission keys. Returns true when the
+ * object changed.
+ */
+export function removeClaudePermissionDeny(
+  settings: Record<string, unknown>,
+  rules: readonly string[],
+): boolean {
+  const current = settings.permissions;
+  if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+  const perms: Record<string, unknown> = { ...(current as Record<string, unknown>) };
+  if (!Array.isArray(perms.deny)) return false;
+  const ours = new Set(rules);
+  const next = perms.deny.filter((r: unknown) => !(typeof r === 'string' && ours.has(r)));
+  if (next.length === perms.deny.length) return false;
+  if (next.length === 0) delete perms.deny;
+  else perms.deny = next;
+  if (Object.keys(perms).length === 0) delete settings.permissions;
+  else settings.permissions = perms;
+  return true;
+}
+
 const GUARD_HOOK: HookDescriptor = {
   scriptName: 'trace-mcp-guard',
   settingsKey: 'PreToolUse',
-  matcher: 'Read|Grep|Glob|Bash|Agent',
+  // 2.1.358 exposes no Grep/Glob tools (kept for older builds); Write/Edit and
+  // the trace MCP tools are matched too so the guard can protect .trace-mcp/
+  // state, rewrite pack budgets and stop after a deliver/apply latch.
+  matcher:
+    'Read|Grep|Glob|Bash|Agent|Task|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__trace__.*|mcp__trace-mcp__.*|mcp__plugin_trace-mcp_trace__.*',
   version: GUARD_HOOK_VERSION,
   dryRunLabel: 'Would install guard hook',
+  permissionsDeny: buildClaudeGuardDenyRules(),
   auxFiles: [
     // Windows-only PowerShell helper for the Read-handler repeat-read dedup.
     { file: 'trace-mcp-guard-read.ps1', platforms: ['win32'] },
@@ -407,6 +564,7 @@ function installHook(
     const sPath = settingsPath(client, !!opts.global);
     const settings = readSettings(sPath);
     addHookEntry(settings, desc, dest, opts.hookEnv);
+    if (desc.permissionsDeny) mergeClaudePermissionDeny(settings, desc.permissionsDeny);
     writeSettings(sPath, settings);
   }
 
@@ -423,6 +581,7 @@ function uninstallHook(desc: HookDescriptor, opts: { global?: boolean }): InitSt
     if (fs.existsSync(sPath)) {
       const settings = readSettings(sPath);
       removeHookEntry(settings, desc);
+      if (desc.permissionsDeny) removeClaudePermissionDeny(settings, desc.permissionsDeny);
       writeSettings(sPath, settings);
     }
     const dest = hookDest(client, desc);

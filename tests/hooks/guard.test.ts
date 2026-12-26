@@ -30,6 +30,7 @@ interface HookDecision {
   allowed: boolean;
   reason?: string;
   context?: string;
+  updatedInput?: Record<string, unknown>;
 }
 
 function projectHash(projectRoot: string): string {
@@ -86,6 +87,7 @@ function runGuard(
     allowed: hookOut.permissionDecision !== 'deny',
     reason: hookOut.permissionDecisionReason,
     context: hookOut.additionalContext,
+    updatedInput: hookOut.updatedInput,
   };
 }
 
@@ -2212,3 +2214,181 @@ describe.skipIf(process.platform === 'win32')(
     });
   },
 );
+
+// ─── Claude Code forcing profile (benchmark follow-up) ──────────────
+//
+// A fresh Claude Code plugin install ran the guard in `coach` (never denied),
+// with the navigation gate at 3 (first two native calls free) and a Bash
+// classifier blind to repo-root `grep ... . --exclude-dir=.git`. These tests
+// pin the forcing defaults: enforce from the FIRST native call, close the
+// exclude-dir leak, protect guard state, and run the one-shot pack flow.
+describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', () => {
+  const projectDir = path.join(
+    TMP_BASE,
+    `trace-mcp-forcing-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  let sessionId: string;
+  let heartbeatFile: string;
+
+  function readsDir(): string {
+    return path.join(TMP_BASE, `trace-mcp-reads-${sessionId}`);
+  }
+
+  /** runGuard with the shipped nav default (empty env var → `${VAR:-1}`). */
+  function forcing(
+    toolName: string,
+    toolInput: Record<string, unknown>,
+    extraEnv: Record<string, string> = {},
+  ): HookDecision {
+    return runGuard(toolName, toolInput, sessionId, projectDir, {
+      TRACE_MCP_GUARD_NAV_MIN: '',
+      ...extraEnv,
+    });
+  }
+
+  beforeEach(() => {
+    fs.mkdirSync(path.join(projectDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, 'src', 'demo.ts'), 'export const demoFunc = () => 1;\n');
+    fs.writeFileSync(path.join(projectDir, 'README.md'), '# demo\n');
+    sessionId = `vitest-forcing-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    heartbeatFile = setHeartbeatAlive(projectDir);
+  });
+
+  afterEach(() => {
+    if (fs.existsSync(readsDir())) fs.rmSync(readsDir(), { recursive: true, force: true });
+    if (fs.existsSync(projectDir)) {
+      const real = fs.realpathSync(projectDir);
+      fs.rmSync(path.join(TMP_BASE, `trace-mcp-consulted-${projectHash(real)}`), {
+        recursive: true,
+        force: true,
+      });
+      fs.rmSync(path.join(TMP_BASE, `trace-mcp-bypass-${projectHash(real)}`), { force: true });
+      fs.rmSync(projectDir, { recursive: true, force: true });
+    }
+    if (fs.existsSync(heartbeatFile)) fs.rmSync(heartbeatFile, { force: true });
+  });
+
+  it('denies the FIRST native code Read (nav gate defaults to 1, not 3)', () => {
+    const file = path.join(projectDir, 'src', 'demo.ts');
+    const decision = forcing('Read', { file_path: file });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason ?? '').toMatch(/get_outline|trace-mcp/i);
+  });
+
+  it('denies the FIRST Bash cat/grep on code (no free native calls)', () => {
+    expect(forcing('Bash', { command: 'cat src/demo.ts' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'grep -rn demoFunc src' }).allowed).toBe(false);
+  });
+
+  it('still allows docs/config reads and non-code searches', () => {
+    expect(forcing('Read', { file_path: path.join(projectDir, 'README.md') }).allowed).toBe(true);
+    expect(forcing('Bash', { command: "grep -rn 'TODO' docs/" }).allowed).toBe(true);
+    expect(forcing('Bash', { command: 'find . -name "*.md"' }).allowed).toBe(true);
+  });
+
+  it('closes the --exclude-dir repo-root grep leak (the exact Claude shape)', () => {
+    const command = 'grep -rnI "demoFunc" . --exclude-dir=.git --exclude-dir=.trace-mcp';
+    const decision = forcing('Bash', { command });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason ?? '').toMatch(/trace-mcp|shell commands/i);
+    // Variants without the trailing flags and with rg also deny.
+    expect(forcing('Bash', { command: 'grep -rn demoFunc .' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'rg -n demoFunc . --glob "!.git"' }).allowed).toBe(false);
+    // A repo-root search scoped to a non-source dir stays allowed.
+    expect(forcing('Bash', { command: 'grep -rn TODO ./docs' }).allowed).toBe(true);
+  });
+
+  it('blocks Write/Edit of .trace-mcp guard state but allows normal edits', () => {
+    const guardFile = path.join(projectDir, '.trace-mcp', 'guard-mode');
+    expect(forcing('Write', { file_path: guardFile, content: 'off\n' }).allowed).toBe(false);
+    expect(
+      forcing('Edit', { file_path: guardFile, old_string: 'x', new_string: 'y' }).allowed,
+    ).toBe(false);
+    expect(
+      forcing('Write', { file_path: path.join(projectDir, 'src', 'new.ts'), content: 'x' }).allowed,
+    ).toBe(true);
+  });
+
+  it('blocks shell writes to .trace-mcp/guard-mode', () => {
+    expect(forcing('Bash', { command: 'echo coach > .trace-mcp/guard-mode' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'rm -f .trace-mcp/guard-mode' }).allowed).toBe(false);
+  });
+
+  it('rewrites get_task_context(mode:pack) budget to 8000 by default', () => {
+    const decision = forcing('mcp__trace__get_task_context', {
+      task: 'explain auth',
+      mode: 'pack',
+    });
+    expect(decision.updatedInput).toMatchObject({ token_budget: 8000, mode: 'pack' });
+  });
+
+  it('rewrites the pack budget to 4000 for small edits and forces JSON output', () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.pack-budget'), '4000\n');
+    const decision = forcing('mcp__trace__get_task_context', {
+      task: 'fix clamp',
+      mode: 'pack',
+      output_format: 'markdown',
+    });
+    expect(decision.updatedInput).toMatchObject({
+      token_budget: 4000,
+      output_format: 'json',
+    });
+  });
+
+  it('leaves a non-pack get_task_context call untouched', () => {
+    const decision = forcing('mcp__trace__get_task_context', { task: 'explain auth' });
+    expect(decision.allowed).toBe(true);
+    expect(decision.updatedInput).toBeUndefined();
+  });
+
+  it('after a delivered pack: blocks native tools and non-verify trace tools', () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '');
+    fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'answer\n');
+
+    const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
+    expect(read.allowed).toBe(false);
+    expect(read.reason ?? '').toMatch(/Answer now/i);
+
+    const search = forcing('mcp__trace__search', { query: 'demo' });
+    expect(search.allowed).toBe(false);
+    expect(search.reason ?? '').toMatch(/Answer now/i);
+
+    // verify_patch stays open so a misclassified tiny edit can still finish.
+    expect(
+      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
+    ).toBe(true);
+  });
+
+  it('after a delivered edit pack: blocks native tools and points at verify_patch', () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '');
+    fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'edit\n');
+
+    const bash = forcing('Bash', { command: 'npm test' });
+    expect(bash.allowed).toBe(false);
+    expect(bash.reason ?? '').toMatch(/verify_patch/);
+
+    const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
+    expect(other.allowed).toBe(false);
+    expect(other.reason ?? '').toMatch(/verify_patch/);
+  });
+
+  it('after an applied verify_patch: only a corrective verify_patch may run', () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.verify-applied'), '');
+
+    const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
+    expect(read.allowed).toBe(false);
+    expect(read.reason ?? '').toMatch(/STOP/);
+
+    const other = forcing('mcp__trace__search', { query: 'demo' });
+    expect(other.allowed).toBe(false);
+    expect(other.reason ?? '').toMatch(/STOP/);
+
+    expect(
+      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
+    ).toBe(true);
+  });
+});

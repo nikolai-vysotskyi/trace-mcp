@@ -1,7 +1,7 @@
 # trace-mcp Claude Code plugin
 
-One-step install of the trace-mcp MCP server, routing hooks, a project-guide
-skill, and a quality command for Claude Code.
+One-step install of the trace-mcp MCP server, the forcing routing guard, and
+the one-shot task-pack hooks for Claude Code.
 
 ## What this plugin gives you
 
@@ -9,18 +9,25 @@ skill, and a quality command for Claude Code.
   intelligence tools such as `search`, `get_outline`, `get_symbol`,
   `get_task_context`, `get_change_impact`, `apply_rename`, and `scan_security`
   become available without manual `.mcp.json` wiring.
-- **Full routing and lifecycle hooks** — the shared trace-mcp guard routes
-  `Read`, `Grep`, `Glob`, `Bash`, and `Agent` to trace-mcp tools, and the
-  lifecycle hooks inject compact context and keep session memory fresh.
-- **`project-guide` skill** — starts work from the cheapest context path
-  (`get_project_map` → `get_task_context` → `get_outline` → `get_symbol`) instead
-  of reading files one by one.
-- **`quality` command** — `/trace-mcp:quality` runs the whole-project quality
-  gate, security, antipattern, and dead-code flow before commit or PR.
-- **Plugin-local hook wrappers** under `.claude-plugin/hooks/` add a routing /
-  context-budget hint at session start, convert the PreCompact snapshot to the
-  plain-text channel Claude Code actually uses for compaction instructions, and
-  fall back gracefully if a shared hook script is unavailable.
+- **Forcing guard + one-shot pack flow** — the shared trace-mcp guard blocks
+  native code exploration (`Read`/`Bash`) from the FIRST call, pins fresh
+  projects to `strict`, and after `get_task_context(mode:"pack")` stops the
+  model (answer from the pack, or call `verify_patch` for edits). After
+  `verify_patch` applies, it stops again. `UserPromptSubmit` classifies edit
+  intent and sets the pack budget (4000 small edits / 8000 otherwise).
+- **Host permissions backstop** — `.claude-plugin/settings.fragment.json`
+  carries the same `permissions.deny` list `trace-mcp init` merges into Claude
+  settings: code-extension and source-dir `Read` denies, `Bash(cat|grep|rg|find:*)`,
+  and `Edit`/`Write` protection for `.trace-mcp/**`.
+- **Plugin-local hook wrappers** under `.claude-plugin/hooks/` add a one-line
+  routing hint at session start (the shared wake-up is empty when there are no
+  decisions), convert the PreCompact snapshot to the plain-text channel Claude
+  Code actually uses for compaction instructions, and fall back gracefully if a
+  shared hook script is unavailable.
+- **No plugin-local skills** — the previous `project-guide` skill and
+  `/trace-mcp:quality` command were removed to trim the always-on surface; the
+  repository's own `skills/` still load because the repository root is the
+  plugin root.
 
 ## Prerequisites
 
@@ -72,22 +79,22 @@ manifest. Component paths are explicit in the manifest so the files stay inside
 
 | Path | Role |
 |---|---|
-| `.claude-plugin/plugin.json` | Manifest: name/version, inline `mcpServers`, `hooks`, `skills`, `commands` |
+| `.claude-plugin/plugin.json` | Manifest: name/version, inline `mcpServers`, `hooks` |
 | `.claude-plugin/marketplace.json` | Marketplace listing (`source: "./"`) |
 | `.claude-plugin/hooks/hooks.json` | Hook registrations and matchers |
-| `.claude-plugin/hooks/trace-mcp-session-start.sh` | SessionStart wrapper + routing/budget hint |
+| `.claude-plugin/hooks/trace-mcp-session-start.sh` | SessionStart wrapper + routing hint |
 | `.claude-plugin/hooks/trace-mcp-guard.sh` | PreToolUse wrapper around the shared guard + fallback hint |
 | `.claude-plugin/hooks/trace-mcp-precompact.sh` | PreCompact plain-text snapshot + post-compaction reminder |
 | `.claude-plugin/hooks/trace-mcp-context-hints.sh` | Shared hint strings (not a hook entry) |
-| `.claude-plugin/skills/project-guide/SKILL.md` | `project-guide` skill |
-| `.claude-plugin/commands/quality.md` | `quality` slash command |
+| `.claude-plugin/settings.fragment.json` | `permissions.deny` backstop for plugin-only installs |
+| `hooks/trace-mcp-pack-latch.sh` | PostToolUse pack/verify_patch latch recorder (shared hook) |
 
 Shared executable hooks live in `hooks/` at the plugin root and are invoked as
 `${CLAUDE_PLUGIN_ROOT}/hooks/<script>.sh`; plugin-local wrappers live under
 `.claude-plugin/hooks/`. This keeps every path inside the plugin root, so cached
 marketplace copies work instead of relying on `../hooks`. The plugin repository
-also ships its four agent skills in `skills/`, which the official plugin-root
-layout loads alongside `project-guide`.
+also ships its agent skills in `skills/` (loaded automatically because the
+repository root is the plugin root).
 
 Local-path marketplaces load in place: changes apply on the next session or
 `/reload-plugins`. Cached/remote marketplaces pin the manifest `version`; run
@@ -98,10 +105,11 @@ trace-mcp` (or `/plugin`) to turn the plugin off without deleting it.
 
 | Event | Matcher | Script | Role |
 |---|---|---|---|
-| `SessionStart` | `startup\|resume\|clear\|compact\|fork` | `.claude-plugin/hooks/trace-mcp-session-start.sh` | Shared wake-up context plus a concise routing/context-budget hint |
-| `UserPromptSubmit` | — | `hooks/trace-mcp-user-prompt-submit.sh` | Decision-memory lookup + guard v2 relationship-question signal |
-| `PreToolUse` | `Read\|Grep\|Glob\|Bash\|Agent` | `.claude-plugin/hooks/trace-mcp-guard.sh` | Routes source exploration to trace-mcp tools through the shared guard; fallback hint if the shared script is absent |
+| `SessionStart` | `startup\|resume\|clear\|compact\|fork` | `.claude-plugin/hooks/trace-mcp-session-start.sh` | Shared decisions block (empty when there are none) plus a one-line routing hint |
+| `UserPromptSubmit` | — | `hooks/trace-mcp-user-prompt-submit.sh` | Decision-memory lookup, relationship-question signal, edit intent, pack budget, latch reset |
+| `PreToolUse` | `Read\|Grep\|Glob\|Bash\|Agent\|Task\|Write\|Edit\|MultiEdit\|NotebookEdit\|WebFetch\|WebSearch\|mcp__…` | `.claude-plugin/hooks/trace-mcp-guard.sh` | Routes native code exploration from the first call; protects `.trace-mcp/`; rewrites pack budgets; enforces one-shot latches |
 | `PostToolUse` | `Edit\|Write\|MultiEdit` | `hooks/trace-mcp-reindex.sh` | Reindex edited source files (daemon-first, detached) |
+| `PostToolUse` | `mcp__plugin_trace-mcp_trace__.*\|mcp__trace__.*\|mcp__trace-mcp__.*` | `hooks/trace-mcp-pack-latch.sh` | Record a delivered pack (`packId`) and an applied `verify_patch` for the one-shot stop |
 | `PreCompact` | `manual\|auto` | `.claude-plugin/hooks/trace-mcp-precompact.sh` | Session snapshot as plain text (Claude Code discards PreCompact `systemMessage`) + post-compaction reminder |
 | `Stop` | — | `hooks/trace-mcp-stop.sh` | Detached session mining + analytics sync |
 | `SessionEnd` | — | `hooks/trace-mcp-session-end.sh` | Per-session guard-state cleanup + journal marker |
@@ -118,6 +126,11 @@ worktree path. `PostToolUse Read|Bash` output mirroring stays opt-in via
 - `TRACE_MCP_PLUGIN_HINTS_OFF=1` — keep wake-up/snapshot, drop the plugin-local
   routing/compaction hints (and the guard fallback hint)
 - `TRACE_MCP_USER_PROMPT_OFF=1` — disable UserPromptSubmit injection
+- `TRACE_MCP_PACK_LATCH_OFF=1` — stop recording pack/verify_patch latches
+- `TRACE_MCP_GUARD_NAV_MIN=3` — restore the old light-question streak gate
+  (default 1: deny from the first native navigation call)
+- `TRACE_MCP_GUARD_MODE=coach|off` — explicit non-enforcing mode (fresh
+  projects are pinned to `strict` at registration)
 - `TRACE_MCP_STOP_OFF=1` — disable Stop mining
 - `TRACE_MCP_SESSION_END_OFF=1` — disable SessionEnd cleanup
 - `/plugin` or `claude plugin disable trace-mcp` — disable the plugin as a
@@ -133,12 +146,15 @@ Code inherits (for example your shell profile or Claude Code settings `env`).
 - In a Claude Code plugin context, MCP tools are namespaced
   `mcp__plugin_trace-mcp_trace__<tool>` (the server key stays `trace`; renaming
   the key to `trace-mcp` would produce a confusing double name).
-- Hook matchers target built-in tools (`Read`, `Grep`, `Glob`, `Bash`,
-  `Agent`), not MCP tool names, so the guard never interferes with trace-mcp
-  calls.
-- The server is not marked `alwaysLoad`; Claude Code's tool search can defer
-  the full schemas on supported models. Use `trace-mcp init` or the
-  `minimal`/`standard` presets if your session needs a smaller tool surface.
+- PreToolUse matches built-in tools and trace MCP tools; trace calls pass
+  through untouched except `get_task_context(mode:"pack")` (budget rewrite)
+  and the post-pack / post-verify latch blocks. PostToolUse matches trace MCP
+  tools only to record those latches.
+- The manifest sets `alwaysLoad: false` on the `trace` server so Claude Code's
+  tool search can defer the schemas on supported models (eager surface ~25
+  native tools instead of 46 when tool search is active; without it they load
+  as before). Use `trace-mcp init` or the `minimal`/`standard` presets if your
+  session needs a smaller tool surface without tool search.
 
 ## Windows
 
@@ -150,24 +166,27 @@ Windows CI.
 
 ## Measured context cost and benefit
 
-Measured on Claude Code **2.1.355** (2026-12-23) against this plugin:
+Baseline measured on Claude Code **2.1.358** (2026-12-25) with the plugin as
+shipped *before* this revision:
 
-- `claude plugin details trace-mcp@trace-mcp` reports **7 hooks** as
-  harness-only (no model context cost), **1 MCP server** (`trace`), and
-  **~291 tokens always-on** for the 6 skill/command entries. That total is the
-  4 existing repository skills (~50–60 tokens each, ~220 total) plus
-  `project-guide` (~40) and `quality` (~30). Skill bodies and on-invoke content
-  are only paid when used.
-- Plugin-local static hook text, tokenized with `gpt-tokenizer`
-  (`cl100k_base`): SessionStart routing hint **86 tokens**, PreCompact
-  reminder **49 tokens**, guard fallback **53 tokens** (only if the shared guard
-  is missing). The guard and UserPromptSubmit hooks add no persistent context.
-- Before this update the plugin registered only **2 hooks** and, with the
-  previous `source: "./.claude-plugin"` layout, loaded **0 skills**; the old
-  `../hooks` paths also pointed outside the plugin root and could not work in
-  cached marketplace copies. With the old layout `claude plugin details`
-  reported `~0 tok` always-on, but the Bash guard and PreCompact hook were
-  unavailable in that install path.
+- WITH the plugin: **46 tools vs 25** without (+21 trace MCP schemas) and
+  **25 vs 19 skill entries** (7 plugin skills, ~559 always-on tokens).
+- Fixed first-call prefix **29,009 vs 22,114 tokens (+6,895, +31%)**; the
+  SessionStart hook injected ~733–736 chars.
+- Both tasks eval-pass, yet the WITH arm spent **+54% more total tokens** on
+  Nokia 3310 (943,312 vs 612,345) and **+14.3% more** on Laravel p2 (234,528 vs
+  205,190): the guard was in `coach` (0 denies), the nav gate let the first two
+  native calls through, and an `--exclude-dir` grep slipped past the Bash
+  classifier.
+
+This revision has **not** been re-benchmarked end-to-end. It changes the
+inputs: strict from the first native call, exclude-dir leak closed, one-shot
+pack latches, permissions backstop, SessionStart wake-up empty when there are
+no decisions (was ~735 chars), shorter hints (176/87/101 chars vs 374/230/217),
+and two fewer plugin skills (7 → 5; repository skills in `skills/` still load).
+`claude plugin details` now reports **Skills (5)** (~305 tok always-on vs ~559
+with 7 skills), **Hooks (7 event types; 8 registrations)** as harness-only (no
+model context cost), and **1 MCP server** (`trace`).
 
 Repo-level measurements that motivate the routing hooks (not measurements of
 the plugin wrappers themselves): response payloads measured **67.4% fewer tokens
@@ -188,5 +207,5 @@ claude --debug-file /tmp/claude-hooks.log   # hook failures and timings
 
 `claude plugin validate .` passes with no manifest errors or warnings. The
 repository-root `CLAUDE.md` warning is a pre-existing repo/plugin-root warning
-outside `.claude-plugin/` (context ships through skills instead), and an icon is
+outside `.claude-plugin/` (context ships through hooks instead), and an icon is
 optional listing metadata. `--strict` treats those warnings as errors.

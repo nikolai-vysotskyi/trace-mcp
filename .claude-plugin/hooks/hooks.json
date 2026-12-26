@@ -1,5 +1,5 @@
 {
-  "description": "trace-mcp routing, context-budget, index-freshness, and session-memory hooks for Claude Code. PreToolUse routes Read/Grep/Glob/Bash/Agent to trace-mcp tools via the shared guard; SessionStart/UserPromptSubmit/PreCompact inject compact context; Stop/SessionEnd persist and clean up session memory.",
+  "description": "trace-mcp routing, context-budget, index-freshness, and session-memory hooks for Claude Code. PreToolUse routes native code exploration (Read/Bash/Agent) to trace-mcp tools via the shared guard and enforces the one-shot pack flow; PostToolUse reindexes edits and records pack/verify_patch latches; SessionStart/UserPromptSubmit/PreCompact inject compact context; Stop/SessionEnd persist and clean up session memory.",
   "hooks": {
     "SessionStart": [
       {
@@ -26,7 +26,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Read|Grep|Glob|Bash|Agent",
+        "matcher": "Read|Grep|Glob|Bash|Agent|Task|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*",
         "hooks": [
           {
             "type": "command",
@@ -44,6 +44,16 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-reindex.sh\"",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/trace-mcp-pack-latch.sh\"",
+            "timeout": 5
           }
         ]
       }

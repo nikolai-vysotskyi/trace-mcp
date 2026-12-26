@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.4.0
+# trace-mcp-user-prompt-submit v0.5.0
 # trace-mcp UserPromptSubmit hook
 #
-# Two jobs, in this order:
+# Three jobs, in this order:
+#
+#   0. One-shot pack flow state. A new prompt resets the previous task's
+#      pack/verify_patch latches, classifies edit intent (EN + RU edit verbs,
+#      overridden by an explicit "don't change anything"), and writes the pack
+#      token budget (4000 for a small edit, 8000 for comprehension or
+#      test/feature edits) that the PreToolUse guard applies to
+#      get_task_context(mode:"pack").
 #
 #   1. Guard v2 routing signal (TRA-711). Each new user prompt starts a new
 #      navigation streak, so the counter the PreToolUse guard keeps is reset
@@ -70,6 +77,32 @@ if printf '%s' "$PROMPT" | grep -qiE "$UPS_NAV_FORCE_RE" \
 else
   rm -f "$UPS_READS_DIR/.nav-force" 2>/dev/null || true
 fi
+
+# ─── One-shot pack flow: edit intent + pack budget + latch reset ───
+# A new prompt is a new task: forget the previous pack/verify_patch latches so
+# the guard routes from scratch. Record whether this prompt asks for a change
+# (a small edit gets a 4000-token pack; comprehension and test/feature work get
+# 8000) — the PreToolUse guard rewrites get_task_context(mode:"pack") to it.
+# Ported from the OpenCode guard's looksLikeEditTask (EN + RU).
+rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
+  "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
+
+UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
+UPS_EDIT_VERB_RE='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)'
+
+UPS_EDIT_INTENT=0
+if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
+  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE"; then
+    UPS_EDIT_INTENT=1
+  fi
+fi
+printf '%s\n' "$UPS_EDIT_INTENT" > "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
+
+UPS_PACK_BUDGET=8000
+if [[ "$UPS_EDIT_INTENT" == "1" ]] && ! printf '%s' "$PROMPT" | grep -qiE '(тест|test|feature|специф)'; then
+  UPS_PACK_BUDGET=4000
+fi
+printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true
 
 # Truncate the prompt to a sane FTS5 query size (the search column accepts up
 # to 500 chars). Strip newlines to keep FTS5 happy — pure bash, no tr/cut forks.
