@@ -288,19 +288,56 @@ export function mergePluginsV2(
   const changed: string[] = [];
   if (!pluginDir) return { config: out, changed };
   const list = Array.isArray(out.plugins) ? [...(out.plugins as unknown[])] : [];
-  const present = list.some((item) => {
+  const index = list.findIndex((item) => {
     if (typeof item === 'string') return item === pluginDir;
     if (isRecord(item)) return item.package === pluginDir;
     return false;
   });
-  if (!present) {
-    const entry =
-      pluginOptions && Object.keys(pluginOptions).length > 0
-        ? { package: pluginDir, options: pluginOptions }
-        : pluginDir;
+  const wantsOptions = !!pluginOptions && Object.keys(pluginOptions).length > 0;
+  if (index === -1) {
+    const entry = wantsOptions ? { package: pluginDir, options: pluginOptions } : pluginDir;
     list.push(entry);
     out.plugins = list;
     changed.push('plugins');
+    return { config: out, changed };
+  }
+  if (!wantsOptions) return { config: out, changed };
+  const item = list[index];
+  if (typeof item === 'string') {
+    list[index] = { package: item, options: { ...pluginOptions } };
+    out.plugins = list;
+    changed.push('plugins.options');
+    return { config: out, changed };
+  }
+  if (isRecord(item)) {
+    const existingOptions = isRecord(item.options)
+      ? { ...(item.options as Record<string, unknown>) }
+      : {};
+    const mergedOptions = { ...existingOptions };
+    let optionsChanged = false;
+    for (const [key, value] of Object.entries(pluginOptions ?? {})) {
+      if (value === undefined) continue;
+      if (key === 'guardOptions' && isRecord(value)) {
+        const currentGuard = isRecord(existingOptions.guardOptions)
+          ? (existingOptions.guardOptions as Record<string, unknown>)
+          : {};
+        const nextGuard = { ...currentGuard, ...(value as Record<string, unknown>) };
+        if (JSON.stringify(nextGuard) !== JSON.stringify(currentGuard)) {
+          mergedOptions.guardOptions = nextGuard;
+          optionsChanged = true;
+        }
+      } else if (!(key in existingOptions)) {
+        mergedOptions[key] = value;
+        optionsChanged = true;
+      }
+      // Existing scalar options (an explicit preset/bin, for example) are
+      // preserved rather than overwritten on upgrade.
+    }
+    if (optionsChanged) {
+      list[index] = { ...item, options: mergedOptions };
+      out.plugins = list;
+      changed.push('plugins.options');
+    }
   }
   return { config: out, changed };
 }

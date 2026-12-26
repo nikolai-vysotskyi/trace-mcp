@@ -649,18 +649,16 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
               /verify_patch\s*\(/.test(code)));
         if (s.verifyApplied) {
           if (!isVerify) return doneDeny();
-        } else if (s.packKind === 'answer') {
-          return {
-            action: 'deny',
-            category: 'post-apply',
-            message: ANSWER_NOW_MESSAGE,
-          };
         } else if (!isVerify) {
-          return {
-            action: 'deny',
-            category: 'post-apply',
-            message: PATCH_NOW_MESSAGE,
-          };
+          // Use decide() so advisory mode stays non-blocking and strict-mode
+          // denials count toward auto-degrade. verify_patch is always allowed
+          // (even for a pack classified as comprehension).
+          return decide(
+            s,
+            'post-apply',
+            s.packKind === 'answer' ? ANSWER_NOW_MESSAGE : PATCH_NOW_MESSAGE,
+            '',
+          );
         }
       }
 

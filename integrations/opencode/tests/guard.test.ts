@@ -679,6 +679,14 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.equal(guard.snapshot('s1')?.editIntent, false);
     assert.equal(guard.snapshot('s1')?.packBudget, 8000);
 
+    // Substrings in ordinary prompts do not flip comprehension to 4000/edit.
+    guard.onPrompt('s1', 'explain how the address validation works with the prefix flag');
+    assert.equal(guard.snapshot('s1')?.editIntent, false);
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+    guard.onPrompt('s1', 'где настройки подключения и где реализация метода');
+    assert.equal(guard.snapshot('s1')?.editIntent, false);
+    assert.equal(guard.snapshot('s1')?.packBudget, 8000);
+
     // Explicit no-change instructions win over edit verbs.
     guard.onPrompt('s1', 'add a helper but do not change files, only explain');
     assert.equal(guard.snapshot('s1')?.editIntent, false);
@@ -717,6 +725,62 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     });
     assert.equal(blockExecute.action, 'deny');
     assert.match(blockExecute.message ?? '', /no more tool calls/);
+    // Even in a comprehension pack, verify_patch remains possible (a missed
+    // edit intent must not trap an edit prompt in the answer branch).
+    const verify = guard.beforeTool('s1', 'execute', {
+      code: 'return await tools.trace.verify_patch({ pack_id: "abcdef123456", patch: { files: {} }, apply_on_pass: true });',
+    });
+    assert.equal(verify.action, 'allow');
+    assert.equal(
+      guard.beforeTool('s1', 'verify_patch', {
+        pack_id: 'abcdef123456',
+        patch: { files: {} },
+        apply_on_pass: true,
+      }).action,
+      'allow',
+    );
+  });
+
+  it('post-pack stop is non-blocking in advisory mode', () => {
+    const { guard } = makeGuard({ mode: 'advisory', stopAfterPack: true, navigationMin: 0 });
+    guard.onPrompt('s1', 'explain how the lead access gate works');
+    const packCode =
+      'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
+    guard.beforeTool('s1', 'execute', { code: packCode });
+    guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
+    const read = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(read.action, 'warn');
+    assert.equal(read.category, 'post-apply');
+    assert.match(read.message ?? '', /Pack already delivered/);
+    // verify_patch is allowed in advisory mode too.
+    assert.equal(
+      guard.beforeTool('s1', 'verify_patch', {
+        pack_id: 'abcdef123456',
+        patch: { files: {} },
+        apply_on_pass: true,
+      }).action,
+      'allow',
+    );
+  });
+
+  it('post-pack denials count toward auto-degrade after the consultation window', () => {
+    const { guard, advance } = makeGuard({ stopAfterPack: true, navigationMin: 0 });
+    guard.onPrompt('s1', 'explain how the lead access gate works');
+    const packCode =
+      'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
+    guard.beforeTool('s1', 'execute', { code: packCode });
+    guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
+    advance(6 * 60 * 1000);
+    for (let i = 0; i < 5; i++) {
+      assert.equal(
+        guard.beforeTool('s1', 'read', { filePath: CODE }).action,
+        'deny',
+        `denial ${i}`,
+      );
+    }
+    const degraded = guard.beforeTool('s1', 'read', { filePath: CODE });
+    assert.equal(degraded.action, 'allow');
+    assert.equal(degraded.category, 'auto-degrade');
   });
 
   it('keeps edit sessions flowing after a pack: only verify_patch is allowed', () => {

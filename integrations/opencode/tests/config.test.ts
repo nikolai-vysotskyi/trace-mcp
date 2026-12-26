@@ -253,6 +253,66 @@ describe('OpenCode v2 native config helpers', () => {
     assert.deepEqual(d.config.plugins, ['other', '/opt/trace/plugin']);
   });
 
+  it('merges new guardOptions into an existing v2 plugin entry on upgrade', () => {
+    const oldConfig = {
+      plugins: [{ package: '/opt/trace/plugin', options: { preset: 'minimal', bin: 'trace-mcp' } }],
+    };
+    const guardOptions = { stopAfterPack: true, allowTargetedReads: false };
+    const upgraded = mergePluginsV2(oldConfig, '/opt/trace/plugin', {
+      preset: 'minimal',
+      bin: 'trace-mcp',
+      guardOptions,
+    });
+    assert.deepEqual(upgraded.changed, ['plugins.options']);
+    assert.deepEqual(upgraded.config.plugins, [
+      {
+        package: '/opt/trace/plugin',
+        options: { preset: 'minimal', bin: 'trace-mcp', guardOptions },
+      },
+    ]);
+    const again = mergePluginsV2(upgraded.config, '/opt/trace/plugin', {
+      preset: 'minimal',
+      bin: 'trace-mcp',
+      guardOptions,
+    });
+    assert.deepEqual(again.changed, []);
+
+    // User guardOptions keys are kept; explicit scalar options are not overwritten.
+    const custom = {
+      plugins: [
+        {
+          package: '/opt/trace/plugin',
+          options: { preset: 'router', guardOptions: { navigationMin: 3 } },
+        },
+      ],
+    };
+    const merged = mergePluginsV2(custom, '/opt/trace/plugin', {
+      preset: 'minimal',
+      bin: 'trace-mcp',
+      guardOptions,
+    });
+    assert.deepEqual(merged.changed, ['plugins.options']);
+    const entry = (merged.config.plugins as any)[0];
+    assert.equal(entry.options.preset, 'router');
+    assert.equal(entry.options.bin, 'trace-mcp');
+    assert.deepEqual(entry.options.guardOptions, { navigationMin: 3, ...guardOptions });
+
+    // A string plugin entry is upgraded to a package/options object when
+    // installer options are supplied.
+    const fromString = mergePluginsV2({ plugins: ['/opt/trace/plugin'] }, '/opt/trace/plugin', {
+      preset: 'minimal',
+      bin: 'trace-mcp',
+      guardOptions,
+    });
+    assert.deepEqual(fromString.changed, ['plugins.options']);
+    assert.deepEqual(fromString.config.plugins, [
+      {
+        package: '/opt/trace/plugin',
+        options: { preset: 'minimal', bin: 'trace-mcp', guardOptions },
+      },
+    ]);
+  });
+
   it('merges skills into a native array, legacy object or fresh config', () => {
     assert.deepEqual(mergeSkillsV2({}, '/s').config.skills, ['/s']);
     assert.deepEqual(mergeSkillsV2({ skills: ['/a'] }, '/s').config.skills, ['/a', '/s']);

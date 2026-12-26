@@ -577,6 +577,15 @@ describe('looksLikeEditTask', () => {
       'ничего не меняй, объясни работу гейта',
       'explain the gate, do not modify any files',
       'only explain how access_reason is computed',
+      // Word boundaries: substrings inside ordinary nouns must not match.
+      'explain how the address validation works',
+      'what does the prefix flag do',
+      'where is the DiscountHelper fixture defined',
+      'which class extends the base model',
+      'how are created_at and updated_at set',
+      'which payment providers are supported',
+      'где настройки подключения',
+      'где реализация метода',
     ]) {
       assert.equal(looksLikeEditTask(prompt), false, prompt);
     }

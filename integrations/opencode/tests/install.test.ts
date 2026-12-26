@@ -332,6 +332,37 @@ describe('v2 native install / verify / uninstall', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it('upgrades an existing v2 plugin entry with the new guardOptions', () => {
+    const home = tempHome();
+    const dir = path.join(home, '.config', 'opencode');
+    fs.mkdirSync(dir, { recursive: true });
+    const configFile = path.join(dir, 'opencode.json');
+    const instRoot = path.join(dir, 'trace-mcp');
+    const pluginDir = path.join(instRoot, 'plugin');
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        plugins: [{ package: pluginDir, options: { preset: 'minimal', bin: '/opt/trace-mcp' } }],
+      }),
+    );
+    const report = install(opts(home, { format: 'v2' }));
+    assert.ok(report.changed.includes('plugins.options'));
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+    assert.deepEqual(config.plugins, [
+      {
+        package: pluginDir,
+        options: {
+          preset: 'minimal',
+          bin: '/opt/trace-mcp',
+          guardOptions: { stopAfterPack: true, allowTargetedReads: false },
+        },
+      },
+    ]);
+    assert.equal(config.permissions.length, 53);
+    assert.deepEqual(install(opts(home, { format: 'v2' })).changed, []);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
   it('auto-detects v2 from existing native config markers', () => {
     const home = tempHome();
     const dir = path.join(home, '.config', 'opencode');

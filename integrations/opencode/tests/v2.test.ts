@@ -262,6 +262,12 @@ describe('v2 plugin: tool guard', () => {
     assert.ok(!removed.includes('execute'));
   });
 
+  it('does not strip native tools when the plugin is disabled', async () => {
+    const h = makeV2Harness({ options: { enabled: false } });
+    await h.ready;
+    assert.equal(h.toolTransform, null);
+  });
+
   it('rewrites pack token_budget to 4000 for small edits and 8000 otherwise', async () => {
     const run = async (prompt: string, code: string) => {
       const h = makeV2Harness({ options: { guardOptions: {} } });
@@ -341,6 +347,11 @@ describe('v2 plugin: tool guard', () => {
     comp.hooks['tool:execute.after'](outer);
     assert.match(outer.result.output.content[0].text, /Pack delivered/);
     assert.match(outer.result.content[0].text, /Pack delivered/);
+    assert.equal(
+      (outer.result.output.content[0].text.match(/\[trace-mcp guard\]/g) ?? []).length,
+      1,
+    );
+    assert.equal((outer.result.content[0].text.match(/\[trace-mcp guard\]/g) ?? []).length, 1);
     assert.throws(
       () => beforeComp('read', { path: path.join(comp.repo, 'src', 'app.ts') }, 'r1'),
       /Pack already delivered for this question/,
@@ -388,6 +399,42 @@ describe('v2 plugin: tool guard', () => {
         'v1',
       ),
     );
+  });
+
+  it('appends a guard note once when result output is an object without top-level content', async () => {
+    for (const [label, makeResult] of [
+      [
+        'output.content',
+        () => ({ output: { content: [{ type: 'text', text: 'file contents' }] } }),
+      ],
+      ['output.text', () => ({ output: { text: 'file contents' } })],
+    ] as const) {
+      const h = makeV2Harness({
+        options: { guard: 'advisory', guardOptions: { navigationMin: 0 } },
+      });
+      await h.ready;
+      const before = {
+        tool: 'bash',
+        sessionID: 's1',
+        id: 'b1',
+        input: { command: 'cat src/app.ts' },
+      };
+      assert.doesNotThrow(() => h.hooks['tool:execute.before'](before));
+      const result = makeResult();
+      const ev = { ...before, status: 'completed', result };
+      h.hooks['tool:execute.after'](ev);
+      const text =
+        label === 'output.content'
+          ? (result as any).output.content[0].text
+          : (result as any).output.text;
+      assert.match(text, /file contents/);
+      assert.match(text, /trace-mcp guard/);
+      assert.equal(
+        (String(text).match(/\[trace-mcp guard\]/g) ?? []).length,
+        1,
+        `${label} note appended exactly once`,
+      );
+    }
   });
 
   it('records Code Mode execute trace calls and unlocks a later native read', async () => {

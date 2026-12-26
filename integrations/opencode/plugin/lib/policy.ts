@@ -470,19 +470,25 @@ export function looksLikeRelationshipQuestion(prompt: string): boolean {
 const NO_CHANGE_RE =
   /(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'?t (change|modify|edit|touch)|no (code )?changes)/i;
 
-/** Imperative edit verbs (RU + EN): task asks for a source change. */
+/** Imperative edit verbs (EN): task asks for a source change. */
 const EDIT_VERB_RE =
-  /(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)/i;
+  /(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)(?![a-zA-Z])/i;
+
+/** Imperative/infinitive edit verbs (RU) without matching common nouns. */
+const EDIT_VERB_RE_RU =
+  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|добавить|поправь|поправьте|поправить|исправь|исправьте|исправить|расширь|расширьте|расширить|обнови|обновите|обновить|создай|создайте|создать|реализуй|реализуйте|реализовать|удали|удалите|удалить|переименуй|переименуйте|переименовать|измени|измените|изменить|поменяй|поменяйте|поменять|замени|замените|заменить|внедри|внедрите|внедрить|настрой|настройте|настроить|почини|почините|починить|допиши|допишите|дописать|впиши|впишите|вписать)(?![а-яёА-ЯЁ])/i;
 
 /**
  * True when the user prompt asks for an edit (add/fix/update/...). A prompt
  * that explicitly says "don't change anything" wins, so a comprehension
- * question that happens to mention "change" stays a question.
+ * question that happens to mention "change" stays a question. Verbs are
+ * word-bounded (letters only) so nouns like "address", "prefix", "fixture",
+ * "настройки" or "реализация" never flip a question to edit intent.
  */
 export function looksLikeEditTask(prompt: string): boolean {
   const p = String(prompt ?? '');
   if (NO_CHANGE_RE.test(p)) return false;
-  return EDIT_VERB_RE.test(p);
+  return EDIT_VERB_RE.test(p) || EDIT_VERB_RE_RU.test(p);
 }
 
 /** Strip trailing `/` without a regex (avoids quadratic backtracking). */
