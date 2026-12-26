@@ -3394,7 +3394,11 @@ mod tests {
         )
         .unwrap();
         let content = pack["files"][0]["content"].as_str().unwrap();
-        assert!(content.contains("// admins come later"), "mode={} {content}", pack["mode"]);
+        assert!(
+            content.contains("// admins come later"),
+            "mode={} {content}",
+            pack["mode"]
+        );
     }
 
     #[test]
