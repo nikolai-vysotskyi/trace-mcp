@@ -599,8 +599,8 @@ export function registerQualityTools(server: McpServer, ctx: ServerContext): voi
       scope: z
         .enum(['project', 'changed'])
         .optional()
-        .describe('Scope: "project" (all) or "changed" (git diff). Default: project'),
-      since: optionalNonEmptyString(128).describe('Git ref for "changed" scope (e.g. "main")'),
+        .describe('Scope: "project" or "changed" (git diff, advisory — see _warnings)'),
+      since: optionalNonEmptyString(128).describe('Git ref for "changed" scope (advisory)'),
       use_default_gates: z
         .boolean()
         .optional()
@@ -629,13 +629,7 @@ export function registerQualityTools(server: McpServer, ctx: ServerContext): voi
           '"json" (default, native gate report) or "sarif" (2.1.0 log, warning/error gates only) for code-scanning ingestion.',
         ),
     },
-    async ({
-      scope: _scope,
-      since: _since,
-      use_default_gates,
-      config: inlineConfig,
-      output_format,
-    }) => {
+    async ({ scope, since, use_default_gates, config: inlineConfig, output_format }) => {
       // Load quality gates config from project config — DO NOT silently inject
       // defaults. If nothing is configured, the core evaluator returns
       // NO_GATES_CONFIGURED so CI can surface the misconfiguration.
@@ -695,6 +689,12 @@ export function registerQualityTools(server: McpServer, ctx: ServerContext): voi
         report._warnings = [
           ...(report._warnings ?? []),
           'Project `quality_gates` config failed schema validation — falling back to NO_GATES_CONFIGURED. Check your .trace-mcp.{json,yaml}.',
+        ];
+      }
+      if (scope === 'changed' || since) {
+        report._warnings = [
+          ...(report._warnings ?? []),
+          'scope/since are accepted for forward compatibility, but gate metrics are currently evaluated across the whole project — the changed-files restriction is not applied.',
         ];
       }
 

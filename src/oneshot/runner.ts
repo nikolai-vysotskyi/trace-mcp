@@ -36,6 +36,7 @@ import {
   buildOneshotSystemPrompt,
   buildUserMessage,
   compactVerifyFeedback,
+  shouldIncludeQualityBar,
 } from './prompt.js';
 import { accumulateUsage, createOneshotTokens } from './usage.js';
 import type {
@@ -53,8 +54,24 @@ export const DEFAULT_ONESHOT_EFFORT: OneshotEffort = 'low';
 export const DEFAULT_ONESHOT_TIMEOUT_MS = 600_000;
 export const DEFAULT_API_KEY_ENV_ORDER = ['TRACE_MCP_ONESHOT_API_KEY', 'OPENCODE_API_KEY'] as const;
 
-const VALID_EFFORTS = new Set<OneshotEffort>(['low', 'high', 'max']);
+const VALID_EFFORTS = new Set<OneshotEffort>(['low', 'medium', 'high', 'max']);
 const MAX_ATTEMPTS_LIMIT = 10;
+
+/**
+ * Effective reasoning effort for a run. An explicit caller effort always wins;
+ * with none, greenfield create+HTML patch asks (the same gate as the quality
+ * bar) default to `high`, while edits, non-HTML packs, and answer mode keep
+ * the cheaper `low` default.
+ */
+export function resolveOneshotEffort(
+  explicit: OneshotEffort | undefined,
+  pack: Pick<TaskPackOutput, 'mode' | 'files'>,
+  mode: OneshotMode = 'patch',
+): OneshotEffort {
+  if (explicit) return explicit;
+  if (mode === 'patch' && shouldIncludeQualityBar(pack)) return 'high';
+  return DEFAULT_ONESHOT_EFFORT;
+}
 
 function parsePositiveIntOption(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -142,7 +159,8 @@ function resolveApiKey(
 interface ResolvedModelConfig {
   model: string;
   baseUrl: string;
-  effort: OneshotEffort;
+  /** Explicit `--effort` / option value, or undefined for the per-pack default. */
+  explicitEffort: OneshotEffort | undefined;
   timeoutMs: number;
 }
 
@@ -161,17 +179,22 @@ function resolveModelConfig(
   const rawEffort =
     typeof opts.effort === 'string' && opts.effort.trim().length > 0
       ? opts.effort.trim()
-      : DEFAULT_ONESHOT_EFFORT;
-  if (!VALID_EFFORTS.has(rawEffort as OneshotEffort)) {
+      : undefined;
+  if (rawEffort !== undefined && !VALID_EFFORTS.has(rawEffort as OneshotEffort)) {
     return {
       ok: false,
-      error: `Invalid effort "${rawEffort}": expected low, high, or max`,
+      error: `Invalid effort "${rawEffort}": expected low, medium, high, or max`,
     };
   }
   const timeoutMs = resolveOneshotTimeoutMs(opts.timeoutMs, env);
   return {
     ok: true,
-    config: { model, baseUrl, effort: rawEffort as OneshotEffort, timeoutMs },
+    config: {
+      model,
+      baseUrl,
+      explicitEffort: rawEffort as OneshotEffort | undefined,
+      timeoutMs,
+    },
   };
 }
 
@@ -385,6 +408,8 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
     }
 
+    const effort = resolveOneshotEffort(modelConfig.config.explicitEffort, pack, mode);
+
     const sessionId = resolveOneshotSessionId(opts.sessionId, env);
 
     // Auto-consent only after this invocation has passed project/pack
@@ -416,7 +441,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         apiKey: credentials.apiKey,
         model: modelConfig.config.model,
         messages,
-        reasoningEffort: modelConfig.config.effort,
+        reasoningEffort: effort,
         timeoutMs: modelConfig.config.timeoutMs,
         sessionId,
         env,

@@ -23,7 +23,7 @@
 export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
   // Navigation
   search: ['query', 'kind', 'file_pattern', 'limit', 'fuzzy', 'fusion', 'detail_level'],
-  get_symbol: ['symbol_id', 'fqn', 'max_lines'],
+  get_symbol: ['symbol_id', 'fqn', 'max_lines', 'full'],
   get_change_impact: ['file_path', 'symbol_id', 'symbol_ids', 'depth', 'compact', 'bundle'],
   get_context_bundle: ['symbol_id', 'symbol_ids', 'fqn', 'token_budget', 'max_tokens'],
   get_task_context: ['task', 'focus', 'token_budget', 'detail_level', 'mode', 'files'],
@@ -134,6 +134,7 @@ export const COMPACT_CORE_PARAMS: Record<string, string[]> = {
   get_health_trends: ['file_path', 'module'],
   get_session_snapshot: [],
   reindex: ['path', 'force'],
+  register_edit: ['file_path', 'file', 'files'],
 
   // Decisions / memory
   remember_decision: ['title', 'content', 'type', 'symbol_id', 'file_path', 'tags'],

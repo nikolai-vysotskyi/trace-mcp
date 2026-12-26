@@ -107,6 +107,8 @@ export function getTestsFor(
     targetFile,
     symbolNodeId,
     fileNodeId,
+    targetSymbol,
+    projectRoot: opts.projectRoot,
   });
 
   // No symbol_id → pure file-level result, identical to legacy behaviour.
@@ -160,6 +162,8 @@ function collectFileLevelCandidates(
     targetFile?: string;
     symbolNodeId?: number;
     fileNodeId?: number;
+    targetSymbol?: SymbolRow;
+    projectRoot?: string;
   },
 ): TestReference[] {
   const tests: TestReference[] = [];
@@ -220,7 +224,149 @@ function collectFileLevelCandidates(
     }
   }
 
+  // Strategy 3: route-based content match. Framework feature tests (Laravel
+  // PHPUnit, Rails request specs, …) exercise controllers over HTTP and never
+  // import them, so the graph has no edge. Resolve the target to the routes it
+  // handles, then look for those URI literals inside test files.
+  if (opts.projectRoot) {
+    const uris = routeUrisForTarget(store, {
+      targetFile: opts.targetFile,
+      targetSymbol: opts.targetSymbol,
+    });
+    if (uris.length > 0) {
+      const patterns = uris
+        .map(uriPattern)
+        .filter((p): p is { source: string; regex: RegExp } => p !== null);
+      if (patterns.length > 0) {
+        for (const f of store.getAllFiles()) {
+          if (seen.has(f.path) || !isTestFile(f.path)) continue;
+          const abs = path.isAbsolute(f.path) ? f.path : path.join(opts.projectRoot, f.path);
+          const lines = readCachedFileLines(abs);
+          if (!lines) continue;
+          let hitLine: number | undefined;
+          for (const p of patterns) {
+            const idx = lines.findIndex((l) => p.regex.test(l));
+            if (idx !== -1 && (hitLine === undefined || idx < hitLine)) hitLine = idx;
+          }
+          if (hitLine !== undefined) {
+            seen.add(f.path);
+            tests.push({
+              test_file: f.path,
+              edge_type: 'route_match',
+              line: hitLine + 1,
+              confidence: 'import_and_call',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Strategy 4: last-resort text scan. When the graph and routes found nothing,
+  // scan test files for the target's name (word-boundary, long enough to avoid
+  // noise). Symbol-level callers still filter by confidence tier.
+  if (tests.length === 0 && opts.projectRoot) {
+    const names = new Set<string>();
+    if (opts.targetSymbol && opts.targetSymbol.name.length >= 4) {
+      names.add(opts.targetSymbol.name);
+    } else if (opts.targetFile) {
+      const base = path.basename(opts.targetFile, path.extname(opts.targetFile));
+      if (base.length >= 5) names.add(base);
+      const f = store.getFile(opts.targetFile);
+      if (f) {
+        for (const s of store.getSymbolsByFile(f.id)) {
+          if ((s.kind === 'class' || s.kind === 'interface') && s.name.length >= 5) {
+            names.add(s.name);
+          }
+        }
+      }
+    }
+    if (names.size > 0) {
+      const patterns = [...names].map((n) => buildWordBoundaryRegex(n));
+      for (const f of store.getAllFiles()) {
+        if (seen.has(f.path) || !isTestFile(f.path)) continue;
+        const abs = path.isAbsolute(f.path) ? f.path : path.join(opts.projectRoot, f.path);
+        const lines = readCachedFileLines(abs);
+        if (!lines) continue;
+        const idx = lines.findIndex((l) => patterns.some((p) => p.test(l)));
+        if (idx !== -1) {
+          seen.add(f.path);
+          tests.push({
+            test_file: f.path,
+            edge_type: 'text_scan',
+            line: idx + 1,
+            confidence: 'text_match',
+          });
+        }
+      }
+    }
+  }
+
   return tests;
+}
+
+/** Controller ref of a route row (`metadata.controllerRef`, set by route extraction). */
+function routeControllerRef(route: { middleware: string | null }): string | null {
+  if (!route.middleware) return null;
+  try {
+    const parsed = JSON.parse(route.middleware) as { controllerRef?: unknown };
+    if (typeof parsed.controllerRef === 'string' && parsed.controllerRef.trim()) {
+      return parsed.controllerRef.trim();
+    }
+  } catch {
+    /* malformed metadata */
+  }
+  return null;
+}
+
+/** Route URIs handled by the target symbol (or any symbol in the target file). */
+function routeUrisForTarget(
+  store: Store,
+  opts: { targetFile?: string; targetSymbol?: SymbolRow },
+): string[] {
+  const targetFqns = new Set<string>();
+  const norm = (s: string) => s.replace(/@/g, '::').toLowerCase();
+  if (opts.targetSymbol) {
+    if (opts.targetSymbol.fqn) targetFqns.add(norm(opts.targetSymbol.fqn));
+  } else if (opts.targetFile) {
+    const f = store.getFile(opts.targetFile);
+    if (f) {
+      for (const s of store.getSymbolsByFile(f.id)) {
+        if (s.fqn) targetFqns.add(norm(s.fqn));
+      }
+    }
+  }
+  if (targetFqns.size === 0) return [];
+  const uris: string[] = [];
+  for (const route of store.getAllRoutes()) {
+    const ref = routeControllerRef(route);
+    if (!ref) continue;
+    const nr = norm(ref);
+    if (targetFqns.has(nr)) uris.push(route.uri);
+  }
+  return [...new Set(uris)];
+}
+
+/**
+ * Build a content matcher for a route URI. `{param}` segments become a
+ * single-segment wildcard; trailing slashes and the host's `/api` prefix are
+ * tolerated because tests usually call the served URL.
+ */
+function uriPattern(uri: string): { source: string; regex: RegExp } | null {
+  const trimmed = uri.trim().replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return null;
+  const segments = trimmed.split('/').map((seg) => {
+    if (/^\{[^}]+\}$/.test(seg) || seg.startsWith(':')) return `[^/'"\\s]+`;
+    return seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  });
+  const body = segments.join('\\/');
+  let regex: RegExp;
+  try {
+    regex = new RegExp(`(?:^|[^A-Za-z0-9_-])${body}(?=$|['"\\s?])`);
+  } catch {
+    return null;
+  }
+  return { source: body, regex };
 }
 
 /**
@@ -291,6 +437,12 @@ function narrowToSymbol(
       out.push({ ...cand, confidence: 'direct_invocation' });
       continue;
     }
+    // Tests matched by a route URIs are authoritative too — the test calls the
+    // endpoint this symbol handles even though there is no import edge.
+    if (cand.edge_type === 'route_match') {
+      out.push({ ...cand, confidence: cand.confidence ?? 'import_and_call' });
+      continue;
+    }
 
     const file = store.getFile(cand.test_file);
     if (!file) continue;
@@ -345,6 +497,50 @@ function buildWordBoundaryRegex(name: string): RegExp {
   return new RegExp(`\\b${escaped}\\b`);
 }
 
+/* ── Lazy, cached test-file reader ────────────────────────────────────
+ * Strategies 3/4 and the symbol-level line lookup used to read every test
+ * file from disk on every get_tests_for call. Lines are now read lazily per
+ * file and cached by (mtimeMs, size), so repeated calls (and the line lookup
+ * after a route/text hit) reuse the same content and any edited file is
+ * re-read. The cache is bounded (FIFO eviction) and holds lines only, never
+ * the whole file string twice.
+ */
+interface CachedTestFileLines {
+  mtimeMs: number;
+  size: number;
+  lines: string[];
+}
+const TEST_FILE_CACHE_MAX = 512;
+const testFileLinesCache = new Map<string, CachedTestFileLines>();
+
+function readCachedFileLines(abs: string): string[] | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(abs);
+  } catch {
+    testFileLinesCache.delete(abs);
+    return null;
+  }
+  const cached = testFileLinesCache.get(abs);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.lines;
+  }
+  let content: string;
+  try {
+    content = fs.readFileSync(abs, 'utf8');
+  } catch {
+    testFileLinesCache.delete(abs);
+    return null;
+  }
+  const lines = content.split(/\r?\n/);
+  if (testFileLinesCache.size >= TEST_FILE_CACHE_MAX) {
+    const oldest = testFileLinesCache.keys().next().value;
+    if (oldest !== undefined) testFileLinesCache.delete(oldest);
+  }
+  testFileLinesCache.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, lines });
+  return lines;
+}
+
 /**
  * Stream the file on disk looking for the first line that matches `pattern`.
  * Returns the 1-based line number, or undefined if no match / file missing.
@@ -355,13 +551,8 @@ function findFirstMatchingLine(
   pattern: RegExp,
 ): number | undefined {
   const abs = path.isAbsolute(relPath) ? relPath : path.join(projectRoot, relPath);
-  let content: string;
-  try {
-    content = fs.readFileSync(abs, 'utf8');
-  } catch {
-    return undefined;
-  }
-  const lines = content.split(/\r?\n/);
+  const lines = readCachedFileLines(abs);
+  if (!lines) return undefined;
   for (let i = 0; i < lines.length; i++) {
     if (pattern.test(lines[i])) return i + 1;
   }

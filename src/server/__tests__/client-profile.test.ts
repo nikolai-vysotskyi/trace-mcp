@@ -23,13 +23,16 @@ import {
   suppressionNotice,
 } from '../client-profile.js';
 import { HOST_TOOLS_GENERIC, buildInstructions, hostToolLines } from '../instructions.js';
-import { UNGATED_META_TOOLS } from '../tool-filter.js';
 
 const ALL_TOOLS = captureAllTools();
 
-/** The `tools/list` payload a `minimal`-preset session would receive. */
+/**
+ * The `tools/list` payload a default (`minimal`) session would receive: the
+ * preset members plus the two always-advertised meta-tools. The eight
+ * on-demand meta-tools are deferred from the default surface (ablation A1).
+ */
 function minimalPresetTools(): Array<{ name: string; description: string; inputSchema: unknown }> {
-  const allowed = new Set([...(TOOL_PRESETS.minimal as string[]), ...UNGATED_META_TOOLS]);
+  const allowed = new Set([...(TOOL_PRESETS.minimal as string[]), 'batch', 'load_tools']);
   return ALL_TOOLS.filter((t) => allowed.has(t.name)).map((t) => ({
     name: t.name,
     description: t.description,
@@ -201,6 +204,53 @@ describe('resolved tool surface, per profile', () => {
     expect(getClientProfile('antigravity').suppress).toEqual(
       new Set(['search_text', 'discover_hermes_sessions']),
     );
+  });
+});
+
+describe('batch filtering for profile-suppressed tools', () => {
+  it('marks suppressed sub-calls in a batch so the handler can reject them', () => {
+    process.env.TRACE_MCP_CLIENT_PROFILE = 'codex';
+    const gate = new ClientProfileGate(cfg());
+    gate.observeFromClient({ method: 'initialize', params: {} });
+    const call = {
+      method: 'tools/call',
+      params: {
+        name: 'batch',
+        arguments: {
+          calls: [
+            { tool: 'search_text', args: { query: 'needle' } },
+            { tool: 'search', args: { query: 'needle' } },
+          ],
+        },
+      },
+    };
+    expect(gate.observeFromClient(call)).toBe(false);
+    const calls = (call.params.arguments as { calls: Array<{ args: Record<string, unknown> }> })
+      .calls;
+    expect(calls[0].args.__client_profile_hidden).toBe(true);
+    expect(calls[0].args.query).toBe('needle');
+    expect(calls[1].args.__client_profile_hidden).toBeUndefined();
+  });
+
+  it('does not mark a suppressed tool the session reinstated through load_tools', () => {
+    process.env.TRACE_MCP_CLIENT_PROFILE = 'codex';
+    const gate = new ClientProfileGate(cfg());
+    gate.observeFromClient({ method: 'initialize', params: {} });
+    gate.observeFromClient({
+      method: 'tools/call',
+      params: { name: 'load_tools', arguments: { tools: ['search_text'] } },
+    });
+    const call = {
+      method: 'tools/call',
+      params: {
+        name: 'batch',
+        arguments: { calls: [{ tool: 'search_text', args: { query: 'x' } }] },
+      },
+    };
+    gate.observeFromClient(call);
+    const calls = (call.params.arguments as { calls: Array<{ args: Record<string, unknown> }> })
+      .calls;
+    expect(calls[0].args.__client_profile_hidden).toBeUndefined();
   });
 });
 

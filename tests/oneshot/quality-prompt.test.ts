@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_ONESHOT_EFFORT,
   DEFAULT_ONESHOT_TIMEOUT_MS,
   ONESHOT_QUALITY_BAR,
   ONESHOT_RESEARCH_FIRST,
   ONESHOT_SYSTEM_PROMPT,
   buildOneshotSystemPrompt,
+  resolveOneshotEffort,
   resolveOneshotTimeoutMs,
   shouldIncludeQualityBar,
 } from '../../src/oneshot/index.js';
@@ -104,6 +106,25 @@ describe('oneshot quality bar gating', () => {
     ]) {
       expect(ONESHOT_QUALITY_BAR).toContain(phrase);
     }
+  });
+});
+
+describe('oneshot effort defaults', () => {
+  it('defaults create+HTML patch asks to high and edit, non-HTML, and answer tasks to low', () => {
+    expect(DEFAULT_ONESHOT_EFFORT).toBe('low');
+    expect(resolveOneshotEffort(undefined, pack('create', ['index.html', 'app.js']))).toBe('high');
+    expect(resolveOneshotEffort(undefined, pack('create', ['PAGE.HTM']))).toBe('high');
+    expect(resolveOneshotEffort(undefined, pack('edit', ['index.html']))).toBe('low');
+    expect(resolveOneshotEffort(undefined, pack('create', ['app.js', 'style.css']))).toBe('low');
+    expect(resolveOneshotEffort(undefined, pack('understand', ['index.html']))).toBe('low');
+    // Answer mode is never a greenfield create ask, even if the task/pack says create.
+    expect(resolveOneshotEffort(undefined, pack('create', ['index.html']), 'answer')).toBe('low');
+  });
+
+  it('lets an explicit effort override the per-pack default, including low and medium', () => {
+    expect(resolveOneshotEffort('low', pack('create', ['index.html']))).toBe('low');
+    expect(resolveOneshotEffort('medium', pack('create', ['index.html']))).toBe('medium');
+    expect(resolveOneshotEffort('max', pack('edit', ['app.js']))).toBe('max');
   });
 });
 

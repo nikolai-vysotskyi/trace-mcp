@@ -1,13 +1,22 @@
 {
-  "description": "trace-mcp Codex hooks: the PreToolUse Bash guard routes source-tree shell exploration to trace-mcp tools; SessionStart injects a compact routing/lean-context contract; UserPromptSubmit injects matching decision memory and resets the guard navigation gates; SessionEnd removes per-session guard state. Codex 0.179.0 also has PreCompact/PostCompact events, but their command output schema has no additionalContext channel, so the Claude Code plugin's snapshot hook is not ported.",
+  "description": "trace-mcp Codex hooks. PreToolUse is a catch-all so one guard invocation handles Bash, apply_patch and MCP tools: it blocks source-tree shell exploration (nav threshold pinned to 1), blocks native code edits (routing them to get_task_context pack + verify_patch), rewrites pack token budgets, and enforces the post-pack / post-apply stop gate. PostToolUse records pack delivery and applied verify_patch results per session. SessionStart injects a compact routing contract; UserPromptSubmit injects matching decision memory, resets the guard streak, and records edit-intent + pack budget; SessionEnd removes per-session guard state. Codex 0.179.0 also has PreCompact/PostCompact events, but their command output schema has no additionalContext channel, so the Claude Code plugin's snapshot hook is not ported.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-guard.sh\""
+            "command": "TRACE_MCP_GUARD_NAV_MIN=1 bash \"${PLUGIN_ROOT}/hooks/trace-mcp-guard.sh\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/hooks/trace-mcp-post-tool.sh\""
           }
         ]
       }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TraceMcpConfig } from '../../src/config.js';
 import { installToolGate } from '../../src/server/tool-gate.js';
+import { startServeGcPolicy } from '../../src/daemon/gc-policy.js';
 
 // ─── Mocks ───────────────────────────────────────────────────
 
@@ -281,6 +282,48 @@ describe('installToolGate', () => {
       mockServer.server.tool('search', 'desc', cb);
 
       expect(result.toolHandlers.has('search')).toBe(true);
+    });
+
+    it('triggers the serve GC hook for heavy responses on normal and warn-only duplicate paths', async () => {
+      const queued: Array<() => void> = [];
+      const collectGarbage = vi.fn(() => true);
+      const controller = startServeGcPolicy({
+        policy: {
+          enabled: true,
+          heapThresholdMb: 256,
+          periodicIntervalMs: 0,
+          heavyResponseMinChars: 16_384,
+          minIntervalMs: 0,
+        },
+        collectGarbage,
+        readHeapMb: () => 100,
+        now: () => 1_000,
+        schedule: (fn) => {
+          queued.push(fn);
+          return () => {};
+        },
+      });
+      try {
+        install({});
+        const heavy = {
+          content: [{ type: 'text', text: JSON.stringify({ data: 'x'.repeat(20_000) }) }],
+        };
+        const cb = vi.fn().mockResolvedValue(heavy);
+        mockServer.server.tool('get_task_context', 'desc', cb);
+
+        await mockServer.registered[0].cb!({ task: 'x' });
+        expect(queued).toHaveLength(1);
+        queued.shift()!();
+        expect(collectGarbage).toHaveBeenCalledTimes(1);
+
+        journal.checkDuplicate.mockReturnValue({ action: 'warn', message: 'dup' });
+        await mockServer.registered[0].cb!({ task: 'x' });
+        expect(queued).toHaveLength(1);
+        queued.shift()!();
+        expect(collectGarbage).toHaveBeenCalledTimes(2);
+      } finally {
+        controller.stop();
+      }
     });
   });
 });

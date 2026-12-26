@@ -203,12 +203,13 @@ describe('global install / verify / uninstall', () => {
 });
 
 describe('v2 native install / verify / uninstall', () => {
-  it('writes native v2 config (mcp.servers + plugins dir + skills array)', () => {
+  it('writes native v2 config (mcp.servers + plugins dir + permissions, skills skipped)', () => {
     const home = tempHome();
     const o = opts(home, { format: 'v2' });
     const report = install(o);
     assert.equal(report.format, 'v2');
     assert.ok(report.changed.includes('mcp.servers.trace'));
+    assert.ok(report.changed.includes('permissions'));
     const configFile = path.join(home, '.config', 'opencode', 'opencode.json');
     const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
     const instRoot = path.join(home, '.config', 'opencode', 'trace-mcp');
@@ -221,11 +222,27 @@ describe('v2 native install / verify / uninstall', () => {
     assert.deepEqual(config.plugins, [
       {
         package: path.join(instRoot, 'plugin'),
-        options: { preset: 'minimal', bin: '/opt/trace-mcp' },
+        options: {
+          preset: 'minimal',
+          bin: '/opt/trace-mcp',
+          guardOptions: { stopAfterPack: true, allowTargetedReads: false },
+        },
       },
     ]);
-    assert.deepEqual(config.skills, [path.join(instRoot, 'skills')]);
+    // The skills catalog is not listed in v2 (prompt cost); permissions backstop is merged.
+    assert.equal(config.skills, undefined);
     assert.deepEqual(config.instructions, [path.join(instRoot, 'instructions', 'trace-mcp.md')]);
+    assert.equal(config.permissions.length, 53);
+    assert.ok(
+      config.permissions.some(
+        (r: any) => r.action === 'read' && r.resource === '*.php' && r.effect === 'deny',
+      ),
+    );
+    assert.ok(
+      config.permissions.some(
+        (r: any) => r.action === 'edit' && r.resource === '*.ts' && r.effect === 'deny',
+      ),
+    );
     assert.ok(fs.existsSync(path.join(instRoot, 'plugin', 'package.json')));
     assert.ok(fs.existsSync(path.join(instRoot, 'plugin', 'trace-mcp.ts')));
     assert.ok(
@@ -240,15 +257,49 @@ describe('v2 native install / verify / uninstall', () => {
     const verified = verify(opts(home, { command: 'verify', format: 'v2' }));
     assert.equal(verified.ok, true, JSON.stringify(verified.checks.filter((c: any) => !c.ok)));
     assert.equal(verified.format, 'v2');
+    assert.equal(verified.checks.find((c: any) => c.name === 'permissions.code_ext')?.ok, true);
 
     const un = uninstall(opts(home, { command: 'uninstall', format: 'v2' }));
     assert.ok(un.changed.includes('mcp.servers.trace'));
     assert.ok(un.changed.includes('plugins'));
+    assert.ok(un.changed.includes('permissions'));
     const after = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
     assert.equal(after.mcp, undefined);
     assert.equal(after.plugins, undefined);
     assert.equal(after.skills, undefined);
     assert.equal(after.instructions, undefined);
+    assert.equal(after.permissions, undefined);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('merges guard permissions on install and removes only trace-mcp rules on uninstall', () => {
+    const home = tempHome();
+    const dir = path.join(home, '.config', 'opencode');
+    fs.mkdirSync(dir, { recursive: true });
+    const configFile = path.join(dir, 'opencode.json');
+    const custom = { action: 'bash', resource: 'git *', effect: 'allow' };
+    fs.writeFileSync(configFile, JSON.stringify({ theme: 'keep', permissions: [custom] }));
+    const o = opts(home, { format: 'v2' });
+    const report = install(o);
+    assert.ok(report.changed.includes('permissions'));
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+    assert.equal(config.theme, 'keep');
+    assert.equal(config.permissions.length, 54);
+    assert.deepEqual(config.permissions[0], custom);
+    assert.ok(
+      config.permissions.some(
+        (r: any) => r.action === 'read' && r.resource === '*.php' && r.effect === 'deny',
+      ),
+    );
+    const verified = verify(opts(home, { command: 'verify', format: 'v2' }));
+    const permCheck = verified.checks.find((c: any) => c.name === 'permissions.code_ext');
+    assert.equal(permCheck?.ok, true, permCheck?.detail);
+
+    const un = uninstall(opts(home, { command: 'uninstall', format: 'v2' }));
+    assert.ok(un.changed.includes('permissions'));
+    const after = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+    assert.deepEqual(after.permissions, [custom]);
+    assert.equal(after.theme, 'keep');
     fs.rmSync(home, { recursive: true, force: true });
   });
 
@@ -277,6 +328,37 @@ describe('v2 native install / verify / uninstall', () => {
     assert.ok(!report.changed.includes('mcp.servers.trace.command'));
     const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
     assert.equal('codemode' in config.mcp.servers.trace, false);
+    assert.deepEqual(install(opts(home, { format: 'v2' })).changed, []);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('upgrades an existing v2 plugin entry with the new guardOptions', () => {
+    const home = tempHome();
+    const dir = path.join(home, '.config', 'opencode');
+    fs.mkdirSync(dir, { recursive: true });
+    const configFile = path.join(dir, 'opencode.json');
+    const instRoot = path.join(dir, 'trace-mcp');
+    const pluginDir = path.join(instRoot, 'plugin');
+    fs.writeFileSync(
+      configFile,
+      JSON.stringify({
+        plugins: [{ package: pluginDir, options: { preset: 'minimal', bin: '/opt/trace-mcp' } }],
+      }),
+    );
+    const report = install(opts(home, { format: 'v2' }));
+    assert.ok(report.changed.includes('plugins.options'));
+    const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+    assert.deepEqual(config.plugins, [
+      {
+        package: pluginDir,
+        options: {
+          preset: 'minimal',
+          bin: '/opt/trace-mcp',
+          guardOptions: { stopAfterPack: true, allowTargetedReads: false },
+        },
+      },
+    ]);
+    assert.equal(config.permissions.length, 53);
     assert.deepEqual(install(opts(home, { format: 'v2' })).changed, []);
     fs.rmSync(home, { recursive: true, force: true });
   });
@@ -310,10 +392,15 @@ describe('v2 native install / verify / uninstall', () => {
     assert.deepEqual(config.plugins, [
       {
         package: path.join(instRoot, 'plugin'),
-        options: { preset: 'minimal', bin: '/opt/trace-mcp' },
+        options: {
+          preset: 'minimal',
+          bin: '/opt/trace-mcp',
+          guardOptions: { stopAfterPack: true, allowTargetedReads: false },
+        },
       },
     ]);
     assert.ok(config.mcp.servers.trace);
+    assert.equal(config.permissions.length, 53);
     const verified = verify(
       opts(home, { command: 'verify', format: 'v2', projectFlag: true, project }),
     );

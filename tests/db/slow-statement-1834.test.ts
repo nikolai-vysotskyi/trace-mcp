@@ -163,6 +163,30 @@ describe('installSlowStatementGuard (TRA-1834)', () => {
     expect(warnSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('caches each method wrapper per statement (identity stable, guard still fires)', () => {
+    installSlowStatementGuard(db, { thresholdMs: 0 });
+    db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+
+    const stmt = db.prepare('INSERT INTO t (v) VALUES (?)');
+    const run = stmt.run;
+    expect(stmt.run).toBe(run);
+    expect(stmt.run).toBe(run);
+    // Timed cached wrapper keeps logging every execution.
+    const before = warnSpy.mock.calls.length;
+    stmt.run('a');
+    stmt.run('b');
+    expect(warnSpy.mock.calls.length - before).toBe(2);
+    // Fluent modifiers are cached too and still return the wrapped proxy.
+    const reader = db.prepare('SELECT v FROM t');
+    const pluck = reader.pluck;
+    expect(reader.pluck).toBe(pluck);
+    expect(reader.pluck()).toBe(reader);
+    expect(reader.all).toBe(reader.all);
+    expect(reader.iterate).toBe(reader.iterate);
+    expect(reader.pluck().all()).toEqual(['a', 'b']);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM t').pluck().get()).toBe(2);
+  });
+
   it('statements keep working through the wrapper', () => {
     installSlowStatementGuard(db, { thresholdMs: 60_000 });
 

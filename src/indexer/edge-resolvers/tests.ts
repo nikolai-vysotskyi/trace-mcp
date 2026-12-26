@@ -8,8 +8,18 @@ import { commitInChunks, RESOLVER_WRITE_CHUNK } from '../resolver-budget.js';
 
 // JS/TS: *.test.ts, *.spec.ts, __tests__/
 // Python: test_*.py, *_test.py, conftest.py, tests/test_*.py
+// PHP/PHPUnit: tests/**/*.php, *Test.php
+// Go: *_test.go
 const TEST_PATH_RE =
-  /\.(test|spec)\.[jt]sx?$|__tests__\/|(?:^|[/\\])test_[^/\\]+\.py$|(?:^|[/\\])[^/\\]+_test\.py$|conftest\.py$/;
+  /\.(test|spec)\.[jt]sx?$|__tests__\/|(?:^|[/\\])test_[^/\\]+\.py$|(?:^|[/\\])[^/\\]+_test\.py$|conftest\.py$|(?:^|[/\\])tests?[/\\].*\.php$|(?:^|[/\\])[^/\\]*Test\.php$|(?:^|[/\\])[^/\\]+_test\.go$/;
+
+/**
+ * True for test-file paths. Exported so the PHP/Go patterns that the
+ * `test_covers` pass relies on are covered by direct unit tests.
+ */
+export function isTestFilePath(filePath: string): boolean {
+  return TEST_PATH_RE.test(filePath);
+}
 
 export async function resolveTestCoversEdges(
   state: PipelineState,
@@ -28,7 +38,7 @@ export async function resolveTestCoversEdges(
   } else {
     allFiles = store.getAllFiles();
   }
-  const testFiles = allFiles.filter((f) => TEST_PATH_RE.test(f.path));
+  const testFiles = allFiles.filter((f) => isTestFilePath(f.path));
   if (testFiles.length === 0) return;
 
   const testFileIds = testFiles.map((f) => f.id);
@@ -101,7 +111,7 @@ export async function resolveTestCoversEdges(
         if (targetRef.nodeType === 'file') {
           const targetFile = targetFileMap.get(targetRef.refId);
           if (!targetFile) continue;
-          if (TEST_PATH_RE.test(targetFile.path)) continue;
+          if (isTestFilePath(targetFile.path)) continue;
 
           insertStmt.run(
             edge.source_node_id,
@@ -115,7 +125,7 @@ export async function resolveTestCoversEdges(
           const targetSymbol = targetSymbolMap.get(targetRef.refId);
           if (!targetSymbol) continue;
           const parentFile = symbolFileMap.get(targetSymbol.file_id);
-          if (!parentFile || TEST_PATH_RE.test(parentFile.path)) continue;
+          if (!parentFile || isTestFilePath(parentFile.path)) continue;
 
           insertStmt.run(
             edge.source_node_id,
