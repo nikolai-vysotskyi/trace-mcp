@@ -1474,14 +1474,14 @@ impl Tool for GetTaskContextTool {
         if mode.as_deref() == Some("pack") {
             // Existing-repo edit/understand packs need room for full file
             // bodies; new projects stay on the small greenfield default.
-            let indexed_count = ctx
+            let indexed: Vec<_> = ctx
                 .store
                 .list_files()
                 .unwrap_or_default()
-                .iter()
+                .into_iter()
                 .filter(|f| !pack_is_external(&f.path))
-                .count();
-            let pack_mode = pack_mode_for(task, indexed_count);
+                .collect();
+            let pack_mode = pack_mode_for(task, &indexed);
             let default_budget = if pack_mode == "create" {
                 PACK_DEFAULT_TOKEN_BUDGET
             } else {

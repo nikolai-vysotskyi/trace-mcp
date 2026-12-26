@@ -264,7 +264,7 @@ fn run_verify_patch(
         }
     }
 
-    let parsed = match parse_patch(patch_value, &pack) {
+    let parsed = match parse_patch(patch_value, &pack, &ctx.project_root) {
         Ok(parsed) => parsed,
         Err(message) => {
             return Ok(error_response(
@@ -546,6 +546,14 @@ fn pack_allowed_paths(pack: &Value) -> BTreeSet<String> {
         }
         _ => {}
     }
+    // Create-mode packs allow any safe new path under the project root.
+    if pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"))
+    {
+        out.insert("*".to_string());
+    }
     out
 }
 
@@ -609,18 +617,30 @@ struct ParsedPatch {
 fn validate_patch_path(
     raw: &str,
     allowed: &BTreeSet<String>,
+    root: &Path,
 ) -> std::result::Result<String, String> {
     let normalized = normalize_rel_path(raw).ok_or_else(|| format!("invalid path: {raw}"))?;
     if normalized != raw {
         return Err(format!("invalid path: {raw}"));
     }
-    if !allowed.contains(&normalized) {
-        return Err(format!("path not allowed: {raw}"));
+    let explicitly_allowed = allowed.contains(&normalized);
+    if !explicitly_allowed {
+        if !allowed.contains("*") {
+            return Err(format!("path not allowed: {raw}"));
+        }
+        // A wildcard only covers *new* files; existing unlisted files stay denied.
+        if root.join(&normalized).symlink_metadata().is_ok() {
+            return Err(format!("path not allowed: {raw}"));
+        }
     }
     Ok(normalized)
 }
 
-fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, String> {
+fn parse_patch(
+    value: &Value,
+    pack: &Value,
+    root: &Path,
+) -> std::result::Result<ParsedPatch, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| "patch must be an object".to_string())?;
@@ -632,7 +652,7 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
             Value::Null => {}
             Value::Object(map) => {
                 for (raw_path, content) in map {
-                    let path = validate_patch_path(raw_path, &allowed)?;
+                    let path = validate_patch_path(raw_path, &allowed, root)?;
                     let Some(text) = content.as_str() else {
                         return Err(format!("patch.files.{raw_path} must be a string"));
                     };
@@ -667,7 +687,7 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
                     if old.is_empty() {
                         return Err(format!("patch.edits.{index}.old must not be empty"));
                     }
-                    let file = validate_patch_path(raw_file, &allowed)?;
+                    let file = validate_patch_path(raw_file, &allowed, root)?;
                     edits.push(EditOp {
                         file,
                         old: old.to_string(),
@@ -699,6 +719,19 @@ fn missing_new_files(pack: &Value, patch: &ParsedPatch, tree: &Path) -> Vec<Stri
         .map(|mode| mode.eq_ignore_ascii_case("create"))
         .unwrap_or(false);
     if !create_mode {
+        return Vec::new();
+    }
+    // New create-mode packs carry an explicit `*` wildcard: listed default
+    // files are examples, not mandatory (a single-file app must not fail for
+    // omitting a preset style.css/app.js). Legacy packs keep completeness.
+    let explicit_wildcard = ["allowedPaths", "allowed_paths", "allowed", "paths"]
+        .iter()
+        .any(|key| {
+            pack.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|item| item.as_str() == Some("*")))
+        });
+    if explicit_wildcard {
         return Vec::new();
     }
     let mut missing = BTreeSet::new();

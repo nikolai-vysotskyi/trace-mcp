@@ -204,7 +204,7 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
     );
     assert_eq!(
         pack["allowedPaths"],
-        json!(["app.js", "index.html", "style.css"])
+        json!(["*", "app.js", "index.html", "style.css"])
     );
     assert_eq!(pack["checks"], json!([]));
     assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
@@ -225,7 +225,7 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
         explicit["files"],
         json!([{"path": "lib/main.js", "status": "new", "content": ""}])
     );
-    assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
+    assert_eq!(explicit["allowedPaths"], json!(["*", "lib/main.js"]));
     assert_eq!(explicit["checks"], json!([]));
 
     // Token budget is clamped to the pack range [100, 30000] (server schema
@@ -322,6 +322,66 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
 }
 
 #[test]
+fn pack_mode_greenfield_docs_only_and_english_build_prompts() {
+    let _home = IsolatedHome::new("task-pack-it-home-docs");
+    let docs = TempDir::new("task-pack-it-docs");
+    write_file(docs.path(), "AGENTS.md", "# instructions\n");
+    write_file(docs.path(), "README.md", "# project\n");
+    write_file(docs.path(), "LICENSE", "MIT\n");
+    write_file(docs.path(), ".gitignore", "node_modules\n");
+    write_file(docs.path(), "composer.json", "{\"name\":\"demo/demo\"}\n");
+    write_file(docs.path(), "config/app.yaml", "name: demo\n");
+    let report = index_repository(&IndexOptions::new(docs.path(), docs.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let docs_server = full_server(&docs);
+    let nokia_task = "Build a polished responsive interactive retro Nokia 3310 web app with pixel LCD, original snake-style game, SMS composer with phone keypad, classic-style ringtone visualizer, Russian UI. Inspect entry points and available files.";
+    let docs_pack = docs_server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": nokia_task, "token_budget": 4000, "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(docs_pack["mode"], "create");
+    assert!(docs_pack["allowedPaths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "*"));
+    assert!(docs_pack["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["status"] == "new"));
+
+    let code = TempDir::new("task-pack-it-code");
+    write_file(code.path(), "src/app.js", "export const app = 1;\n");
+    let report = index_repository(&IndexOptions::new(code.path(), code.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let code_server = full_server(&code);
+    let build_app = code_server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": nokia_task, "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(build_app["mode"], "create");
+    assert!(build_app["allowedPaths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p == "*"));
+    for task in [
+        "build and run tests for src/app.js",
+        "build and test the todo app/parser flow in src/app.js",
+    ] {
+        let pack = code_server
+            .call_tool("get_task_context", json!({ "task": task, "mode": "pack" }))
+            .unwrap();
+        assert_eq!(pack["mode"], "edit", "task: {task}");
+    }
+}
+
+#[test]
 fn pack_mode_excludes_sensitive_env_and_existing_new_collisions_end_to_end() {
     let home = IsolatedHome::new("task-pack-it-home-4");
     let outside = TempDir::new("task-pack-it-outside");
@@ -383,7 +443,7 @@ fn pack_mode_excludes_sensitive_env_and_existing_new_collisions_end_to_end() {
     );
     assert_eq!(
         pack["allowedPaths"],
-        json!(["app.js", "brand-new.js", "src/server.js"])
+        json!(["*", "app.js", "brand-new.js", "src/server.js"])
     );
     let files = pack["files"].as_array().unwrap();
     let server_file = files
@@ -767,6 +827,33 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
         .unwrap();
     assert_eq!(cyr_tight["mode"], "understand");
     assert_eq!(find(&cyr_tight, gate_test_rel)["content"], gate_test_source);
+
+    // Trailing sentence punctuation on a route hint captured from prose
+    // (`GET /api/my/leads.`) must still resolve to the handler and route file.
+    let p2_dotted = p2.replace("GET /api/my/leads ", "GET /api/my/leads. ");
+    let dotted = server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": p2_dotted, "mode": "pack", "token_budget": 4_000 }),
+        )
+        .unwrap();
+    assert_eq!(dotted["mode"], "edit");
+    let dotted_controller = find(&dotted, controller_rel);
+    assert!(dotted_controller["content"]
+        .as_str()
+        .unwrap()
+        .contains("$user = auth()->user();"));
+    let dotted_routes = find(&dotted, routes_rel);
+    let dotted_routes_content = dotted_routes["content"].as_str().unwrap();
+    let preferred_route = "GET /my/leads -> LeadController::index";
+    let next_route = "GET /my/leads/unread-count -> LeadController::unreadCount";
+    let preferred_at = dotted_routes_content
+        .find(preferred_route)
+        .unwrap_or_else(|| panic!("preferred route line missing: {dotted_routes_content}"));
+    let next_at = dotted_routes_content
+        .find(next_route)
+        .unwrap_or_else(|| panic!("next route line missing: {dotted_routes_content}"));
+    assert!(preferred_at < next_at);
 
     // Phase 3 promotes a file skipped by phase 1 to its full content even
     // when its phase-2 structural summary is longer than the file itself

@@ -97,6 +97,17 @@ function findMissingNewFiles(
   copyDir: string,
 ): string[] {
   if (String(pack.mode ?? '').toLowerCase() !== 'create') return [];
+  // New create-mode packs carry `*`: the listed default files are examples,
+  // not a mandatory set (a complete single-file app must not fail for
+  // omitting a preset style.css/app.js). Legacy create packs without the
+  // wildcard keep the completeness requirement.
+  const explicitWildcard = [
+    ...(Array.isArray(pack.allowedPaths) ? pack.allowedPaths : []),
+    ...(Array.isArray((pack as Record<string, unknown>).allowed_paths)
+      ? ((pack as Record<string, unknown>).allowed_paths as unknown[])
+      : []),
+  ].some((p) => p === '*');
+  if (explicitWildcard) return [];
   const files = Array.isArray(pack.files) ? pack.files : [];
   const missing = new Set<string>();
   for (const entry of files) {

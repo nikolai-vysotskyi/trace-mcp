@@ -497,6 +497,42 @@ fn pack_create_regex() -> &'static Regex {
     })
 }
 
+/// English "build ... (web) app/site/page/game/dashboard/tool/demo" prompts.
+/// The captured span before the target noun is checked against edit/test
+/// verbs in `matches_create_task` (mirrors TS `BUILD_CREATE_TASK_RE`).
+fn pack_build_create_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\bbuild\b([^.!?\n]{0,120}?)\b(?:web\s+)?(?:app|application|site|website|page|game|dashboard|tool|demo)\b",
+        )
+        .expect("valid build create regex")
+    })
+}
+
+fn pack_build_create_exclude_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b",
+        )
+        .expect("valid build create exclude regex")
+    })
+}
+
+fn matches_create_task(task: &str) -> bool {
+    if pack_create_regex().is_match(task) {
+        return true;
+    }
+    for caps in pack_build_create_regex().captures_iter(task) {
+        let between = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        if !pack_build_create_exclude_regex().is_match(between) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn pack_clamp_budget(value: i64) -> i64 {
     value.clamp(PACK_MIN_TOKEN_BUDGET, PACK_MAX_TOKEN_BUDGET)
 }
@@ -532,6 +568,37 @@ fn lexical_terms(text: &str) -> Vec<String> {
 
 fn lexical_prefix(token: &str) -> String {
     token.chars().take(LEXICAL_PREFIX_LEN).collect()
+}
+
+/// Query/document token variants: keep the original plus a simple singular
+/// form so `leads` matches `lead`/`Lead*` and vice versa. Mirrors TS
+/// `lexicalTokenVariants`.
+fn lexical_token_variants(token: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![token.to_string()];
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() >= 5 && token.ends_with("ies") {
+        let singular: String = chars[..chars.len() - 3].iter().collect::<String>() + "y";
+        if utf16_len(&singular) >= LEXICAL_MIN_TOKEN_LEN {
+            out.push(singular);
+        }
+    } else if chars.len() >= 5 && token.ends_with('s') && !token.ends_with("ss") {
+        let singular: String = chars[..chars.len() - 1].iter().collect();
+        if utf16_len(&singular) >= LEXICAL_MIN_TOKEN_LEN {
+            out.push(singular);
+        }
+    }
+    out
+}
+
+fn lexical_prefix_variants(token: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for variant in lexical_token_variants(token) {
+        let prefix = lexical_prefix(&variant);
+        if !out.contains(&prefix) {
+            out.push(prefix);
+        }
+    }
+    out
 }
 
 fn structured_tokens(text: &str) -> Vec<String> {
@@ -875,15 +942,20 @@ fn pack_git_head(root: &Path) -> Option<String> {
     }
 }
 
-pub(super) fn pack_mode_for(task: &str, indexed_count: usize) -> &'static str {
+pub(super) fn pack_mode_for(task: &str, indexed: &[FileRow]) -> &'static str {
     let intent = classify_intent(task);
-    if indexed_count == 0 {
+    if indexed.is_empty() {
         return "create";
     }
     if intent == "bugfix" || intent == "refactor" {
         return "edit";
     }
-    if pack_create_regex().is_match(task) {
+    // Near-empty repo with only docs/config/instructions has no code to edit:
+    // a build task is greenfield creation even without "create" wording.
+    if indexed.iter().all(|row| is_non_code_pack_path(&row.path)) {
+        return "create";
+    }
+    if matches_create_task(task) {
         return "create";
     }
     if intent == "understand" {
@@ -1127,6 +1199,8 @@ struct TaskMentionFlags {
     behavior: bool,
     controller: bool,
     service: bool,
+    route: bool,
+    gate: bool,
 }
 
 fn task_mention_flags(task: &str) -> TaskMentionFlags {
@@ -1138,6 +1212,8 @@ fn task_mention_flags(task: &str) -> TaskMentionFlags {
     static BEHAVIOR_RE: OnceLock<Regex> = OnceLock::new();
     static CONTROLLER_RE: OnceLock<Regex> = OnceLock::new();
     static SERVICE_RE: OnceLock<Regex> = OnceLock::new();
+    static ROUTE_RE: OnceLock<Regex> = OnceLock::new();
+    static GATE_RE: OnceLock<Regex> = OnceLock::new();
     let test_re = TEST_RE.get_or_init(|| {
         Regex::new(
             r"(?i)\b(?:test|tests|testing|spec|specs|phpunit|vitest|jest|pytest)\b|тест|спецификац",
@@ -1173,6 +1249,15 @@ fn task_mention_flags(task: &str) -> TaskMentionFlags {
     });
     let service_re = SERVICE_RE
         .get_or_init(|| Regex::new(r"(?i)\bservices?\b|сервис").expect("service mention regex"));
+    let route_re = ROUTE_RE.get_or_init(|| {
+        Regex::new(r"(?i)\broutes?\b|\bendpoints?\b|маршрут").expect("route regex")
+    });
+    let gate_re = GATE_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:gate|gates|guard|guards|middleware|polic(?:y|ies)|authoriz(?:e|ation)|permissions?|access\s+control)\b|гейт|политик|огранич",
+        )
+        .expect("gate mention regex")
+    });
     TaskMentionFlags {
         tests: test_re.is_match(task),
         migrations: migration_re.is_match(task),
@@ -1182,6 +1267,8 @@ fn task_mention_flags(task: &str) -> TaskMentionFlags {
         behavior: behavior_re.is_match(task),
         controller: controller_re.is_match(task),
         service: service_re.is_match(task),
+        route: route_re.is_match(task),
+        gate: gate_re.is_match(task),
     }
 }
 
@@ -1268,6 +1355,43 @@ fn is_doc_pack_path(rel_path: &str) -> bool {
         return true;
     }
     DOC_EXTENSIONS.contains(&pack_path_extension(rel_path).as_str())
+}
+
+const NO_CODE_BASENAMES: &[&str] = &[
+    "license",
+    "licence",
+    "readme",
+    "changelog",
+    "contributing",
+    "authors",
+    "notice",
+    "copying",
+    "agents",
+    "claude",
+    "codeowners",
+];
+
+/// Files that carry no application code: docs/instructions, configs,
+/// lockfiles, dotfiles and bare README/LICENSE-style files.
+fn is_non_code_pack_path(rel_path: &str) -> bool {
+    let base = pack_path_base_lower(rel_path);
+    if base.starts_with('.') {
+        return true;
+    }
+    if DOC_EXTENSIONS.contains(&pack_path_extension(rel_path).as_str()) {
+        return true;
+    }
+    if CONFIG_EXTENSIONS.contains(&pack_path_extension(rel_path).as_str()) {
+        return true;
+    }
+    if is_lock_pack_path(rel_path) {
+        return true;
+    }
+    let stem = match base.rfind('.') {
+        Some(dot) => &base[..dot],
+        None => base.as_str(),
+    };
+    NO_CODE_BASENAMES.contains(&base.as_str()) || NO_CODE_BASENAMES.contains(&stem)
 }
 
 /// Test basename stripped of extension and Test/Spec suffix, lowercased.
@@ -1703,41 +1827,51 @@ fn route_handler_targets(store: &Store, route: &RouteRow) -> Vec<RouteHandlerTar
     out
 }
 
+fn route_summary_line(route: &RouteRow) -> String {
+    let method = route.method.to_uppercase();
+    if route.uri.is_empty() {
+        return String::new();
+    }
+    let label = route_handler_label(route);
+    let mut line = format!("{method} {}", route.uri);
+    if !label.is_empty() {
+        line.push_str(" -> ");
+        line.push_str(&label);
+    }
+    line.trim().to_string()
+}
+
 fn routes_for_file_summary(
     all_routes: &[RouteRow],
     row: &FileRow,
     symbols: &[SymbolRow],
+    preferred_route_lines: Option<&HashSet<String>>,
 ) -> Vec<String> {
     let top_names: HashSet<&str> = symbols
         .iter()
         .filter(|s| s.parent_id.is_none() && !s.name.is_empty())
         .map(|s| s.name.as_str())
         .collect();
-    let mut lines: Vec<String> = Vec::new();
+    let mut preferred: Vec<String> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for route in all_routes {
         let cls = route_controller_class(route);
         if route.file_id != Some(row.id) && !(!cls.is_empty() && top_names.contains(cls.as_str())) {
             continue;
         }
-        let method = route.method.to_uppercase();
-        if route.uri.is_empty() {
+        let line = route_summary_line(route);
+        if line.is_empty() || !seen.insert(line.clone()) {
             continue;
         }
-        let label = route_handler_label(route);
-        let mut line = format!("{method} {}", route.uri);
-        if !label.is_empty() {
-            line.push_str(" -> ");
-            line.push_str(&label);
+        if preferred_route_lines.is_some_and(|set| set.contains(&line)) {
+            preferred.push(line);
+        } else {
+            rest.push(line);
         }
-        let line = line.trim().to_string();
-        if line.is_empty() || seen.contains(&line) {
-            continue;
-        }
-        seen.insert(line.clone());
-        lines.push(line);
     }
-    lines
+    preferred.extend(rest);
+    preferred
 }
 
 struct StructuralOutlineParts {
@@ -1759,12 +1893,19 @@ fn push_outline_line(lines: &mut Vec<String>, seen: &mut HashSet<String>, raw: &
     lines.push(line);
 }
 
+fn is_route_definition_path(rel_path: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)(?:^|/)routes?/").expect("route path regex"))
+        .is_match(rel_path)
+}
+
 /// Structured outline: total size, imports, symbol signatures with line ranges, routes.
 fn build_structural_outline_parts(
     store: &Store,
     row: Option<&FileRow>,
     full_content: &str,
     all_routes: &[RouteRow],
+    preferred_route_lines: Option<&HashSet<String>>,
 ) -> StructuralOutlineParts {
     let mut lines: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1882,7 +2023,7 @@ fn build_structural_outline_parts(
     }
 
     if let Some(row) = row {
-        let routes = routes_for_file_summary(all_routes, row, &symbols);
+        let routes = routes_for_file_summary(all_routes, row, &symbols, preferred_route_lines);
         for route in routes.iter().take(PACK_SUMMARY_MAX_ROUTE_LINES) {
             push_outline_line(&mut lines, &mut seen, route);
         }
@@ -1911,6 +2052,7 @@ fn build_structural_outline_parts(
 struct SummaryTargetContext {
     query_prefixes: HashSet<String>,
     preferred_symbols_by_file: HashMap<String, Vec<String>>,
+    preferred_route_lines: HashSet<String>,
     identifier_hints: Vec<String>,
 }
 
@@ -2239,7 +2381,13 @@ fn build_structural_summary(
         outline,
         header,
         rest,
-    } = build_structural_outline_parts(store, row, full, all_routes);
+    } = build_structural_outline_parts(
+        store,
+        row,
+        full,
+        all_routes,
+        Some(&target_ctx.preferred_route_lines),
+    );
     let language = row.and_then(|r| r.language.as_deref());
     let compacted = compact_code_lines(full, language);
     let raw_snippet = if include_context_snippet {
@@ -2252,7 +2400,9 @@ fn build_structural_summary(
     } else {
         String::new()
     };
-    if compacted == *full && snippet.is_empty() && utf16_len(full) <= max_chars {
+    let route_outline = !target_ctx.preferred_route_lines.is_empty()
+        && row.is_some_and(|r| is_route_definition_path(&r.path));
+    if compacted == *full && snippet.is_empty() && utf16_len(full) <= max_chars && !route_outline {
         return (outline, full.clone());
     }
     let target_bodies =
@@ -2298,8 +2448,9 @@ fn structured_add_field(
     }
     let field = out.entry(file_path.to_string()).or_default();
     for token in structured_tokens(text) {
-        let prefix = lexical_prefix(&token);
-        *field.entry(prefix).or_insert(0) += weight;
+        for prefix in lexical_prefix_variants(&token) {
+            *field.entry(prefix).or_insert(0) += weight;
+        }
     }
 }
 
@@ -2361,9 +2512,10 @@ fn add_lexical_ranking(
     let mut query: Vec<String> = Vec::new();
     let mut query_seen: HashSet<String> = HashSet::new();
     for term in lexical_terms(task) {
-        let prefix = lexical_prefix(&term);
-        if query_seen.insert(prefix.clone()) {
-            query.push(prefix);
+        for prefix in lexical_prefix_variants(&term) {
+            if query_seen.insert(prefix.clone()) {
+                query.push(prefix);
+            }
         }
     }
     if query.is_empty() {
@@ -2395,7 +2547,9 @@ fn add_lexical_ranking(
         }
         let mut tf: HashMap<String, i64> = HashMap::new();
         for term in &terms {
-            *tf.entry(lexical_prefix(term)).or_insert(0) += 1;
+            for prefix in lexical_prefix_variants(term) {
+                *tf.entry(prefix).or_insert(0) += 1;
+            }
         }
         docs.insert(
             row.path.clone(),
@@ -2446,7 +2600,10 @@ fn add_lexical_ranking(
             };
             let stem_spaced = stem_sep.replace_all(stem, " ");
             for stem_term in lexical_terms(&stem_spaced) {
-                if query.contains(&lexical_prefix(&stem_term)) {
+                if lexical_prefix_variants(&stem_term)
+                    .iter()
+                    .any(|prefix| query.contains(prefix))
+                {
                     score += LEXICAL_STEM_BONUS;
                 }
             }
@@ -2516,17 +2673,23 @@ fn add_lexical_ranking(
     }
 }
 
+/// Normalize a route hint or indexed URI: trim, strip sentence punctuation
+/// captured from prose (`GET /api/my/leads.`), collapse trailing slash and
+/// lowercase. Mirrors TS `normalizeRouteHintPath`.
+fn normalize_route_hint_path(value: &str) -> String {
+    let trimmed = value
+        .trim()
+        .trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let mut out = trimmed.to_string();
+    while utf16_len(&out) > 1 && out.ends_with('/') {
+        out.pop();
+    }
+    out.to_lowercase()
+}
+
 fn route_hint_matches_uri(hint_path: &str, uri: &str) -> bool {
-    let normalize_slash = |value: &str| -> String {
-        let trimmed = value.trim();
-        if utf16_len(trimmed) > 1 && trimmed.ends_with('/') {
-            trimmed[..trimmed.len() - 1].to_string()
-        } else {
-            trimmed.to_string()
-        }
-    };
-    let h = normalize_slash(hint_path);
-    let u = normalize_slash(uri);
+    let h = normalize_route_hint_path(hint_path);
+    let u = normalize_route_hint_path(uri);
     if h.is_empty() || u.is_empty() {
         return false;
     }
@@ -2819,14 +2982,63 @@ fn behavior_linked_test_paths(
 struct RankedCandidate {
     path: String,
     full_eligible: bool,
+    priority: bool,
 }
 
 struct ScoredCandidate {
     path: String,
     score: i64,
     hinted: bool,
+    priority: bool,
     context_score: f64,
     full_eligible: bool,
+}
+
+fn is_gate_policy_middleware_path(rel_path: &str) -> bool {
+    let lower = rel_path.to_lowercase();
+    if lower.split('/').any(|seg| {
+        matches!(
+            seg,
+            "policies" | "policy" | "middleware" | "guards" | "gates"
+        )
+    }) {
+        return true;
+    }
+    static GATE_BASE_RE: OnceLock<Regex> = OnceLock::new();
+    let base = pack_path_base_lower(rel_path);
+    GATE_BASE_RE
+        .get_or_init(|| {
+            Regex::new(r"gate|guard|policy|policies|middleware|permission|authoriz")
+                .expect("gate base regex")
+        })
+        .is_match(&base)
+}
+
+fn path_mention_tokens(rel_path: &str) -> Vec<String> {
+    let base = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let stem = match base.rfind('.') {
+        Some(dot) => &base[..dot],
+        None => base,
+    };
+    static CAMEL: OnceLock<Regex> = OnceLock::new();
+    let camel = CAMEL.get_or_init(|| Regex::new(r"([a-z0-9])([A-Z])").expect("camel regex"));
+    let spaced = camel.replace_all(stem, "$1 $2");
+    lexical_tokenize(&spaced)
+        .into_iter()
+        .filter(|token| utf16_len(token) >= LEXICAL_MIN_TOKEN_LEN)
+        .collect()
+}
+
+fn path_task_match_count(rel_path: &str, task_terms: &HashSet<String>) -> usize {
+    let mut matched: HashSet<String> = HashSet::new();
+    for token in path_mention_tokens(rel_path) {
+        for variant in lexical_token_variants(&token) {
+            if task_terms.contains(&variant) {
+                matched.insert(variant);
+            }
+        }
+    }
+    matched.len()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2850,7 +3062,14 @@ fn pack_rank_candidates(
         .filter(|s| !s.is_empty())
         .collect();
     let flags = task_mention_flags(task);
+    let mut task_mention_terms: HashSet<String> = HashSet::new();
+    for term in lexical_terms(task) {
+        for variant in lexical_token_variants(&term) {
+            task_mention_terms.insert(variant);
+        }
+    }
     let behavior_question = mode == "understand" && flags.behavior;
+    let edit_mode = mode == "edit";
 
     let mut context_relevant: HashSet<String> = HashSet::new();
     let mut context_stems: HashSet<String> = HashSet::new();
@@ -2977,6 +3196,8 @@ fn pack_rank_candidates(
 
     static CONTROLLER_PATH_RE: OnceLock<Regex> = OnceLock::new();
     static SERVICE_PATH_RE: OnceLock<Regex> = OnceLock::new();
+    static ROUTE_PATH_RE: OnceLock<Regex> = OnceLock::new();
+    let mut gate_policy_matches: HashMap<String, usize> = HashMap::new();
     for entry in &pool {
         let base = pack_basename_lower(&entry.path);
         let stem = match base.rfind('.') {
@@ -3005,6 +3226,53 @@ fn pack_rank_candidates(
         {
             pack_add_score(&mut scores, &entry.path, 15);
         }
+        if edit_mode
+            && flags.route
+            && ROUTE_PATH_RE
+                .get_or_init(|| Regex::new(r"(?i)(?:^|/)routes?/").expect("route path"))
+                .is_match(&entry.path)
+        {
+            pack_add_score(&mut scores, &entry.path, 25);
+        }
+        if edit_mode && flags.gate && is_gate_policy_middleware_path(&entry.path) {
+            pack_add_score(&mut scores, &entry.path, 40);
+            let matches = path_task_match_count(&entry.path, &task_mention_terms);
+            if matches > 0 {
+                gate_policy_matches.insert(entry.path.clone(), matches);
+                pack_add_score(&mut scores, &entry.path, 80 + 30 * (matches.min(3) as i64));
+            }
+        }
+    }
+    let mut gate_policy_hinted_paths: HashSet<String> = HashSet::new();
+    let mut gate_ranked: Vec<(String, usize)> = gate_policy_matches.into_iter().collect();
+    gate_ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (path, _) in gate_ranked.into_iter().take(3) {
+        gate_policy_hinted_paths.insert(path);
+    }
+
+    let mut explicit_priority_paths: HashSet<String> = HashSet::new();
+    for hint in hints {
+        if pool_set.contains(hint.as_str()) {
+            explicit_priority_paths.insert(hint.clone());
+        }
+        let suffix = format!("/{hint}");
+        for candidate in &pool_paths {
+            if candidate.ends_with(&suffix) {
+                explicit_priority_paths.insert((*candidate).to_string());
+            }
+        }
+    }
+    for path in &route_hinted_paths {
+        explicit_priority_paths.insert(path.clone());
+    }
+    for path in &route_handler_hinted_paths {
+        explicit_priority_paths.insert(path.clone());
+    }
+    for path in &route_hinted_files_seen {
+        explicit_priority_paths.insert(path.clone());
+    }
+    for path in &gate_policy_hinted_paths {
+        explicit_priority_paths.insert(path.clone());
     }
 
     add_lexical_ranking(root, store, &pool, task, &mut scores);
@@ -3157,20 +3425,29 @@ fn pack_rank_candidates(
             let hinted = route_hinted_paths.contains(&path)
                 || route_handler_hinted_paths.contains(&path)
                 || task_explicitly_named_file(&path, &task_lower, hints);
+            let explicitly_named = task_explicitly_named_file(&path, &task_lower, hints);
+            let priority = explicit_priority_paths.contains(&path) || explicitly_named;
             let context_score = max_context_score.get(&path).copied().unwrap_or(0.0);
             ScoredCandidate {
                 path,
                 score,
                 hinted,
+                priority,
                 context_score,
                 full_eligible: false,
             }
         })
         .collect();
-    ranked.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
+    ranked.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| b.score.cmp(&a.score))
+            .then_with(|| a.path.cmp(&b.path))
+    });
 
     let has_strong_signal = ranked.iter().any(|c| {
         c.hinted
+            || c.priority
             || behavior_priority_paths.contains(&c.path)
             || (!overview_context && c.context_score >= context_min_score)
     });
@@ -3179,6 +3456,7 @@ fn pack_rank_candidates(
         let mut lexical_only_kept = 0usize;
         for candidate in ranked {
             if candidate.hinted
+                || candidate.priority
                 || behavior_priority_paths.contains(&candidate.path)
                 || candidate.context_score > 0.0
             {
@@ -3194,10 +3472,13 @@ fn pack_rank_candidates(
         pool_ranked = ranked;
     }
     for (i, candidate) in pool_ranked.iter_mut().enumerate() {
-        candidate.full_eligible = candidate.hinted
-            || behavior_priority_paths.contains(&candidate.path)
-            || (!overview_context && candidate.context_score >= context_min_score)
-            || ((overview_context || !has_strong_signal) && i < 3);
+        let route_definition = route_hinted_files_seen.contains(&candidate.path)
+            && !task_explicitly_named_file(&candidate.path, &task_lower, hints);
+        candidate.full_eligible = !route_definition
+            && (candidate.hinted
+                || behavior_priority_paths.contains(&candidate.path)
+                || (!overview_context && candidate.context_score >= context_min_score)
+                || ((overview_context || !has_strong_signal) && i < 3));
     }
 
     let mut selected: Vec<RankedCandidate> = Vec::new();
@@ -3208,7 +3489,7 @@ fn pack_rank_candidates(
         }
         let hash = existing_content_sha(root, store, &candidate.path);
         if let Some(hash) = hash {
-            if seen_hashes.contains(&hash) && !candidate.hinted {
+            if seen_hashes.contains(&hash) && !candidate.hinted && !candidate.priority {
                 continue;
             }
             seen_hashes.insert(hash);
@@ -3216,6 +3497,7 @@ fn pack_rank_candidates(
         selected.push(RankedCandidate {
             path: candidate.path.clone(),
             full_eligible: candidate.full_eligible,
+            priority: candidate.priority,
         });
     }
     if !selected.is_empty() {
@@ -3246,6 +3528,7 @@ fn pack_rank_candidates(
         .map(|path| RankedCandidate {
             path,
             full_eligible: true,
+            priority: false,
         })
         .collect()
 }
@@ -3277,7 +3560,10 @@ fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState], order: &[usize]
             Value::Object(map)
         })
         .collect();
-    let allowed: Vec<String> = order.iter().map(|&idx| states[idx].path.clone()).collect();
+    let mut allowed: Vec<String> = order.iter().map(|&idx| states[idx].path.clone()).collect();
+    if ctx.mode == "create" {
+        allowed.insert(0, "*".to_string());
+    }
     let mut obj = Map::new();
     obj.insert("packId".into(), json!(ctx.pack_id));
     obj.insert("task".into(), json!(ctx.task));
@@ -3385,6 +3671,7 @@ fn fit_content_within_budget(
     ctx: &PackFitContext,
     states: &mut [PackFileState],
     ranked_order: &[String],
+    priority_paths: &HashSet<String>,
 ) -> Value {
     // Reserve room for the digits of `tokenBudget` in `estimatedTokens`.
     let digits = ctx.token_budget.to_string().chars().count() as i64;
@@ -3436,9 +3723,13 @@ fn fit_content_within_budget(
     let reserve_cap = (fit_limit as f64 * PACK_SUMMARY_RESERVE_RATIO).floor() as i64;
 
     // Phase 1: give task-relevant files their FULL content in rank order while
-    // leaving enough budget for lower-ranked outlines.
+    // leaving enough budget for lower-ranked outlines. When task-named/hinted
+    // priority targets exist, only they may claim full bodies here.
     let mut full_paths: HashSet<usize> = HashSet::new();
     for (i, &idx) in existing_ordered.iter().enumerate() {
+        if !priority_paths.is_empty() && !priority_paths.contains(&states[idx].path) {
+            continue;
+        }
         let full_eligible = states[idx].full_eligible;
         let full_content = states[idx].full_content.clone();
         if !full_eligible || full_content.is_empty() {
@@ -3455,63 +3746,90 @@ fn fit_content_within_budget(
         }
     }
 
-    // Phase 2: structural summaries for every remaining existing file. Fit the
-    // largest line-aligned summary prefix within the per-file share. Full-body
-    // promotion for a skipped full-eligible file happens only in phase 3, in
-    // rank order, after the higher-ranked files have claimed their room.
+    // Phase 2: structural summaries for every remaining existing file.
+    // Priority targets are allocated first from their reserved share (leaving
+    // room for generic outlines), then generic files share the remainder.
+    // Full-body promotion for a skipped full-eligible file happens in phase 3.
     let remaining: Vec<usize> = existing_ordered
         .iter()
         .copied()
         .filter(|idx| !full_paths.contains(idx))
         .collect();
-    let mut remaining_count = remaining.len();
-    for idx in remaining {
-        let summary = states[idx].summary.clone();
-        let full_content = states[idx].full_content.clone();
-        let desired = if !summary.is_empty() {
-            summary
-        } else {
-            full_content.clone()
-        };
-        remaining_count -= 1;
-        if desired.is_empty() {
-            continue;
-        }
-        let current = estimate_current(states, &order, ctx);
-        let available = (fit_limit - current).max(0);
-        let total_remaining = remaining_count + 1;
-        let weight_total = (total_remaining * (total_remaining + 1)) / 2;
-        let share_tokens = (available as f64 * total_remaining as f64) / weight_total as f64;
-        let share = (share_tokens.floor() as i64).max(1);
-        let share_limit = fit_limit.min(current + share);
-
-        if desired == full_content
-            && estimate_with(states, &order, ctx, idx, &full_content, false) <= share_limit
-        {
-            states[idx].content = full_content;
-            states[idx].truncated = false;
-            continue;
-        }
-
-        let max_cut = utf16_len(&desired);
-        let mut lo = 0usize;
-        let mut hi = max_cut;
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            let snippet = snippet_prefix(&desired, mid);
-            if estimate_with(states, &order, ctx, idx, &snippet, true) <= share_limit {
-                lo = mid;
+    let priority_remaining: Vec<usize> = remaining
+        .iter()
+        .copied()
+        .filter(|&idx| priority_paths.contains(&states[idx].path))
+        .collect();
+    let generic_remaining: Vec<usize> = remaining
+        .iter()
+        .copied()
+        .filter(|&idx| !priority_paths.contains(&states[idx].path))
+        .collect();
+    let generic_outline_reserve: i64 = generic_remaining
+        .iter()
+        .map(|&idx| {
+            let state = &states[idx];
+            let sha = state.sha256.as_deref().unwrap_or("");
+            estimate_file_entry_tokens(&minimal_summary_content(state), &state.path, sha).max(8)
+        })
+        .sum::<i64>()
+        .min(reserve_cap);
+    let priority_limit = (fit_limit - generic_outline_reserve).max(0);
+    let allocate_summaries = |group: &[usize],
+                              group_limit: i64,
+                              states: &mut [PackFileState],
+                              order: &[usize]| {
+        let mut group_remaining = group.len();
+        for &idx in group {
+            let summary = states[idx].summary.clone();
+            let full_content = states[idx].full_content.clone();
+            let desired = if !summary.is_empty() {
+                summary
             } else {
-                hi = mid - 1;
+                full_content.clone()
+            };
+            group_remaining -= 1;
+            if desired.is_empty() {
+                continue;
             }
+            let current = estimate_current(states, order, ctx);
+            let available = (group_limit - current).max(0);
+            let total_remaining = group_remaining + 1;
+            let weight_total = (total_remaining * (total_remaining + 1)) / 2;
+            let share_tokens = (available as f64 * total_remaining as f64) / weight_total as f64;
+            let share = (share_tokens.floor() as i64).max(1);
+            let share_limit = group_limit.min(current + share);
+
+            if desired == full_content
+                && estimate_with(states, order, ctx, idx, &full_content, false) <= share_limit
+            {
+                states[idx].content = full_content;
+                states[idx].truncated = false;
+                continue;
+            }
+
+            let max_cut = utf16_len(&desired);
+            let mut lo = 0usize;
+            let mut hi = max_cut;
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                let snippet = snippet_prefix(&desired, mid);
+                if estimate_with(states, order, ctx, idx, &snippet, true) <= share_limit {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            if lo > 0 {
+                states[idx].content = snippet_prefix(&desired, lo);
+            } else {
+                states[idx].content = snippet_prefix(&desired, max_cut.min(PACK_SNIPPET_MIN_CHARS));
+            }
+            states[idx].truncated = states[idx].content != states[idx].full_content;
         }
-        if lo > 0 {
-            states[idx].content = snippet_prefix(&desired, lo);
-        } else {
-            states[idx].content = snippet_prefix(&desired, max_cut.min(PACK_SNIPPET_MIN_CHARS));
-        }
-        states[idx].truncated = states[idx].content != states[idx].full_content;
-    }
+    };
+    allocate_summaries(&priority_remaining, priority_limit, states, &order);
+    allocate_summaries(&generic_remaining, fit_limit, states, &order);
 
     // Phase 3: top up remaining budget in rank order. Shares in phase 2 are
     // fair-share estimates; if lower-ranked summaries are small they leave
@@ -3606,11 +3924,16 @@ fn build_summary_target_context(
     identifier_hints: &[String],
 ) -> SummaryTargetContext {
     let mut preferred_symbols_by_file: HashMap<String, Vec<String>> = HashMap::new();
+    let mut preferred_route_lines: HashSet<String> = HashSet::new();
     if !route_hints.is_empty() {
         let matching_route_ids = route_ids_matching_route_hints(all_routes, route_hints);
         for route in all_routes {
             if !matching_route_ids.contains(&route.id) {
                 continue;
+            }
+            let route_line = route_summary_line(route);
+            if !route_line.is_empty() {
+                preferred_route_lines.insert(route_line);
             }
             let route_file = route
                 .file_id
@@ -3649,11 +3972,12 @@ fn build_summary_target_context(
     }
     let query_prefixes: HashSet<String> = lexical_terms(task)
         .iter()
-        .map(|term| lexical_prefix(term))
+        .flat_map(|term| lexical_prefix_variants(term))
         .collect();
     SummaryTargetContext {
         query_prefixes,
         preferred_symbols_by_file,
+        preferred_route_lines,
         identifier_hints: identifier_hints.to_vec(),
     }
 }
@@ -3696,7 +4020,7 @@ pub(super) fn compute_task_pack_with(
         .into_iter()
         .filter(|f| !pack_is_external(&f.path))
         .collect();
-    let mode = pack_mode_for(task, indexed.len());
+    let mode = pack_mode_for(task, &indexed);
 
     let extracted = extract_task_hints(task);
     let hints: Vec<String> = extracted
@@ -3725,6 +4049,7 @@ pub(super) fn compute_task_pack_with(
     }
 
     let mut states: Vec<PackFileState> = Vec::new();
+    let mut priority_paths: HashSet<String> = HashSet::new();
     let mut pack_context_result: Option<Value> = None;
     if mode == "create" {
         let mut chosen: Vec<String> = if !explicit.is_empty() {
@@ -3773,6 +4098,7 @@ pub(super) fn compute_task_pack_with(
                 .map(|path| RankedCandidate {
                     path,
                     full_eligible: true,
+                    priority: true,
                 })
                 .collect()
         } else {
@@ -3795,6 +4121,9 @@ pub(super) fn compute_task_pack_with(
             {
                 state.full_eligible = candidate.full_eligible;
                 states.push(state);
+                if candidate.priority {
+                    priority_paths.insert(candidate.path.clone());
+                }
             }
         }
     }
@@ -3879,7 +4208,7 @@ pub(super) fn compute_task_pack_with(
         checks: &checks,
         token_budget,
     };
-    let pack = fit_content_within_budget(&fit_ctx, &mut states, &ordered);
+    let pack = fit_content_within_budget(&fit_ctx, &mut states, &ordered, &priority_paths);
     write_task_pack(&pack_id, &pack, data_dir)?;
     Ok(pack)
 }
@@ -3900,6 +4229,12 @@ pub fn format_pack_for_model(pack: &Value) -> String {
     out.push(String::new());
     let mode = pack.get("mode").and_then(Value::as_str).unwrap_or("");
     let mut meta: Vec<String> = vec![format!("Mode: {mode}")];
+    if mode == "create" {
+        meta.push(
+            "Create mode: you may create new files under the project root; existing listed files are for edits only."
+                .to_string(),
+        );
+    }
     let check_names: Vec<&str> = pack
         .get("checks")
         .and_then(Value::as_array)

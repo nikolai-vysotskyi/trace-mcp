@@ -168,7 +168,7 @@ describe('oneshot runner — create mode', () => {
     expect(messages[1]!.content).toContain('Task:\ncreate a landing page for a todo app');
     expect(messages[1]!.content.split('create a landing page for a todo app')).toHaveLength(2);
     const packText = sentPackText(server);
-    expect(packText).toContain('Allowed paths (only these):');
+    expect(packText).toContain('Allowed paths: create new files under the project root');
     expect(packText).toContain('- app.js');
     expect(packText).toContain('- index.html');
     expect(packText).toContain('- style.css');
@@ -411,7 +411,7 @@ describe('oneshot runner — create mode', () => {
     expect(result.ok).toBe(true);
     expect(result.verify).toMatchObject({ ok: true, applied: true, changedFiles: ['lib/main.js'] });
     const pack = readPack(result.packId as string);
-    expect(pack?.allowedPaths).toEqual(['lib/main.js']);
+    expect(pack?.allowedPaths).toEqual(['*', 'lib/main.js']);
     expect(pack?.files?.map((f) => f.path)).toEqual(['lib/main.js']);
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]?.body.model).toBe('env-model');

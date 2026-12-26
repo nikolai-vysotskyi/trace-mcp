@@ -154,7 +154,25 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
   if (Array.isArray(snake)) {
     for (const p of snake) add(p);
   }
+  // Create-mode packs allow any safe new path under the project root (see
+  // validatePatch); edit/understand packs stay strict allowlists.
+  if (String(pack.mode ?? '').toLowerCase() === 'create') allowed.add('*');
   return allowed;
+}
+
+function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
+  if (opts.allowed.has(norm)) return true;
+  if (!opts.allowed.has('*')) return false;
+  const contained = resolveContainedPath(opts.root, norm);
+  // Let the explicit containment check below report escapes/symlink issues.
+  if (!contained.ok) return true;
+  // A wildcard only covers *new* files; existing unlisted files stay denied.
+  try {
+    fs.lstatSync(contained.abs);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 export interface ValidatePatchOptions {
@@ -189,7 +207,8 @@ export function validatePatch(
       }
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
-      if (!opts.allowed.has(norm)) return { ok: false, error: `path not allowed: ${rawPath}` };
+      if (!pathAllowedByPack(opts, norm))
+        return { ok: false, error: `path not allowed: ${rawPath}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) return { ok: false, error: `path escapes project root: ${rawPath}` };
       files.push([norm, content]);
@@ -207,7 +226,7 @@ export function validatePatch(
       const e = item as Record<string, unknown>;
       const norm = normalizeRelPath(e.file);
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
-      if (!opts.allowed.has(norm))
+      if (!pathAllowedByPack(opts, norm))
         return { ok: false, error: `path not allowed: ${String(e.file)}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) {
