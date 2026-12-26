@@ -3402,6 +3402,66 @@ mod tests {
     }
 
     #[test]
+    fn task_pack_edit_targets_include_called_same_file_helpers() {
+        let root = TempDir::new("task-pack-callee");
+        let mut source = String::new();
+        let mut spans = Vec::new();
+        for (name, body) in [
+            ("indexLeads", "  return userHasLeadAccess(user);\n"),
+            ("storeLeads", "  return 1;\n"),
+            ("destroyLeads", "  return 2;\n"),
+            ("userHasLeadAccess", "  return user.role === 'owner';\n"),
+        ] {
+            // Code filler, so the helper sits past the point the summary is cut at.
+            if name == "userHasLeadAccess" {
+                source.push_str(&"const filler = 'past the budget';\n".repeat(600));
+            }
+            let start = source.matches('\n').count() as i64 + 1;
+            source.push_str(&format!("function {name}(user) {{\n{body}}}\n"));
+            spans.push((name, start, start + 2));
+        }
+        trace_testkit::write_file(root.path(), "leads.js", &source);
+        let store = pack_test_store(&[]);
+        let file_id = store
+            .insert_file("leads.js", Some("javascript"), None, None, None, None)
+            .unwrap();
+        for (name, start, end) in spans {
+            store
+                .insert_symbol(
+                    file_id,
+                    trace_store::store::RawSymbol {
+                        symbol_id: Some(format!("leads.js::{name}#function")),
+                        name: name.to_string(),
+                        kind: "function".to_string(),
+                        line_start: Some(start),
+                        line_end: Some(end),
+                        signature: Some(format!("function {name}(user)")),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let ctx = ToolContext::new(root.path(), store);
+        let data = TempDir::new("task-pack-callee-data");
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix indexLeads, storeLeads and destroyLeads in leads.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &PackVerifyConfig::default(),
+            data.path(),
+        )
+        .unwrap();
+        let content = pack["files"][0]["content"].as_str().unwrap();
+        assert!(
+            content.contains("return user.role === 'owner';"),
+            "mode={} {content}",
+            pack["mode"]
+        );
+    }
+
+    #[test]
     fn task_pack_includes_a_named_git_tracked_file_the_index_missed() {
         let root = TempDir::new("task-pack-unindexed");
         trace_testkit::write_file(root.path(), "app.js", "console.log(1);\n");

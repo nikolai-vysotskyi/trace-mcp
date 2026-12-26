@@ -2383,21 +2383,53 @@ fn build_target_symbol_snippets(
             break;
         }
     }
+    let body_of = |candidate: &TargetCandidate| {
+        let raw = join_source_lines(&lines, candidate.start_line, candidate.end_line);
+        compact_code_lines(&raw, language).trim().to_string()
+    };
+    let mut emitted: HashSet<&str> = HashSet::new();
     let mut bodies: Vec<String> = Vec::new();
     for candidate in selected {
-        let raw = join_source_lines(&lines, candidate.start_line, candidate.end_line);
-        let body = compact_code_lines(&raw, language).trim().to_string();
+        let body = body_of(candidate);
         if body.is_empty() {
             continue;
         }
-        bodies.push(head_tail_body_snippet(
-            &body,
-            PACK_TARGET_SYMBOL_MAX_CHARS,
-            PACK_TARGET_SYMBOL_HEAD_CHARS,
-            PACK_TARGET_SYMBOL_TAIL_CHARS,
-        ));
+        if emitted.insert(&candidate.symbol_id) {
+            bodies.push(head_tail_body_snippet(
+                &body,
+                PACK_TARGET_SYMBOL_MAX_CHARS,
+                PACK_TARGET_SYMBOL_HEAD_CHARS,
+                PACK_TARGET_SYMBOL_TAIL_CHARS,
+            ));
+        }
+        if !target_ctx.edit_mode {
+            continue;
+        }
+        // Small same-file helpers go right after their caller, so the summary cut
+        // does not drop them. shortcut: textual `name(` match, one level; use call
+        // edges if namesakes on other objects start to matter.
+        for callee in &candidates {
+            if emitted.contains(callee.symbol_id.as_str()) || !calls_name(&body, &callee.name) {
+                continue;
+            }
+            let callee_body = body_of(callee);
+            if !callee_body.is_empty() && utf16_len(&callee_body) <= PACK_TARGET_SYMBOL_HEAD_CHARS {
+                emitted.insert(&callee.symbol_id);
+                bodies.push(callee_body);
+            }
+        }
     }
     bodies.join("\n")
+}
+
+fn calls_name(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(at, _)| {
+        body[at + name.len()..].starts_with('(')
+            && !body[..at]
+                .chars()
+                .next_back()
+                .is_some_and(is_source_ident_char)
+    })
 }
 
 /// Alternative representation for a non-full pack file: structural outline +

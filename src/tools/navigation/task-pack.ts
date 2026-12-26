@@ -63,6 +63,11 @@ export const PACK_MIN_TOKEN_BUDGET = 100;
 export const PACK_MAX_TOKEN_BUDGET = 30_000;
 export const PACK_DEFAULT_MAX_ATTEMPTS = 3;
 export const PACK_MAX_FILES = 20;
+// With a known target, unrelated files cost it budget in headers and outlines.
+const PACK_MAX_EXTRA_FILES = 4;
+const PACK_SOURCE_EXTENSIONS = new Set(
+  'ts tsx js jsx mjs cjs py go rs java kt rb php cs cpp c h swift scala vue svelte'.split(' '),
+);
 
 /**
  * Max share of the pack budget kept free for structural summaries of
@@ -637,12 +642,30 @@ function packPathPresentOnDisk(root: string, relPath: string): boolean {
  * non-gitignored, non-sensitive indexed regular file whose realpath stays
  * inside `root` may be read from disk.
  */
+function packGitTracked(root: string, relPath: string): boolean {
+  // Source files only: a config or credential file must stay index-gated.
+  const dot = relPath.lastIndexOf('.');
+  if (dot < 0 || !PACK_SOURCE_EXTENSIONS.has(relPath.slice(dot + 1))) return false;
+  try {
+    execFileSync('git', ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', relPath], {
+      cwd: root,
+      timeout: PACK_GIT_TIMEOUT_MS,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function packReadableExistingAbs(
   root: string,
   relPath: string,
   row: FileRow | undefined,
 ): string | null {
-  if (!row || isRejectedPackPath(relPath, row)) return null;
+  if (isRejectedPackPath(relPath, row)) return null;
+  // A file the index missed is still readable when git tracks it.
+  if (!row && !packGitTracked(root, relPath)) return null;
   const abs = path.join(root, relPath);
   let stat: fs.Stats;
   try {
@@ -1539,8 +1562,14 @@ function rankCandidates(
   // task named/context-selected them (must stay deterministic).
   const selected: RankedCandidate[] = [];
   const seenHashes = new Set<string>();
+  const hasTargets = poolRanked.some((c) => c.priority);
+  let extras = 0;
   for (const candidate of poolRanked) {
     if (selected.length >= PACK_MAX_FILES) break;
+    if (hasTargets && !candidate.priority && !candidate.hinted) {
+      if (extras >= PACK_MAX_EXTRA_FILES) continue;
+      extras += 1;
+    }
     const hash = existingContentSha(root, store, candidate.path);
     // sha256 hex digest or null; truthiness avoids a noisy null comparison.
     if (hash) {
