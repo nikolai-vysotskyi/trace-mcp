@@ -238,7 +238,7 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
     'Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. `rules` defaults to all rules; `scope` is a directory or "changed" for git-changed files (none changed → nothing scanned + `_warnings`, never a whole-project scan); batch callers may also pass file/path/files/paths to limit the scan. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence, _warnings? }.',
     {
       scope: optionalNonEmptyString(512).describe(
-        'Directory to scan (default: whole project), or "changed" for git-changed files',
+        'Directory to scan (default: whole project) or "changed"',
       ),
       rules: z
         .array(

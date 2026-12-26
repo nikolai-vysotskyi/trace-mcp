@@ -823,14 +823,14 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'register_edit',
-    'Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Accepts `file_path` (or `file` / `files`; batch also accepts path/filePath/edits). Call after Edit/Write/apply_patch to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent.',
+    'Notify trace-mcp that files were edited: reindexes them and invalidates search caches. Call after Edit/Write/apply_patch; `file_path` (aliases `file`, `files`; batch also `path`/`filePath`/`edits`). `_duplication_warnings` flags possible duplicate logic once per file. Mutates the index; idempotent.',
     {
       // Keep the advertised schema lean (total serialized schema budget);
-      // `collectRegisterEditPaths` still accepts path/filePath/edits and
-      // `batch` (which bypasses zod) can pass them.
+      // `collectRegisterEditPaths` still accepts path/filePath/edits, trims
+      // empty entries, and `batch` (which bypasses zod) can pass them.
       file_path: z.string().min(1).max(512).optional().describe('Relative path to the edited file'),
-      file: z.string().min(1).max(512).optional().describe('Alias for file_path'),
-      files: z.array(z.string().min(1).max(512)).optional().describe('Several edited files'),
+      file: z.string().optional().describe('Alias for file_path'),
+      files: z.array(z.string()).optional().describe('Several edited files'),
     },
     async (args) => {
       const filePaths = collectRegisterEditPaths(args as RegisterEditArgs);
