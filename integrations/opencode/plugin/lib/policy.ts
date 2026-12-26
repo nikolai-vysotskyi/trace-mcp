@@ -470,25 +470,47 @@ export function looksLikeRelationshipQuestion(prompt: string): boolean {
 const NO_CHANGE_RE =
   /(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'?t (change|modify|edit|touch)|no (code )?changes)/i;
 
-/** Imperative edit verbs (EN): task asks for a source change. */
-const EDIT_VERB_RE =
-  /(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)(?![a-zA-Z])/i;
+/** Edit verbs (EN): imperative context below decides whether they apply. */
+const EN_EDIT_VERB_SOURCE =
+  '(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|clamp)(?![a-zA-Z])';
 
-/** Imperative/infinitive edit verbs (RU) without matching common nouns. */
+/**
+ * Text that must precede an English edit verb: command start, sentence
+ * boundary, bullet/numbered item, `Target: verb ...` spec, or a politeness /
+ * request marker. Bare nouns in questions ("the patch verification") fail.
+ */
+const IMPERATIVE_CUE_RE =
+  /(?:^\s*|[.!?;\n]\s*|^\s*(?:[-*+]|\d+[.)])\s+|^\s*[\w.$/\\-]+(?:(?:::|\/|\.)[\w.$/\\-]+)*:\s+|\b(?:please|pls|kindly|also|then|now|just|let'?s|can you|could you|would you|will you|you should|we should|i need you to|i want you to|i'?d like you to|need to|needs to|want to|wants to|have to|has to|forget to|remember to|be sure to)[,\s]+)$/i;
+
+/** Russian imperative edit verbs only (no nouns or how-to infinitives). */
 const EDIT_VERB_RE_RU =
-  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|добавить|поправь|поправьте|поправить|исправь|исправьте|исправить|расширь|расширьте|расширить|обнови|обновите|обновить|создай|создайте|создать|реализуй|реализуйте|реализовать|удали|удалите|удалить|переименуй|переименуйте|переименовать|измени|измените|изменить|поменяй|поменяйте|поменять|замени|замените|заменить|внедри|внедрите|внедрить|настрой|настройте|настроить|почини|почините|починить|допиши|допишите|дописать|впиши|впишите|вписать)(?![а-яёА-ЯЁ])/i;
+  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|поправь|поправьте|исправь|исправьте|расширь|расширьте|обнови|обновите|создай|создайте|реализуй|реализуйте|удали|удалите|переименуй|переименуйте|измени|измените|поменяй|поменяйте|замени|замените|внедри|внедрите|настрой|настройте|почини|почините|допиши|допишите|впиши|впишите)(?![а-яёА-ЯЁ])/i;
+
+function hasEnglishEditVerb(prompt: string): boolean {
+  for (const m of prompt.matchAll(new RegExp(EN_EDIT_VERB_SOURCE, 'gi'))) {
+    const index = m.index ?? 0;
+    const before = prompt.slice(0, index);
+    const after = prompt.slice(index + m[0].length);
+    // Require an explicit object/continuation after the verb (not `create()`).
+    if (!/^[ \t]+\S/.test(after)) continue;
+    if (IMPERATIVE_CUE_RE.test(before)) return true;
+  }
+  return false;
+}
 
 /**
  * True when the user prompt asks for an edit (add/fix/update/...). A prompt
  * that explicitly says "don't change anything" wins, so a comprehension
- * question that happens to mention "change" stays a question. Verbs are
- * word-bounded (letters only) so nouns like "address", "prefix", "fixture",
- * "настройки" or "реализация" never flip a question to edit intent.
+ * question that happens to mention "change" stays a question. English verbs
+ * are letter-bounded and require imperative context; Russian matches only
+ * imperative forms, so nouns and how-to questions ("address", "prefix",
+ * "fixture", "the patch verification", "настройки", "как создать") stay
+ * comprehension.
  */
 export function looksLikeEditTask(prompt: string): boolean {
   const p = String(prompt ?? '');
   if (NO_CHANGE_RE.test(p)) return false;
-  return EDIT_VERB_RE.test(p) || EDIT_VERB_RE_RU.test(p);
+  return hasEnglishEditVerb(p) || EDIT_VERB_RE_RU.test(p);
 }
 
 /** Strip trailing `/` without a regex (avoids quadratic backtracking). */

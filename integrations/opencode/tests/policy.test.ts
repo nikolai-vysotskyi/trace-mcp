@@ -586,8 +586,41 @@ describe('looksLikeEditTask', () => {
       'which payment providers are supported',
       'где настройки подключения',
       'где реализация метода',
+      // Bare English verbs are not enough without imperative context.
+      'Which languages does trace-mcp support?',
+      'How does the patch verification work?',
+      'Where is the update pipeline defined?',
+      'What does create() do?',
+      'How does the app extend plugins?',
+      'Why does DiscountHelper clamp values?',
+      'Where does add get called?',
+      'Is add() called before update()?',
+      'How do I add a new source?',
+      'Note: how does the update pipeline work?',
+      // Russian how-to infinitives are questions too.
+      'как настроить подключение?',
+      'как создать миграцию?',
+      'как добавить новую роль?',
+      'как расширить гейт?',
     ]) {
       assert.equal(looksLikeEditTask(prompt), false, prompt);
+    }
+  });
+
+  it('still detects edit requests with imperative cues and task-spec prefixes', () => {
+    for (const prompt of [
+      'Please add a helper to LeadController',
+      'Can you update the lead access gate?',
+      'I need you to implement the admin branch',
+      'We should rename the constant',
+      'also add a feature test for the admin role',
+      '- fix the clamp in DiscountHelper',
+      '1. update the gate and add a test',
+      'DiscountHelper::calculateDiscountedPrice: clamp 0-100%, price >= 0',
+      'Target: extend the access gate with role=admin',
+      'How do I... update the gate to allow admins',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), true, prompt);
     }
   });
 
