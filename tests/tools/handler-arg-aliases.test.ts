@@ -258,6 +258,37 @@ describe('scan_security — scope:"changed" on a clean git worktree', () => {
     ).toBe(true);
     expect((dirtyData._warnings as string[] | undefined) ?? []).toEqual([]);
   });
+
+  it('explicit file aliases win over scope:"changed" (never unioned with git-changed files)', async () => {
+    // Two dirty files, but the caller named only one: the scan must not widen
+    // to the other changed file.
+    writeFileSync(
+      path.join(dir, 'src/other.ts'),
+      'function g(req: any) {\n  db.query(`SELECT * FROM v WHERE id = ${req.params.id}`);\n}\n',
+    );
+    writeFileSync(
+      path.join(dir, 'src/route.ts'),
+      'function h(req: any) {\n  db.query(`SELECT * FROM u WHERE id = ${req.params.id}`);\n}\n// touched\n',
+    );
+    store.insertFile('src/other.ts', 'typescript', 'h2', 100);
+
+    const viaFile = await handler({ scope: 'changed', file_path: 'src/route.ts' });
+    expect(viaFile.isError).toBeFalsy();
+    const fileData = parse(viaFile);
+    expect(fileData.files_scanned).toBe(1);
+    const fileFindings = fileData.findings as Array<{ rule_id: string; file: string }>;
+    expect(fileFindings.some((f) => f.file === 'src/route.ts')).toBe(true);
+    expect(fileFindings.some((f) => f.file === 'src/other.ts')).toBe(false);
+
+    // A `files` array alias likewise excludes the unnamed dirty file.
+    const viaFiles = await handler({ scope: 'changed', files: ['src/route.ts'] });
+    expect(viaFiles.isError).toBeFalsy();
+    expect(parse(viaFiles).files_scanned).toBe(1);
+
+    // Without aliases, scope:"changed" still scans every git-changed file.
+    const all = await handler({ scope: 'changed' });
+    expect(parse(all).files_scanned).toBe(2);
+  });
 });
 
 describe('check_quality_gates — no gates / scope advisory', () => {

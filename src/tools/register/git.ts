@@ -344,9 +344,14 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
       // the agent would attribute to its change.
       let changedScopeNoFiles = false;
       if (rawScope === 'changed') {
-        const changed = gitChangedFiles(projectRoot);
-        explicitFiles.push(...changed);
-        changedScopeNoFiles = changed.length === 0;
+        // Explicit file/path aliases win over the git change set, consistent
+        // with them bypassing a directory scope: only fall back to the
+        // changed files when the caller named none.
+        if (explicitFiles.length === 0) {
+          const changed = gitChangedFiles(projectRoot);
+          explicitFiles.push(...changed);
+          changedScopeNoFiles = changed.length === 0;
+        }
       } else if (rawScope && !scopeKeywords.has(rawScope)) {
         const scopeArg = args.scope!.trim();
         // `scope` is documented as a directory; only an existing non-directory
