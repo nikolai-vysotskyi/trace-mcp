@@ -62,6 +62,23 @@ export const DEFERRED_META_TOOLS: ReadonlySet<string> = new Set(
 );
 
 /**
+ * Session-scoped meta-tools whose answer depends on *this session's* surface,
+ * not the server's registry (ablation A1).
+ *
+ * The proxy answers both from the client session's filter on the daemon path
+ * (TRA-951 / TRA-402), so a shared full-surface server must not also make them
+ * batch-dispatchable against daemon-wide state: `batch` would return the
+ * daemon's registry and empty `deferred_tools`, or claim tools are loaded that
+ * the session filter still rejects. Kept out of the batch handler map on
+ * `serveFullSurface` servers; local servers (including a local `full` preset)
+ * keep them batch-reachable against their own correct state.
+ */
+export const SESSION_SCOPED_META_TOOLS: ReadonlySet<string> = new Set([
+  'get_preset_info',
+  'load_tools',
+]);
+
+/**
  * Preset name this session runs with: env beats config, default `minimal`.
  *
  * The default was `standard` (55 tools, ~64.6k serialized chars) until TRA-402

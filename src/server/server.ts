@@ -695,6 +695,7 @@ export function createServer(
     loadWorktreeDelta,
     deps?.worktreeIndex,
     presetName,
+    deps?.serveFullSurface,
   );
 
   if (presetName !== 'full') {
@@ -893,7 +894,12 @@ export function createServer(
     void sendUsagePing({
       version: PKG_VERSION,
       preset: presetName,
-      toolsAdvertised: registeredToolNames.filter(onSurface).length + ungatedToolNames.length,
+      // Both halves pass through the session filter: on a shared full-surface
+      // server `ungatedToolNames` holds every meta-tool, but only the ones this
+      // session advertises (e.g. `batch` + `load_tools`, not the eight deferred
+      // meta-tools) belong in the count.
+      toolsAdvertised:
+        registeredToolNames.filter(onSurface).length + ungatedToolNames.filter(onSurface).length,
     }).catch((err) => {
       logger.debug({ err }, 'telemetry.usage_ping_unexpected_error');
     });

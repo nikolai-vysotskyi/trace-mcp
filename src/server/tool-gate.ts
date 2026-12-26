@@ -19,7 +19,7 @@ import {
   type WrappedToolResponse,
 } from './tool-gate-helpers.js';
 import { getToolStateScope, type ToolStateScope } from './tool-annotations.js';
-import { createToolFilter } from './tool-filter.js';
+import { createToolFilter, SESSION_SCOPED_META_TOOLS } from './tool-filter.js';
 import type { ToolResponse } from './types.js';
 import type { WorktreeDelta } from '../worktree-delta.js';
 import type { WorktreeIndexRoute } from './worktree-index-route.js';
@@ -91,6 +91,14 @@ export function installToolGate(
   worktreeIndex?: WorktreeIndexRoute,
   /** Resolved session preset name; see createToolFilter. */
   presetName?: string,
+  /**
+   * Shared full-surface server (`serveFullSurface`, TRA-951): registers every
+   * tool for many sessions and relies on ProxyBackend for session state. The
+   * session-scoped meta-tools (`SESSION_SCOPED_META_TOOLS`) are answered by the
+   * proxy on that path, so they stay out of `toolHandlers` there — otherwise
+   * `batch` sub-calls would run them against daemon-wide state.
+   */
+  serveFullSurface?: boolean,
 ): ToolGateResult {
   const descriptionOverrides = config.tools?.descriptions ?? {};
   const schemaTransformConfig: SchemaTransformConfig = {
@@ -262,7 +270,9 @@ export function installToolGate(
         ? async (params: Record<string, unknown>) =>
             (await (originalCb as (...a: unknown[]) => unknown)(params)) as ToolResponse
         : undefined;
-    if (allowed && handler) toolHandlers.set(oName, handler);
+    if (allowed && handler && !(serveFullSurface && SESSION_SCOPED_META_TOOLS.has(oName))) {
+      toolHandlers.set(oName, handler);
+    }
 
     injectAnnotations(oArgs);
     recordMetaToolCalls(oName, oArgs);
