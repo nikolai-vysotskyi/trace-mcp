@@ -1215,7 +1215,10 @@ fn write_legacy_compat(env: &ClientEnv, legacy_path: &Path, current: &Path) -> s
             let body = legacy_compat_cmd_body(&current.to_string_lossy());
             fs::write(&tmp, body.as_bytes())?;
         } else {
+            #[cfg(unix)]
             std::os::unix::fs::symlink(current, &tmp)?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(current, &tmp)?;
         }
         fs::rename(&tmp, legacy_path)
     })();

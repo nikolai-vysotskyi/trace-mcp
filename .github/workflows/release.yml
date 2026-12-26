@@ -9,6 +9,10 @@ on:
         description: 'Force-publish this existing git tag (e.g. v1.38.0) when the normal release-please flow already created the tag but the publish job failed — or when a failed build left the release marked a prerelease because its assets were incomplete (TRA-566). Re-verifies the assets and returns it to stable.'
         required: false
         default: ''
+      rebuild_windows:
+        description: 'Rebuild and upload Windows assets from master while recovering an incomplete release with publish_tag'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -632,12 +636,13 @@ jobs:
       - name: Upload to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.publish_tag != '' && inputs.publish_tag || needs.release-please.outputs.tag_name }}
         run: |
           set -euo pipefail
           # TRA-1628: same retry rationale as the sbom job's upload step —
           # uploads.github.com 500s are transient, --clobber makes a rerun safe.
           for attempt in 1 2 3 4; do
-            if gh release upload "${{ needs.release-please.outputs.tag_name }}" \
+            if gh release upload "$TAG" \
               packages/app/release/*.zip \
               packages/app/release/*.zip.sha256 \
               packages/app/release/*.dmg \
@@ -663,7 +668,7 @@ jobs:
 
   build-app-win:
     needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    if: needs.release-please.outputs.release_created == 'true' || (github.event.inputs.publish_tag != '' && inputs.rebuild_windows)
     runs-on: windows-latest
     permissions:
       contents: write
@@ -672,7 +677,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ inputs.rebuild_windows && 'master' || needs.release-please.outputs.tag_name }}
+
+      - name: Verify recovery source version
+        if: inputs.rebuild_windows
+        shell: bash
+        env:
+          TAG: ${{ inputs.publish_tag }}
+        run: |
+          test "$(node -p "'v' + require('./package.json').version")" = "$TAG"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -776,6 +789,7 @@ jobs:
       - name: Upload to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.publish_tag != '' && inputs.publish_tag || needs.release-please.outputs.tag_name }}
         shell: bash
         run: |
           shopt -s nullglob
@@ -789,7 +803,7 @@ jobs:
           # uploads.github.com 500s are transient, --clobber makes a rerun safe.
           # This is the leg that actually died twice on 2026-09-17.
           for attempt in 1 2 3 4; do
-            if gh release upload "${{ needs.release-please.outputs.tag_name }}" \
+            if gh release upload "$TAG" \
               "${FILES[@]}" \
               "${SUMS[@]}" \
               packages/app/release/trace-mcp-win.intoto.jsonl \
