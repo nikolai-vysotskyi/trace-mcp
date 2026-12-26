@@ -133,6 +133,23 @@ describe('oneshot quality bar gating', () => {
       expect(prompt).not.toContain('reference fidelity including the default home/menu screen');
       expect(prompt).not.toContain(ONESHOT_QUALITY_BAR);
     }
+
+    for (const task of [
+      'create a responsive landing page that fits every device',
+      'build a landing page for a device management platform',
+      'write a docs page for the browser console library',
+      'create a phone number validation form',
+      'add a pagination pager page',
+      'build a mortgage calculator page',
+      'create a landing page for an android app',
+      'создайте страницу с описанием экрана приложения',
+      'подготовьте инструкцию по устройству и настройке',
+    ]) {
+      const prompt = buildOneshotSystemPrompt(pack('create', ['index.html'], task));
+      expect(prompt).not.toContain('Simulated screens and pixel art');
+      expect(prompt).not.toContain('own home or menu screen');
+      expect(prompt).not.toContain(ONESHOT_QUALITY_BAR);
+    }
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
