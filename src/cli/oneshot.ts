@@ -25,6 +25,7 @@ interface OneshotCliOptions {
   maxAttempts?: string;
   model?: string;
   baseUrl?: string;
+  via?: string;
   effort?: string;
   /** Commander maps `--no-apply` to `apply: false` (default true). */
   apply?: boolean;
@@ -103,6 +104,10 @@ export const oneshotCommand = new Command('oneshot')
     '--effort <level>',
     'reasoning_effort: low | medium | high | max (default: high for create+HTML, low otherwise)',
   )
+  .option(
+    '--via <cli>',
+    'Call the model through a logged-in CLI instead of an API: claude | codex (no API key)',
+  )
   .option('--no-apply', 'Verify only; do not apply the patch when checks pass')
   .option(
     '--no-consent-persist',
@@ -172,6 +177,15 @@ export const oneshotCommand = new Command('oneshot')
       return;
     }
 
+    if (opts.via !== undefined && opts.via !== 'claude' && opts.via !== 'codex') {
+      emit(
+        emptyOneshotFailure(`Invalid --via "${opts.via}": expected claude or codex`),
+        opts.json === true,
+      );
+      process.exitCode = 1;
+      return;
+    }
+
     const files = opts.files
       ? opts.files
           .split(',')
@@ -187,7 +201,7 @@ export const oneshotCommand = new Command('oneshot')
       tokenBudget: budget.value,
       maxAttempts: maxAttempts.value,
       model: opts.model,
-      baseUrl: opts.baseUrl,
+      baseUrl: opts.via ? `cli:${opts.via}` : opts.baseUrl,
       effort,
       noApply: opts.apply === false,
       noConsentPersist: opts.consentPersist === false,
