@@ -789,7 +789,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "trace-ai"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "trace-cli"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "clap",
  "jsonc-parser",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "trace-config"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "libc",
  "serde",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "trace-conformance"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "clap",
  "libc",
@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "trace-core"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "trace-daemon"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "libc",
  "regex",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "trace-index"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "criterion",
  "rayon",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "trace-mcp"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "criterion",
  "libc",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "trace-parse"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "criterion",
  "regex",
@@ -951,7 +951,7 @@ dependencies = [
 
 [[package]]
 name = "trace-store"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "criterion",
  "rusqlite",
@@ -963,14 +963,14 @@ dependencies = [
 
 [[package]]
 name = "trace-testkit"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "trace-token"
-version = "3.48.1"
+version = "4.0.0"
 dependencies = [
  "criterion",
 ]
