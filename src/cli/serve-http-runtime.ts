@@ -32,6 +32,7 @@ export {
   summarizeStallAlerts,
 } from '../daemon/unclean-stop.js';
 export { startHeapGuard } from '../daemon/heap-guard.js';
+export { startServeGcPolicy } from '../daemon/gc-policy.js';
 export {
   readDaemonReliabilityCounters,
   recordDaemonCleanStop,
