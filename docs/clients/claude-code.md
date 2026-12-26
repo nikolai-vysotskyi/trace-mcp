@@ -31,9 +31,9 @@ for measured comparison numbers see the
     wake-up block (project, "0 decisions", memory counters, tip) is gone.
   - `UserPromptSubmit` — decision-memory matches, the guard v2 signal for
     relationship questions ("who calls", "what breaks", "which tests"), and the
-    one-shot flow state: a soft pack budget (4000 when the prompt clearly
-    starts as a small edit / 8000 otherwise) and reset of the previous
-    prompt's latches. The edit-intent heuristic never gates tools.
+    one-shot flow state: a soft pack budget (4000 for a clear edit prompt,
+    8000 otherwise) and reset of the previous prompt's latches. The edit-intent
+    heuristic never gates tools.
   - `PreToolUse`
     (`Read|Grep|Glob|Bash|Agent|Task|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__…`)
     — routes native code exploration through the shared guard, protects
@@ -127,20 +127,25 @@ classifier. The defaults are now:
   `MultiEdit`/`NotebookEdit` under `.trace-mcp/`, and Bash blocks shell writes
   to `.trace-mcp/guard-mode` / `install-date`.
 - **One-shot pack flow (classification-independent).** `get_task_context(mode:"pack")`
-  gets the per-prompt soft `token_budget`: 4000 only when the prompt clearly
-  starts as a small edit (word-boundary edit verb at the start, no
-  test/feature word), 8000 otherwise; markdown is forced to JSON so the
-  response carries `packId`. There is no answer/edit pack kind: after a pack
-  is delivered the guard blocks every tool except `verify_patch` with one
-  unified note — "If the task is a question, answer now from the pack with no
-  further tool calls. If it needs code changes, call
+  gets the per-prompt soft `token_budget`: 4000 when the prompt is a clear edit
+  (no `NO_CHANGE` instruction and either it starts after an optional
+  please/polite prefix with an imperative edit verb, or it is a short
+  <=140-char non-question prompt containing an edit verb at word boundaries),
+  8000 otherwise; markdown is forced to JSON so the response carries
+  `packId`. The server's pack `mode` is deliberately ignored (it comes from
+  `classify_intent`, not an edit-request classifier). There is no answer/edit
+  pack kind: after a pack is delivered the guard blocks every tool except
+  `verify_patch` with one unified note — "If the task is a question, answer
+  now from the pack with no further tool calls. If it needs code changes, call
   `verify_patch({pack_id, patch, apply_on_pass:true})` now; no other tool
   calls." `verify_patch` stays allowed for both kinds, so an explanation
-  prompt (`explain how add and delete work`, `explain the create and update
-  flows`) is never locked out of a real edit and an edit prompt can still
-  answer from the pack. After `verify_patch` returns top-level `ok:true` +
-  `applied:true` (nested per-check `ok` values are ignored), only a corrective
-  `verify_patch` may run. A new user prompt resets the latches.
+  prompt (`explain how add and delete files work`, `explain the create and
+  update methods`, `explain the flow, fix the crash`) is budgeted as an answer
+  (8000) and never locked out of a real edit, while `fix the crash`,
+  `add tests for X` and `update the config` get 4000. After `verify_patch`
+  returns top-level `ok:true` + `applied:true` (nested per-check `ok` values
+  are ignored), only a corrective `verify_patch` may run. A new user prompt
+  resets the latches.
 
 ## Host permissions backstop (strict opt-in)
 

@@ -387,11 +387,16 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       const read = (name: string) =>
         fs.readFileSync(path.join(readsDir(sessionId), name), 'utf8').trim();
 
-      it('gives small edits that start with an edit verb the 4000 budget', () => {
+      it('gives an edit-intent prompt the 4000 budget (leading verb or short edit)', () => {
         for (const prompt of [
+          'fix the crash',
+          'add tests for X',
+          'update the config',
           'fix the clamp bug in DiscountHelper',
-          'fix the fixture setup',
           'fix the bug where the parser crashes',
+          'please fix the typo',
+          'can you add tests for the parser',
+          'I need you to update the config',
           'исправь баг в парсере',
         ]) {
           submit(prompt, sessionId);
@@ -400,31 +405,31 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         }
       });
 
-      it('keeps comprehension and non-leading-edit prompts at the default 8000 budget', () => {
+      it('defaults explanation, question and non-edit prompts to 8000', () => {
         for (const prompt of [
+          'explain how add and delete files work',
+          'explain the create and update methods',
+          'explain the flow, fix the crash',
           'what does add() do',
           'explain how the lead access gate works',
           'explain how add and delete work',
           'explain the create and update flows',
           'what do create, update, and delete do',
-          'explain how the update flow works',
           'explain the root cause and fix the bug',
-          'explain the flow, fix the crash',
           'explain the bug; add a regression test',
+          'can you explain how add works',
           'объясни, как исправить баг',
         ]) {
           submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('0');
           expect(read('.pack-budget'), prompt).toBe('8000');
         }
-        // The simple word-boundary verb match still flags edit intent (the
-        // budget stays the default 8000); there is no explain-lead gate.
-        submit('explain the root cause and fix the bug', sessionId);
-        expect(read('.edit-intent')).toBe('1');
-      });
-
-      it('gives test/feature edits the larger 8000 budget', () => {
-        submit('add a test for the new feature flag', sessionId);
-        expect(read('.edit-intent')).toBe('1');
+        // Short edit window is capped at 140 chars; longer non-leading text
+        // containing an edit verb stays at the default 8000.
+        const longPrompt = `${'context '.repeat(20)}fix the bug`;
+        expect(longPrompt.length).toBeGreaterThan(140);
+        submit(longPrompt, sessionId);
+        expect(read('.edit-intent')).toBe('0');
         expect(read('.pack-budget')).toBe('8000');
       });
 

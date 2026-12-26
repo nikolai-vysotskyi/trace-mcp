@@ -14,9 +14,10 @@ the one-shot task-pack hooks for Claude Code.
   projects to `strict`, and after `get_task_context(mode:"pack")` stops the
   model with one unified note (answer from the pack, or call `verify_patch`
   for edits — `verify_patch` always stays open). After `verify_patch` applies,
-  it stops again. `UserPromptSubmit` sets a soft pack budget (4000 only when
-  the prompt clearly starts as a small edit / 8000 otherwise); edit intent
-  never gates tools.
+  it stops again. `UserPromptSubmit` sets a soft pack budget: 4000 only for a
+  clear edit prompt (leading imperative edit verb, or a short <=140-char
+  non-question prompt with an edit verb at word boundaries), 8000 otherwise;
+  the pack's server-side `mode` is ignored. Edit intent never gates tools.
 - **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
   carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
   merges into Claude settings: code-extension and source-dir `Read` denies and

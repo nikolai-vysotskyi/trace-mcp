@@ -78,35 +78,42 @@ else
   rm -f "$UPS_READS_DIR/.nav-force" 2>/dev/null || true
 fi
 
-# ─── One-shot pack flow: edit intent + pack budget + latch reset ───
-# A new prompt is a new task: forget the previous pack/verify_patch latches so
-# the guard routes from scratch. Record whether this prompt asks for a change
-# (a small edit gets a 4000-token pack; comprehension and test/feature work get
-# 8000) — the PreToolUse guard rewrites get_task_context(mode:"pack") to it.
-# Edit intent only picks the SOFT pack budget: default 8000; 4000 when the
-# prompt clearly starts as a small edit. There is no answer/edit gate here —
-# the post-pack guard uses one unified note and always allows verify_patch.
+# ─── One-shot pack flow: edit intent + soft pack budget + latch reset ───
+# A new prompt is a new task: forget the previous pack/verify_patch latches.
+# Edit intent is ONLY a soft pack-budget hint (never a gate — the post-pack
+# guard uses one unified note and always allows verify_patch). Conservative
+# rule, no object/noun whitelist:
+#   editIntent = 1 iff no NO_CHANGE instruction AND the prompt either
+#     (a) starts (after an optional please/polite prefix, anchored ^) with an
+#         imperative edit verb, or
+#     (b) is a short (<=140 chars) non-question prompt (no "?", no leading
+#         question/explain cue) containing an edit verb at word boundaries.
+# Everything else defaults to editIntent = 0 / budget 8000.
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
   "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
 
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
-UPS_EDIT_VERB_EN='(^|[^[:alnum:]_])(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|create|creates|modify|modifies|change|changes|refactor|refactors|rename|renames|remove|removes|delete|deletes|patch|patches|introduce|introduces|wire|wires|extend|extends|support|supports)([^[:alnum:]_]|$)'
-UPS_EDIT_VERB_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш)'
-UPS_EDIT_START_RE='^[[:space:]]*(please[[:space:]]+)?(fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш)'
+UPS_EDIT_WORD_EN='(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|implemented|create|creates|created|modify|modifies|modified|change|changes|changed|refactor|refactors|refactored|rename|renames|renamed|remove|removes|removed|delete|deletes|deleted|patch|patches|patched|introduce|introduces|introduced|wire|wires|wired|extend|extends|extended|support|supports|supported|replace|replaces|replaced|make|makes|made|set|sets|ensure|ensures|ensured|move|moves|moved|return|returns|returned|allow|allows|allowed|enable|enables|enabled|disable|disables|disabled|extract|extracts|extracted|handle|handles|handled|drop|drops|dropped|register|registers|registered)'
+UPS_EDIT_WORD_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|сдела|установ|зада|обеспеч|перемест|верн|разреш|включ|отключ|извлеч|выдел|обработ|убер|зарегистр)'
+UPS_EDIT_START_RE="^[[:space:]]*((please|pls|kindly|can you|could you|would you|will you)[[:space:]]+)?${UPS_EDIT_WORD_EN}([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?${UPS_EDIT_WORD_RU}"
+UPS_EDIT_VERB_RE="(^|[^[:alnum:]_])${UPS_EDIT_WORD_EN}([^[:alnum:]_]|$)|${UPS_EDIT_WORD_RU}"
+UPS_QUESTION_LEAD_RE='^[[:space:]]*((please[[:space:]]+)?(explain|explains|describe|summari[sz]e|tell me|show me)|what|how|why|where|which|who|when|is|are|was|were|does|do|did|can|could|would|should|will)([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?(объясн|расскаж|опиши|поясни)|^[[:space:]]*(что|как|почему|где|какой|какие|кто|когда)([[:space:]]|$)'
 
 UPS_EDIT_INTENT=0
 if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
-  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_EN" \
-     || printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RU"; then
+  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_START_RE"; then
+    UPS_EDIT_INTENT=1
+  elif (( ${#PROMPT} <= 140 )) \
+       && ! printf '%s' "$PROMPT" | grep -qF '?' \
+       && ! printf '%s' "$PROMPT" | grep -qiE "$UPS_QUESTION_LEAD_RE" \
+       && printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE"; then
     UPS_EDIT_INTENT=1
   fi
 fi
 printf '%s\n' "$UPS_EDIT_INTENT" > "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
 
 UPS_PACK_BUDGET=8000
-if [[ "$UPS_EDIT_INTENT" == "1" ]] \
-   && printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_START_RE" \
-   && ! printf '%s' "$PROMPT" | grep -qiE '(тест|test|feature|специф)'; then
+if [[ "$UPS_EDIT_INTENT" == "1" ]]; then
   UPS_PACK_BUDGET=4000
 fi
 printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true

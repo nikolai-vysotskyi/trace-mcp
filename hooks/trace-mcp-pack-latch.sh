@@ -10,6 +10,10 @@
 #      the guard then blocks every non-verify_patch tool call with one unified
 #      note (answer from the pack, or call verify_patch for code changes) until
 #      verify passes or the next user prompt resets the latch.
+#      The pack response's `mode` (edit/create/understand) is deliberately
+#      ignored: the server derives it from classify_intent, which is not an
+#      edit-request classifier (e.g. "explain how add works" can classify as
+#      edit). Edit intent only picks the soft prompt budget (UserPromptSubmit).
 #   2. verify_patch returned ok:true AND applied:true. Record `.verify-applied`;
 #      the guard then blocks everything except a corrective verify_patch.
 #
