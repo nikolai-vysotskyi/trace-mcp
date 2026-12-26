@@ -277,7 +277,7 @@ BATCH_OUT="$(run_hook trace-mcp-guard.sh \
   '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__batch","tool_use_id":"call_6","tool_input":{"calls":[{"tool":"get_task_context","args":{"task":"fix it"}},{"tool":"verify_patch","args":{"pack_id":"abcdef1234567890","patch":{}}}]}}' \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
 assert_json "batch rewrites nested get_task_context and verify_patch args" "$BATCH_OUT" \
-  "d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['token_budget']==4000 and d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['calls'][1]['args']['apply_on_pass'] is True"
+  "d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['token_budget']==4000 and d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['output_format']=='json' and d['hookSpecificOutput']['updatedInput']['calls'][1]['args']['apply_on_pass'] is True"
 CONTEXT_OUT="$(run_hook trace-mcp-guard.sh \
   '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_7","tool_input":{"task":"x","mode":"context","token_budget":2000}}' \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
@@ -286,6 +286,11 @@ if [[ -z "$CONTEXT_OUT" ]]; then
 else
   bad "explicit mode=context get_task_context should be untouched (got: ${CONTEXT_OUT:0:200})"
 fi
+MD_FMT_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_7b","tool_input":{"task":"fix it","output_format":"markdown"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "get_task_context output_format=markdown is rewritten to json (packId must reach the agent)" "$MD_FMT_OUT" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['output_format']=='json'"
 
 # 3c4. PostToolUse pack delivery → post-pack stop gate; verify_patch applied → stop latch
 run_hook trace-mcp-post-tool.sh \

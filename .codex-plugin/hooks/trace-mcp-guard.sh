@@ -1303,11 +1303,14 @@ if (( IS_TRACE_MCP == 1 )); then
   # per-prompt pack budget: 4000 for small single-file edits, 8000 otherwise
   # (from UserPromptSubmit). mode defaults to "pack" so the call produces a
   # pack_id the verify_patch flow can use; an explicit mode:"context" is left
-  # untouched. verify_patch calls default apply_on_pass to true.
+  # untouched. output_format is forced to json: the pack markdown view omits
+  # packId, so a markdown pack could not be handed to verify_patch (the pack
+  # rewrite always returns the structured JSON pack carrying packId).
+  # verify_patch calls default apply_on_pass to true.
   REWRITE=$(printf '%s' "$INPUT" | jq -c --argjson b "$PACK_BUDGET" '
     def repack($a):
       if (($a | type) == "object") and (($a.mode // "") != "context")
-      then ($a + { mode: "pack", token_budget: $b }) | del(.max_tokens)
+      then ($a + { mode: "pack", token_budget: $b, output_format: "json" }) | del(.max_tokens)
       else $a end;
     def defapply($a):
       if (($a | type) == "object") and ($a.apply_on_pass == null)
