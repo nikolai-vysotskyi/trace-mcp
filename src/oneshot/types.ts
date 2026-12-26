@@ -38,7 +38,7 @@ export interface OneshotResult {
   error?: string;
 }
 
-export type OneshotEffort = 'low' | 'high' | 'max';
+export type OneshotEffort = 'low' | 'medium' | 'high' | 'max';
 
 /** `patch` (default): JSON patch -> verify_patch; `answer`: one plain-text answer from the pack. */
 export type OneshotMode = 'patch' | 'answer';
@@ -60,7 +60,7 @@ export interface RunOneshotOptions {
   model?: string;
   /** OpenAI-compatible base URL (default: TRACE_MCP_ONESHOT_BASE_URL or OpenCode inference). */
   baseUrl?: string;
-  /** reasoning_effort sent to the model (default: `low`). */
+  /** reasoning_effort sent to the model (default: `high` for create+HTML, else `low`). */
   effort?: OneshotEffort | string;
   /** When true, verify only: pass `apply_on_pass: false` to verify_patch. */
   noApply?: boolean;

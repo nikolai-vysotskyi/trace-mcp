@@ -99,7 +99,10 @@ export const oneshotCommand = new Command('oneshot')
     '--base-url <url>',
     'OpenAI-compatible base URL (default: TRACE_MCP_ONESHOT_BASE_URL or OpenCode inference)',
   )
-  .option('--effort <level>', 'reasoning_effort: low | high | max (default: low)')
+  .option(
+    '--effort <level>',
+    'reasoning_effort: low | medium | high | max (default: high for create+HTML, low otherwise)',
+  )
   .option('--no-apply', 'Verify only; do not apply the patch when checks pass')
   .option(
     '--no-consent-persist',
@@ -138,14 +141,25 @@ export const oneshotCommand = new Command('oneshot')
       return;
     }
 
-    const effort = (opts.effort ?? 'low').trim().toLowerCase();
-    if (effort !== 'low' && effort !== 'high' && effort !== 'max') {
-      emit(
-        emptyOneshotFailure(`Invalid --effort "${opts.effort}": expected low, high, or max`),
-        opts.json === true,
-      );
-      process.exitCode = 1;
-      return;
+    const rawEffort = opts.effort === undefined ? undefined : opts.effort.trim().toLowerCase();
+    let effort: OneshotEffort | undefined;
+    if (rawEffort !== undefined) {
+      if (
+        rawEffort !== 'low' &&
+        rawEffort !== 'medium' &&
+        rawEffort !== 'high' &&
+        rawEffort !== 'max'
+      ) {
+        emit(
+          emptyOneshotFailure(
+            `Invalid --effort "${opts.effort}": expected low, medium, high, or max`,
+          ),
+          opts.json === true,
+        );
+        process.exitCode = 1;
+        return;
+      }
+      effort = rawEffort;
     }
 
     const mode = (opts.mode ?? 'patch').trim().toLowerCase();
@@ -174,7 +188,7 @@ export const oneshotCommand = new Command('oneshot')
       maxAttempts: maxAttempts.value,
       model: opts.model,
       baseUrl: opts.baseUrl,
-      effort: effort as OneshotEffort,
+      effort,
       noApply: opts.apply === false,
       noConsentPersist: opts.consentPersist === false,
       noAutoKey: opts.autoKey === false,

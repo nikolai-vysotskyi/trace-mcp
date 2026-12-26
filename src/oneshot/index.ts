@@ -8,6 +8,7 @@ export {
   DEFAULT_ONESHOT_TIMEOUT_MS,
   emptyOneshotFailure,
   formatOneshotHuman,
+  resolveOneshotEffort,
   resolveOneshotTimeoutMs,
   runOneshot,
 } from './runner.js';

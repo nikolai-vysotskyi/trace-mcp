@@ -6296,7 +6296,7 @@ Flags:
 | `--max-attempts <n>` | Max verify attempts (default: `pack.maxAttempts`) |
 | `--model <id>` | Model id (default: `TRACE_MCP_ONESHOT_MODEL` or `deepseek-v4.1-flash`) |
 | `--base-url <url>` | OpenAI-compatible base URL (default: `TRACE_MCP_ONESHOT_BASE_URL` or `https://opencode.ai/inference/go/openai/v1`) |
-| `--effort <low\|high\|max>` | `reasoning_effort` sent to the model (default: `low`) |
+| `--effort <low\|medium\|high\|max>` | `reasoning_effort` sent to the model (default: `high` for create+HTML packs, `low` otherwise) |
 | `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
 | `--no-consent-persist` | Auto-approve a remote endpoint for this run without writing the consent grant |
 | `--no-auto-key` | Disable read-only OpenCode credential discovery for `opencode.ai` base URLs |
@@ -8141,7 +8141,7 @@ trace-mcp oneshot --task "How does Lead access control work?" \
 trace-mcp oneshot --task "..." --root ./repo --budget 8000 --max-attempts 3 --json
 ```
 
-Credentials are read from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--api-key-env <NAME>` selects another variable. Options include `--mode patch|answer`, `--files <csv>`, `--budget <n>`, `--max-attempts <n>` (default: pack max attempts), `--model <id>`, `--base-url <url>`, `--effort low|high|max`, `--no-apply` and `--json`.
+Credentials are read from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--api-key-env <NAME>` selects another variable. Options include `--mode patch|answer`, `--files <csv>`, `--budget <n>`, `--max-attempts <n>` (default: pack max attempts), `--model <id>`, `--base-url <url>`, `--effort low|medium|high|max` (default: `high` for create+HTML asks, `low` otherwise), `--no-apply` and `--json`.
 
 ### Run isolation and recorded run identifiers
 
