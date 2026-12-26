@@ -257,6 +257,28 @@ export function upsertCodexHookTrust(configPath: string, hooks: CodexHookInfo[])
   };
 }
 
+interface CodexSpawnSpec {
+  command: string;
+  args: string[];
+  shell?: boolean;
+}
+
+/**
+ * Launch spec for the `codex` CLI. A `.js`/`.mjs`/`.cjs` entry point is run
+ * with the current Node binary (Windows cannot CreateProcess it directly),
+ * and Windows batch shims (`codex.cmd` from npm) need `shell: true`.
+ */
+function resolveCodexSpawn(bin: string, args: string[]): CodexSpawnSpec {
+  if (/\.[cm]?js$/i.test(bin)) {
+    return { command: process.execPath, args: [bin, ...args] };
+  }
+  if (process.platform === 'win32') {
+    const quoted = bin.includes(' ') && !bin.startsWith('"') ? `"${bin}"` : bin;
+    return { command: [quoted, ...args].join(' '), args: [], shell: true };
+  }
+  return { command: bin, args };
+}
+
 /**
  * Ask `codex app-server` for `hooks/list` and return the hook metadata.
  * Resolves `[]` on any failure/timeout — never throws.
@@ -287,9 +309,11 @@ export function fetchCodexHooks(
     const timer = setTimeout(() => finish(parseCodexHooksList(out)), timeoutMs);
     timer.unref?.();
     try {
-      child = spawn(bin, ['app-server'], {
+      const invocation = resolveCodexSpawn(bin, ['app-server']);
+      child = spawn(invocation.command, invocation.args, {
         env: { ...process.env, CODEX_HOME: codexHome },
         stdio: ['pipe', 'pipe', 'ignore'],
+        shell: invocation.shell ?? false,
       });
     } catch {
       finish([]);

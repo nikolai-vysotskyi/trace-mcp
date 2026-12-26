@@ -22,15 +22,25 @@ trap 'rm -rf "$TMP"' EXIT
 
 PASS=0
 FAIL=0
-ok()  { printf 'ok   - %s\n' "$1"; PASS=$((PASS + 1)); }
-bad() { printf 'FAIL - %s\n' "$1" >&2; FAIL=$((FAIL + 1)); }
+ok()   { printf 'ok   - %s\n' "$1"; PASS=$((PASS + 1)); }
+bad()  { printf 'FAIL - %s\n' "$1" >&2; FAIL=$((FAIL + 1)); }
+skip() { printf 'skip - %s\n' "$1"; }
 
 need() {
   if command -v "$1" >/dev/null 2>&1; then ok "dependency available: $1"; else bad "missing dependency: $1"; fi
 }
 need bash
-need jq
 need python3
+# The hooks themselves parse JSON with jq. Git Bash on Windows does not ship
+# it, so the hook-execution contracts below are skipped there with a notice
+# instead of failing the whole validator.
+HAVE_JQ=0
+if command -v jq >/dev/null 2>&1; then
+  ok "dependency available: jq"
+  HAVE_JQ=1
+else
+  skip "dependency unavailable: jq (hook execution contracts skipped)"
+fi
 
 # ─── 1. Shell syntax ──────────────────────────────────────────────
 for script in "$HOOKS"/*.sh; do
@@ -115,7 +125,7 @@ if isinstance(hooks_json, dict) and isinstance(hooks_json.get("hooks"), dict):
                     target = hooks_dir / pathlib.PurePosixPath(rel)
                     try:
                         resolved = (root / rel).resolve()
-                        check(resolved.is_file() and str(resolved).startswith(str(root.resolve()) + "/"),
+                        check(resolved.is_file() and root.resolve() in resolved.parents,
                               f"{where} script exists inside plugin root: {rel}")
                     except Exception as e:
                         errors.append(f"{where} script resolution failed: {e}")
@@ -174,7 +184,16 @@ PY
 then ok "manifest/schema assertions"; else bad "manifest/schema assertions"; fi
 
 # ─── 3. Hook execution contracts ──────────────────────────────────
-hash_of() { printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
+if (( HAVE_JQ == 0 )); then
+  skip "hook execution contracts (jq not installed; hooks exit/skip without it)"
+else
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -c1-12
+  else
+    printf '%s' "$1" | shasum -a 256 | cut -c1-12
+  fi
+}
 
 # Isolated project + state; never touch the user's ~/.trace or ~/.trace-mcp.
 PROJECT="$TMP/project"
@@ -469,6 +488,7 @@ if [[ ! -d "$TMPHOME/trace-mcp-reads-s4" ]]; then
   ok "SessionEnd removes per-session guard state"
 else
   bad "SessionEnd removes per-session guard state"
+fi
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
