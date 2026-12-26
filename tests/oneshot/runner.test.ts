@@ -153,7 +153,8 @@ describe('oneshot runner — create mode', () => {
     expect(request.url).toBe('/v1/chat/completions');
     expect(request.headers.authorization).toBe('Bearer test-secret-key');
     expect(request.body.model).toBe('mock-model');
-    expect(request.body.reasoning_effort).toBe('low');
+    // Greenfield create+HTML default effort is high (explicit --effort would override).
+    expect(request.body.reasoning_effort).toBe('high');
     expect('tools' in request.body).toBe(false);
     expect('tool_choice' in request.body).toBe(false);
     const messages = request.body.messages as Array<{ role: string; content: string }>;
@@ -417,6 +418,72 @@ describe('oneshot runner — create mode', () => {
     expect(server.requests[0]?.body.reasoning_effort).toBe('high');
     expect(fs.readFileSync(path.join(root, 'lib/main.js'), 'utf8')).toBe('console.log(1);\n');
   });
+
+  it('keeps an explicit low effort override on create+HTML packs', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer({ content: chatContent(VALID_CREATE_PATCH) });
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      effort: 'low',
+      noApply: true,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.body.reasoning_effort).toBe('low');
+  });
+
+  it('accepts medium effort and maps it to reasoning_effort', async () => {
+    const source = 'const answer = 41;\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer({
+      content: chatContent({
+        edits: [{ file: 'app.js', old: 'const answer = 41;', new: 'const answer = 42;' }],
+      }),
+    });
+
+    const result = await runOneshot({
+      task: 'fix the bug in app.js where the answer is wrong',
+      root,
+      effort: 'medium',
+      noApply: true,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(true);
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.body.reasoning_effort).toBe('medium');
+  });
+
+  it('rejects an unknown effort before any model call', async () => {
+    const root = repo();
+    seedIndex(root, []);
+
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      effort: 'turbo',
+      model: 'mock-model',
+      baseUrl: 'http://127.0.0.1:1/v1',
+      env: {},
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(0);
+    expect(result.error).toContain('Invalid effort "turbo"');
+    expect(result.error).toContain('expected low, medium, high, or max');
+  });
 });
 
 describe('oneshot runner — invalid JSON repair', () => {
@@ -563,6 +630,8 @@ describe('oneshot runner — edit mode and errors', () => {
     ).find((m) => m.role === 'system')?.content;
     expect(system).toBeTruthy();
     expect(system).not.toContain(ONESHOT_QUALITY_BAR);
+    // Edit asks keep the cheaper low default.
+    expect(server.requests[0]?.body.reasoning_effort).toBe('low');
   });
 
   it('fails cleanly before any model call when no API key env var is set', async () => {
@@ -774,6 +843,8 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(result.error).toContain('truncated');
     expect(result.error).toContain('finish_reason');
     expect(server.requests).toHaveLength(1);
+    // Answer mode keeps low even when the task text looks like a create ask.
+    expect(server.requests[0]?.body.reasoning_effort).toBe('low');
   });
 
   it('returns an error for an unindexed root without auto-indexing or calling the model', async () => {
