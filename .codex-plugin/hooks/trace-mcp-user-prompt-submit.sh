@@ -75,12 +75,13 @@ fi
 # ─── Edit-intent + pack budget + per-prompt stop state ─────────────
 # A new user prompt is a new task: clear the previous prompt's pack ->
 # verify_patch latch and recompute what this prompt asks for. The PreToolUse
-# guard reads .pack-done/.verify-applied for the post-pack stop and
-# .pack-budget for the get_task_context rewrite. (.pack-kind is no longer
+# guard reads .pack-done/.verify-applied/.pack-recovery for the post-pack stop
+# and .pack-budget for the get_task_context rewrite. (.pack-kind is no longer
 # written: the post-pack gate is classification-independent and always allows
 # verify_patch; the rm below only clears a stale file from older versions.)
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
-      "$UPS_READS_DIR/.verify-applied" "$UPS_READS_DIR/.pack-pending" 2>/dev/null || true
+      "$UPS_READS_DIR/.verify-applied" "$UPS_READS_DIR/.pack-pending" \
+      "$UPS_READS_DIR/.pack-recovery" 2>/dev/null || true
 
 # One line for start/length matching (newlines become spaces).
 UPS_PROMPT_FLAT=$(printf '%s' "$PROMPT" | tr '\r\n' '  ')

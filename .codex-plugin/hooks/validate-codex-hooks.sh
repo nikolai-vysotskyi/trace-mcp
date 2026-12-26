@@ -211,6 +211,18 @@ assert_json() {
   fi
 }
 
+# Arm a fresh prompt + delivered structured pack for a session (shared by the
+# bounded-recovery checks below).
+arm_pack() {
+  local sid="$1" pack_id="$2"
+  run_hook trace-mcp-user-prompt-submit.sh \
+    '{"session_id":"'"$sid"'","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"fix the off-by-one bug in src/app.ts"}' \
+    "$PROJECT" >/dev/null
+  run_hook trace-mcp-post-tool.sh \
+    '{"session_id":"'"$sid"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":{"packId":"'"$pack_id"'","task":"fix src/app.ts","mode":"edit","files":[]}}' \
+    "$PROJECT"
+}
+
 # 3a. SessionStart guidance (static, no CLI needed)
 SS_OUT="$(run_hook trace-mcp-session-start.sh '{"session_id":"s1","hook_event_name":"SessionStart","cwd":"/tmp","source":"startup"}' "$PROJECT")"
 assert_json "SessionStart emits valid additionalContext JSON" "$SS_OUT" \
@@ -330,6 +342,7 @@ run_hook trace-mcp-user-prompt-submit.sh \
   "$PROJECT" >/dev/null
 if [[ ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s5/.verify-applied" \
       && ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-kind" \
+      && ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-recovery" \
       && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-budget" 2>/dev/null)" == "8000" ]]; then
   ok "new prompt clears pack/verify latches and restores the 8000 budget"
 else
@@ -409,6 +422,141 @@ if [[ -f "$TMPHOME/trace-mcp-reads-s7/.verify-applied" ]]; then
   ok "PostToolUse latches only an actually applied verify_patch (ok:true, applied:true)"
 else
   bad "PostToolUse should latch verify_patch ok:true + applied:true"
+fi
+
+# 3c7. Bounded post-pack recovery: while .pack-done is armed (and
+# .verify-applied is not) the guard allows ONE search-class call and ONE
+# get_task_context re-pack (args preserved, budget rewrite still applies), then
+# denies extra calls with the unified note; a new pack delivery resets the
+# search allowance; a failed/not-applied verify_patch re-opens both; native
+# apply_patch is never relaxed; ok:true+applied:true keeps the post-apply latch.
+REC_SID="s11"
+arm_pack "$REC_SID" "aaaabbbbccccdddd"
+if [[ -f "$TMPHOME/trace-mcp-reads-$REC_SID/.pack-done" ]]; then
+  ok "recovery fixture: delivered pack arms .pack-done"
+else
+  bad "recovery fixture: delivered pack should arm .pack-done"
+fi
+
+# Native apply_patch stays denied after a pack (post-pack stop wins).
+REC_AP="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"apply_patch","tool_use_id":"call_r0","tool_input":{"command":"*** Begin Patch\n*** Update File: src/app.ts\n@@\n-export const x = 1\n+export const x = 2\n*** End Patch"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack recovery never relaxes native apply_patch (still denied)" "$REC_AP" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason']"
+
+# (a) first search-class call allowed, the second denied with the unified note.
+REC_SEARCH1="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search","tool_use_id":"call_r1","tool_input":{"query":"LeadController"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ "$REC_SEARCH1" != *'"permissionDecision":"deny"'* ]]; then
+  ok "post-pack recovery allows the first search-class call after a pack"
+else
+  bad "post-pack recovery allows the first search-class call after a pack (got: ${REC_SEARCH1:0:200})"
+fi
+REC_SEARCH2="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search","tool_use_id":"call_r2","tool_input":{"query":"routes/api.php"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack recovery denies the second search with the unified note" "$REC_SEARCH2" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason'] and 'call ONE verify_patch' in d['hookSpecificOutput']['permissionDecisionReason'] and 'corrective call' in d['hookSpecificOutput']['permissionDecisionReason']"
+
+# (b) one get_task_context re-pack allowed (rewritten, args preserved); the
+# second is denied; a new pack delivery resets the search allowance but keeps
+# the one re-pack allowance spent.
+REC_REPACK="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_r3","tool_input":{"task":"fix the off-by-one bug in src/app.ts","files":["src/app.ts"]}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack recovery allows one get_task_context re-pack with args preserved and budget rewrite" "$REC_REPACK" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['token_budget']==4000 and d['hookSpecificOutput']['updatedInput']['output_format']=='json' and d['hookSpecificOutput']['updatedInput']['task']=='fix the off-by-one bug in src/app.ts' and d['hookSpecificOutput']['updatedInput']['files']==['src/app.ts']"
+REC_REPACK2="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_r4","tool_input":{"task":"fix it again"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack recovery denies a second get_task_context re-pack" "$REC_REPACK2" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason']"
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":{"packId":"bbbbccccddddeeee","task":"fix src/app.ts","mode":"edit","files":["src/app.ts"]}}' \
+  "$PROJECT"
+REC_SEARCH3="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_symbol","tool_use_id":"call_r5","tool_input":{"name":"LeadController"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ "$REC_SEARCH3" != *'"permissionDecision":"deny"'* ]]; then
+  ok "new pack delivery resets the post-pack search allowance (get_symbol allowed)"
+else
+  bad "new pack delivery resets the post-pack search allowance (got: ${REC_SEARCH3:0:200})"
+fi
+REC_REPACK3="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_r6","tool_input":{"task":"third attempt"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "new pack delivery keeps the one re-pack allowance spent" "$REC_REPACK3" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason']"
+
+# (c1) verify_patch ok:false (not applied) re-opens the recovery allowance and
+# never latches .verify-applied; .pack-done stays armed.
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_input":{},"tool_response":{"ok":false,"packId":"bbbbccccddddeeee","attempt":1,"maxAttempts":3,"applied":false,"next":"fix","error":"path not allowed: index.html"}}' \
+  "$PROJECT"
+if [[ ! -f "$TMPHOME/trace-mcp-reads-$REC_SID/.pack-recovery" && ! -f "$TMPHOME/trace-mcp-reads-$REC_SID/.verify-applied" \
+      && -f "$TMPHOME/trace-mcp-reads-$REC_SID/.pack-done" ]]; then
+  ok "failed verify_patch re-opens recovery (.pack-recovery cleared, no .verify-applied, .pack-done stays)"
+else
+  bad "failed verify_patch must clear .pack-recovery, keep .pack-done and never arm .verify-applied"
+fi
+REC_SEARCH4="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_outline","tool_use_id":"call_r7","tool_input":{"path":"routes/api.php"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ "$REC_SEARCH4" != *'"permissionDecision":"deny"'* ]]; then
+  ok "search-class recovery is allowed again after a failed verify_patch (get_outline)"
+else
+  bad "search-class recovery should be allowed again after a failed verify_patch (got: ${REC_SEARCH4:0:200})"
+fi
+REC_REPACK4="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_r8","tool_input":{"task":"include LeadController.php and routes/api.php"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "get_task_context re-pack is allowed again after a failed verify_patch" "$REC_REPACK4" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['token_budget']==4000"
+
+# (c2) a failed verify_patch inside a batch also re-opens recovery.
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__batch","tool_input":{},"tool_response":{"batch_results":[{"tool":"verify_patch","result":{"ok":false,"packId":"bbbbccccddddeeee","applied":false,"next":"fix"}}],"total":1}}' \
+  "$PROJECT"
+if [[ ! -f "$TMPHOME/trace-mcp-reads-$REC_SID/.pack-recovery" && ! -f "$TMPHOME/trace-mcp-reads-$REC_SID/.verify-applied" ]]; then
+  ok "failed verify_patch inside a batch re-opens recovery"
+else
+  bad "failed verify_patch inside a batch should clear .pack-recovery and not latch"
+fi
+
+# (c3) ok:true + applied:true latches .verify-applied; recovery tools are then
+# denied by the post-apply latch.
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_input":{},"tool_response":{"ok":true,"applied":true,"packId":"bbbbccccddddeeee","next":"done"}}' \
+  "$PROJECT"
+REC_AFTER="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$REC_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search","tool_use_id":"call_r9","tool_input":{"query":"x"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-apply latch still denies recovery calls after verify_patch ok:true" "$REC_AFTER" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'already applied' in d['hookSpecificOutput']['permissionDecisionReason']"
+
+# (c4) ok:true WITHOUT applied:true is "not applied" → re-opens recovery, no latch.
+NOTAPP_SID="s12"
+arm_pack "$NOTAPP_SID" "ccccddddeeeeffff"
+run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$NOTAPP_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search","tool_use_id":"call_n1","tool_input":{"query":"x"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1 >/dev/null
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"'"$NOTAPP_SID"'","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_input":{},"tool_response":{"ok":true,"applied":false,"packId":"ccccddddeeeeffff","next":"fix"}}' \
+  "$PROJECT"
+if [[ ! -f "$TMPHOME/trace-mcp-reads-$NOTAPP_SID/.pack-recovery" && ! -f "$TMPHOME/trace-mcp-reads-$NOTAPP_SID/.verify-applied" ]]; then
+  ok "verify_patch ok:true without applied:true counts as not applied (re-opens recovery, no latch)"
+else
+  bad "verify_patch ok:true with applied:false must re-open recovery and not latch"
+fi
+NOTAPP_SEARCH="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"'"$NOTAPP_SID"'","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search_text","tool_use_id":"call_n2","tool_input":{"query":"x"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ "$NOTAPP_SEARCH" != *'"permissionDecision":"deny"'* ]]; then
+  ok "search_text recovery is allowed again after a not-applied verify_patch"
+else
+  bad "search_text recovery should be allowed again after a not-applied verify_patch (got: ${NOTAPP_SEARCH:0:200})"
 fi
 
 # 3c6. Edit intent only picks the SOFT pack budget (4000 vs 8000): the
