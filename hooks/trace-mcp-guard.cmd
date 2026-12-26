@@ -615,6 +615,8 @@ goto :eof
 :pack_recovery
 REM Two corrective reads per pack, parity with trace-mcp-guard.sh.
 REM Native reads skip the secret rules: allow one named code file only.
+REM shortcut: no directory Grep here (the .sh narrows its glob); add the
+REM same rewrite if Windows runs show denials.
 set "PR_NATIVE="
 for %%t in (Read Grep) do if /i "%TOOL_NAME%"=="%%t" set "PR_NATIVE=1"
 if defined PR_NATIVE powershell -NoProfile -Command "$t = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input; $p = [string]$t.file_path; if (-not $p) { $p = [string]$t.path }; if ($p -cnotmatch '\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro)$') { exit 1 }; $i = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; if ($i -and ($i.PSIsContainer -or $i.LinkType)) { exit 1 }" >nul 2>&1

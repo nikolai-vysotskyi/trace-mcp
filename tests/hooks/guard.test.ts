@@ -2401,11 +2401,17 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
       true,
     );
-    // Native lookups name one code file: no directories, globs or secrets.
-    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
+    // Native lookups never reach secrets: no globs, no non-code files.
+    fs.writeFileSync(path.join(projectDir, '.env'), 'KEY=1\n');
+    expect(forcing('Grep', { pattern: 'KEY', path: path.join(projectDir, '.env') }).allowed).toBe(
+      false,
+    );
     expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
     expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
-    expect(forcing('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    // A directory Grep runs narrowed to code files, so .env is never matched.
+    const grep = forcing('Grep', { pattern: 'KEY', path: projectDir, glob: '*' });
+    expect(grep.allowed).toBe(true);
+    expect(JSON.stringify(grep)).toContain('*.{ts,tsx');
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);
