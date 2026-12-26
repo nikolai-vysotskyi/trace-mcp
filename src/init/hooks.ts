@@ -183,27 +183,30 @@ export const CLAUDE_SOURCE_DIRS: readonly string[] = [
 ];
 
 /**
- * The static host-layer backstop for Claude Code (verified in 2.1.358):
+ * The static host-layer backstop for Claude Code (verified in 2.1.358). It is
+ * **opt-in strict only** (`installGuardHook({ enforce: 'strict' })`, i.e.
+ * `setup-hooks --strict`): host denies ignore GUARD_MODE/TraceMCP_ENFORCE, so
+ * a default install must not hard-block users who choose coach/off/advisory.
  *
  *   - Read glob rules for code extensions and source trees — code files and
  *     source trees can only be read through trace-mcp; docs/config stay
  *     readable;
- *   - `Bash(cat:*)` / `Bash(grep:*)` / `Bash(rg:*)` / `Bash(find:*)` — the
- *     shell shapes the guard's classifier blocks anyway, enforced by the host
- *     even if the hook fails or is skipped;
  *   - Edit/Write glob rules for the .trace-mcp state dir — the guard state
  *     (`guard-mode`) is not agent-writable.
  *
+ * No static `Bash(cat|grep|rg|find:*)` denies: they are path-unaware and
+ * would block documented non-code reads (`cat package.json`,
+ * `grep docs/`, `find . -name "*.md"`). The Bash layer stays the guard hook,
+ * which classifies the command and honours the mode.
+ *
  * Rule syntax is the verified `Tool(specifier)` form; the `Read(file_path=...)`
- * key=value form is inert in 2.1.358. Note that a Read deny short-circuits the
- * PreToolUse hook for that Read (the model sees the bare permission message);
- * Bash denies still run the hook first.
+ * key=value form is inert in 2.1.358. A Read deny short-circuits the
+ * PreToolUse hook for that Read (the model sees the bare permission message).
  */
 export function buildClaudeGuardDenyRules(): string[] {
   const rules: string[] = [];
   for (const ext of CLAUDE_CODE_EXTENSIONS) rules.push(`Read(**/*.${ext})`);
   for (const dir of CLAUDE_SOURCE_DIRS) rules.push(`Read(**/${dir}/**)`);
-  rules.push('Bash(cat:*)', 'Bash(grep:*)', 'Bash(rg:*)', 'Bash(find:*)');
   rules.push('Edit(**/.trace-mcp/**)', 'Write(**/.trace-mcp/**)');
   return rules;
 }
@@ -211,12 +214,12 @@ export function buildClaudeGuardDenyRules(): string[] {
 /**
  * Merge `permissions.deny` rules into a settings object, keeping every
  * existing permission (allow/ask/defaultMode/other deny rules) intact.
- * Returns true when the object changed.
+ * Returns the rules that were actually added (empty → nothing changed).
  */
 export function mergeClaudePermissionDeny(
   settings: Record<string, unknown>,
   rules: readonly string[],
-): boolean {
+): string[] {
   const current = settings.permissions;
   const perms: Record<string, unknown> =
     current && typeof current === 'object' && !Array.isArray(current)
@@ -226,33 +229,80 @@ export function mergeClaudePermissionDeny(
   const existing = existingRaw.filter((r): r is string => typeof r === 'string');
   const have = new Set(existing);
   const added = rules.filter((r) => !have.has(r));
-  if (added.length === 0 && existing.length === existingRaw.length) return false;
+  if (added.length === 0 && existing.length === existingRaw.length) return [];
   perms.deny = [...existing, ...added];
   settings.permissions = perms;
-  return added.length > 0;
+  return added;
 }
 
 /**
- * Remove our `permissions.deny` rules from a settings object on uninstall,
- * preserving unrelated rules and other permission keys. Returns true when the
- * object changed.
+ * Remove specific `permissions.deny` rules (the ones this tool recorded as
+ * added) from a settings object, preserving unrelated rules and other
+ * permission keys. Returns the rules that were actually removed.
  */
 export function removeClaudePermissionDeny(
   settings: Record<string, unknown>,
   rules: readonly string[],
-): boolean {
+): string[] {
   const current = settings.permissions;
-  if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+  if (!current || typeof current !== 'object' || Array.isArray(current)) return [];
   const perms: Record<string, unknown> = { ...(current as Record<string, unknown>) };
-  if (!Array.isArray(perms.deny)) return false;
+  if (!Array.isArray(perms.deny)) return [];
   const ours = new Set(rules);
-  const next = perms.deny.filter((r: unknown) => !(typeof r === 'string' && ours.has(r)));
-  if (next.length === perms.deny.length) return false;
+  const removed: string[] = [];
+  const next = perms.deny.filter((r: unknown) => {
+    if (typeof r === 'string' && ours.has(r)) {
+      removed.push(r);
+      return false;
+    }
+    return true;
+  });
+  if (removed.length === 0) return [];
   if (next.length === 0) delete perms.deny;
   else perms.deny = next;
   if (Object.keys(perms).length === 0) delete settings.permissions;
   else settings.permissions = perms;
-  return true;
+  return removed;
+}
+
+/**
+ * Ownership record for deny rules WE added, keyed by absolute settings path.
+ * Without it uninstall could not tell a pre-existing user rule (e.g. a Read
+ * deny for the src tree) apart from one trace-mcp added, and would delete the
+ * user's own rule. Lives next to the installed hook script.
+ */
+type PermissionOwnership = Record<string, string[]>;
+
+function permissionRecordFile(client: ClientDir): string {
+  return path.join(getHomeDir(), client.hooksSubdir, 'trace-mcp-guard.permissions.json');
+}
+
+function readPermissionRecord(client: ClientDir): PermissionOwnership {
+  try {
+    const raw = readIfExists(permissionRecordFile(client));
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: PermissionOwnership = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (Array.isArray(value)) {
+        out[key] = value.filter((x): x is string => typeof x === 'string');
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writePermissionRecord(client: ClientDir, record: PermissionOwnership): void {
+  const file = permissionRecordFile(client);
+  if (Object.keys(record).length === 0) {
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    return;
+  }
+  ensureDir(path.dirname(file));
+  atomicWriteJson(file, record);
 }
 
 const GUARD_HOOK: HookDescriptor = {
@@ -523,7 +573,13 @@ function removeHookEntry(settings: Record<string, unknown>, desc: HookDescriptor
 
 function installHook(
   desc: HookDescriptor,
-  opts: { global?: boolean; dryRun?: boolean; hookEnv?: Record<string, string> },
+  opts: {
+    global?: boolean;
+    dryRun?: boolean;
+    hookEnv?: Record<string, string>;
+    /** Merge the descriptor's host permissions backstop (explicit strict only). */
+    installPermissions?: boolean;
+  },
 ): InitStepResult {
   const primaryDest = hookDest(CLIENTS[0], desc);
 
@@ -564,7 +620,26 @@ function installHook(
     const sPath = settingsPath(client, !!opts.global);
     const settings = readSettings(sPath);
     addHookEntry(settings, desc, dest, opts.hookEnv);
-    if (desc.permissionsDeny) mergeClaudePermissionDeny(settings, desc.permissionsDeny);
+    if (desc.permissionsDeny) {
+      const record = readPermissionRecord(client);
+      const ownedForPath = record[sPath] ?? [];
+      if (opts.installPermissions) {
+        // Explicit strict opt-in: merge only rules not already present, and
+        // remember exactly which ones WE added so uninstall can remove those
+        // without touching a user's pre-existing identical rule.
+        const added = mergeClaudePermissionDeny(settings, desc.permissionsDeny);
+        if (added.length > 0) {
+          record[sPath] = [...new Set([...ownedForPath, ...added])];
+          writePermissionRecord(client, record);
+        }
+      } else if (ownedForPath.length > 0) {
+        // Re-installing a non-strict tier withdraws a previously installed
+        // strict backstop, so the host layer follows the chosen mode again.
+        removeClaudePermissionDeny(settings, ownedForPath);
+        delete record[sPath];
+        writePermissionRecord(client, record);
+      }
+    }
     writeSettings(sPath, settings);
   }
 
@@ -581,7 +656,18 @@ function uninstallHook(desc: HookDescriptor, opts: { global?: boolean }): InitSt
     if (fs.existsSync(sPath)) {
       const settings = readSettings(sPath);
       removeHookEntry(settings, desc);
-      if (desc.permissionsDeny) removeClaudePermissionDeny(settings, desc.permissionsDeny);
+      // Only remove deny rules this tool recorded as added for THIS settings
+      // file. No record (hook never installed, or pre-existing user rules) →
+      // leave permissions untouched.
+      if (desc.permissionsDeny) {
+        const record = readPermissionRecord(client);
+        const owned = record[sPath] ?? [];
+        if (owned.length > 0) {
+          removeClaudePermissionDeny(settings, owned);
+          delete record[sPath];
+          writePermissionRecord(client, record);
+        }
+      }
       writeSettings(sPath, settings);
     }
     const dest = hookDest(client, desc);
@@ -625,7 +711,15 @@ export function installGuardHook(opts: {
     tier === 'advisory'
       ? {} // advisory is the default — no env needed (omitting keeps settings.json clean)
       : { TRACE_MCP_ENFORCE: tier };
-  return installHook(GUARD_HOOK, { ...opts, hookEnv });
+  // The host permissions backstop is opt-in strict ONLY: static denies cannot
+  // honour GUARD_MODE=coach/off or TRACE_MCP_ENFORCE=advisory/off, so a plain
+  // init/update (tier advisory, guard-mode default strict is hook-level) must
+  // not lock users out of the documented non-enforcing modes.
+  return installHook(GUARD_HOOK, {
+    ...opts,
+    hookEnv,
+    installPermissions: tier === 'strict',
+  });
 }
 
 export function uninstallGuardHook(opts: { global?: boolean }): InitStepResult {

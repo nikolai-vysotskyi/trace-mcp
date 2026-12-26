@@ -46,10 +46,22 @@ mkdir -p "$READS_DIR" 2>/dev/null || true
 
 BARE="${TOOL_NAME##*__}"
 
-# Flatten every string inside tool_response (plain text, {content:[{text}]},
-# or a JSON string) into one blob we can grep. Payloads are never printed.
-RESP=$(printf '%s' "$INPUT" | jq -r '[(.tool_response // empty) | .. | strings] | join("\n")' 2>/dev/null \
-  | sed 's/\\"/"/g' 2>/dev/null || true)
+# Extract the tool result as a top-level JSON object. MCP results arrive as a
+# JSON string (sometimes nested under content[].text), so flatten strings from
+# tool_response and take the last one that parses as an object. Never grep the
+# text for "ok":true / "applied":true: verify_patch nests a per-check `ok` in
+# its checks array, so a failed verification (top-level ok:false) contains
+# "ok":true for the checks that passed and would latch as a success.
+PAYLOAD=$(printf '%s' "$INPUT" | jq -c '
+  if ((.tool_response | type) == "object")
+     and ((.tool_response | has("ok")) or (.tool_response | has("packId")) or (.tool_response | has("applied")))
+  then .tool_response
+  else
+    [(.tool_response // empty) | .. | strings]
+    | map(fromjson? | select(type == "object"))
+    | (.[-1] // empty)
+  end
+' 2>/dev/null || true)
 
 emit_context() {
   local ctx="$1"
@@ -61,9 +73,14 @@ case "$BARE" in
   get_task_context)
     MODE=$(printf '%s' "$INPUT" | jq -r '(.tool_input // {}).mode // empty' 2>/dev/null || true)
     [[ "$MODE" == "pack" ]] || exit 0
-    # Any 8+ lowercase hex string under a packId key (Claude/pack JSON uses the
-    # camelCase `packId`; tolerate snake_case too).
-    if printf '%s' "$RESP" | grep -qE '"(packId|pack_id)"?[[:space:]]*:[[:space:]]*"[0-9a-f]{8,}"'; then
+    PACK_ID=""
+    if [[ -n "$PAYLOAD" ]]; then
+      PACK_ID=$(printf '%s' "$PAYLOAD" | jq -r '
+        (.packId // .pack_id // "")
+        | if type == "string" then . else "" end
+      ' 2>/dev/null || true)
+    fi
+    if [[ "$PACK_ID" =~ ^[0-9a-fA-F]{8,}$ ]]; then
       KIND="answer"
       if [[ -f "$READS_DIR/.edit-intent" ]]; then
         _ei=$(head -n1 "$READS_DIR/.edit-intent" 2>/dev/null | tr -d ' \t\r\n')
@@ -80,12 +97,16 @@ case "$BARE" in
     fi
     ;;
   verify_patch)
-    OK_LINE=$(printf '%s' "$RESP" | grep -cE '"ok"[[:space:]]*:[[:space:]]*true' 2>/dev/null || true)
-    APPLIED_LINE=$(printf '%s' "$RESP" | grep -cE '"applied"[[:space:]]*:[[:space:]]*true' 2>/dev/null || true)
-    if [[ "${OK_LINE:-0}" -gt 0 && "${APPLIED_LINE:-0}" -gt 0 ]]; then
+    OK="0"
+    APPLIED="0"
+    if [[ -n "$PAYLOAD" ]]; then
+      OK=$(printf '%s' "$PAYLOAD" | jq -r 'if .ok == true then "1" else "0" end' 2>/dev/null || echo 0)
+      APPLIED=$(printf '%s' "$PAYLOAD" | jq -r 'if .applied == true then "1" else "0" end' 2>/dev/null || echo 0)
+    fi
+    if [[ "$OK" == "1" && "$APPLIED" == "1" ]]; then
       : > "$READS_DIR/.verify-applied" 2>/dev/null || true
       emit_context '[trace-mcp] verify_patch applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
-    elif [[ "${OK_LINE:-0}" -gt 0 ]]; then
+    elif [[ "$OK" == "1" ]]; then
       emit_context '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.'
     fi
     ;;

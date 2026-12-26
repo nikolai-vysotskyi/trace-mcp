@@ -55,10 +55,6 @@
       "Read(**/entities/**)",
       "Read(**/domain/**)",
       "Read(**/infra/**)",
-      "Bash(cat:*)",
-      "Bash(grep:*)",
-      "Bash(rg:*)",
-      "Bash(find:*)",
       "Edit(**/.trace-mcp/**)",
       "Write(**/.trace-mcp/**)"
     ]

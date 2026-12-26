@@ -413,6 +413,25 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         expect(read('.edit-intent')).toBe('0');
       });
 
+      it('does not classify substrings or explain prompts as edits', () => {
+        for (const prompt of [
+          'explain the dispatch table',
+          'what does the address field store',
+          'explain the fixture setup',
+          'explain how the update flow works',
+          'explain how to fix the clamp bug',
+          'объясни, как исправить баг',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('0');
+          expect(read('.pack-budget'), prompt).toBe('8000');
+        }
+        // A real imperative with a word-boundary verb is still an edit.
+        submit('fix the fixture setup', sessionId);
+        expect(read('.edit-intent')).toBe('1');
+        expect(read('.pack-budget')).toBe('4000');
+      });
+
       it('resets the previous pack/verify latches on every new prompt', () => {
         const dir = readsDir(sessionId);
         fs.mkdirSync(dir, { recursive: true });

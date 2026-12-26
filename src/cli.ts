@@ -5384,7 +5384,7 @@ program
   )
   .option(
     '--strict',
-    'Set enforcement tier to strict: hard-deny native Read/Grep/ls/find calls that trace-mcp can serve (default: advisory — warn but allow)',
+    'Set enforcement tier to strict and install the static permissions.deny backstop (code-source Reads, .trace-mcp writes); default advisory installs no host denies',
   )
   .option(
     '--enforce <tier>',

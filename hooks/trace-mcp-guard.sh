@@ -1913,8 +1913,15 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # trailing file extension on the whole command) catches pathless/recursive
   # forms like `grep -rn foo src/` or `find src -type f` where no filename
   # with an extension ever appears.
-  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|database|resources|templates|migrations|bootstrap|public|traits|entities|domain|infra|config)([/ ]|$)'
+  # Deliberately excludes docs/ and config/ (and resources/): read-only shell
+  # access to non-code config/docs must stay allowed (cat config/app.yaml,
+  # grep -rn db config/, grep -rn TODO docs/).
+  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|database|templates|migrations|bootstrap|public|traits|entities|domain|infra)([/ ]|$)'
   SAFE_ROOT_RE='(^|[ ])(/tmp|/var|/private|/usr|/etc|~/|\$HOME)'
+  # Non-code file extensions: when a shell read targets only these (e.g.
+  # `cat templates/page.yaml`, `grep -rn x public/robots.txt`) a source-dir
+  # token or repo-root scan does not make it code exploration.
+  NONCODE_EXT_RE='\.(md|markdown|json|jsonc|yaml|yml|toml|ini|cfg|txt|csv|tsv|xml|svg|lock|log|rst)([^A-Za-z0-9]|$)'
 
   # Command-position match: `ls`/`find` at the start of a simple command (after
   # separators, env assignments, `command`, or `xargs`) — not `echo ls src/`.
@@ -1961,7 +1968,9 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   if printf '%s' "$CLASSIFY_CMD" | grep -qE "$SHELL_READ_CMD_RE" \
      && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
      && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$SAFE_ROOT_RE" \
-     && { printf '%s' "$CLASSIFY_CMD" | grep -qiE "$CODE_EXT_ANYWHERE_RE" || printf '%s' "$CLASSIFY_CMD" | grep -qE "$SOURCE_DIR_RE" || (( REPO_ROOT_SCAN == 1 )); }; then
+     && { printf '%s' "$CLASSIFY_CMD" | grep -qiE "$CODE_EXT_ANYWHERE_RE" \
+          || { { printf '%s' "$CLASSIFY_CMD" | grep -qE "$SOURCE_DIR_RE" || (( REPO_ROOT_SCAN == 1 )); } \
+               && ! printf '%s' "$CLASSIFY_CMD" | grep -qiE "$NONCODE_EXT_RE"; }; }; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-code-shell"

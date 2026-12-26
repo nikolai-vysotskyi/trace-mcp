@@ -83,16 +83,22 @@ fi
 # the guard routes from scratch. Record whether this prompt asks for a change
 # (a small edit gets a 4000-token pack; comprehension and test/feature work get
 # 8000) — the PreToolUse guard rewrites get_task_context(mode:"pack") to it.
-# Ported from the OpenCode guard's looksLikeEditTask (EN + RU).
+# English verbs require word boundaries (a bare substring match classified
+# "dispatch" as patch, "address" as add, "fixture" as fix) and a question /
+# explanation prompt ("explain how the update flow works") is never an edit.
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
   "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
 
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
-UPS_EDIT_VERB_RE='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)'
+UPS_EXPLAIN_RE='(^|[^[:alnum:]_])(explain|explains|describe|summari[sz]e|what does|what is|what are|how does|how do|how is|why|where|which|who)([^[:alnum:]_]|$)|(объясн|расскаж|опиши|поясни|что делает|как работает|как устроен|почему)'
+UPS_EDIT_VERB_EN='(^|[^[:alnum:]_])(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|create|creates|modify|modifies|change|changes|refactor|refactors|rename|renames|remove|removes|delete|deletes|patch|patches|introduce|introduces|wire|wires|extend|extends|support|supports)([^[:alnum:]_]|$)'
+UPS_EDIT_VERB_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш)'
 
 UPS_EDIT_INTENT=0
-if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
-  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE"; then
+if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE" \
+   && ! printf '%s' "$PROMPT" | grep -qiE "$UPS_EXPLAIN_RE"; then
+  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_EN" \
+     || printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RU"; then
     UPS_EDIT_INTENT=1
   fi
 fi

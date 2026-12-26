@@ -138,4 +138,62 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     expect(res.status).toBe(0);
     expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
   });
+
+  it('ignores nested check ok:true / failure text on a failed verification', () => {
+    // Regression: substring grep for "ok":true matched the per-check `ok` in
+    // checks[] and emitted "Checks passed...", and failure text containing
+    // "applied": true could latch .verify-applied while nothing was applied.
+    const res = run({
+      session_id: sessionId,
+      tool_name: 'mcp__trace__verify_patch',
+      tool_input: { pack_id: '0123456789abcdef', patch: {} },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: false,
+              packId: '0123456789abcdef',
+              applied: false,
+              attempt: 1,
+              next: 'fix',
+              checks: [
+                { name: 'typecheck', ok: true },
+                { name: 'test', ok: false, failure: 'expected "ok": true and "applied": true' },
+              ],
+            }),
+          },
+        ],
+      },
+    });
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
+    expect(res.stdout).not.toContain('Checks passed');
+    expect(res.stdout).not.toContain('STOP');
+    expect(res.stdout).toBe('');
+  });
+
+  it('reads applied:true only from the top-level field', () => {
+    const res = run({
+      session_id: sessionId,
+      tool_name: 'mcp__trace__verify_patch',
+      tool_input: { pack_id: '0123456789abcdef', patch: {} },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              packId: '0123456789abcdef',
+              applied: false,
+              checks: [{ name: 'test', ok: true, note: { applied: true } }],
+            }),
+          },
+        ],
+      },
+    });
+    expect(res.status).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
+    expect(res.stdout).toContain('apply_on_pass:true');
+  });
 });

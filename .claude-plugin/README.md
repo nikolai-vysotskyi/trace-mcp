@@ -15,10 +15,14 @@ the one-shot task-pack hooks for Claude Code.
   model (answer from the pack, or call `verify_patch` for edits). After
   `verify_patch` applies, it stops again. `UserPromptSubmit` classifies edit
   intent and sets the pack budget (4000 small edits / 8000 otherwise).
-- **Host permissions backstop** — `.claude-plugin/settings.fragment.json`
-  carries the same `permissions.deny` list `trace-mcp init` merges into Claude
-  settings: code-extension and source-dir `Read` denies, `Bash(cat|grep|rg|find:*)`,
-  and `Edit`/`Write` protection for `.trace-mcp/**`.
+- **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
+  carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
+  merges into Claude settings: code-extension and source-dir `Read` denies and
+  `Edit`/`Write` protection for `.trace-mcp/**`. Static host denies cannot honour
+  `GUARD_MODE=coach/off` or `TRACE_MCP_ENFORCE=advisory/off`, so they are only
+  installed on an explicit strict tier; there are no path-unaware `Bash(...)`
+  denies (the guard classifier handles shell reads). trace-mcp records the
+  rules it added and removes only those on uninstall / downgrade.
 - **Plugin-local hook wrappers** under `.claude-plugin/hooks/` add a one-line
   routing hint at session start (the shared wake-up is empty when there are no
   decisions), convert the PreCompact snapshot to the plain-text channel Claude

@@ -2298,6 +2298,25 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(forcing('Bash', { command: 'grep -rn TODO ./docs' }).allowed).toBe(true);
   });
 
+  it('allows read-only shell access to docs/config and only non-code files in source dirs', () => {
+    const allowed = [
+      'cat config/app.yaml',
+      'grep -rn db config/',
+      "grep -rn 'TODO' docs/",
+      'find . -name "*.md"',
+      'cat templates/page.yaml',
+      'cat public/robots.txt',
+      'grep -rn TODO . --include="*.md"',
+    ];
+    for (const command of allowed) {
+      const decision = forcing('Bash', { command });
+      expect(decision.allowed, `command should stay allowed: ${command}`).toBe(true);
+    }
+    // Code behind a source dir with an extension is still denied.
+    expect(forcing('Bash', { command: 'cat templates/page.blade.php' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'grep -rn foo templates' }).allowed).toBe(false);
+  });
+
   it('blocks Write/Edit of .trace-mcp guard state but allows normal edits', () => {
     const guardFile = path.join(projectDir, '.trace-mcp', 'guard-mode');
     expect(forcing('Write', { file_path: guardFile, content: 'off\n' }).allowed).toBe(false);

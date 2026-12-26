@@ -114,26 +114,36 @@ classifier. The defaults are now:
 - **No `--exclude-dir` leak.** `--exclude-dir` / `--exclude` / `--exclude-from`
   arguments are stripped before the Bash classifier runs, and a recursive
   `grep`/`rg`/`ag` over `.` or `./` counts as code exploration even with no
-  source-dir token or file extension. `find . -name "*.md"` and
-  `grep 'TODO' docs/` stay allowed.
+  source-dir token or file extension. Commands whose operands are only
+  non-code extensions (`.md`, `.json`, `.yaml`, `.toml`, `.txt`, …) or live
+  under `docs/`/`config/` stay allowed (`find . -name "*.md"`,
+  `grep 'TODO' docs/`, `cat config/app.yaml`, `cat templates/page.yaml`).
 - **Guard state is read-only.** PreToolUse blocks `Write`/`Edit`/
   `MultiEdit`/`NotebookEdit` under `.trace-mcp/`, and Bash blocks shell writes
   to `.trace-mcp/guard-mode` / `install-date`.
 - **One-shot pack flow.** `get_task_context(mode:"pack")` gets the per-prompt
   `token_budget` (4000 for small edit prompts, 8000 for comprehension and
   test/feature edits; markdown is forced to JSON so the response carries
-  `packId`). After a pack is delivered the guard blocks every tool except
+  `packId`). `UserPromptSubmit` requires word-boundary edit verbs and skips
+  explain/question prompts, so `explain the dispatch table` is not an edit.
+  After a pack is delivered the guard blocks every tool except
   `verify_patch` for edit prompts — and every tool at all for comprehension
   prompts, where the model should answer from the pack. After
-  `verify_patch` returns `ok:true` + `applied:true`, only a corrective
-  `verify_patch` may run. A new user prompt resets the latches.
+  `verify_patch` returns top-level `ok:true` + `applied:true` (nested per-check
+  `ok` values are ignored), only a corrective `verify_patch` may run. A new
+  user prompt resets the latches.
 
-## Host permissions backstop
+## Host permissions backstop (strict opt-in)
 
 The hook is the message-rich layer; Claude Code's own `permissions.deny` is the
-hard layer that survives hook failure. `trace-mcp init` / `setup-hooks` merges
-60 rules into the client settings next to the guard hook and removes exactly
-those rules on uninstall, keeping user rules and other permission keys:
+optional hard layer that survives hook failure. Because static host denies
+ignore `GUARD_MODE=coach/off`, `TRACE_MCP_ENFORCE=advisory/off` and
+`TRACE_MCP_GUARD_OFF=1`, they are installed only on an explicit strict tier:
+`trace-mcp setup-hooks --strict` (or `--enforce strict`). A plain
+`trace-mcp init` / update (advisory tier) and the updater do not merge them, and
+re-installing a non-strict tier withdraws rules a previous strict install added.
+
+The strict backstop is 56 rules, merged next to the guard hook:
 
 - `Read(**/*.<ext>)` for 25 code extensions (ts, tsx, js, jsx, mjs, cjs, py,
   pyi, go, rs, java, kt, kts, rb, php, cs, cpp, c, h, hpp, swift, scala, vue,
@@ -142,16 +152,25 @@ those rules on uninstall, keeping user rules and other permission keys:
   server, client, pkg, internal, modules, services, pipelines, cmd, tests, test,
   specs, spec, features, feature, routes, database, templates, migrations,
   bootstrap, public, traits, entities, domain, infra);
-- `Bash(cat:*)`, `Bash(grep:*)`, `Bash(rg:*)`, `Bash(find:*)`;
 - `Edit(**/.trace-mcp/**)`, `Write(**/.trace-mcp/**)`.
 
-Docs/config reads (`*.md`, `*.json`, `*.yaml`, `docs/`, `config/`) stay allowed.
-`.claude-plugin/settings.fragment.json` carries the same list for plugin-only
-installs (copy it into `~/.claude/settings.json` or
-`.claude/settings.local.json`, or run `trace-mcp init`). Caveats: a `Read`
-deny short-circuits the PreToolUse hook for that Read, so the model sees the
-generic permission message instead of the guard's routing guidance; Bash
-denies are path-unaware (they also block `cat notes.md`); interpreters
+There are deliberately no static `Bash(...)` denies: they are path-unaware and
+would block the documented non-code reads (`cat package.json`, `grep docs/`,
+`find . -name "*.md"`). The Bash layer stays the guard hook, whose classifier
+strips `--exclude-dir` options and exempts commands whose operands are only
+non-code extensions (`.md`, `.json`, `.yaml`, `.toml`, `.txt`, …) or live under
+`docs/`/`config/`. Docs/config reads stay allowed under the Read denies too.
+
+trace-mcp records exactly which rules it added in
+`~/.claude/hooks/trace-mcp-guard.permissions.json` (keyed by settings file).
+Uninstall removes only recorded rules, so a user's pre-existing identical rule
+survives; with no record (hook never installed) permissions are untouched.
+`.claude-plugin/settings.fragment.json` carries the same 56-rule list for
+plugin-only installs (copy it into `~/.claude/settings.json` or
+`.claude/settings.local.json`). Caveats: a `Read` deny short-circuits the
+PreToolUse hook for that Read, so the model sees the generic permission message
+instead of the guard's routing guidance; `Read(**/<dir>/**)` also blocks
+non-code files inside source dirs (e.g. `src/**/*.md`); interpreters
 (`python3 -c`, `node -e`) and other read commands are left to the guard's
 classifier. Use `TRACE_MCP_GUARD_MODE` / `TRACE_MCP_ENFORCE` env or the app to
 change modes instead of editing `.trace-mcp/guard-mode`.
@@ -216,7 +235,7 @@ re-benchmarked end-to-end yet, so treat that run as the "before" column:
 
 This revision changes the inputs to those numbers: strict from the first native
 call (nav min 1), the exclude-dir leak closed, one-shot pack latches, the
-permissions backstop, an empty SessionStart wake-up when there are no decisions
+strict-only permissions backstop, an empty SessionStart wake-up when there are no decisions
 (was ~735 chars), shorter hints (SessionStart hint 176 chars vs 374, reminder
 87 vs 230, fallback 101 vs 217), and two fewer plugin skills (7 → 5; the five
 repository-root skills still load because the repository root is the plugin
