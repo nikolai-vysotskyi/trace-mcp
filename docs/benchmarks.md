@@ -44,6 +44,8 @@ The **pack** is the repo context sent to the model in one call — 16k tokens by
 
 {% include bench-compare.html %}
 
+{% include bench-matrix.html %}
+
 ### Run detail — Nokia 3310
 
 The same 198-byte Russian task and the same model (`opencode-go/deepseek-v4.1-flash#low`), with and without `trace-mcp`.

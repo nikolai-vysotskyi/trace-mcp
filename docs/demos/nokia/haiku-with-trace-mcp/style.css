@@ -1,0 +1,28 @@
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:radial-gradient(circle at 30% 20%,#2a3140,#0d0f14 70%);color:#e8ecf3;min-height:100vh}
+.page{max-width:1000px;margin:0 auto;padding:16px 20px}
+h1{font-size:1.6rem;margin:0 0 4px}
+.lead{margin:0 0 16px;color:#aab3c5;font-size:.95rem}
+.layout{display:flex;gap:32px;align-items:center;justify-content:center;flex-wrap:wrap}
+.phone{width:320px;max-width:100%;background:linear-gradient(160deg,#3a4150,#1f232c);border-radius:28px 28px 36px 36px;padding:18px 22px 22px;box-shadow:0 20px 40px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.12)}
+.brand{font-size:.7rem;letter-spacing:.3em;color:#9aa3b5;text-align:center;margin-bottom:8px}
+.bezel{background:#15181d;padding:10px;border-radius:12px;border:2px solid #0b0d10}
+#screen{display:block;width:100%;height:auto;aspect-ratio:84/48;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:4px}
+.nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+button{font:inherit;color:#f2f4f8;background:linear-gradient(#4a5263,#2c313c);border:0;border-radius:14px;min-height:36px;cursor:pointer;box-shadow:0 3px 0 #15181f;user-select:none;-webkit-tap-highlight-color:transparent}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 #15181f}
+button:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
+.soft{font-size:.65rem;font-weight:600;letter-spacing:.04em}
+.arrow{font-size:.9rem}
+.ok{border-radius:50%;font-weight:700;font-size:.8rem}
+.key{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;gap:2px;padding:4px 0}
+.key b{font-size:1.05rem}
+.key i{font-style:normal;font-size:.55rem;color:#aab3c5;letter-spacing:.06em}
+.legend{width:320px;max-width:100%;background:rgba(255,255,255,.04);border:1px solid #2b3240;border-radius:16px;padding:16px 18px}
+.legend h2{font-size:1.1rem;margin:0 0 8px}
+.legend ul{margin:0;padding-left:18px;font-size:.88rem;line-height:1.5;color:#cfd6e4}
+kbd{background:#252b36;border:1px solid #3a4152;border-radius:5px;padding:1px 5px;font-family:inherit;font-size:.8rem}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (max-width:640px){.page{padding:12px}h1{font-size:1.3rem}.legend{width:100%}}

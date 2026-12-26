@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="phone">
+    <div class="antenna"></div>
+    <div class="speaker"></div>
+    <div class="brand">3310</div>
+
+    <div class="bezel">
+      <canvas id="lcd" width="84" height="48" aria-label="Экран телефона"></canvas>
+    </div>
+
+    <div class="soft-row">
+      <button class="key soft" data-key="softL" aria-label="Левая софт-клавиша"></button>
+      <button class="key c" data-key="c" aria-label="C — стереть / назад">C</button>
+      <button class="key soft" data-key="softR" aria-label="Правая софт-клавиша"></button>
+    </div>
+
+    <div class="nav-row">
+      <button class="key call" data-key="call" aria-label="Вызов">✆</button>
+      <div class="dpad">
+        <span></span>
+        <button class="key dir" data-key="up" aria-label="Вверх">▲</button>
+        <span></span>
+        <button class="key dir" data-key="left" aria-label="Влево">◀</button>
+        <button class="key ok" data-key="ok" aria-label="OK">OK</button>
+        <button class="key dir" data-key="right" aria-label="Вправо">▶</button>
+        <span></span>
+        <button class="key dir" data-key="down" aria-label="Вниз">▼</button>
+        <span></span>
+      </div>
+      <button class="key end" data-key="end" aria-label="Завершить / выключить">⏻</button>
+    </div>
+
+    <div class="keypad">
+      <button class="key" data-key="1"><b>1</b><small>.,?!</small></button>
+      <button class="key" data-key="2"><b>2</b><small>АБВ·ABC</small></button>
+      <button class="key" data-key="3"><b>3</b><small>ДЕЖ·DEF</small></button>
+      <button class="key" data-key="4"><b>4</b><small>ИЙК·GHI</small></button>
+      <button class="key" data-key="5"><b>5</b><small>ЛМН·JKL</small></button>
+      <button class="key" data-key="6"><b>6</b><small>ОПР·MNO</small></button>
+      <button class="key" data-key="7"><b>7</b><small>СТУ·PQRS</small></button>
+      <button class="key" data-key="8"><b>8</b><small>ФХЦ·TUV</small></button>
+      <button class="key" data-key="9"><b>9</b><small>ЧШЩ·WXYZ</small></button>
+      <button class="key" data-key="*"><b>*</b><small>РУС/ENG</small></button>
+      <button class="key" data-key="0"><b>0</b><small>пробел</small></button>
+      <button class="key" data-key="#"><b>#</b><small>Aa</small></button>
+    </div>
+  </div>
+
+  <p class="hint">
+    Клавиатура: цифры / * # — клавиши · стрелки — навигация · Enter — OK ·
+    Q / E — софт-клавиши · Backspace — C · Esc — завершить · G — вызов.<br>
+    Текст вводится мультитапом, как на настоящем телефоне: 2 → «а», «б», «в», «г», «2».
+  </p>
+
+  <script src="app.js"></script>
+</body>
+</html>

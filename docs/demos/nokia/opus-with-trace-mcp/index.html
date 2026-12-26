@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310 в браузере: Змейка, SMS и рингтоны</title>
+  <meta name="description" content="Интерактивный телефон в духе Nokia 3310: пиксельный экран 84×48, игра Змейка, набор SMS и визуализатор классического рингтона.">
+  <meta name="theme-color" content="#d9ded3">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' width='10' height='16' rx='3' fill='%23243356'/%3E%3Crect x='5' y='3' width='6' height='4' fill='%23a9c653'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="layout">
+    <header class="intro">
+      <h1>Nokia 3310</h1>
+      <p class="lead">Играйте в Змейку, набирайте SMS и смотрите, как звучит классический рингтон.</p>
+      <div class="quick" role="group" aria-label="Быстрый запуск">
+        <button type="button" data-go="snake" aria-label="Открыть игру Змейка">Змейка</button>
+        <button type="button" data-go="compose" aria-label="Написать SMS">SMS</button>
+        <button type="button" data-go="player" aria-label="Открыть визуализатор рингтона">Рингтон</button>
+      </div>
+      <p class="status"><span>На экране</span> <strong id="status" role="status" aria-live="polite">Включение</strong></p>
+    </header>
+
+    <section class="phone" id="phone" aria-label="Телефон">
+      <button type="button" class="power" data-key="power" aria-label="Включить или выключить телефон"></button>
+      <div class="speaker" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="bezel">
+        <canvas id="lcd" width="504" height="288" role="img" aria-label="Пиксельный экран телефона, 84 на 48 точек"></canvas>
+        <span class="model" aria-hidden="true">3310</span>
+      </div>
+
+      <div class="nav">
+        <button type="button" class="key key-c" data-key="c" aria-label="C: стереть или назад">C</button>
+        <button type="button" class="key key-ok" data-key="ok" aria-label="Главная кнопка: выбрать"><span></span></button>
+        <div class="rocker">
+          <button type="button" class="key" data-key="up" aria-label="Вверх">▲</button>
+          <button type="button" class="key" data-key="down" aria-label="Вниз">▼</button>
+        </div>
+      </div>
+
+      <div class="pad">
+        <button type="button" class="key" data-key="1" aria-label="1, знаки препинания"><b>1</b><small>. , ?</small></button>
+        <button type="button" class="key" data-key="2" aria-label="2, буквы АБВГ, в игре вверх"><b>2</b><small>абвг<br>abc</small></button>
+        <button type="button" class="key" data-key="3" aria-label="3, буквы ДЕЁЖЗ"><b>3</b><small>дежз<br>def</small></button>
+        <button type="button" class="key" data-key="4" aria-label="4, буквы ИЙКЛ, в игре влево"><b>4</b><small>ийкл<br>ghi</small></button>
+        <button type="button" class="key" data-key="5" aria-label="5, буквы МНОП, в игре пауза"><b>5</b><small>мноп<br>jkl</small></button>
+        <button type="button" class="key" data-key="6" aria-label="6, буквы РСТУ, в игре вправо"><b>6</b><small>рсту<br>mno</small></button>
+        <button type="button" class="key" data-key="7" aria-label="7, буквы ФХЦЧ"><b>7</b><small>фхцч<br>pqrs</small></button>
+        <button type="button" class="key" data-key="8" aria-label="8, буквы ШЩЪЫ, в игре вниз"><b>8</b><small>шщъы<br>tuv</small></button>
+        <button type="button" class="key" data-key="9" aria-label="9, буквы ЬЭЮЯ"><b>9</b><small>ьэюя<br>wxyz</small></button>
+        <button type="button" class="key" data-key="*" aria-label="Звёздочка"><b>*</b><small>+</small></button>
+        <button type="button" class="key" data-key="0" aria-label="0, пробел"><b>0</b><small>пробел</small></button>
+        <button type="button" class="key" data-key="#" aria-label="Решётка: смена режима"><b>#</b><small>режим</small></button>
+      </div>
+    </section>
+
+    <aside class="legend" aria-label="Управление">
+      <h2>Управление</h2>
+      <h3>Везде</h3>
+      <dl>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>листать</dd>
+        <dt><kbd>Enter</kbd></dt><dd>синяя кнопка: выбрать</dd>
+        <dt><kbd>Esc</kbd></dt><dd>назад</dd>
+        <dt><kbd>M</kbd></dt><dd>звук (кроме набора SMS)</dd>
+      </dl>
+      <h3>Змейка</h3>
+      <dl>
+        <dt><kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <kbd>8</kbd></dt><dd>поворот, также стрелки и WASD</dd>
+        <dt><kbd>5</kbd> <kbd>Пробел</kbd></dt><dd>пауза</dd>
+      </dl>
+      <h3>SMS</h3>
+      <dl>
+        <dt><kbd>2</kbd>–<kbd>9</kbd></dt><dd>на телефоне: нажимайте до нужной буквы</dd>
+        <dt><kbd>#</kbd></dt><dd>на телефоне: РУС, ЛАТ, 123</dd>
+        <dt><kbd>C</kbd> <kbd>⌫</kbd></dt><dd>стереть букву</dd>
+      </dl>
+      <h3>Рингтон</h3>
+      <dl>
+        <dt><kbd>0</kbd></dt><dd>сначала</dd>
+        <dt><kbd>#</kbd></dt><dd>ноты, спектр, волна</dd>
+        <dt><kbd>*</kbd></dt><dd>звук</dd>
+      </dl>
+      <p class="note">Неофициальная модель. SMS остаются в браузере и никому не отправляются. Мелодии: общественное достояние.</p>
+    </aside>
+  </main>
+  <noscript>Для работы телефона включите JavaScript.</noscript>
+</body>
+</html>
