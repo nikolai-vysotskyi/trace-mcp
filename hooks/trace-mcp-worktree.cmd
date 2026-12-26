@@ -23,7 +23,15 @@ REM     cannot keep the hook's stdout pipe open.
 
 setlocal enabledelayedexpansion
 
-set "TMPINPUT=%TEMP%\trace-mcp-worktree-input-%RANDOM%.json"
+REM %RANDOM% is seeded per second, so parallel hooks draw the same name.
+REM Claim a directory instead: md is atomic, the loser draws again.
+set "TMPTRY=0"
+:claim_tmp
+set /a TMPTRY+=1
+if %TMPTRY% GTR 50 exit /b 0
+set "TMPINDIR=%TEMP%\trace-mcp-worktree-%RANDOM%-%RANDOM%"
+md "%TMPINDIR%" 2>nul || goto :claim_tmp
+set "TMPINPUT=%TMPINDIR%\input.json"
 more > "%TMPINPUT%"
 
 REM Extract event type
@@ -35,7 +43,7 @@ REM Extract worktree path (.tool_input.path, .worktree_path, .path, .cwd)
 set "WPATH="
 for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "try { $j = Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json; $v = $j.tool_input.path; if (-not $v) { $v = $j.worktree_path }; if (-not $v) { $v = $j.path }; if (-not $v) { $v = $j.cwd }; if ($v) { $v } } catch {}"`) do set "WPATH=%%p"
 
-del "%TMPINPUT%" 2>nul
+rd /s /q "%TMPINDIR%" 2>nul
 
 if "%WPATH%"=="" exit /b 0
 
