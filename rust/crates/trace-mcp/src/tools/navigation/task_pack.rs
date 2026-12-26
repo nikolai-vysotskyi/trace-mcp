@@ -3280,6 +3280,10 @@ fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState], order: &[usize]
     let allowed: Vec<String> = order.iter().map(|&idx| states[idx].path.clone()).collect();
     let mut obj = Map::new();
     obj.insert("packId".into(), json!(ctx.pack_id));
+    obj.insert(
+        "verificationEnabled".into(),
+        json!(ctx.verification_enabled),
+    );
     obj.insert("task".into(), json!(ctx.task));
     obj.insert("mode".into(), json!(ctx.mode));
     obj.insert("root".into(), json!(ctx.root));
@@ -3358,6 +3362,7 @@ struct PackFitContext<'a> {
     root: &'a str,
     base: Option<&'a str>,
     checks: &'a [Value],
+    verification_enabled: bool,
     token_budget: i64,
 }
 
@@ -3877,6 +3882,7 @@ pub(super) fn compute_task_pack_with(
         root: &root,
         base: base.as_deref(),
         checks: &checks,
+        verification_enabled: verify_cfg.enabled,
         token_budget,
     };
     let pack = fit_content_within_budget(&fit_ctx, &mut states, &ordered);
@@ -3994,6 +4000,32 @@ mod tests {
         let cfg = PackVerifyConfig::default();
         compute_task_pack_with(&ctx, task, budget, None, &HashMap::new(), &cfg, data.path())
             .unwrap()
+    }
+
+    #[test]
+    fn pack_reports_project_verification_setting() {
+        let root = TempDir::new("task-pack-verification-setting");
+        let data = TempDir::new("task-pack-verification-data");
+        let ctx = ToolContext::new(root.path(), pack_store(&[]));
+        for enabled in [true, false] {
+            write_file(
+                root.path(),
+                ".trace.json",
+                &json!({ "verify": { "enabled": enabled } }).to_string(),
+            );
+            let config = load_pack_verify_config(root.path());
+            let pack = compute_task_pack_with(
+                &ctx,
+                "create a landing page",
+                3000,
+                None,
+                &HashMap::new(),
+                &config,
+                data.path(),
+            )
+            .unwrap();
+            assert_eq!(pack["verificationEnabled"], json!(enabled));
+        }
     }
 
     fn file_paths(pack: &Value) -> Vec<String> {

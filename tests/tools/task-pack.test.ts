@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { TraceMcpConfig } from '../../src/config.js';
+import { loadConfig, type TraceMcpConfig } from '../../src/config.js';
 import type { Store } from '../../src/db/store.js';
 import { IndexingPipeline } from '../../src/indexer/pipeline.js';
 import { LaravelPlugin } from '../../src/indexer/plugins/integration/framework/laravel/index.js';
@@ -339,12 +339,14 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       verifyConfig: { run_detected: false, checks: [] },
     });
     expect(noDetected.checks).toEqual([]);
+    expect(noDetected.verificationEnabled).toBe(true);
 
     const disabled = await getTaskPack(store, root, {
       task: 'fix the bug in app/foo.php',
       verifyConfig: { enabled: false, checks: [] },
     });
     expect(disabled.checks).toEqual([]);
+    expect(disabled.verificationEnabled).toBe(false);
   });
 
   it('rejects unsafe explicit files entries', async () => {
@@ -528,7 +530,8 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
   });
 
   it('exposes mode/files on the registered get_task_context tool and returns pack JSON', async () => {
-    const root = tmpFixture({});
+    const root = tmpFixture({ '.trace.json': '{"verify":{"enabled":false}}' });
+    const config = (await loadConfig(root))._unsafeUnwrap();
     const store = createTestStore();
     let handler:
       | ((args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>)
@@ -545,7 +548,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     const ctx = {
       store,
       projectRoot: root,
-      config: { verify: {} },
+      config,
       jh: (_tool: string, value: unknown) => JSON.stringify(value),
       savings: { getSessionStats: () => ({ total_calls: 0, total_raw_tokens: 0 }) },
       vectorStore: null,
@@ -568,6 +571,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.tokenBudget).toBe(500);
     expect(pack.packId).toMatch(/^[0-9a-f]{16}$/);
     expect(Object.keys(pack)).toContain('base');
+    expect(pack.verificationEnabled).toBe(false);
     expect(pack._hints).toBeUndefined();
 
     // Without an explicit token_budget the producer picks the mode-aware

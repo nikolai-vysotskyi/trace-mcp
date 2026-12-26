@@ -303,6 +303,7 @@ export interface PackCheckEntry {
 
 export interface TaskPackOutput {
   packId: string;
+  verificationEnabled: boolean;
   task: string;
   mode: PackMode;
   root: string;
@@ -2101,6 +2102,7 @@ function assemblePack(
   base: string | null,
   orderedStates: PackFileState[],
   checks: PackCheckEntry[],
+  verificationEnabled: boolean,
   tokenBudget: number,
 ): TaskPackOutput {
   // `orderedStates` is rank order (or deterministic path order for create);
@@ -2120,6 +2122,7 @@ function assemblePack(
   });
   return {
     packId,
+    verificationEnabled,
     task,
     mode,
     root,
@@ -2176,6 +2179,7 @@ function fitContentWithinBudget(
   states: PackFileState[],
   rankedOrder: string[],
   checks: PackCheckEntry[],
+  verificationEnabled: boolean,
   tokenBudget: number,
 ): TaskPackOutput {
   // Reserve room for the digits of `estimatedTokens` itself (placeholder 0).
@@ -2199,7 +2203,17 @@ function fitContentWithinBudget(
   const existingOrdered = orderedStates.filter((s) => s.status === 'existing');
 
   const estimateCurrent = (): number => {
-    const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
+    const pack = assemblePack(
+      packId,
+      task,
+      mode,
+      root,
+      base,
+      orderedStates,
+      checks,
+      verificationEnabled,
+      tokenBudget,
+    );
     return estimatePackTokens(pack);
   };
   const estimateWith = (state: PackFileState, content: string, truncated: boolean): number => {
@@ -2342,7 +2356,17 @@ function fitContentWithinBudget(
     }
   }
 
-  const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
+  const pack = assemblePack(
+    packId,
+    task,
+    mode,
+    root,
+    base,
+    orderedStates,
+    checks,
+    verificationEnabled,
+    tokenBudget,
+  );
   finalizeEstimatedTokens(pack);
   return pack;
 }
@@ -2592,6 +2616,7 @@ export async function getTaskPack(
     states,
     ordered,
     checks,
+    opts.verifyConfig?.enabled !== false,
     tokenBudget,
   );
   writePack(packId, pack as unknown as TaskPack);

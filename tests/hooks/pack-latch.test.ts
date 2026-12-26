@@ -53,7 +53,10 @@ function checkRecovery(
   expect(fs.existsSync(packMarker)).toBe(false);
   expect(fs.existsSync(appliedMarker)).toBe(false);
   const replacementId = 'fedcba9876543210';
-  const replacement = run({ ...pack, tool_response: { packId: replacementId } });
+  const replacement = run({
+    ...pack,
+    tool_response: { packId: replacementId, verificationEnabled: true },
+  });
   expect(replacement.status, replacement.stderr).toBe(0);
   expect(fs.readFileSync(packMarker, 'utf8').trim()).toBe(replacementId);
 }
@@ -86,7 +89,12 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
   function packPayload(kind: 'json' | 'markdown' = 'json') {
     const text =
       kind === 'json'
-        ? JSON.stringify({ packId: '0123456789abcdef', files: [], checks: [] })
+        ? JSON.stringify({
+            packId: '0123456789abcdef',
+            verificationEnabled: true,
+            files: [],
+            checks: [],
+          })
         : '# pack\n\nno id here';
     return {
       session_id: sessionId,
@@ -95,6 +103,18 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       tool_response: { content: [{ type: 'text', text }] },
     };
   }
+
+  it.each([false, undefined, 'true'])(
+    'leaves the normal guard active without boolean verification availability (%s)',
+    (verificationEnabled) => {
+      const result = run({
+        ...packPayload(),
+        tool_response: { packId: PACK_ID, verificationEnabled },
+      });
+      expect(result).toMatchObject({ status: 0, stdout: '' });
+      expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(false);
+    },
+  );
 
   it.each(['exhausted', 'no_checks'] as const)(
     'releases only the matching pending pack on %s',
@@ -121,6 +141,7 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       if (mode) {
         const body = {
           packId: '0123456789abcdef',
+          verificationEnabled: true,
           mode,
           files: [],
           checks: [],
@@ -322,7 +343,12 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
         content: [
           {
             type: 'text',
-            text: JSON.stringify({ packId: '0123456789abcdef', files: [], checks: [] }),
+            text: JSON.stringify({
+              packId: '0123456789abcdef',
+              verificationEnabled: true,
+              files: [],
+              checks: [],
+            }),
           },
         ],
       },
@@ -330,6 +356,18 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
   }
 
   const WIN_RETRY = 2;
+
+  it.each([false, undefined, 'true'])(
+    'leaves the normal guard active without boolean verification availability (%s)',
+    (verificationEnabled) => {
+      const result = run({
+        ...packPayload(),
+        tool_response: { packId: PACK_ID, verificationEnabled },
+      });
+      expect(result).toMatchObject({ status: 0, stdout: '' });
+      expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(false);
+    },
+  );
 
   it.each(['exhausted', 'no_checks'] as const)(
     'releases only the matching pending pack on %s',

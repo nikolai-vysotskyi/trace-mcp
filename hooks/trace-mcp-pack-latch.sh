@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# trace-mcp-pack-latch v0.4.0
+# trace-mcp-pack-latch v0.5.0
 # trace-mcp PostToolUse hook for the trace MCP server.
 #
 # Job: remember the two one-shot moments of the pack workflow so the PreToolUse
 # guard can stop the loop:
 #
 #   1. get_task_context(mode: "pack") returned a pack (JSON carries a 16-hex
-#      `packId`). Record `.pack-done`. There is no pack-kind classification:
+#      `packId` and `verificationEnabled: true`). Record `.pack-done`. There is no pack-kind classification:
 #      the guard then blocks every non-verify_patch tool call with one unified
 #      note (answer from the pack, or call verify_patch for code changes) until
 #      verify passes or the next user prompt resets the latch.
@@ -82,7 +82,7 @@ case "$BARE" in
     PACK_ID=""
     if [[ -n "$PAYLOAD" ]]; then
       PACK_ID=$(printf '%s' "$PAYLOAD" | jq -r '
-        (.packId // .pack_id // "")
+        select(.verificationEnabled == true) | (.packId // .pack_id // "")
         | if type == "string" then . else "" end
       ' 2>/dev/null || true)
     fi

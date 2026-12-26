@@ -1,11 +1,11 @@
 @echo off
-REM trace-mcp-pack-latch v0.4.0
+REM trace-mcp-pack-latch v0.5.0
 REM trace-mcp PostToolUse pack-latch hook (Windows)
 REM
 REM Records the two one-shot moments of the pack workflow so the guard can
 REM stop the loop:
 REM   1. get_task_context(mode:"pack") delivered a pack (JSON carries a 16-hex
-REM      packId): write .pack-done (no kind classification).
+REM      packId and verificationEnabled:true): write .pack-done.
 REM   2. verify_patch returned top-level ok:true and applied:true: write
 REM      .verify-applied. Exhaustion or missing checks release only the matching pending pack.
 REM State dir: %TEMP%\trace-mcp-reads-<session_id> (same as guard.cmd).
@@ -42,7 +42,7 @@ powershell -NoProfile -Command ^
   "if (-not $payload) { exit 0 };" ^
   "if ($bare -eq 'get_task_context') {" ^
   "  $mode = [string]$env_obj.tool_input.mode;" ^
-  "  if ($mode -ne 'pack') { exit 0 };" ^
+  "  if ($mode -ne 'pack' -or $payload.verificationEnabled -isnot [bool] -or -not $payload.verificationEnabled) { exit 0 };" ^
   "  $packId = [string]$payload.packId; if (-not $packId) { $packId = [string]$payload.pack_id };" ^
   "  if ($packId -match '^[0-9a-fA-F]{8,}$') {" ^
   "    [System.IO.File]::WriteAllText($packDone, $packId);" ^
