@@ -270,6 +270,26 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(out).not.toContain(DENY);
   });
 
+  it('treats Task like Agent: denies Explore and verb-less general-purpose', {
+    retry: WIN_RETRY,
+  }, () => {
+    const explore = decide('Task', { subagent_type: 'Explore', description: 'find the parser' });
+    expect(explore.allowed).toBe(false);
+    expect(explore.reason ?? '').toContain('Explore');
+
+    const blind = decide('Task', {
+      subagent_type: 'general-purpose',
+      description: 'explore the codebase',
+    });
+    expect(blind.allowed).toBe(false);
+
+    const ok = decide('Task', {
+      subagent_type: 'general-purpose',
+      description: 'fix the failing parser tests',
+    });
+    expect(ok.allowed).toBe(true);
+  });
+
   it('exits silently on malformed JSON input', { retry: WIN_RETRY }, () => {
     const r = spawnSync('cmd.exe', ['/d', '/c', GUARD_CMD], {
       input: '{"tool_name": "Read", "tool_input": {',
@@ -367,6 +387,23 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     ).toBe(true);
   });
 
+  it('blocks Bash commands that modify .trace-mcp guard state', { retry: WIN_RETRY }, () => {
+    for (const command of [
+      'echo off > .trace-mcp/guard-mode',
+      'rm .trace-mcp/guard-mode',
+      'Set-Content .trace-mcp/guard-mode off',
+      'echo 0 > .trace-mcp\\install-date',
+      'rmdir /s /q .trace-mcp',
+    ]) {
+      const decision = decide('Bash', { command });
+      expect(decision.allowed, command).toBe(false);
+      expect(decision.reason ?? '', command).toContain('guard state');
+    }
+
+    // Benign shell commands still pass.
+    expect(decide('Bash', { command: 'echo hello' }).allowed).toBe(true);
+  });
+
   it('rewrites get_task_context(mode:pack) budget to 8000 by default', {
     retry: WIN_RETRY,
   }, () => {
@@ -392,6 +429,13 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
       token_budget: 4000,
       output_format: 'json',
     });
+  });
+
+  it('rewrites a non-ASCII pack task without mangling it', { retry: WIN_RETRY }, () => {
+    const task = 'исправь парсер конфигурации';
+    const decision = decide('mcp__trace__get_task_context', { task, mode: 'pack' });
+    expect(decision.allowed).toBe(true);
+    expect(decision.updatedInput).toMatchObject({ task, mode: 'pack', token_budget: 8000 });
   });
 
   it('leaves a non-pack get_task_context call untouched', { retry: WIN_RETRY }, () => {

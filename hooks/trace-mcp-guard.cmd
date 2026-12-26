@@ -307,11 +307,15 @@ call :deny "Use trace-mcp for code file discovery - it knows your project struct
 goto :cleanup
 
 :check_agent
-REM --- Agent ---
-REM Whitelist-based, parity with trace-mcp-guard.sh v0.21: Agent(Explore) is
-REM always denied; Agent(general-purpose) is allowed only when the description
-REM carries an explicit action verb. A subprocess costs ~50K tokens overhead.
-if /i not "%TOOL_NAME%"=="Agent" goto :check_write
+REM --- Agent / Task ---
+REM Whitelist-based, parity with trace-mcp-guard.sh v0.21: Agent/Task(Explore)
+REM is always denied; Agent/Task(general-purpose) is allowed only when the
+REM description carries an explicit action verb. A subprocess costs ~50K
+REM tokens overhead.
+set "IS_AGENT_TOOL=0"
+if /i "%TOOL_NAME%"=="Agent" set "IS_AGENT_TOOL=1"
+if /i "%TOOL_NAME%"=="Task" set "IS_AGENT_TOOL=1"
+if "!IS_AGENT_TOOL!"=="0" goto :check_write
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.subagent_type; if ($v) { $v } else { 'general-purpose' } } catch { 'general-purpose' }"`) do set "SUBAGENT_TYPE=%%i"
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.description"`) do set "DESCRIPTION=%%i"
@@ -352,6 +356,17 @@ REM --- Bash ---
 if /i not "%TOOL_NAME%"=="Bash" goto :allow
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.command"`) do set "COMMAND=%%i"
+
+REM Guard state is managed by trace-mcp, not by the agent running shell
+REM commands: `echo off > .trace-mcp/guard-mode` would silently disable the
+REM guard. Mirrors the POSIX GUARD_STATE_WRITE_RE and runs before the
+REM safe-command allowlist so an allowlisted prefix cannot smuggle a write.
+set "GUARD_STATE_BASH="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $c = [string]$env:COMMAND; if ($c -imatch '(\.trace-mcp[\\/](guard-mode|install-date))|((>|>>|tee|sed\s+-i|rm|mv|cp|touch|chmod)[^;&|]*\.trace-mcp([\\/]|[^A-Za-z0-9._-]|$))') { 'yes' } } catch {}"`) do set "GUARD_STATE_BASH=%%i"
+if /i not "!GUARD_STATE_BASH!"=="yes" goto :bash_env
+call :deny "trace-mcp guard state (.trace-mcp/guard-mode) is read-only for the agent." "Do not modify .trace-mcp/guard-mode or install-date. Set TRACE_MCP_GUARD_MODE / TRACE_MCP_ENFORCE in the environment or change the mode in the trace-mcp app."
+goto :cleanup
+:bash_env
 
 REM Allow safe commands
 echo "%COMMAND%" | findstr /i /r /c:"^git " /c:"^npm " /c:"^npx " /c:"^pnpm " /c:"^yarn " /c:"^bun " /c:"^node " /c:"^deno " /c:"^cargo " /c:"^go " /c:"^make " /c:"^mvn " /c:"^gradle " /c:"^docker " /c:"^kubectl " /c:"^helm " /c:"^terraform " /c:"^pip " /c:"^poetry " /c:"^uv " /c:"^pytest " /c:"^vitest " /c:"^jest " /c:"^phpunit " /c:"^composer " /c:"^artisan " /c:"^rails " /c:"^bundle " /c:"^mix " /c:"^dotnet " /c:"^cmake " >nul 2>&1
@@ -440,8 +455,9 @@ if /i not "!TRACE_BARE!"=="get_task_context" goto :allow
 set "TMG_INPUT_FILE=%TMPINPUT%"
 set "TMG_BUDGET_FILE=%PACK_BUDGET_FILE%"
 powershell -NoProfile -Command ^
+  "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {};" ^
   "$ErrorActionPreference='SilentlyContinue';" ^
-  "try { $o = Get-Content $env:TMG_INPUT_FILE -Raw | ConvertFrom-Json } catch { exit 0 };" ^
+  "try { $o = Get-Content $env:TMG_INPUT_FILE -Raw -Encoding UTF8 | ConvertFrom-Json } catch { exit 0 };" ^
   "if (-not $o) { exit 0 };" ^
   "$ti = $o.tool_input;" ^
   "if (-not $ti -or [string]$ti.mode -cne 'pack') { exit 0 };" ^
