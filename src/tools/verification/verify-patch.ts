@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteString } from '../../utils/atomic-write.js';
+import { atomicWriteBuffer, atomicWriteString } from '../../utils/atomic-write.js';
 import { formatAttemptLog, resolveChecks, runChecks, toCompactCheck } from './checks.js';
 import { type IsolatedCopy, createIsolatedCopy } from './isolated-copy.js';
 import { isValidPackId, packFilePath, readPack, writePack, writeVerifyLog } from './pack-store.js';
@@ -177,15 +177,21 @@ function isWorkspaceStale(pack: TaskPack, root: string): boolean {
   return false;
 }
 
-function writePlannedToCopy(copyDir: string, writes: Map<string, string>): string | null {
+function writePlannedToCopy(
+  copyDir: string,
+  writes: Map<string, string>,
+  exclusivePaths: ReadonlySet<string>,
+): string | null {
   for (const [rel, content] of writes) {
     const target = validateWriteTarget(copyDir, rel);
     if (!target.ok) return target.error;
     try {
       fs.mkdirSync(path.dirname(target.abs), { recursive: true });
-      // Atomic temp + rename, preserving the existing target's mode (exec bit)
-      // exactly like the workspace apply below.
-      atomicWriteString(target.abs, content, { trailingNewline: false, rejectSymlinks: true });
+      atomicWriteString(target.abs, content, {
+        trailingNewline: false,
+        rejectSymlinks: true,
+        noReplace: exclusivePaths.has(rel),
+      });
     } catch (err) {
       return `cannot write in isolated copy: ${rel}: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -193,37 +199,55 @@ function writePlannedToCopy(copyDir: string, writes: Map<string, string>): strin
   return null;
 }
 
-/** Pre-write validation for the real workspace: containment, no symlinks, no directories. */
-function validateRealTargets(root: string, writes: Map<string, string>): string | null {
-  for (const rel of writes.keys()) {
-    const target = validateWriteTarget(root, rel);
-    if (!target.ok) return target.error;
-  }
-  return null;
-}
-
 function applyWritesToWorkspace(
   root: string,
   writes: Map<string, string>,
-  wildcardOnly: ReadonlySet<string>,
+  exclusivePaths: ReadonlySet<string>,
 ): string | null {
-  const precheck = validateRealTargets(root, writes);
-  if (precheck) return precheck;
+  const targets: Array<{ rel: string; content: string; original: Buffer | null }> = [];
   for (const [rel, content] of writes) {
     const target = validateWriteTarget(root, rel);
     if (!target.ok) return target.error;
+    const exists = pathExists(target.abs);
+    if (exists && exclusivePaths.has(rel)) return 'stale';
     try {
+      const original = exists ? fs.readFileSync(target.abs) : null;
+      targets.push({ rel, content, original });
+    } catch (err) {
+      return `cannot snapshot ${rel}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  const applied: typeof targets = [];
+  for (const entry of targets) {
+    const { rel, content } = entry;
+    try {
+      const target = validateWriteTarget(root, rel);
+      if (!target.ok) throw new Error(target.error);
       fs.mkdirSync(path.dirname(target.abs), { recursive: true });
       atomicWriteString(target.abs, content, {
         trailingNewline: false,
         rejectSymlinks: true,
-        noReplace: wildcardOnly.has(rel),
+        noReplace: exclusivePaths.has(rel),
       });
+      applied.push(entry);
     } catch (err) {
-      if (wildcardOnly.has(rel) && (err as NodeJS.ErrnoException).code === 'EEXIST') {
-        return 'stale';
+      const failures: string[] = [];
+      for (const previous of applied.reverse()) {
+        try {
+          const target = validateWriteTarget(root, previous.rel);
+          if (!target.ok) throw new Error(target.error);
+          if (previous.original === null) fs.unlinkSync(target.abs);
+          else atomicWriteBuffer(target.abs, previous.original);
+        } catch {
+          failures.push(previous.rel);
+        }
       }
-      return `apply failed for ${rel}: ${err instanceof Error ? err.message : String(err)}`;
+      const stale = exclusivePaths.has(rel) && (err as NodeJS.ErrnoException).code === 'EEXIST';
+      const error = stale
+        ? 'stale'
+        : `apply failed for ${rel}: ${err instanceof Error ? err.message : String(err)}`;
+      return failures.length ? `${error}; rollback failed for ${failures.join(', ')}` : error;
     }
   }
   return null;
@@ -312,13 +336,18 @@ export async function verifyPatch(
     const { changedFiles, writes } = planned.plan;
 
     const patchFilePaths = new Set(precheck.value.files.map(([rel]) => rel));
-    const wildcardOnly = new Set(changedFiles.filter((rel) => !allowed.has(rel)));
+    const createMode = String(pack.mode ?? '').toLowerCase() === 'create';
+    const exclusivePaths = new Set(
+      changedFiles.filter(
+        (rel) => !allowed.has(rel) || (createMode && preImages.get(rel) === null),
+      ),
+    );
     const missing = findMissingNewFiles(pack, patchFilePaths, copy.dir);
     if (missing.length > 0) {
       return missingNewFilesFailure(packId, missing, priorAttempts, maxAttempts);
     }
 
-    const copyWriteError = writePlannedToCopy(copy.dir, writes);
+    const copyWriteError = writePlannedToCopy(copy.dir, writes, exclusivePaths);
     if (copyWriteError)
       return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
 
@@ -407,7 +436,7 @@ export async function verifyPatch(
         realPathError = contained.error;
         break;
       }
-      if (wildcardOnly.has(rel) && pathExists(contained.abs)) {
+      if (exclusivePaths.has(rel) && pathExists(contained.abs)) {
         realPathError = 'stale';
         break;
       }
@@ -440,7 +469,7 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const applyError = applyWritesToWorkspace(root, realPlan.plan.writes, wildcardOnly);
+    const applyError = applyWritesToWorkspace(root, realPlan.plan.writes, exclusivePaths);
     if (applyError) {
       const result: VerifyPatchResult = {
         ok: false,

@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isRestrictedPackPath } from './pack-path-policy.js';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
 export interface PatchPlan {
@@ -162,7 +163,7 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
 
 function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
   if (opts.allowed.has(norm)) return true;
-  if (!opts.allowed.has('*')) return false;
+  if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
   const contained = resolveContainedPath(opts.root, norm);
   // Let the explicit containment check below report escapes/symlink issues.
   if (!contained.ok) return true;

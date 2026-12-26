@@ -1004,6 +1004,24 @@ fn verify_patch_create_mode_wildcard_allows_safe_new_files_only() {
         "private\n"
     );
 
+    for restricted in [
+        "config/.env.local",
+        "credentials.json",
+        "secrets/config.yaml",
+    ] {
+        let blocked = call_verify(
+            &ctx,
+            json!({
+                "pack_id": id,
+                "patch": { "files": { (restricted): "placeholder", "other.js": "console.log(1);" } },
+                "apply_on_pass": true
+            }),
+        );
+        assert_eq!(blocked["error"], format!("path not allowed: {restricted}"));
+        assert!(!ctx.repo.join(restricted).exists());
+        assert!(!ctx.repo.join("other.js").exists());
+    }
+
     let escaping = call_verify(
         &ctx,
         json!({

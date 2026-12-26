@@ -809,13 +809,13 @@ fn pack_is_env_path(rel_path: &str) -> bool {
     base == ".env" || base.starts_with(".env.") || base.ends_with(".env")
 }
 
-fn pack_is_unsafe_path(rel_path: &str) -> bool {
-    pack_is_sensitive_file(rel_path) || pack_is_env_path(rel_path)
+pub(in crate::tools) fn pack_is_restricted_path(rel_path: &str) -> bool {
+    pack_is_external(rel_path) || pack_is_sensitive_file(rel_path) || pack_is_env_path(rel_path)
 }
 
 /// Reject sensitive/env paths and gitignored, env or external indexed rows.
 fn pack_is_rejected_path(rel_path: &str, row: Option<&FileRow>) -> bool {
-    if pack_is_external(rel_path) || pack_is_unsafe_path(rel_path) {
+    if pack_is_restricted_path(rel_path) {
         return true;
     }
     match row {

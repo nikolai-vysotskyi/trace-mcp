@@ -40,7 +40,7 @@ import type { EmbeddingService, VectorStore } from '../../ai/interfaces.js';
 import type { TraceMcpConfig } from '../../config.js';
 import type { FileRow, SymbolRow } from '../../db/types.js';
 import type { Store } from '../../db/store.js';
-import { isSensitiveFile } from '../../utils/security.js';
+import { isExternalPath, isRestrictedPackPath } from '../verification/pack-path-policy.js';
 import { estimateTokensCalibrated } from '../../utils/token-counter.js';
 import {
   DEFAULT_CHECK_TIMEOUT_MS,
@@ -427,23 +427,9 @@ function sha256Hex(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-function isExternalPath(filePath: string): boolean {
-  return filePath.startsWith('__external__/') || filePath.includes('/__external__/');
-}
-
-function isEnvPackPath(relPath: string): boolean {
-  const base = relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase();
-  return base === '.env' || base.startsWith('.env.') || base.endsWith('.env');
-}
-
-/** Sensitive credential paths and env files are never eligible for a pack. */
-function isUnsafePackPath(relPath: string): boolean {
-  return isSensitiveFile(relPath) || isEnvPackPath(relPath);
-}
-
 /** Reject sensitive/env paths and gitignored, env or external indexed rows. */
 function isRejectedPackPath(relPath: string, row: FileRow | undefined): boolean {
-  if (isExternalPath(relPath) || isUnsafePackPath(relPath)) return true;
+  if (isRestrictedPackPath(relPath)) return true;
   if (!row) return false;
   if (row.gitignored === 1) return true;
   return (row.language ?? '').toLowerCase() === 'env';

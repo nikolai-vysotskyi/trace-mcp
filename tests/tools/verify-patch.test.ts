@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTmpDir, removeTmpDir } from '../test-utils.js';
 import {
   TASK_PACKS_DIR,
@@ -750,6 +750,78 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.readFileSync(destination, 'utf8')).toBe('keep\n');
   });
 
+  it('restores earlier writes when a later exclusive publish fails', async () => {
+    const root = tmp();
+    const realRoot = fs.realpathSync(root);
+    const race = path.join(realRoot, 'late.js');
+    writeFile(root, 'existing.js', 'console.log("original");');
+    const packId = writeTestPack({
+      mode: 'create',
+      allowedPaths: ['*'],
+      files: [{ path: 'existing.js' }],
+    });
+    const linkSync = fs.linkSync;
+    const publish = vi.spyOn(fs, 'linkSync').mockImplementation((source, destination) => {
+      if (
+        path.basename(String(destination)) === 'late.js' &&
+        fs.realpathSync(path.dirname(String(destination))) === realRoot
+      ) {
+        fs.writeFileSync(race, 'concurrent content', { flag: 'wx' });
+      }
+      linkSync(source, destination);
+    });
+
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          applyOnPass: true,
+          patch: {
+            files: {
+              'new.js': 'console.log(1);',
+              'existing.js': 'console.log(2);',
+              'late.js': 'console.log(3);',
+            },
+          },
+        },
+        { projectRoot: root },
+      );
+      expect(result).toMatchObject({ ok: false, applied: false, error: 'stale' });
+      expect(fs.existsSync(path.join(root, 'new.js'))).toBe(false);
+      expect(fs.readFileSync(path.join(root, 'existing.js'), 'utf8')).toBe(
+        'console.log("original");',
+      );
+      expect(fs.readFileSync(race, 'utf8')).toBe('concurrent content');
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it('rejects case aliases before checks on a case-insensitive scratch filesystem', async () => {
+    const root = tmp();
+    const scratch = createIsolatedCopy(root);
+    let caseInsensitive: boolean;
+    try {
+      writeFile(scratch.dir, 'CaseProbe', '');
+      caseInsensitive = fs.existsSync(path.join(scratch.dir, 'caseprobe'));
+    } finally {
+      scratch.cleanup();
+    }
+    if (!caseInsensitive) return;
+
+    const packId = writeTestPack({ mode: 'create', allowedPaths: ['*'], files: [] });
+    const result = await verifyPatch(
+      {
+        packId,
+        applyOnPass: true,
+        patch: { files: { 'App.js': 'console.log(1);', 'app.js': 'console.log(2);' } },
+      },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, attempt: 0 });
+    expect(fs.existsSync(path.join(root, 'App.js'))).toBe(false);
+  });
+
   it('accepts safe new files under a create-mode wildcard but rejects unlisted existing files', async () => {
     const root = tmp();
     writeFile(root, 'existing.txt', 'keep\n');
@@ -782,6 +854,20 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(unlistedExisting.ok).toBe(false);
     expect(unlistedExisting.error).toContain('path not allowed: secret.txt');
     expect(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8')).toBe('private\n');
+
+    for (const restricted of ['config/.env.local', 'credentials.json', 'secrets/config.yaml']) {
+      const blocked = await verifyPatch(
+        {
+          packId,
+          patch: { files: { [restricted]: 'placeholder', 'other.js': 'console.log(1);' } },
+          applyOnPass: true,
+        },
+        deps,
+      );
+      expect(blocked.error).toContain(`path not allowed: ${restricted}`);
+      expect(fs.existsSync(path.join(root, restricted))).toBe(false);
+      expect(fs.existsSync(path.join(root, 'other.js'))).toBe(false);
+    }
 
     const escaping = await verifyPatch(
       { packId, patch: { files: { '../escape.js': 'nope\n' } } },

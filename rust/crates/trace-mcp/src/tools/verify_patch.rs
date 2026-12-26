@@ -27,7 +27,7 @@ use trace_config::config::{load_config, VerifyConfig};
 use trace_config::paths::Paths;
 use trace_core::{Result, TraceError};
 
-use crate::tools::{Tool, ToolContext};
+use crate::tools::{navigation::pack_is_restricted_path, Tool, ToolContext};
 
 const VERIFY_PATCH_DESCRIPTION: &str = "Apply a patch in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass.";
 
@@ -612,7 +612,7 @@ struct ParsedPatch {
     files: BTreeMap<String, String>,
     edits: Vec<EditOp>,
     changed_files: Vec<String>,
-    wildcard_only: BTreeSet<String>,
+    exclusive_paths: BTreeSet<String>,
 }
 
 fn validate_patch_path(
@@ -626,7 +626,7 @@ fn validate_patch_path(
     }
     let explicitly_allowed = allowed.contains(&normalized);
     if !explicitly_allowed {
-        if !allowed.contains("*") {
+        if !allowed.contains("*") || pack_is_restricted_path(&normalized) {
             return Err(format!("path not allowed: {raw}"));
         }
         // A wildcard only covers *new* files; existing unlisted files stay denied.
@@ -704,13 +704,24 @@ fn parse_patch(
     for edit in &edits {
         changed.insert(edit.file.clone());
     }
-    let wildcard_only = changed
+    let create_mode = pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"));
+    let exclusive_paths = changed
         .iter()
-        .filter(|path| !allowed.contains(*path))
+        .filter(|path| {
+            !allowed.contains(*path)
+                || (create_mode
+                    && root
+                        .join(path)
+                        .symlink_metadata()
+                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound))
+        })
         .cloned()
         .collect();
     Ok(ParsedPatch {
-        wildcard_only,
+        exclusive_paths,
         files,
         edits,
         changed_files: changed.into_iter().collect(),
@@ -1053,8 +1064,12 @@ fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<
     }
     for (path, content) in &patch.files {
         let abs = tree.join(path);
-        write_atomic(&abs, content.as_bytes())
-            .map_err(|err| format!("write failed for {path}: {err}"))?;
+        write_atomic_with(
+            &abs,
+            content.as_bytes(),
+            patch.exclusive_paths.contains(path),
+        )
+        .map_err(|err| format!("write failed for {path}: {err}"))?;
     }
     for edit in &patch.edits {
         let abs = tree.join(&edit.file);
@@ -2002,7 +2017,7 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
         }
         let abs = ctx.project_root.join(path);
         match fs::symlink_metadata(&abs) {
-            Ok(_) if patch.wildcard_only.contains(path) => return ApplyOutcome::Stale,
+            Ok(_) if patch.exclusive_paths.contains(path) => return ApplyOutcome::Stale,
             Ok(meta) if meta.is_dir() => {
                 return ApplyOutcome::Failed(format!("apply failed for {path}: is a directory"));
             }
@@ -2021,7 +2036,7 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
 
     for (index, (path, _)) in originals.iter().enumerate() {
         let abs = ctx.project_root.join(path);
-        let exclusive = patch.wildcard_only.contains(path);
+        let exclusive = patch.exclusive_paths.contains(path);
         if let Err(err) = write_atomic_with(&abs, final_contents[path].as_bytes(), exclusive) {
             for (rollback_path, original) in &originals[..index] {
                 let rollback_abs = ctx.project_root.join(rollback_path);
@@ -2122,6 +2137,11 @@ mod tests {
         .unwrap();
         let destination = dir.path().join("new.js");
         fs::write(&destination, "keep").unwrap();
+        let copy_error = apply_patch_in_copy(dir.path(), &patch).unwrap_err();
+        assert!(
+            copy_error.contains("write failed for new.js"),
+            "{copy_error}"
+        );
         assert!(matches!(
             apply_to_workspace(&ctx, &pack, &patch),
             ApplyOutcome::Stale
