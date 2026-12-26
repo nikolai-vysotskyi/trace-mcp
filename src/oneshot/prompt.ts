@@ -131,7 +131,7 @@ export function formatPackForModel(
     if (pack.mode === 'create') {
       const listed = allowed.filter((p) => p !== '*');
       sections.push(
-        `Allowed paths: create new files under the project root; edit only existing listed files:` +
+        `Allowed paths: create new files under the project root; edit only existing listed files. Include every required new file. Scaffold suggestions are optional:` +
           (listed.length > 0 ? `\n${listed.map((p) => `- ${p}`).join('\n')}` : ''),
       );
     } else {
@@ -149,7 +149,8 @@ export function formatPackForModel(
         `truncated: ${truncated} | lines: ${lineRange}`;
     const fence = fenceForContent(content);
     const body = content.length === 0 || content.endsWith('\n') ? content : `${content}\n`;
-    sections.push(`${header}\n${fence}\n${body}${fence}`);
+    const optional = file.optional ? ' | optional: true' : '';
+    sections.push(`${header}${optional}\n${fence}\n${body}${fence}`);
   }
   return sections.join('\n\n');
 }

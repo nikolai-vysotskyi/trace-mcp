@@ -244,14 +244,14 @@ const GREENFIELD_FILES = ['index.html', 'style.css', 'app.js'];
 const CREATE_TASK_RE = /\b(create|scaffold|bootstrap|from scratch|new project|greenfield)\b/i;
 /**
  * English "build ... (web) app/site/page/game/dashboard/tool/demo" prompts on
- * a near-empty or existing repo. Edit-intent prompts ("build and run tests")
+ * a near-empty repo, or with explicit "new" wording in a code repo. Edit-intent prompts
  * are excluded: the captured span before the target noun may not contain a
  * test/fix/update/refactor verb.
  */
 const BUILD_CREATE_TASK_RE =
   /\bbuild\b([^.!?\n]{0,120}?)\b(?:web\s+)?(?:app|application|site|website|page|game|dashboard|tool|demo)\b/gi;
 const BUILD_CREATE_EXCLUDE_RE =
-  /\b(?:tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b/i;
+  /\b(?:existing|tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b/i;
 const PACK_GIT_TIMEOUT_MS = 5000;
 
 const PATCH_CONTRACT = {
@@ -303,6 +303,7 @@ export interface PackFileEntry {
    */
   content: string;
   truncated?: boolean;
+  optional?: boolean;
 }
 
 export interface PackCheckEntry {
@@ -743,13 +744,15 @@ function gitHeadSha(root: string): string | null {
   }
 }
 
-function matchesCreateTask(task: string): boolean {
+function matchesCreateTask(task: string, docsOnly: boolean): boolean {
   if (CREATE_TASK_RE.test(task)) return true;
   BUILD_CREATE_TASK_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = BUILD_CREATE_TASK_RE.exec(task)) !== null) {
     const between = match[1] ?? '';
-    if (!BUILD_CREATE_EXCLUDE_RE.test(between)) return true;
+    if (!BUILD_CREATE_EXCLUDE_RE.test(between) && (docsOnly || /\bnew\b/i.test(between))) {
+      return true;
+    }
   }
   return false;
 }
@@ -761,8 +764,8 @@ function packModeFor(task: string, indexed: ReadonlyArray<{ path: string }>): Pa
   // A near-empty repo that only has docs/config/instructions (AGENTS.md,
   // README, LICENSE, dotfiles, ...) has no code to edit: a build task is
   // greenfield creation, even when the prompt does not say "create".
-  if (indexed.every((row) => isNonCodePackPath(row.path))) return 'create';
-  if (matchesCreateTask(task)) return 'create';
+  const docsOnly = indexed.every((row) => isNonCodePackPath(row.path));
+  if (matchesCreateTask(task, docsOnly)) return 'create';
   if (intent === 'understand') return 'understand';
   return 'edit';
 }
@@ -2279,6 +2282,7 @@ function buildStructuralSummary(
 }
 
 interface PackFileState {
+  optional?: boolean;
   path: string;
   status: PackFileStatus;
   sha256?: string;
@@ -2305,7 +2309,9 @@ function assemblePack(
   // do not re-sort alphabetically or the payload loses its priority signal.
   const files: PackFileEntry[] = orderedStates.map((state) => {
     if (state.status === 'new') {
-      return { path: state.path, status: 'new', content: '' };
+      const entry: PackFileEntry = { path: state.path, status: 'new', content: '' };
+      if (state.optional) entry.optional = true;
+      return entry;
     }
     const entry: PackFileEntry = {
       path: state.path,
@@ -2603,6 +2609,7 @@ export function formatPackForModel(pack: TaskPackOutput): string {
   for (const file of pack.files) {
     const flags: string[] = [file.status];
     if (file.truncated) flags.push('truncated');
+    if (file.optional) flags.push('optional');
     out.push(`## ${file.path} (${flags.join(', ')})`);
     if (file.content.length > 0) {
       out.push(fence, file.content.replace(/\n$/, ''), fence);
@@ -2702,6 +2709,7 @@ export async function getTaskPack(
   const priorityPaths = new Set<string>();
   let packContextResult: Awaited<ReturnType<typeof getTaskContext>> | null = null;
   if (mode === 'create') {
+    const optional = explicit.length === 0 && hints.length === 0;
     const chosen =
       explicit.length > 0
         ? [...explicit].sort(compareStrings)
@@ -2713,6 +2721,7 @@ export async function getTaskPack(
       const state = packFileStateForPath(root, p, store.getFile(p), '');
       if (!state) continue;
       state.fullEligible = state.status === 'existing';
+      state.optional = optional;
       stateByPath.set(p, state);
     }
   } else {

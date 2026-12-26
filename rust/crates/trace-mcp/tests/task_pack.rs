@@ -197,9 +197,9 @@ fn pack_mode_greenfield_explicit_understand_clamps_and_validation() {
     assert_eq!(
         pack["files"],
         json!([
-            {"path": "app.js", "status": "new", "content": ""},
-            {"path": "index.html", "status": "new", "content": ""},
-            {"path": "style.css", "status": "new", "content": ""}
+            {"path": "app.js", "status": "new", "content": "", "optional": true},
+            {"path": "index.html", "status": "new", "content": "", "optional": true},
+            {"path": "style.css", "status": "new", "content": "", "optional": true}
         ])
     );
     assert_eq!(
@@ -353,6 +353,19 @@ fn pack_mode_greenfield_docs_only_and_english_build_prompts() {
         .iter()
         .all(|f| f["status"] == "new"));
 
+    let explanation = docs_server
+        .call_tool(
+            "get_task_context",
+            json!({ "task": "Explain the project documentation", "mode": "pack" }),
+        )
+        .unwrap();
+    assert_eq!(explanation["mode"], "understand");
+    assert!(!explanation["allowedPaths"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("*")));
+    assert!(file_paths(&explanation).contains(&"README.md".to_string()));
+
     let code = TempDir::new("task-pack-it-code");
     write_file(code.path(), "src/app.js", "export const app = 1;\n");
     let report = index_repository(&IndexOptions::new(code.path(), code.db_path())).unwrap();
@@ -361,7 +374,7 @@ fn pack_mode_greenfield_docs_only_and_english_build_prompts() {
     let build_app = code_server
         .call_tool(
             "get_task_context",
-            json!({ "task": nokia_task, "mode": "pack" }),
+            json!({ "task": nokia_task.replacen("Build a", "Build a new", 1), "mode": "pack" }),
         )
         .unwrap();
     assert_eq!(build_app["mode"], "create");
@@ -371,6 +384,8 @@ fn pack_mode_greenfield_docs_only_and_english_build_prompts() {
         .iter()
         .any(|p| p == "*"));
     for task in [
+        "Build the existing web app and run tests",
+        nokia_task,
         "build and run tests for src/app.js",
         "build and test the todo app/parser flow in src/app.js",
     ] {

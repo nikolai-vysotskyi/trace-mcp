@@ -953,6 +953,21 @@ fn verify_patch_create_mode_wildcard_allows_safe_new_files_only() {
     pack["allowedPaths"] = json!(["*", "app.js"]);
     fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
 
+    let missing = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "src/index.js": "console.log('ok');\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(missing["ok"], false, "{missing}");
+    assert_eq!(missing["attempt"], 0);
+    assert_eq!(missing["missingFiles"], json!(["app.js"]));
+    assert!(!ctx.repo.join("src/index.js").exists());
+
+    pack["files"][1]["optional"] = json!(true);
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
     let created = call_verify(
         &ctx,
         json!({

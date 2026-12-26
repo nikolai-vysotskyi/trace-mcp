@@ -55,7 +55,7 @@ function newPackId(): string {
 }
 
 interface PackOptions {
-  files: Array<{ path: string; status?: string; content?: string }>;
+  files: Array<{ path: string; status?: string; content?: string; optional?: boolean }>;
   checks?: Array<{ name: string; command: string | string[]; timeoutMs?: number }>;
   maxAttempts?: number;
   attempts?: number;
@@ -70,7 +70,7 @@ function writeTestPack(opts: PackOptions, packId = newPackId()): string {
   const files = opts.files.map((f) => {
     const status = f.status ?? 'existing';
     if (status === 'new') {
-      return { path: f.path, status, content: '' };
+      return { path: f.path, status, content: '', optional: f.optional };
     }
     const content = f.content ?? fs.readFileSync(path.join(root, f.path), 'utf8');
     return { path: f.path, status, sha256: sha256Hex(content), content };
@@ -701,6 +701,55 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
   });
 
+  it('requires explicitly listed new files even with a create-mode wildcard', async () => {
+    const root = tmp();
+    const packId = writeTestPack({
+      mode: 'create',
+      files: [{ path: 'lib/main.js', status: 'new' }],
+      allowedPaths: ['*', 'lib/main.js'],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'other.js': 'console.log(1);' } }, applyOnPass: true },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({ ok: false, attempt: 0, missingFiles: ['lib/main.js'] });
+    expect(fs.existsSync(path.join(root, 'other.js'))).toBe(false);
+  });
+
+  it('preserves a wildcard destination created while checks are running', async () => {
+    const root = tmp();
+    const destination = path.join(root, 'new.js');
+    const packId = writeTestPack({
+      mode: 'create',
+      allowedPaths: ['*'],
+      files: [],
+      checks: [
+        {
+          name: 'Concurrent workspace write',
+          command: [
+            'node',
+            '-e',
+            'require("node:fs").writeFileSync(process.argv[1], "keep\\n")',
+            destination,
+          ],
+        },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'new.js': 'console.log(1);' } }, applyOnPass: true },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      applied: false,
+      error: 'stale',
+    });
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ name: 'Concurrent workspace write', ok: true }),
+    );
+    expect(fs.readFileSync(destination, 'utf8')).toBe('keep\n');
+  });
+
   it('accepts safe new files under a create-mode wildcard but rejects unlisted existing files', async () => {
     const root = tmp();
     writeFile(root, 'existing.txt', 'keep\n');
@@ -708,7 +757,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     const packId = writeTestPack({
       mode: 'create',
       allowedPaths: ['*', 'app.js'],
-      files: [{ path: 'existing.txt' }, { path: 'app.js', status: 'new' }],
+      files: [{ path: 'existing.txt' }, { path: 'app.js', status: 'new', optional: true }],
       checks: [],
     });
     const deps = { projectRoot: root, config: { verify: { checks: [] } } };

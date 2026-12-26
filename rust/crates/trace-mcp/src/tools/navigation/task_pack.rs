@@ -514,19 +514,23 @@ fn pack_build_create_exclude_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b(?:tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b",
+            r"(?i)\b(?:existing|tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b",
         )
         .expect("valid build create exclude regex")
     })
 }
 
-fn matches_create_task(task: &str) -> bool {
+fn matches_create_task(task: &str, docs_only: bool) -> bool {
     if pack_create_regex().is_match(task) {
         return true;
     }
+    static NEW: OnceLock<Regex> = OnceLock::new();
+    let new_word = NEW.get_or_init(|| Regex::new(r"(?i)\bnew\b").expect("valid new word regex"));
     for caps in pack_build_create_regex().captures_iter(task) {
         let between = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        if !pack_build_create_exclude_regex().is_match(between) {
+        if !pack_build_create_exclude_regex().is_match(between)
+            && (docs_only || new_word.is_match(between))
+        {
             return true;
         }
     }
@@ -865,6 +869,7 @@ fn existing_content_sha(root: &Path, store: &Store, rel_path: &str) -> Option<St
 
 #[derive(Debug, Clone)]
 pub(super) struct PackFileState {
+    optional: bool,
     path: String,
     status: &'static str,
     sha256: Option<String>,
@@ -891,6 +896,7 @@ fn pack_file_state(
         let full_content = String::from_utf8_lossy(&bytes).into_owned();
         let sha = common::sha256_hex(full_content.as_bytes());
         return Some(PackFileState {
+            optional: false,
             path: rel_path.to_string(),
             status: "existing",
             sha256: Some(sha),
@@ -910,6 +916,7 @@ fn pack_file_state(
         return None;
     }
     Some(PackFileState {
+        optional: false,
         path: rel_path.to_string(),
         status: "new",
         sha256: None,
@@ -952,10 +959,8 @@ pub(super) fn pack_mode_for(task: &str, indexed: &[FileRow]) -> &'static str {
     }
     // Near-empty repo with only docs/config/instructions has no code to edit:
     // a build task is greenfield creation even without "create" wording.
-    if indexed.iter().all(|row| is_non_code_pack_path(&row.path)) {
-        return "create";
-    }
-    if matches_create_task(task) {
+    let docs_only = indexed.iter().all(|row| is_non_code_pack_path(&row.path));
+    if matches_create_task(task, docs_only) {
         return "create";
     }
     if intent == "understand" {
@@ -3545,6 +3550,9 @@ fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState], order: &[usize]
             if state.status == "new" {
                 map.insert("status".into(), json!("new"));
                 map.insert("content".into(), json!(""));
+                if state.optional {
+                    map.insert("optional".into(), json!(true));
+                }
             } else {
                 map.insert("status".into(), json!("existing"));
                 let sha = state
@@ -4052,6 +4060,7 @@ pub(super) fn compute_task_pack_with(
     let mut priority_paths: HashSet<String> = HashSet::new();
     let mut pack_context_result: Option<Value> = None;
     if mode == "create" {
+        let optional = explicit.is_empty() && hints.is_empty();
         let mut chosen: Vec<String> = if !explicit.is_empty() {
             let mut list = explicit.clone();
             list.sort();
@@ -4079,6 +4088,7 @@ pub(super) fn compute_task_pack_with(
             if let Some(mut state) = pack_file_state(root_path, &path, row.as_ref(), String::new())
             {
                 state.full_eligible = state.status == "existing";
+                state.optional = optional;
                 states.push(state);
             }
         }
@@ -4281,6 +4291,9 @@ pub fn format_pack_for_model(pack: &Value) -> String {
         let mut flags: Vec<&str> = vec![status];
         if file.get("truncated").and_then(Value::as_bool) == Some(true) {
             flags.push("truncated");
+        }
+        if file.get("optional").and_then(Value::as_bool) == Some(true) {
+            flags.push("optional");
         }
         out.push(format!("## {path} ({})", flags.join(", ")));
         let content = file.get("content").and_then(Value::as_str).unwrap_or("");

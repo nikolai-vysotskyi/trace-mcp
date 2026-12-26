@@ -3065,9 +3065,9 @@ mod tests {
         assert_eq!(
             pack["files"],
             json!([
-                {"path": "app.js", "status": "new", "content": ""},
-                {"path": "index.html", "status": "new", "content": ""},
-                {"path": "style.css", "status": "new", "content": ""}
+                {"path": "app.js", "status": "new", "content": "", "optional": true},
+                {"path": "index.html", "status": "new", "content": "", "optional": true},
+                {"path": "style.css", "status": "new", "content": "", "optional": true}
             ])
         );
         assert_eq!(

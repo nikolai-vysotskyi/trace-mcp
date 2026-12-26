@@ -179,9 +179,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.tokenBudget).toBe(3000);
     expect(pack.base).toBeNull();
     expect(pack.files).toEqual([
-      { path: 'app.js', status: 'new', content: '' },
-      { path: 'index.html', status: 'new', content: '' },
-      { path: 'style.css', status: 'new', content: '' },
+      { path: 'app.js', status: 'new', content: '', optional: true },
+      { path: 'index.html', status: 'new', content: '', optional: true },
+      { path: 'style.css', status: 'new', content: '', optional: true },
     ]);
     expect(pack.allowedPaths).toEqual(['*', 'app.js', 'index.html', 'style.css']);
     // Greenfield stays on the small default and defers syntax checks to
@@ -191,7 +191,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(readPack(pack.packId)).toEqual(pack);
   });
 
-  it('treats docs-only repos and English build prompts as create mode, not edits', async () => {
+  it('distinguishes new builds from docs explanations and existing-app builds', async () => {
     const docsRoot = tmpFixture({
       'AGENTS.md': '# instructions\n',
       'CLAUDE.md': '# agent rules\n',
@@ -218,12 +218,19 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(docsPack.allowedPaths).toContain('*');
     expect(docsPack.files.every((f) => f.status === 'new')).toBe(true);
 
+    const explanation = await getTaskPack(docsStore, docsRoot, {
+      task: 'Explain the project documentation',
+    });
+    expect(explanation.mode).toBe('understand');
+    expect(explanation.allowedPaths).not.toContain('*');
+    expect(explanation.files).toContainEqual(expect.objectContaining({ path: 'README.md' }));
+
     const codeRoot = tmpFixture({ 'src/app.js': 'export const app = 1;\n' });
     const codeStore = createTestStore();
     indexFile(codeStore, 'src/app.js', 'export const app = 1;\n');
 
     const buildApp = await getTaskPack(codeStore, codeRoot, {
-      task: nokiaTask,
+      task: nokiaTask.replace('Build a', 'Build a new'),
       verifyConfig: { checks: [] },
     });
     expect(buildApp.mode).toBe('create');
@@ -232,6 +239,8 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     // Edit-intent build prompts ("build and run tests", "build and test the
     // app") must not flip an existing code repo into create mode.
     for (const task of [
+      'Build the existing web app and run tests',
+      nokiaTask,
       'build and run tests for app.js',
       'build and test the todo app/parser flow in src/app.js',
     ]) {

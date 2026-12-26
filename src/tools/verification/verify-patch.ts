@@ -87,7 +87,8 @@ function missingNewFilesFailure(
 
 /**
  * Create-mode completeness: one patch must supply every `status: "new"` pack
- * file (in `patch.files`) unless that path already exists in the scratch copy.
+ * file (in `patch.files`) unless it is an optional scaffold suggestion or
+ * already exists in the scratch copy.
  * Missing files are reported as a validation error before any check runs or
  * an attempt is counted.
  */
@@ -97,22 +98,11 @@ function findMissingNewFiles(
   copyDir: string,
 ): string[] {
   if (String(pack.mode ?? '').toLowerCase() !== 'create') return [];
-  // New create-mode packs carry `*`: the listed default files are examples,
-  // not a mandatory set (a complete single-file app must not fail for
-  // omitting a preset style.css/app.js). Legacy create packs without the
-  // wildcard keep the completeness requirement.
-  const explicitWildcard = [
-    ...(Array.isArray(pack.allowedPaths) ? pack.allowedPaths : []),
-    ...(Array.isArray((pack as Record<string, unknown>).allowed_paths)
-      ? ((pack as Record<string, unknown>).allowed_paths as unknown[])
-      : []),
-  ].some((p) => p === '*');
-  if (explicitWildcard) return [];
   const files = Array.isArray(pack.files) ? pack.files : [];
   const missing = new Set<string>();
   for (const entry of files) {
     if (!entry || typeof entry !== 'object') continue;
-    if (entry.status !== 'new') continue;
+    if (entry.status !== 'new' || entry.optional === true) continue;
     const norm = normalizeRelPath(entry.path);
     if (!norm) continue;
     if (patchFilePaths.has(norm)) continue;
@@ -212,7 +202,11 @@ function validateRealTargets(root: string, writes: Map<string, string>): string 
   return null;
 }
 
-function applyWritesToWorkspace(root: string, writes: Map<string, string>): string | null {
+function applyWritesToWorkspace(
+  root: string,
+  writes: Map<string, string>,
+  wildcardOnly: ReadonlySet<string>,
+): string | null {
   const precheck = validateRealTargets(root, writes);
   if (precheck) return precheck;
   for (const [rel, content] of writes) {
@@ -220,8 +214,15 @@ function applyWritesToWorkspace(root: string, writes: Map<string, string>): stri
     if (!target.ok) return target.error;
     try {
       fs.mkdirSync(path.dirname(target.abs), { recursive: true });
-      atomicWriteString(target.abs, content, { trailingNewline: false, rejectSymlinks: true });
+      atomicWriteString(target.abs, content, {
+        trailingNewline: false,
+        rejectSymlinks: true,
+        noReplace: wildcardOnly.has(rel),
+      });
     } catch (err) {
+      if (wildcardOnly.has(rel) && (err as NodeJS.ErrnoException).code === 'EEXIST') {
+        return 'stale';
+      }
       return `apply failed for ${rel}: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
@@ -311,6 +312,7 @@ export async function verifyPatch(
     const { changedFiles, writes } = planned.plan;
 
     const patchFilePaths = new Set(precheck.value.files.map(([rel]) => rel));
+    const wildcardOnly = new Set(changedFiles.filter((rel) => !allowed.has(rel)));
     const missing = findMissingNewFiles(pack, patchFilePaths, copy.dir);
     if (missing.length > 0) {
       return missingNewFilesFailure(packId, missing, priorAttempts, maxAttempts);
@@ -405,6 +407,10 @@ export async function verifyPatch(
         realPathError = contained.error;
         break;
       }
+      if (wildcardOnly.has(rel) && pathExists(contained.abs)) {
+        realPathError = 'stale';
+        break;
+      }
       realPreImages.set(rel, readTextIfExists(contained.abs));
     }
     if (realPathError) {
@@ -434,7 +440,7 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const applyError = applyWritesToWorkspace(root, realPlan.plan.writes);
+    const applyError = applyWritesToWorkspace(root, realPlan.plan.writes, wildcardOnly);
     if (applyError) {
       const result: VerifyPatchResult = {
         ok: false,
