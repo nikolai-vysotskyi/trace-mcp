@@ -188,6 +188,13 @@ describe('verify_patch — patch planning & path validation', () => {
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.error).toContain('old string not found');
 
+    const crlf = planPatch(
+      new Map([['app.js', 'let a = 1;\r\nlet b = 2;\r\n']]),
+      editAppPatch('let a = 1;\nlet b = 2;', 'let a = 1;\nlet b = 3;'),
+      { root, allowed },
+    );
+    expect(crlf.ok && crlf.plan.writes.get('app.js')).toBe('let a = 1;\r\nlet b = 3;\r\n');
+
     // Files and edits in one patch: edits see the file written by `files`.
     const combined = planPatch(
       new Map([['app.js', 'old']]),

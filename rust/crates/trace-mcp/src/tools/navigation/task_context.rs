@@ -3373,6 +3373,46 @@ mod tests {
     }
 
     #[test]
+    fn task_pack_includes_a_named_git_tracked_file_the_index_missed() {
+        let root = TempDir::new("task-pack-unindexed");
+        trace_testkit::write_file(root.path(), "app.js", "console.log(1);\n");
+        trace_testkit::write_file(root.path(), "tests/app.test.js", "test('gate');\n");
+        trace_testkit::write_file(root.path(), "draft.js", "const draft = 1;\n");
+        for args in [
+            &["init", "-q"][..],
+            &["add", "app.js", "tests/app.test.js"][..],
+        ] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(root.path())
+                .status()
+                .unwrap()
+                .success());
+        }
+        let ctx = ToolContext::new(
+            root.path(),
+            pack_test_store(&[("app.js", "console.log(1);\n")]),
+        );
+        let data = TempDir::new("task-pack-unindexed-data");
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix app.js and update tests/app.test.js and draft.js",
+            3000,
+            None,
+            &HashMap::new(),
+            &PackVerifyConfig::default(),
+            data.path(),
+        )
+        .unwrap();
+        let paths = pack_file_paths(&pack);
+        assert!(
+            paths.contains(&"tests/app.test.js".to_string()),
+            "{paths:?}"
+        );
+        assert!(!paths.contains(&"draft.js".to_string()), "{paths:?}");
+    }
+
+    #[test]
     fn task_pack_rejects_sensitive_env_gitignored_and_escaping_paths() {
         let root = TempDir::new("task-pack-safe");
         let outside = TempDir::new("task-pack-outside");

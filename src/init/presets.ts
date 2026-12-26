@@ -219,7 +219,13 @@ export const LANGUAGE_PRESETS: Record<string, IncludePreset> = {
     exclude: ['dist/**', 'build/**'],
   },
   php: {
-    include: ['app/**/*.php', 'src/**/*.php', 'tests/**/*.php'],
+    include: [
+      'app/**/*.php',
+      'src/**/*.php',
+      'routes/**/*.php',
+      'resources/**/*.php',
+      'tests/**/*.php',
+    ],
     exclude: ['vendor/**'],
   },
   python: {
@@ -239,7 +245,7 @@ export const LANGUAGE_PRESETS: Record<string, IncludePreset> = {
     exclude: [],
   },
   java: {
-    include: ['src/**/*.java'],
+    include: ['src/**/*.java', 'src/**/*.kt'],
     exclude: ['target/**', 'build/**', '.gradle/**'],
   },
   kotlin: {

@@ -30,7 +30,8 @@ use super::task_context::{
 
 pub(super) const PACK_DEFAULT_TOKEN_BUDGET: i64 = 3000;
 pub(super) const PACK_EXISTING_REPO_TOKEN_BUDGET: i64 = 16_000;
-pub(super) const PACK_MIN_TOKEN_BUDGET: i64 = 100;
+pub(super) const PACK_MAX_EXTRA_FILES: usize = 4;
+const PACK_MIN_TOKEN_BUDGET: i64 = 100;
 pub(super) const PACK_MAX_TOKEN_BUDGET: i64 = 30_000;
 pub(super) const PACK_DEFAULT_MAX_ATTEMPTS: i64 = 3;
 pub(super) const PACK_MAX_FILES: usize = 20;
@@ -842,8 +843,12 @@ fn pack_readable_existing_abs(
     rel_path: &str,
     row: Option<&FileRow>,
 ) -> Option<std::path::PathBuf> {
-    let row = row?;
-    if pack_is_rejected_path(rel_path, Some(row)) {
+    if pack_is_rejected_path(rel_path, row) {
+        return None;
+    }
+    // A file the index missed (a stale include list) is still readable when git
+    // tracks it; untracked and ignored files stay out.
+    if row.is_none() && !pack_git_tracked(root, rel_path) {
         return None;
     }
     let abs = root.join(rel_path);
@@ -936,6 +941,18 @@ fn pack_basename_lower(file_path: &str) -> String {
         .next()
         .unwrap_or(file_path)
         .to_lowercase()
+}
+
+fn pack_git_tracked(root: &Path, rel_path: &str) -> bool {
+    let args = [
+        "--literal-pathspecs",
+        "ls-files",
+        "--error-unmatch",
+        "--",
+        rel_path,
+    ]
+    .map(String::from);
+    common::run_git(root, &args, PACK_GIT_TIMEOUT_MS, 4096).is_ok()
 }
 
 fn pack_git_head(root: &Path) -> Option<String> {
@@ -3488,9 +3505,19 @@ fn pack_rank_candidates(
 
     let mut selected: Vec<RankedCandidate> = Vec::new();
     let mut seen_hashes: HashSet<String> = HashSet::new();
+    // With known targets, every extra file costs them budget in headers and
+    // outlines, so only a few unrelated ones ride along.
+    let has_targets = pool_ranked.iter().any(|c| c.priority);
+    let mut extras = 0usize;
     for candidate in &pool_ranked {
         if selected.len() >= PACK_MAX_FILES {
             break;
+        }
+        if has_targets && !candidate.priority && !candidate.hinted {
+            if extras >= PACK_MAX_EXTRA_FILES {
+                continue;
+            }
+            extras += 1;
         }
         let hash = existing_content_sha(root, store, &candidate.path);
         if let Some(hash) = hash {

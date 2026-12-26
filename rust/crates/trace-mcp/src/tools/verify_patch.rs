@@ -1081,7 +1081,8 @@ fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<
         let abs = tree.join(&edit.file);
         let current =
             fs::read_to_string(&abs).map_err(|_| format!("file not found: {}", edit.file))?;
-        let count = current.matches(&edit.old).count();
+        let (old, new) = in_file_eol(&current, &edit.old, &edit.new);
+        let count = current.matches(&old).count();
         if count == 0 {
             return Err(format!(
                 "edit failed for {}: old string not found",
@@ -1094,11 +1095,21 @@ fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<
                 edit.file
             ));
         }
-        let updated = current.replacen(&edit.old, &edit.new, 1);
+        let updated = current.replacen(&old, &new, 1);
         write_atomic(&abs, updated.as_bytes())
             .map_err(|err| format!("write failed for {}: {err}", edit.file))?;
     }
     Ok(())
+}
+
+/// Agents write "\n"; match and keep the file's own CRLF line endings.
+fn in_file_eol(current: &str, old: &str, new: &str) -> (String, String) {
+    if current.contains("\r\n") && !old.contains('\r') {
+        let crlf = |text: &str| text.replace("\r\n", "\n").replace('\n', "\r\n");
+        (crlf(old), crlf(new))
+    } else {
+        (old.to_string(), new.to_string())
+    }
 }
 
 // ── Check resolution + execution ───────────────────────────────────────────
@@ -2007,11 +2018,12 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
                 Err(_) => return ApplyOutcome::Failed(format!("apply failed for {}", edit.file)),
             },
         };
-        let count = current.matches(&edit.old).count();
+        let (old, new) = in_file_eol(&current, &edit.old, &edit.new);
+        let count = current.matches(&old).count();
         if count != 1 {
             return ApplyOutcome::Failed(format!("apply conflict for {}", edit.file));
         }
-        final_contents.insert(edit.file.clone(), current.replacen(&edit.old, &edit.new, 1));
+        final_contents.insert(edit.file.clone(), current.replacen(&old, &new, 1));
     }
 
     // Snapshot every pre-write target so a later write failure can roll back
@@ -2187,5 +2199,18 @@ mod tests {
         let err = open_new_capture(&regular).expect_err("existing file must not be truncated");
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read_to_string(&regular).unwrap(), "existing\n");
+    }
+}
+
+#[cfg(test)]
+mod eol_tests {
+    use super::in_file_eol;
+
+    #[test]
+    fn lf_edit_matches_a_crlf_file_and_keeps_its_endings() {
+        let file = "a();\r\nb();\r\n";
+        let (old, new) = in_file_eol(file, "a();\nb();", "a();\nc();");
+        assert_eq!(file.replacen(&old, &new, 1), "a();\r\nc();\r\n");
+        assert_eq!(in_file_eol("a\nb", "a\nb", "c").0, "a\nb");
     }
 }
