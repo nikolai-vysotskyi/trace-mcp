@@ -32,6 +32,25 @@ export function normalizeEndpointPattern(p: string): string {
 }
 
 /**
+ * Score for an exact-path match whose HTTP methods conflict (the call says
+ * POST, the endpoint says GET). Deliberately below the partial-match score
+ * (0.7): an explicit method on both sides means the call cannot be targeting
+ * this endpoint, so the endpoint only wins when nothing better exists — and
+ * then at reduced confidence, never at 1. GH#2210: an explicit
+ * `fetch('/v1/orders', { method: 'POST' })` was reported as a GET client with
+ * confidence 1 because a conflicting method scored the same as an unknown one.
+ */
+const METHOD_CONFLICT_SCORE = 0.3;
+
+/**
+ * Bonus for a methodless call matching a GET endpoint. fetch() and most HTTP
+ * clients default to GET, so when one path exposes both GET and POST, a call
+ * with no known method is most likely the GET one — this makes that choice
+ * deterministic instead of first-in-list-wins. GH#2210.
+ */
+const DEFAULT_VERB_BONUS = 0.1;
+
+/**
  * Match a client call URL pattern to the best-fitting endpoint.
  * Normalizes path params ({id}, :id) and compares.
  */
@@ -44,6 +63,8 @@ export function findBestEndpointMatch(
   // Skip overly generic URL patterns — they match everything and produce false positives
   if (!normalizedUrl || normalizedUrl === '/' || normalizedUrl === '') return null;
 
+  const callMethod = method ? method.toUpperCase() : null;
+
   let bestMatch: (EndpointRow & { service_name: string; confidence: number }) | null = null;
   let bestScore = 0;
 
@@ -54,9 +75,18 @@ export function findBestEndpointMatch(
 
     // Exact match
     if (normalizedUrl === normalizedEp) {
-      const methodBonus =
-        method && ep.method && method.toUpperCase() === ep.method.toUpperCase() ? 0.2 : 0;
-      const score = 1.0 + methodBonus;
+      const epMethod = ep.method ? ep.method.toUpperCase() : null;
+      let score: number;
+      if (callMethod && epMethod) {
+        // Both sides know the verb: equal is the best match, different is a
+        // conflict demoted below partial matches (GH#2210).
+        score = callMethod === epMethod ? 1.2 : METHOD_CONFLICT_SCORE;
+      } else if (!callMethod && epMethod === 'GET') {
+        // Methodless call → GET is the default verb (deterministic tie-break).
+        score = 1.0 + DEFAULT_VERB_BONUS;
+      } else {
+        score = 1.0;
+      }
       if (score > bestScore) {
         bestScore = score;
         bestMatch = { ...ep, confidence: Math.min(score, 1.0) };
