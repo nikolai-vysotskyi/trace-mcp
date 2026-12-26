@@ -21,7 +21,15 @@ REM See README.md for setup instructions.
 setlocal enabledelayedexpansion
 
 REM Read JSON from stdin into a temp file.
-set "TMPINPUT=%TEMP%\trace-mcp-reindex-input-%RANDOM%.json"
+REM %RANDOM% is seeded per second, so parallel hooks draw the same name.
+REM Claim a directory instead: md is atomic, the loser draws again.
+set "TMPTRY=0"
+:claim_tmp
+set /a TMPTRY+=1
+if %TMPTRY% GTR 50 exit /b 0
+set "TMPINDIR=%TEMP%\trace-mcp-reindex-%RANDOM%-%RANDOM%"
+md "%TMPINDIR%" 2>nul || goto :claim_tmp
+set "TMPINPUT=%TMPINDIR%\input.json"
 more > "%TMPINPUT%"
 
 REM Get tool name from env or parse from JSON.
@@ -73,5 +81,5 @@ powershell -NoProfile -Command ^
   "Start-Process -FilePath $env:ComSpec -ArgumentList $cmd -WindowStyle Hidden | Out-Null" 2>nul
 
 :done
-del "%TMPINPUT%" 2>nul
+rd /s /q "%TMPINDIR%" 2>nul
 exit /b 0
