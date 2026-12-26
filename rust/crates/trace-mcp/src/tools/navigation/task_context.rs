@@ -3072,7 +3072,7 @@ mod tests {
         );
         assert_eq!(
             pack["allowedPaths"],
-            json!(["app.js", "index.html", "style.css"])
+            json!(["*", "app.js", "index.html", "style.css"])
         );
         assert_eq!(pack["checks"], json!([]));
         assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
@@ -3129,7 +3129,7 @@ mod tests {
             explicit["files"],
             json!([{"path": "lib/main.js", "status": "new", "content": ""}])
         );
-        assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
+        assert_eq!(explicit["allowedPaths"], json!(["*", "lib/main.js"]));
         assert_eq!(explicit["checks"], json!([]));
     }
 
@@ -3521,7 +3521,7 @@ mod tests {
         assert_eq!(pack["mode"], "create");
         assert_eq!(
             pack["allowedPaths"],
-            json!(["app.js", "index.html", "src/server.js"])
+            json!(["*", "app.js", "index.html", "src/server.js"])
         );
         let files = pack["files"].as_array().unwrap();
         let server = files.iter().find(|f| f["path"] == "src/server.js").unwrap();
