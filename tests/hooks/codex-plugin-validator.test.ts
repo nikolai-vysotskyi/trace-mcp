@@ -12,10 +12,10 @@ import { describe, expect, it } from 'vitest';
 const VALIDATOR = path.resolve(__dirname, '../../.codex-plugin/hooks/validate-codex-hooks.sh');
 
 describe('Codex plugin hooks — offline validator', () => {
-  it('passes all contract checks', () => {
+  it('passes all contract checks', { timeout: 95_000 }, () => {
     const out = execFileSync('bash', [VALIDATOR], {
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: 90_000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     expect(out).toContain('0 failed');

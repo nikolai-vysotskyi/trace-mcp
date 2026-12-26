@@ -213,6 +213,10 @@ chmod +x "$BIN/trace-mcp"
 run_hook() {
   local script="$1" input="$2" project="$3"
   shift 3
+  # Model a live daemon heartbeat between calls, even on a slow CI runner.
+  # The server-unavailable fixture deletes the sentinel before calling the hook.
+  local heartbeat="$STATE/status/trace-mcp-alive-${HASH:-}"
+  if [[ -f "$heartbeat" ]]; then touch "$heartbeat"; fi
   ( cd "$project" && env -i \
       PATH="$BIN:$JQ_DIR:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" \
       HOME="$HOMEDIR" TMPDIR="$TMPHOME" TRACE_MCP_DATA_DIR="$STATE" \
