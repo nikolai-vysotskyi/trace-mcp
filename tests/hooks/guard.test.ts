@@ -2310,6 +2310,8 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
       'grep -rn x public/robots.txt',
       'grep -rn TODO . --include="*.md"',
       'rg -n TODO . -g "*.md"',
+      'grep -rn key src/ --include="*.json"',
+      'rg -n flow src/ -g "*.yaml"',
     ];
     for (const command of allowed) {
       const decision = forcing('Bash', { command });

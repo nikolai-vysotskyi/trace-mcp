@@ -117,7 +117,11 @@ classifier. The defaults are now:
   source-dir token or file extension. Commands whose operands are only
   non-code extensions (`.md`, `.json`, `.yaml`, `.toml`, `.txt`, …) or live
   under `docs/`/`config/` stay allowed (`find . -name "*.md"`,
-  `grep 'TODO' docs/`, `cat config/app.yaml`, `cat templates/page.yaml`).
+  `grep 'TODO' docs/`, `cat config/app.yaml`, `cat templates/page.yaml`); a
+  source-dir or repo-root scan restricted by a positive non-code
+  `--include`/`-g` glob (`grep -rn key src/ --include="*.json"`,
+  `grep -rn TODO . --include="*.md"`) is allowed, while a scan still covering
+  code (`grep -rn foo src/ README.md`, `rg -n foo . -g "!*.md"`) is denied.
 - **Guard state is read-only.** PreToolUse blocks `Write`/`Edit`/
   `MultiEdit`/`NotebookEdit` under `.trace-mcp/`, and Bash blocks shell writes
   to `.trace-mcp/guard-mode` / `install-date`.

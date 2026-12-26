@@ -437,6 +437,10 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
           'fix the bug where the parser crashes',
           'add retry logic which handles timeouts',
           'explain the root cause and fix the bug',
+          'explain the flow, fix the crash',
+          'explain the bug; add a regression test',
+          'explain the bug, and fix it',
+          'объясни баг, исправь его',
           'исправь баг в парсере',
         ]) {
           submit(prompt, sessionId);

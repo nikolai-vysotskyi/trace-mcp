@@ -1966,9 +1966,16 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # `cat templates/page.yaml`, `cat templates/page.html`), but a non-code
   # extension mentioned anywhere must not clear a scan that still targets
   # code (`grep -rn foo src/ README.md`, `rg -n foo . -g "!*.md"`). Check the
-  # path operands themselves; any source-dir operand must be a non-code file,
-  # and a repo-root scan needs a positive non-code include/glob. Uses the same
-  # NONCODE ext set as the Read branch (NONCODE_GLOB_RE).
+  # path operands themselves; a source-dir operand must be a non-code file OR
+  # the command must carry a positive non-code include/glob
+  # (`grep -rn key src/ --include="*.json"`), and a repo-root scan always needs
+  # that positive non-code include/glob. Uses the same NONCODE ext set as the
+  # Read branch (NONCODE_GLOB_RE).
+  NONCODE_GLOB_ARG_RE="(^|[[:space:]])(--include|-g|--glob)(=|[[:space:]]+)[\"']?[^\"'![:space:]]*${NONCODE_GLOB_RE}"
+  HAS_NONCODE_GLOB_ARG=0
+  if printf '%s' "$CLASSIFY_CMD" | grep -qE "$NONCODE_GLOB_ARG_RE"; then
+    HAS_NONCODE_GLOB_ARG=1
+  fi
   NONCODE_TARGETS_ONLY=0
   if printf '%s' "$CLASSIFY_CMD" | grep -qiE "$NONCODE_GLOB_RE"; then
     NONCODE_TARGETS_ONLY=1
@@ -1979,16 +1986,15 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
       _tok="${_tok#\'}"
       _tok="${_tok%\'}"
       if printf '%s' "$_tok" | grep -qE "$SOURCE_DIR_RE" \
-         && ! printf '%s' "$_tok" | grep -qiE "$NONCODE_GLOB_RE"; then
+         && ! printf '%s' "$_tok" | grep -qiE "$NONCODE_GLOB_RE" \
+         && (( HAS_NONCODE_GLOB_ARG == 0 )); then
         NONCODE_TARGETS_ONLY=0
         break
       fi
     done < <(printf '%s' "$CLASSIFY_CMD" | tr '[:blank:]' '\n')
-    if (( NONCODE_TARGETS_ONLY == 1 )) && (( REPO_ROOT_SCAN == 1 )); then
-      NONCODE_GLOB_ARG_RE="(^|[[:space:]])(--include|-g|--glob)(=|[[:space:]]+)[\"']?[^\"'![:space:]]*${NONCODE_GLOB_RE}"
-      if ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$NONCODE_GLOB_ARG_RE"; then
-        NONCODE_TARGETS_ONLY=0
-      fi
+    if (( NONCODE_TARGETS_ONLY == 1 )) && (( REPO_ROOT_SCAN == 1 )) \
+       && (( HAS_NONCODE_GLOB_ARG == 0 )); then
+      NONCODE_TARGETS_ONLY=0
     fi
   fi
 
