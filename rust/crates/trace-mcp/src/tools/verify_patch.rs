@@ -27,7 +27,7 @@ use trace_config::config::{load_config, VerifyConfig};
 use trace_config::paths::Paths;
 use trace_core::{Result, TraceError};
 
-use crate::tools::{Tool, ToolContext};
+use crate::tools::{navigation::pack_is_restricted_path, Tool, ToolContext};
 
 const VERIFY_PATCH_DESCRIPTION: &str = "Apply a patch in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass.";
 
@@ -264,7 +264,7 @@ fn run_verify_patch(
         }
     }
 
-    let parsed = match parse_patch(patch_value, &pack) {
+    let parsed = match parse_patch(patch_value, &pack, &ctx.project_root) {
         Ok(parsed) => parsed,
         Err(message) => {
             return Ok(error_response(
@@ -546,6 +546,14 @@ fn pack_allowed_paths(pack: &Value) -> BTreeSet<String> {
         }
         _ => {}
     }
+    // Create-mode packs allow any safe new path under the project root.
+    if pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"))
+    {
+        out.insert("*".to_string());
+    }
     out
 }
 
@@ -604,23 +612,42 @@ struct ParsedPatch {
     files: BTreeMap<String, String>,
     edits: Vec<EditOp>,
     changed_files: Vec<String>,
+    exclusive_paths: BTreeSet<String>,
 }
 
 fn validate_patch_path(
     raw: &str,
     allowed: &BTreeSet<String>,
+    root: &Path,
 ) -> std::result::Result<String, String> {
     let normalized = normalize_rel_path(raw).ok_or_else(|| format!("invalid path: {raw}"))?;
     if normalized != raw {
         return Err(format!("invalid path: {raw}"));
     }
-    if !allowed.contains(&normalized) {
+    if normalized
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+    {
         return Err(format!("path not allowed: {raw}"));
+    }
+    let explicitly_allowed = allowed.contains(&normalized);
+    if !explicitly_allowed {
+        if !allowed.contains("*") || pack_is_restricted_path(&normalized) {
+            return Err(format!("path not allowed: {raw}"));
+        }
+        // A wildcard only covers *new* files; existing unlisted files stay denied.
+        if root.join(&normalized).symlink_metadata().is_ok() {
+            return Err(format!("path not allowed: {raw}"));
+        }
     }
     Ok(normalized)
 }
 
-fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, String> {
+fn parse_patch(
+    value: &Value,
+    pack: &Value,
+    root: &Path,
+) -> std::result::Result<ParsedPatch, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| "patch must be an object".to_string())?;
@@ -632,7 +659,7 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
             Value::Null => {}
             Value::Object(map) => {
                 for (raw_path, content) in map {
-                    let path = validate_patch_path(raw_path, &allowed)?;
+                    let path = validate_patch_path(raw_path, &allowed, root)?;
                     let Some(text) = content.as_str() else {
                         return Err(format!("patch.files.{raw_path} must be a string"));
                     };
@@ -667,7 +694,7 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
                     if old.is_empty() {
                         return Err(format!("patch.edits.{index}.old must not be empty"));
                     }
-                    let file = validate_patch_path(raw_file, &allowed)?;
+                    let file = validate_patch_path(raw_file, &allowed, root)?;
                     edits.push(EditOp {
                         file,
                         old: old.to_string(),
@@ -683,14 +710,31 @@ fn parse_patch(value: &Value, pack: &Value) -> std::result::Result<ParsedPatch, 
     for edit in &edits {
         changed.insert(edit.file.clone());
     }
+    let create_mode = pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"));
+    let exclusive_paths = changed
+        .iter()
+        .filter(|path| {
+            !allowed.contains(*path)
+                || (create_mode
+                    && root
+                        .join(path)
+                        .symlink_metadata()
+                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound))
+        })
+        .cloned()
+        .collect();
     Ok(ParsedPatch {
+        exclusive_paths,
         files,
         edits,
         changed_files: changed.into_iter().collect(),
     })
 }
 
-/// Every pack file with `status: "new"` must be included in `patch.files` or
+/// Every required pack file with `status: "new"` must be included in `patch.files` or
 /// already exist in the isolated tree when the pack is in create mode.
 fn missing_new_files(pack: &Value, patch: &ParsedPatch, tree: &Path) -> Vec<String> {
     let create_mode = pack
@@ -702,8 +746,10 @@ fn missing_new_files(pack: &Value, patch: &ParsedPatch, tree: &Path) -> Vec<Stri
         return Vec::new();
     }
     let mut missing = BTreeSet::new();
-    let mut inspect = |raw_path: &str, status: Option<&str>| {
-        if status != Some("new") {
+    let mut inspect = |raw_path: &str, entry: &Value| {
+        if entry.get("status").and_then(Value::as_str) != Some("new")
+            || entry.get("optional").and_then(Value::as_bool) == Some(true)
+        {
             return;
         }
         let Some(path) = normalize_rel_path(raw_path) else {
@@ -721,14 +767,12 @@ fn missing_new_files(pack: &Value, patch: &ParsedPatch, tree: &Path) -> Vec<Stri
         Some(Value::Array(items)) => {
             for item in items {
                 let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
-                let status = item.get("status").and_then(Value::as_str);
-                inspect(path, status);
+                inspect(path, item);
             }
         }
         Some(Value::Object(map)) => {
             for (path, entry) in map {
-                let status = entry.get("status").and_then(Value::as_str);
-                inspect(path, status);
+                inspect(path, entry);
             }
         }
         _ => {}
@@ -1026,8 +1070,12 @@ fn apply_patch_in_copy(tree: &Path, patch: &ParsedPatch) -> std::result::Result<
     }
     for (path, content) in &patch.files {
         let abs = tree.join(path);
-        write_atomic(&abs, content.as_bytes())
-            .map_err(|err| format!("write failed for {path}: {err}"))?;
+        write_atomic_with(
+            &abs,
+            content.as_bytes(),
+            patch.exclusive_paths.contains(path),
+        )
+        .map_err(|err| format!("write failed for {path}: {err}"))?;
     }
     for edit in &patch.edits {
         let abs = tree.join(&edit.file);
@@ -1975,6 +2023,7 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
         }
         let abs = ctx.project_root.join(path);
         match fs::symlink_metadata(&abs) {
+            Ok(_) if patch.exclusive_paths.contains(path) => return ApplyOutcome::Stale,
             Ok(meta) if meta.is_dir() => {
                 return ApplyOutcome::Failed(format!("apply failed for {path}: is a directory"));
             }
@@ -1993,7 +2042,8 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
 
     for (index, (path, _)) in originals.iter().enumerate() {
         let abs = ctx.project_root.join(path);
-        if let Err(err) = write_atomic(&abs, final_contents[path].as_bytes()) {
+        let exclusive = patch.exclusive_paths.contains(path);
+        if let Err(err) = write_atomic_with(&abs, final_contents[path].as_bytes(), exclusive) {
             for (rollback_path, original) in &originals[..index] {
                 let rollback_abs = ctx.project_root.join(rollback_path);
                 match original {
@@ -2004,6 +2054,9 @@ fn apply_to_workspace(ctx: &ToolContext, pack: &Value, patch: &ParsedPatch) -> A
                         let _ = fs::remove_file(&rollback_abs);
                     }
                 }
+            }
+            if exclusive && err.kind() == io::ErrorKind::AlreadyExists {
+                return ApplyOutcome::Stale;
             }
             return ApplyOutcome::Failed(format!("apply failed for {path}: {err}"));
         }
@@ -2023,6 +2076,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, bytes, false)
+}
+
+fn write_atomic_with(path: &Path, bytes: &[u8], no_replace: bool) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -2042,6 +2099,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             let _ = fs::remove_file(&tmp);
             return Err(err);
         }
+    }
+    if no_replace {
+        let result = fs::hard_link(&tmp, path);
+        let _ = fs::remove_file(&tmp);
+        return result;
     }
     match fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
@@ -2066,6 +2128,33 @@ mod tests {
         assert!(normalize_rel_path("a//b").is_none());
         assert!(normalize_rel_path("").is_none());
         assert!(normalize_rel_path("a\\b").is_none());
+    }
+
+    #[test]
+    fn apply_preserves_wildcard_destination_created_after_validation() {
+        let dir = TempDir::new("verify-wildcard-concurrent");
+        let ctx = ToolContext::new(dir.path(), trace_store::Store::open_in_memory().unwrap());
+        let pack = json!({"mode": "create", "allowedPaths": ["*"], "files": []});
+        let patch = parse_patch(
+            &json!({"files": {"new.js": "console.log(1);"}}),
+            &pack,
+            dir.path(),
+        )
+        .unwrap();
+        let destination = dir.path().join("new.js");
+        fs::write(&destination, "keep").unwrap();
+        let copy_error = apply_patch_in_copy(dir.path(), &patch).unwrap_err();
+        assert!(
+            copy_error.contains("write failed for new.js"),
+            "{copy_error}"
+        );
+        assert!(matches!(
+            apply_to_workspace(&ctx, &pack, &patch),
+            ApplyOutcome::Stale
+        ));
+        let err = write_atomic_with(&destination, b"replacement", true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "keep");
     }
 
     #[test]

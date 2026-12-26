@@ -159,7 +159,8 @@ describe('oneshot prompt + feedback limits', () => {
     expect(ONESHOT_SYSTEM_PROMPT).toContain('"edits"');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('status:"new"');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('complete content');
-    expect(ONESHOT_SYSTEM_PROMPT).toContain('missing new file fails verification');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('missing required new file fails verification');
+    expect(ONESHOT_SYSTEM_PROMPT).toContain('create packs you may create new files');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('smallest unique');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('1-5 lines');
     expect(ONESHOT_SYSTEM_PROMPT).toContain('do not touch unrelated lines');

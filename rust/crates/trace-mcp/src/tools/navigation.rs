@@ -37,6 +37,7 @@ pub use suggest::SuggestQueriesTool;
 pub use symbol::GetSymbolTool;
 pub use task_context::GetTaskContextTool;
 pub use task_pack::format_pack_for_model;
+pub(super) use task_pack::pack_is_restricted_path;
 
 use serde_json::Value;
 
