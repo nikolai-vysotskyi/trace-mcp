@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.6.0
+# trace-mcp-user-prompt-submit v0.7.0
 # trace-mcp UserPromptSubmit hook
 #
 # Three jobs, in this order:
@@ -50,7 +50,6 @@ UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
   "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
 
-# The lifecycle opt-out still allows the reset required by the pack latch.
 if [[ "${TRACE_MCP_USER_PROMPT_OFF:-0}" == "1" ]]; then
   exit 0
 fi
@@ -115,6 +114,9 @@ if [[ "$UPS_EDIT_INTENT" == "1" ]]; then
   UPS_PACK_BUDGET=4000
 fi
 printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true
+
+# The latch-only registration needs guard signals, but no decision lookup.
+[[ "${0##*/}" == "trace-mcp-pack-reset.sh" ]] && exit 0
 
 # Truncate the prompt to a sane FTS5 query size (the search column accepts up
 # to 500 chars). Strip newlines to keep FTS5 happy — pure bash, no tr/cut forks.

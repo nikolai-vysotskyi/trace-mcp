@@ -578,7 +578,9 @@ describe('installPackLatchHook', () => {
       expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
       const promptHandlers = settings.hooks.UserPromptSubmit[0].hooks;
       const promptHook = promptHandlers[global ? 0 : 1];
-      expect(promptHook.command).toContain('trace-mcp-user-prompt-submit');
+      expect(promptHook.command).toContain(
+        global ? 'trace-mcp-pack-reset' : 'trace-mcp-user-prompt-submit',
+      );
       expect(promptHook.command).not.toContain('/old/hooks/');
       expect(mockFs.copyFileSync).toHaveBeenCalledWith(
         expect.stringContaining('trace-mcp-user-prompt-submit'),
@@ -587,6 +589,58 @@ describe('installPackLatchHook', () => {
       if (!global) {
         expect(promptHandlers[0].command).toBe('other-prompt-hook');
         expect(promptHook.env).toEqual({ CUSTOM: '1' });
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'removes only the latch-owned prompt on uninstall (lifecycle adopted=%s)',
+    (adoptLifecycle) => {
+      const settingsPath = path.resolve('.claude', 'settings.local.json');
+      let stored = '{}';
+      mockFs.existsSync.mockImplementation((p) => {
+        const file = String(p);
+        return file === settingsPath || (!file.includes('.claude') && file.includes('trace-mcp-'));
+      });
+      mockFs.readFileSync.mockImplementation((p) => (String(p) === settingsPath ? stored : '{}'));
+      mockFs.writeFileSync.mockImplementation((p, data) => {
+        if (String(p) === settingsPath) stored = String(data);
+      });
+
+      installPackLatchHook({});
+      installPackLatchHook({});
+      const installed = JSON.parse(stored);
+      const prompt = installed.hooks.UserPromptSubmit[0].hooks;
+      expect(prompt).toHaveLength(1);
+      expect(prompt[0].command).toContain('trace-mcp-pack-reset');
+      const unrelated = { type: 'command', command: 'other-prompt-hook' };
+      prompt.push(unrelated);
+      stored = JSON.stringify(installed);
+
+      if (adoptLifecycle) {
+        installLifecycleHooks({});
+        const lifecycle = JSON.parse(stored).hooks.UserPromptSubmit.flatMap(
+          (entry: { hooks: unknown[] }) => entry.hooks,
+        );
+        expect(lifecycle).toHaveLength(2);
+        expect(JSON.stringify(lifecycle)).not.toContain('trace-mcp-pack-reset');
+      }
+
+      uninstallPackLatchHook({});
+      const remaining = JSON.parse(stored);
+      expect(remaining.hooks.PostToolUse).toBeUndefined();
+      const handlers = remaining.hooks.UserPromptSubmit.flatMap(
+        (entry: { hooks: unknown[] }) => entry.hooks,
+      );
+      if (adoptLifecycle) {
+        expect(handlers).toEqual([
+          unrelated,
+          expect.objectContaining({
+            command: expect.stringContaining('trace-mcp-user-prompt-submit'),
+          }),
+        ]);
+      } else {
+        expect(handlers).toEqual([unrelated]);
       }
     },
   );
@@ -1062,7 +1116,7 @@ describe('Windows hidden-hook command form (issue #230)', () => {
       expect(command).toContain('trace-mcp-pack-latch.cmd');
       expect(command).not.toContain('cmd /c');
       expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
-        'trace-mcp-user-prompt-submit.cmd',
+        'trace-mcp-pack-reset.cmd',
       );
     } finally {
       restore();
@@ -1184,7 +1238,13 @@ describe('uninstallLifecycleHooks', () => {
         PostToolUse: [{ hooks: [{ command: 'trace-mcp-pack-latch' }] }],
       },
     });
-    mockFs.existsSync.mockImplementation((p) => String(p) === settingsPath);
+    mockFs.existsSync.mockImplementation((p) => {
+      const file = String(p);
+      return (
+        file === settingsPath ||
+        (!file.includes('.claude') && file.includes('trace-mcp-user-prompt-submit'))
+      );
+    });
     mockFs.readFileSync.mockImplementation((p) => (String(p) === settingsPath ? stored : '{}'));
     mockFs.writeFileSync.mockImplementation((p, data) => {
       if (String(p) === settingsPath) stored = String(data);
@@ -1193,10 +1253,8 @@ describe('uninstallLifecycleHooks', () => {
     uninstallLifecycleHooks({ global: true });
 
     const settings = JSON.parse(stored);
-    expect(settings.hooks.UserPromptSubmit[0].hooks[0]).toMatchObject({
-      command: expect.stringContaining('trace-mcp-user-prompt-submit'),
-      env: { TRACE_MCP_USER_PROMPT_OFF: '1' },
-    });
+    expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain('trace-mcp-pack-reset');
     expect(settings.hooks.PostToolUse[0].hooks[0].command).toBe('trace-mcp-pack-latch');
   });
 

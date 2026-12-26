@@ -470,22 +470,32 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         }
       });
 
-      it('still resets the latch when lifecycle context is disabled', () => {
-        const dir = path.join(tmpRoot, `trace-mcp-reads-${sessionId}`);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, '.pack-done'), '0123456789abcdef\n');
-        const result = runHook(
-          USER_PROMPT_SUBMIT,
-          JSON.stringify({ prompt: 'Next task', session_id: sessionId }),
-          {
+      it.each([false, true])(
+        'resets the latch without lifecycle context (reset hook=%s)',
+        (resetOnly) => {
+          const dir = path.join(tmpRoot, `trace-mcp-reads-${sessionId}`);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, '.pack-done'), '0123456789abcdef\n');
+          const resetHook = path.join(tmpRoot, 'trace-mcp-pack-reset.sh');
+          if (resetOnly) fs.copyFileSync(USER_PROMPT_SUBMIT, resetHook);
+          makeStub(
             stubDir,
-            cwd: projectDir,
-            env: { TMPDIR: tmpRoot, TRACE_MCP_USER_PROMPT_OFF: '1' },
-          },
-        );
-        expect(result).toEqual({ status: 0, stdout: '' });
-        expect(fs.existsSync(path.join(dir, '.pack-done'))).toBe(false);
-      });
+            JSON.stringify([{ title: 'Do not inject', content: 'Decision fixture' }]),
+          );
+          const result = runHook(
+            resetOnly ? resetHook : USER_PROMPT_SUBMIT,
+            JSON.stringify({ prompt: 'Next task', session_id: sessionId }),
+            {
+              stubDir,
+              cwd: projectDir,
+              env: { TMPDIR: tmpRoot, TRACE_MCP_USER_PROMPT_OFF: resetOnly ? '0' : '1' },
+            },
+          );
+          expect(result).toEqual({ status: 0, stdout: '' });
+          expect(fs.existsSync(path.join(dir, '.pack-done'))).toBe(false);
+          expect(fs.existsSync(path.join(dir, '.pack-budget'))).toBe(resetOnly);
+        },
+      );
     });
   });
 

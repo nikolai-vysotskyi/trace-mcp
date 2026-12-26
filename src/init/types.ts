@@ -87,11 +87,11 @@ export const GUARD_HOOK_VERSION = '0.13.0';
 // `daemon`/`timeout` and no longer spawns the cold `index-file` fallback.
 // (0.6.0 shipped in the script header only; this constant had stayed at 0.5.0.)
 export const REINDEX_HOOK_VERSION = '0.7.0';
-export const PACK_LATCH_HOOK_VERSION = '0.3.0';
+export const PACK_LATCH_HOOK_VERSION = '0.4.0';
 export const PRECOMPACT_HOOK_VERSION = '0.3.0';
 export const WORKTREE_HOOK_VERSION = '0.3.0';
 export const SESSION_START_HOOK_VERSION = '0.2.0';
-export const USER_PROMPT_SUBMIT_HOOK_VERSION = '0.6.0'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_username -- the constant name contains "USER", which the "username" secret heuristic matches; the value is a hook script version.
+export const USER_PROMPT_SUBMIT_HOOK_VERSION = '0.7.0'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_username -- the constant name contains "USER", which the "username" secret heuristic matches; the value is a hook script version.
 export const STOP_HOOK_VERSION = '0.2.0';
 export const SESSION_END_HOOK_VERSION = '0.2.0';
 // Read/Bash output mirror. Opt-in only (`trace-mcp init --mirror`) — it

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-pack-latch v0.3.0
+# trace-mcp-pack-latch v0.4.0
 # trace-mcp PostToolUse hook for the trace MCP server.
 #
 # Job: remember the two one-shot moments of the pack workflow so the PreToolUse
@@ -16,7 +16,7 @@
 #      edit). Edit intent only picks the soft prompt budget (UserPromptSubmit).
 #   2. verify_patch returned ok:true AND applied:true. Record `.verify-applied`;
 #      the guard then blocks everything except a corrective verify_patch.
-#      An exhausted verification releases only the matching pending pack.
+#      Exhaustion or missing checks release only the matching pending pack.
 #
 # Writes only into the shared per-session state dir
 #   ${TMPDIR:-/tmp}/trace-mcp-reads-<session_id>
@@ -107,13 +107,13 @@ case "$BARE" in
     elif [[ "$OK" == "1" ]]; then
       emit_context '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.'
     elif [[ -f "$PACK_DONE_FILE" && -n "$PAYLOAD" ]]; then
-      EXHAUSTED_ID=$(printf '%s' "$PAYLOAD" | jq -r '
-        select(.ok == false and .applied == false and .next == "exhausted")
+      RECOVERY_ID=$(printf '%s' "$PAYLOAD" | jq -r '
+        select(.ok == false and .applied == false and (.next == "exhausted" or .error == "no_checks"))
         | .packId | strings
       ' 2>/dev/null || true)
-      if [[ -n "$EXHAUSTED_ID" && "$EXHAUSTED_ID" == "$(cat "$PACK_DONE_FILE" 2>/dev/null)" ]]; then
+      if [[ -n "$RECOVERY_ID" && "$RECOVERY_ID" == "$(cat "$PACK_DONE_FILE" 2>/dev/null)" ]]; then
         rm -f "$PACK_DONE_FILE" 2>/dev/null &&
-          emit_context '[trace-mcp] Verification attempts exhausted for this pack. Investigate the failing checks with trace tools and request a fresh pack before retrying.'
+          emit_context '[trace-mcp] Verification cannot continue with this pack. Continue through the normal guard workflow and request a fresh pack if verification can be retried.'
       fi
     fi
     ;;

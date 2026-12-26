@@ -410,6 +410,11 @@ const USER_PROMPT_SUBMIT_HOOK: HookDescriptor = {
   plainCommand: true,
 };
 
+const PACK_RESET_HOOK: HookDescriptor = {
+  ...USER_PROMPT_SUBMIT_HOOK,
+  scriptName: 'trace-mcp-pack-reset',
+};
+
 const STOP_HOOK: HookDescriptor = {
   scriptName: 'trace-mcp-stop',
   settingsKey: 'Stop',
@@ -606,10 +611,27 @@ function removeHookEntry(settings: Record<string, unknown>, desc: HookDescriptor
 
   hooks[desc.settingsKey] = entries.filter((h) => {
     const entry = h as { hooks?: { command?: string }[] };
-    return !entry.hooks?.some((hh) => hh.command?.includes(desc.scriptName));
+    if (!entry.hooks?.some((handler) => handler.command?.includes(desc.scriptName))) return true;
+    entry.hooks = entry.hooks.filter((handler) => !handler.command?.includes(desc.scriptName));
+    return entry.hooks.length > 0;
   });
   if ((hooks[desc.settingsKey] as unknown[]).length === 0) delete hooks[desc.settingsKey];
   if (Object.keys(hooks).length === 0) settings.hooks = undefined;
+}
+
+function hasHookEntry(settings: Record<string, unknown>, desc: HookDescriptor): boolean {
+  const events = settings.hooks as Record<string, unknown> | undefined;
+  const entries = events?.[desc.settingsKey];
+  return (
+    Array.isArray(entries) &&
+    entries.some(
+      (entry) =>
+        Array.isArray(entry?.hooks) &&
+        entry.hooks.some((handler: { command?: string }) =>
+          handler?.command?.includes(desc.scriptName),
+        ),
+    )
+  );
 }
 
 // --- Generic install/uninstall ---
@@ -642,7 +664,6 @@ function installHook(
   opts: {
     global?: boolean;
     dryRun?: boolean;
-    requiredHook?: HookDescriptor;
     hookEnv?: Record<string, string>;
     /** Keep the existing hook entry's env block (automatic refresh, no tier). */
     preserveHookEnv?: boolean;
@@ -663,8 +684,8 @@ function installHook(
   }
 
   const hookSrc = findHookSource(desc.scriptName);
-  const requiredHook = opts.requiredHook;
-  const requiredSrc = requiredHook && findHookSource(requiredHook.scriptName);
+  const promptSrc =
+    desc === PACK_LATCH_HOOK ? findHookSource(USER_PROMPT_SUBMIT_HOOK.scriptName) : undefined;
   const isUpdate = fs.existsSync(primaryDest);
 
   for (const client of CLIENTS) {
@@ -674,10 +695,15 @@ function installHook(
     const sPath = settingsPath(client, !!opts.global);
     const dest = copyHook(client, desc, hookSrc);
     const settings = readSettings(sPath);
-    if (requiredHook && requiredSrc) {
-      const requiredDest = copyHook(client, requiredHook, requiredSrc);
-      addHookEntry(settings, requiredHook, requiredDest, undefined, true);
+    if (promptSrc) {
+      const promptHook = hasHookEntry(settings, USER_PROMPT_SUBMIT_HOOK)
+        ? USER_PROMPT_SUBMIT_HOOK
+        : PACK_RESET_HOOK;
+      const promptDest = copyHook(client, promptHook, promptSrc);
+      addHookEntry(settings, promptHook, promptDest, undefined, true);
+      if (promptHook === USER_PROMPT_SUBMIT_HOOK) removeHookEntry(settings, PACK_RESET_HOOK);
     }
+    if (desc === USER_PROMPT_SUBMIT_HOOK) removeHookEntry(settings, PACK_RESET_HOOK);
     addHookEntry(settings, desc, dest, opts.hookEnv, opts.preserveHookEnv);
     if (desc.permissionsDeny && opts.installPermissions === false) {
       writeSettingsWithoutOwnedPermissions(client, sPath, settings);
@@ -703,29 +729,18 @@ function installHook(
 }
 
 function uninstallHook(desc: HookDescriptor, opts: { global?: boolean }): InitStepResult {
-  const isPromptReset = desc === USER_PROMPT_SUBMIT_HOOK;
+  const isLifecyclePrompt = desc === USER_PROMPT_SUBMIT_HOOK;
   for (const client of CLIENTS) {
     const sPath = settingsPath(client, !!opts.global);
     if (fs.existsSync(sPath)) {
       const settings = readSettings(sPath);
-      const hooks = settings.hooks as Record<string, unknown> | undefined;
-      const postToolUse = hooks?.[PACK_LATCH_HOOK.settingsKey];
-      if (
-        isPromptReset &&
-        Array.isArray(postToolUse) &&
-        postToolUse.some(
-          (entry) =>
-            Array.isArray(entry?.hooks) &&
-            entry.hooks.some((handler: { command?: string }) =>
-              handler?.command?.includes(PACK_LATCH_HOOK.scriptName),
-            ),
-        )
-      ) {
-        addHookEntry(settings, USER_PROMPT_SUBMIT_HOOK, hookDest(client, desc), {
-          TRACE_MCP_USER_PROMPT_OFF: '1',
-        });
-        writeSettings(sPath, settings);
-        continue;
+      if (isLifecyclePrompt && hasHookEntry(settings, PACK_LATCH_HOOK)) {
+        const promptSrc = findHookSource(USER_PROMPT_SUBMIT_HOOK.scriptName);
+        const resetDest = copyHook(client, PACK_RESET_HOOK, promptSrc);
+        addHookEntry(settings, PACK_RESET_HOOK, resetDest);
+      }
+      if (desc === PACK_LATCH_HOOK) {
+        removeHookEntry(settings, PACK_RESET_HOOK);
       }
       removeHookEntry(settings, desc);
       // Only remove deny rules this tool recorded as added for THIS settings
@@ -739,7 +754,7 @@ function uninstallHook(desc: HookDescriptor, opts: { global?: boolean }): InitSt
     }
     const dest = hookDest(client, desc);
     // Other projects can still reference the shared prompt reset script.
-    if (!isPromptReset && fs.existsSync(dest)) fs.unlinkSync(dest);
+    if (!isLifecyclePrompt && fs.existsSync(dest)) fs.unlinkSync(dest);
 
     // Remove aux files shipped alongside the main script.
     if (desc.auxFiles) {
@@ -801,7 +816,7 @@ export function uninstallGuardHook(opts: { global?: boolean }): InitStepResult {
 
 /** Install the latch and its per-prompt reset in the same settings file. */
 export function installPackLatchHook(opts: { global?: boolean; dryRun?: boolean }): InitStepResult {
-  return installHook(PACK_LATCH_HOOK, { ...opts, requiredHook: USER_PROMPT_SUBMIT_HOOK });
+  return installHook(PACK_LATCH_HOOK, opts);
 }
 
 export function uninstallPackLatchHook(opts: { global?: boolean }): InitStepResult {

@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-pack-latch v0.3.0
+REM trace-mcp-pack-latch v0.4.0
 REM trace-mcp PostToolUse pack-latch hook (Windows)
 REM
 REM Records the two one-shot moments of the pack workflow so the guard can
@@ -7,7 +7,7 @@ REM stop the loop:
 REM   1. get_task_context(mode:"pack") delivered a pack (JSON carries a 16-hex
 REM      packId): write .pack-done (no kind classification).
 REM   2. verify_patch returned top-level ok:true and applied:true: write
-REM      .verify-applied. An exhausted verification releases only the matching pending pack.
+REM      .verify-applied. Exhaustion or missing checks release only the matching pending pack.
 REM State dir: %TEMP%\trace-mcp-reads-<session_id> (same as guard.cmd).
 REM Never blocks; always exits 0. Opt-out: TRACE_MCP_PACK_LATCH_OFF=1
 
@@ -64,10 +64,10 @@ powershell -NoProfile -Command ^
   "  } elseif ($ok) {" ^
   "    $ctx = '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.';" ^
   "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
-  "  } elseif (($payload.ok -is [bool]) -and ($payload.ok -eq $false) -and ($payload.applied -is [bool]) -and ($payload.applied -eq $false) -and ($payload.next -ceq 'exhausted') -and ($payload.packId -is [string]) -and (Test-Path -LiteralPath $packDone)) {" ^
+  "  } elseif (($payload.ok -is [bool]) -and ($payload.ok -eq $false) -and ($payload.applied -is [bool]) -and ($payload.applied -eq $false) -and (($payload.next -ceq 'exhausted') -or ($payload.error -ceq 'no_checks')) -and ($payload.packId -is [string]) -and (Test-Path -LiteralPath $packDone)) {" ^
   "    if ([string]$payload.packId -ceq (Get-Content -LiteralPath $packDone)) {" ^
   "      try { Remove-Item -LiteralPath $packDone -Force -ErrorAction Stop } catch { exit 0 };" ^
-  "      $ctx = '[trace-mcp] Verification attempts exhausted for this pack. Investigate the failing checks with trace tools and request a fresh pack before retrying.';" ^
+  "      $ctx = '[trace-mcp] Verification cannot continue with this pack. Continue through the normal guard workflow and request a fresh pack if verification can be retried.';" ^
   "      @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
   "    }" ^
   "  }" ^

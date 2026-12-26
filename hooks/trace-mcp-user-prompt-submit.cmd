@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-user-prompt-submit v0.6.0
+REM trace-mcp-user-prompt-submit v0.7.0
 REM trace-mcp UserPromptSubmit hook (Windows)
 REM
 REM Three jobs, in this order:
@@ -38,6 +38,8 @@ if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace-mcp\bin\trace-mcp.cm
 if not defined TRACE_MCP_BIN if exist "%USERPROFILE%\.trace-mcp\bin\trace.cmd" set "TRACE_MCP_BIN=%USERPROFILE%\.trace-mcp\bin\trace.cmd"
 
 set "PROJECT_ROOT=%CD%"
+set "PACK_RESET_ONLY=0"
+if /i "%~n0"=="trace-mcp-pack-reset" set "PACK_RESET_ONLY=1"
 
 REM PowerShell reads stdin (the Claude Code hook envelope), extracts the prompt,
 REM runs the decisions search, and emits the additionalContext envelope.
@@ -78,7 +80,7 @@ powershell -NoProfile -Command ^
   "[System.IO.File]::WriteAllText((Join-Path $navDir '.edit-intent'), [string]$editIntent);" ^
   "$packBudget = 8000; if ($editIntent -eq 1) { $packBudget = 4000 };" ^
   "[System.IO.File]::WriteAllText((Join-Path $navDir '.pack-budget'), [string]$packBudget);" ^
-  "if (-not $env:TRACE_MCP_BIN) { exit 0 };" ^
+  "if ($env:PACK_RESET_ONLY -eq '1' -or -not $env:TRACE_MCP_BIN) { exit 0 };" ^
   "$query = ($prompt -replace \"`n\",' ').Substring(0, [Math]::Min(200, $prompt.Length));" ^
   "$job = Start-Job -ScriptBlock { param($b,$r,$q) & $b memory decisions --project $r --search $q --limit 3 --json 2>$null } -ArgumentList $env:TRACE_MCP_BIN,(Get-Location).Path,$query;" ^
   "$json = $null;" ^
