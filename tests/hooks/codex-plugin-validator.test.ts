@@ -5,7 +5,7 @@
  * pack-budget rewrite, post-pack stop, post-apply latch, fallback when the
  * server is unavailable). Runs in an isolated temp dir; never touches ~/.codex.
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -19,13 +19,11 @@ describe('Codex plugin hooks — offline validator', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     expect(out).toContain('0 failed');
-    // The hooks parse JSON with jq; Git Bash on Windows runners does not ship
-    // it, and the validator skips the hook-execution contracts with a notice.
-    const hasJq = spawnSync('bash', ['-c', 'command -v jq'], { stdio: 'ignore' }).status === 0;
-    if (!hasJq) {
-      expect(out).toContain('skip - hook execution contracts');
+    // The validator permits a local run without jq and requires it in CI.
+    if (process.env.CI !== 'true' && out.includes('skip - hook execution contracts')) {
       return;
     }
+    expect(out).toContain('SessionStart emits valid additionalContext JSON');
     expect(out).toContain('apply_patch on a source file is denied');
     expect(out).toContain('post-pack stop denies Bash');
   });

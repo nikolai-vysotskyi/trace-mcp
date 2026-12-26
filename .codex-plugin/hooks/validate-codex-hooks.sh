@@ -31,15 +31,13 @@ need() {
 }
 need bash
 need python3
-# The hooks themselves parse JSON with jq. Git Bash on Windows does not ship
-# it, so the hook-execution contracts below are skipped there with a notice
-# instead of failing the whole validator.
-HAVE_JQ=0
-if command -v jq >/dev/null 2>&1; then
+# Use the runner's jq even when it is installed outside the Unix system paths.
+JQ_PATH="$(type -P jq)"
+if [[ -n "$JQ_PATH" ]]; then
+  JQ_DIR="$(cd "$(dirname "$JQ_PATH")" && pwd -P)"
   ok "dependency available: jq"
-  HAVE_JQ=1
-else
-  skip "dependency unavailable: jq (hook execution contracts skipped)"
+elif [[ "${CI:-}" == "true" ]]; then
+  bad "missing dependency: jq (required for hook execution contracts in CI)"
 fi
 
 # ─── 1. Shell syntax ──────────────────────────────────────────────
@@ -184,7 +182,7 @@ PY
 then ok "manifest/schema assertions"; else bad "manifest/schema assertions"; fi
 
 # ─── 3. Hook execution contracts ──────────────────────────────────
-if (( HAVE_JQ == 0 )); then
+if [[ -z "$JQ_PATH" ]]; then
   skip "hook execution contracts (jq not installed; hooks exit/skip without it)"
 else
 hash_of() {
@@ -216,7 +214,7 @@ run_hook() {
   local script="$1" input="$2" project="$3"
   shift 3
   ( cd "$project" && env -i \
-      PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" \
+      PATH="$BIN:$JQ_DIR:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" \
       HOME="$HOMEDIR" TMPDIR="$TMPHOME" TRACE_MCP_DATA_DIR="$STATE" \
       "$@" bash "$HOOKS/$script" <<<"$input" )
 }
