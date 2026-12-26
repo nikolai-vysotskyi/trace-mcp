@@ -480,7 +480,7 @@ const EN_EDIT_VERB_SOURCE =
  * request marker. Bare nouns in questions ("the patch verification") fail.
  */
 const IMPERATIVE_CUE_RE =
-  /(?:^\s*|[.!?;\n]\s*|^\s*(?:[-*+]|\d+[.)])\s+|^\s*[\w.$/\\-]+(?:(?:::|\/|\.)[\w.$/\\-]+)*:\s+|\b(?:please|pls|kindly|also|then|now|just|let'?s|can you|could you|would you|will you|you should|we should|i need you to|i want you to|i'?d like you to|need to|needs to|want to|wants to|have to|has to|forget to|remember to|be sure to)[,\s]+)$/i;
+  /(?:^\s*|[.!?;\n]\s*|^\s*(?:[-*+]|\d+[.)])\s+|^\s*[\w$-]+(?:(?:::|[\\/.])[\w$-]+)*:\s+|\b(?:please|pls|kindly|also|then|now|just|let'?s|can you|could you|would you|will you|you should|we should|i need you to|i want you to|i'?d like you to|need to|needs to|want to|wants to|have to|has to|forget to|remember to|be sure to)[,\s]+)$/i;
 
 /** Russian imperative edit verbs only (no nouns or how-to infinitives). */
 const EDIT_VERB_RE_RU =
