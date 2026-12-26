@@ -26,7 +26,7 @@ describe('Claude Code plugin manifests', () => {
 
   it('plugin.json mcpServers points at the bin name from package.json', () => {
     const bin = pkg.bin as Record<string, string>;
-    const servers = plugin.mcpServers as Record<string, { command: string }>;
+    const servers = plugin.mcpServers as Record<string, { command: string; alwaysLoad?: boolean }>;
     // TRA-641: the server key is "trace" (post-rename, TRA-611/614) even
     // though the command it invokes is still "trace-mcp" -- a user on an
     // older global install has no `trace` bin yet.
@@ -35,11 +35,34 @@ describe('Claude Code plugin manifests', () => {
     expect(command).toBeDefined();
     // command must be one of the declared bin names so npm install -g exposes it on PATH
     expect(Object.keys(bin)).toContain(command);
+    // Tool-search deferral: the trace schemas must not be pinned eager.
+    expect(servers['trace']?.alwaysLoad).toBe(false);
   });
 
   it('plugin manifest is shipped in the npm tarball (files field)', () => {
     const files = pkg.files as string[];
     expect(files).toContain('.claude-plugin');
+  });
+
+  it('settings.fragment.json permissions.deny matches the installer backstop', async () => {
+    const { buildClaudeGuardDenyRules } = await import('../../src/init/hooks.js');
+    const fragment = readJson('.claude-plugin', 'settings.fragment.json') as {
+      permissions?: { deny?: string[] };
+    };
+    expect(fragment.permissions?.deny).toEqual(buildClaudeGuardDenyRules());
+  });
+
+  it('hooks.json wires the trace-tool PostToolUse latch for pack/verify_patch', () => {
+    const hooks = readJson('.claude-plugin', 'hooks', 'hooks.json') as {
+      hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command: string }> }>>;
+    };
+    const post = hooks.hooks.PostToolUse ?? [];
+    const latch = post.find((e) => e.hooks.some((h) => h.command.includes('trace-mcp-pack-latch')));
+    expect(latch?.matcher ?? '').toContain('mcp__plugin_trace-mcp_trace__');
+    // The PreToolUse guard also sees trace tools and edits (latches + state guard).
+    const pre = hooks.hooks.PreToolUse ?? [];
+    expect(pre[0]?.matcher ?? '').toContain('mcp__plugin_trace-mcp_trace__');
+    expect(pre[0]?.matcher ?? '').toContain('Write');
   });
 
   it('hooks.json references hook scripts that exist on disk', () => {

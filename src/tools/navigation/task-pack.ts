@@ -314,6 +314,7 @@ export interface PackCheckEntry {
 
 export interface TaskPackOutput {
   packId: string;
+  verificationEnabled: boolean;
   task: string;
   mode: PackMode;
   root: string;
@@ -337,6 +338,8 @@ export interface GetTaskPackOptions {
   files?: string[];
   /** Config `verify` section; missing fields fall back to documented defaults. */
   verifyConfig?: Partial<NonNullable<TraceMcpConfig['verify']>> | null;
+  /** Whether the session can call verify_patch directly. */
+  verificationCallable?: boolean;
   ai?: { vectorStore: VectorStore | null; embeddingService: EmbeddingService | null } | null;
 }
 
@@ -2289,6 +2292,7 @@ function assemblePack(
   base: string | null,
   orderedStates: PackFileState[],
   checks: PackCheckEntry[],
+  verificationEnabled: boolean,
   tokenBudget: number,
 ): TaskPackOutput {
   // `orderedStates` is rank order (or deterministic path order for create);
@@ -2314,6 +2318,7 @@ function assemblePack(
   if (mode === 'create') allowedPaths.unshift('*');
   return {
     packId,
+    verificationEnabled,
     task,
     mode,
     root,
@@ -2370,6 +2375,7 @@ function fitContentWithinBudget(
   states: PackFileState[],
   rankedOrder: string[],
   checks: PackCheckEntry[],
+  verificationEnabled: boolean,
   tokenBudget: number,
   priorityPaths: ReadonlySet<string> = new Set(),
 ): TaskPackOutput {
@@ -2394,7 +2400,17 @@ function fitContentWithinBudget(
   const existingOrdered = orderedStates.filter((s) => s.status === 'existing');
 
   const estimateCurrent = (): number => {
-    const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
+    const pack = assemblePack(
+      packId,
+      task,
+      mode,
+      root,
+      base,
+      orderedStates,
+      checks,
+      verificationEnabled,
+      tokenBudget,
+    );
     return estimatePackTokens(pack);
   };
   const estimateWith = (state: PackFileState, content: string, truncated: boolean): number => {
@@ -2529,7 +2545,16 @@ function fitContentWithinBudget(
     // can be longer than the file itself, and a skipped full-eligible file
     // must still be promoted to fullContent when it fits.
     if (!target || state.content === target) continue;
-    if (estimateCurrent() >= fitLimit) break;
+    if (estimateCurrent() >= fitLimit) {
+      // At the limit there is no room to grow, but a phase-2 structural
+      // summary can be LONGER than the file itself, so promoting it to full
+      // content can shrink the pack. Keep promoting later states that fit;
+      // skip the ones that do not instead of stopping at the first one.
+      if (estimateWith(state, target, target !== state.fullContent) > fitLimit) continue;
+      state.content = target;
+      state.truncated = target !== state.fullContent;
+      continue;
+    }
     if (estimateWith(state, target, target !== state.fullContent) <= fitLimit) {
       state.content = target;
       state.truncated = target !== state.fullContent;
@@ -2549,7 +2574,17 @@ function fitContentWithinBudget(
     }
   }
 
-  const pack = assemblePack(packId, task, mode, root, base, orderedStates, checks, tokenBudget);
+  const pack = assemblePack(
+    packId,
+    task,
+    mode,
+    root,
+    base,
+    orderedStates,
+    checks,
+    verificationEnabled,
+    tokenBudget,
+  );
   finalizeEstimatedTokens(pack);
   return pack;
 }
@@ -2814,6 +2849,7 @@ export async function getTaskPack(
     states,
     ordered,
     checks,
+    opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
     tokenBudget,
     priorityPaths,
   );

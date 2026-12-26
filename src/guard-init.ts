@@ -1,17 +1,22 @@
 /**
- * Guard onboarding state for a project.
+ * Guard mode state for a project.
  *
  * The guard hook reads `<projectRoot>/.trace-mcp/guard-mode` before each tool
- * call and falls back to `strict` when it is absent. New projects are supposed
- * to get a 7-day `coach` grace period instead — that contract used to be armed
- * only by the desktop app (TRA-341), so a project you never opened in the app
- * landed straight in strict.
+ * call and falls back to `strict` when it is absent.
  *
- * Arming it at registration means every project the CLI or daemon picks up
- * gets the grace period, app or no app. The desktop app keeps its own copy of
- * this logic in `packages/app/src/main/guard-control.ts` (separate build, no
- * shared module between the two packages); both are idempotent and write the
- * same two files, so whichever runs first wins and the other no-ops.
+ * Registration used to seed a 7-day `coach` grace period (TRA-341). A benchmark
+ * on Claude Code showed what that did in practice: a fresh plugin install ran
+ * the guard in coach for a week, never emitted a single `deny`, and the agent
+ * routed only one voluntary trace-mcp call before falling back to native
+ * Read/Bash — the plugin cost more tokens instead of saving them. So a fresh
+ * project is now armed with `strict`, enforcing from the first native call.
+ * `coach`/`off` remain available as explicit choices (guard-mode file or
+ * TRACE_MCP_GUARD_MODE env); registration never writes them.
+ *
+ * The desktop app keeps its own copy of this logic in
+ * `packages/app/src/main/guard-control.ts` (separate build, no shared module
+ * between the two packages); both are idempotent and write the same file, so
+ * whichever runs first wins and the other no-ops.
  */
 
 import fs from 'node:fs';
@@ -28,35 +33,27 @@ export function guardInstallDateFile(projectRoot: string): string {
 }
 
 /**
- * Arm the coach grace period for a project on first encounter.
+ * Pin a project to the enforcing guard on first encounter.
  *
- * Idempotent: no-ops when the mode file already exists, so calling it from
- * more than one entry point is safe. Best-effort — a read-only or otherwise
- * unwritable project root must not fail registration, it just means the guard
- * defaults to strict there.
+ * Idempotent: no-ops when the mode file already exists (an explicit `coach`
+ * or `off` choice is never overwritten), so calling it from more than one
+ * entry point is safe. Best-effort — a read-only or otherwise unwritable
+ * project root must not fail registration; the guard still defaults to strict
+ * when the file is absent.
  *
- * Returns true iff this call armed the grace period.
+ * Returns true iff this call wrote the mode file.
  */
 export function initializeGuard(projectRoot: string): boolean {
   const modeFile = guardModeFile(projectRoot);
-  const dateFile = guardInstallDateFile(projectRoot);
   // Exclusive create rather than existsSync-then-write: the check-then-use
   // shape is a TOCTOU race (CodeQL js/file-system-race), and EEXIST answers
   // "already initialized" atomically. An unwritable root fails the same way
   // and is equally a no-op.
   try {
     fs.mkdirSync(path.dirname(modeFile), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(modeFile, 'coach\n', { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(modeFile, 'strict\n', { flag: 'wx', mode: 0o600 });
   } catch {
     return false;
-  }
-  try {
-    fs.writeFileSync(dateFile, `${Math.floor(Date.now() / 1000)}\n`, {
-      flag: 'wx',
-      mode: 0o600,
-    });
-  } catch {
-    /* a leftover install-date keeps its original expiry — that is the safe direction */
   }
   return true;
 }

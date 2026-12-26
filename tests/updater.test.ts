@@ -69,6 +69,7 @@ vi.mock('../src/init/detector.js', () => ({
 }));
 vi.mock('../src/init/hooks.js', () => ({
   installGuardHook: vi.fn(() => ({ target: 'guard', action: 'updated' })),
+  installPackLatchHook: vi.fn(() => ({ target: 'pack-latch', action: 'updated' })),
   installReindexHook: vi.fn(() => ({ target: 'reindex', action: 'updated' })),
   installPrecompactHook: vi.fn(() => ({ target: 'precompact', action: 'updated' })),
   installWorktreeHook: vi.fn(() => [{ target: 'worktree', action: 'updated' }]),
@@ -183,9 +184,15 @@ describe('runPostUpdateMigrations', () => {
     expect(migrateGlobalConfig).toHaveBeenCalled();
 
     // Should have called hook installers
-    const { installGuardHook, installReindexHook, installPrecompactHook, installWorktreeHook } =
-      await import('../src/init/hooks.js');
+    const {
+      installGuardHook,
+      installPackLatchHook,
+      installReindexHook,
+      installPrecompactHook,
+      installWorktreeHook,
+    } = await import('../src/init/hooks.js');
     expect(installGuardHook).toHaveBeenCalledWith({ global: true });
+    expect(installPackLatchHook).toHaveBeenCalledWith({ global: true });
     expect(installReindexHook).toHaveBeenCalledWith({ global: true });
     expect(installPrecompactHook).toHaveBeenCalledWith({ global: true });
     expect(installWorktreeHook).toHaveBeenCalledWith({ global: true });

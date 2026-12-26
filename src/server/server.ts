@@ -796,6 +796,7 @@ export function createServer(
     registry,
     config,
     projectRoot,
+    isToolCallable: (name) => registeredToolNames.includes(name),
     savings,
     journal,
     aiProvider,

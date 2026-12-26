@@ -2,6 +2,8 @@
 export {
   installGuardHook,
   installLifecycleHooks,
+  installPackLatchHook,
   uninstallGuardHook,
   uninstallLifecycleHooks,
+  uninstallPackLatchHook,
 } from '../init/hooks.js';

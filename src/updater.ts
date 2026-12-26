@@ -861,6 +861,7 @@ export async function runPostUpdateMigrations(): Promise<void> {
     {
       installGuardHook,
       installMirrorHook,
+      installPackLatchHook,
       installReindexHook,
       installPrecompactHook,
       installWorktreeHook,
@@ -892,6 +893,7 @@ export async function runPostUpdateMigrations(): Promise<void> {
   if (hasGuardHook) {
     try {
       installGuardHook({ global: true });
+      installPackLatchHook({ global: true });
       installReindexHook({ global: true });
       installPrecompactHook({ global: true });
       installWorktreeHook({ global: true });

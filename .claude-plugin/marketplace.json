@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "trace-mcp",
-  "description": "Official trace-mcp plugin marketplace: one-step Claude Code install for the trace-mcp MCP server, routing hooks, project-guide skill, and quality command.",
+  "description": "Official trace-mcp plugin marketplace: one-step Claude Code install for the trace-mcp MCP server, routing guard hooks, and permissions backstop.",
   "owner": {
     "name": "Nikolai Vysotskyi",
     "url": "https://github.com/nikolai-vysotskyi"
@@ -10,7 +10,7 @@
     {
       "name": "trace-mcp",
       "source": "./",
-      "description": "Framework-aware code intelligence MCP server with Claude Code hooks, project-guide skill, and quality command.",
+      "description": "Framework-aware code intelligence MCP server with Claude Code routing guard hooks and one-shot pack flow.",
       "version": "3.48.1",
       "author": {
         "name": "Nikolai Vysotskyi"

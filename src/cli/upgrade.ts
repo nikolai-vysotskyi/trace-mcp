@@ -9,7 +9,12 @@ import path from 'node:path';
 import { Command } from 'commander';
 import { updateClaudeMd } from '../init/claude-md.js';
 import { detectGuardHook } from '../init/detector.js';
-import { installGuardHook, installWorktreeHook, isHookOutdated } from '../init/hooks.js';
+import {
+  installGuardHook,
+  installPackLatchHook,
+  installWorktreeHook,
+  isHookOutdated,
+} from '../init/hooks.js';
 import { setupLauncher } from '../init/launcher.js';
 import { refreshStampAfterHookRefresh, STAMP_PATH } from '../init/version-stamp.js';
 
@@ -186,7 +191,8 @@ export const upgradeCommand = new Command('upgrade')
         if (hasGuardHook && isHookOutdated(guardHookVersion)) {
           globalSteps.push(installGuardHook({ dryRun: opts.dryRun }));
         }
-        // Always ensure worktree hooks are installed (new in this version)
+        // Always ensure pack-latch and worktree hooks are installed
+        globalSteps.push(installPackLatchHook({ dryRun: opts.dryRun }));
         globalSteps.push(...installWorktreeHook({ dryRun: opts.dryRun }));
       }
 

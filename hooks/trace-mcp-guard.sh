@@ -330,6 +330,8 @@ if [[ -n "$INPUT" ]]; then
     IFS= read -r -d '' COMMAND || true
     IFS= read -r -d '' SUBAGENT_TYPE || true
     IFS= read -r -d '' DESCRIPTION || true
+    IFS= read -r -d '' TRACE_MODE || true
+    IFS= read -r -d '' TRACE_OUTPUT_FORMAT || true
     IFS= read -r -d '' JSON_OK || true
   } < <(printf '%s' "$INPUT" | jq -j '
     def s: if . == null then "" elif type == "string" then .
@@ -338,7 +340,7 @@ if [[ -n "$INPUT" ]]; then
     ((.tool_input? // {}) | if type == "object" then . else {} end) as $ti
     | [ .tool_name, .session_id, .cwd, $ti.file_path, $ti.offset, $ti.limit,
         $ti.path, $ti.glob, $ti.type, $ti.pattern, $ti.command,
-        $ti.subagent_type, $ti.description ]
+        $ti.subagent_type, $ti.description, $ti.mode, $ti.output_format ]
     | map(s) | join("\u0000") + "\u0000ok\u0000"
   ' 2>/dev/null || true)
 fi
@@ -346,8 +348,11 @@ fi
 
 TOOL_NAME="${CLAUDE_TOOL_NAME:-$TOOL_NAME_JSON}"
 # Tools outside the matcher are a fast no-op: no sentinel walk, no state dirs.
+IS_TRACE_TOOL=0
 case "$TOOL_NAME" in
-  Read|Grep|Glob|Bash|Agent) ;;
+  mcp__trace__*|mcp__trace-mcp__*|mcp__plugin_trace-mcp_trace__*)
+    IS_TRACE_TOOL=1 ;;
+  Read|Grep|Glob|Bash|Agent|Task|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch) ;;
   *) exit 0 ;;
 esac
 SESSION_ID="${SESSION_ID:-default}"
@@ -649,6 +654,68 @@ backoff_hit() {
     allow_exit
   fi
 }
+
+# ─── Per-session latch paths (shared with UserPromptSubmit / PostToolUse) ──
+# $TMPDIR is right here: every writer and reader is a hook spawned by the same
+# Claude Code client for this session (same contract as .nav-streak).
+TMP_HOME="${TMPDIR:-/tmp}"
+READS_DIR="$TMP_HOME/trace-mcp-reads-${SESSION_ID}"
+PACK_DONE_FILE="$READS_DIR/.pack-done"
+VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
+PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
+EDIT_INTENT_FILE="$READS_DIR/.edit-intent"
+TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
+
+# One-shot hints shared with the plugin wrappers and docs.
+# One unified post-pack note: classification-independent, so a question can
+# answer from the pack and an edit can still call verify_patch (always allowed).
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
+TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
+
+# ─── Trace MCP tools: pack budget rewrite + one-shot latches ───────
+# Runs before any project/sentinel walk: a trace tool needs none of it, and a
+# pack call must be rewritten before the server sees it.
+if (( IS_TRACE_TOOL == 1 )); then
+  TRACE_BARE="${TOOL_NAME##*__}"
+  # After verify_patch applied (ok:true+applied:true): only a corrective
+  # verify_patch may run; everything else is the task being done.
+  if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
+    if [[ "$TRACE_BARE" != "verify_patch" ]]; then
+      deny "$TRACE_DONE_HINT" ""
+    fi
+    exit 0
+  fi
+  # After a pack is delivered: only verify_patch may run. The same unified
+  # note covers questions (answer from the pack) and edits (verify_patch);
+  # verify_patch stays allowed in both cases.
+  if [[ -f "$PACK_DONE_FILE" ]]; then
+    if [[ "$TRACE_BARE" != "verify_patch" ]]; then
+      deny "$TRACE_PACK_HINT" ""
+    fi
+    exit 0
+  fi
+  # Rewrite get_task_context(mode:"pack") to the per-prompt budget (4000 small
+  # edits / 8000 otherwise) and force JSON output so the pack carries packId.
+  if [[ "$TRACE_BARE" == "get_task_context" && "$TRACE_MODE" == "pack" ]]; then
+    PACK_BUDGET=8000
+    if [[ -f "$PACK_BUDGET_FILE" ]]; then
+      _pb=$(head -n1 "$PACK_BUDGET_FILE" 2>/dev/null | tr -d ' \t\r\n')
+      [[ "$_pb" =~ ^[0-9]+$ ]] && PACK_BUDGET=$_pb
+    fi
+    REWRITTEN=$(printf '%s' "$INPUT" | jq -c --argjson budget "$PACK_BUDGET" '
+      (.tool_input // {}) as $ti
+      | {hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
+          $ti + {token_budget: $budget}
+          | if (($ti.output_format // "") == "markdown") then .output_format = "json" else . end
+        )}}
+    ' 2>/dev/null || true)
+    if [[ -n "$REWRITTEN" ]]; then
+      printf '%s\n' "$REWRITTEN"
+    fi
+    exit 0
+  fi
+  exit 0
+fi
 
 # ─── Project + session paths ───────────────────────────────────────
 # SESSION_ID was parsed with the rest of stdin above.
@@ -990,9 +1057,14 @@ AUTO_DEGRADE_DURATION_SEC=${TRACE_MCP_GUARD_AUTO_DURATION:-300}
 # a single light navigation question, at equal correctness (27/30 vs 27/30);
 # the advantage only appears on multi-step work (1.39x our way). Routing every
 # isolated "where is X defined" through trace-mcp is therefore a measured
-# regression, so the guard now stays silent until a session is actually
-# crawling: navigation-class denies fire from the NAV_STREAK_MIN'th navigation
-# attempt inside a rolling window, not from the first.
+# regression, so the guard historically stayed silent until a session was
+# crawling: navigation-class denies fired from the NAV_STREAK_MIN'th attempt
+# inside a rolling window.
+#
+# Default is now 1: the Claude Code benchmark showed a fresh install with the
+# default gate (3) let a model make its first two Read/Bash calls natively and
+# never route. Set TRACE_MCP_GUARD_NAV_MIN=3 to restore the measured
+# light-question streak gate.
 #
 # Two things reset the streak: a window of quiet (nothing navigational for
 # NAV_STREAK_WINDOW_SEC) and a new user prompt (the UserPromptSubmit hook
@@ -1004,7 +1076,7 @@ AUTO_DEGRADE_DURATION_SEC=${TRACE_MCP_GUARD_AUTO_DURATION:-300}
 #
 # Security rules (.env access) and the Agent(Explore) rule never pass through
 # this gate: they are not navigation-cost tradeoffs.
-NAV_STREAK_MIN=${TRACE_MCP_GUARD_NAV_MIN:-3}
+NAV_STREAK_MIN=${TRACE_MCP_GUARD_NAV_MIN:-1}
 NAV_STREAK_WINDOW_SEC=${TRACE_MCP_GUARD_NAV_WINDOW:-300}
 NAV_STREAK_FILE="$READS_DIR/.nav-streak"
 NAV_FORCE_FILE="$READS_DIR/.nav-force"
@@ -1398,6 +1470,35 @@ state_hint_prepare() {
 
 state_hint_prepare || true
 
+# ─── One-shot latches for native tools ─────────────────────────────
+# PostToolUse records a delivered pack and an applied verify_patch; from then
+# on native exploration/editing is stopped so the model answers or patches
+# from the pack instead of spending another round of Read/Bash tokens.
+if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
+  deny "$TRACE_DONE_HINT" ""
+fi
+if [[ -f "$PACK_DONE_FILE" ]]; then
+  deny "$TRACE_PACK_HINT" ""
+fi
+
+# ─── Write / Edit: guard state is off-limits ───────────────────────
+# The guard mode file is project-local and otherwise agent-writable; the
+# host permissions rule is the backstop, this is the message-rich layer.
+if [[ "$TOOL_NAME" == "Write" || "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "MultiEdit" || "$TOOL_NAME" == "NotebookEdit" ]]; then
+  case "$FILE_PATH" in
+    .trace-mcp|.trace-mcp/*|*/.trace-mcp|*/.trace-mcp/*)
+      deny \
+        "trace-mcp guard state (.trace-mcp/) is read-only for the agent." \
+        "Do not edit .trace-mcp/guard-mode or other guard state. Use TRACE_MCP_GUARD_MODE / TRACE_MCP_ENFORCE env or the trace-mcp app to change modes."
+      ;;
+  esac
+  allow_exit
+fi
+
+if [[ "$TOOL_NAME" == "WebFetch" || "$TOOL_NAME" == "WebSearch" ]]; then
+  allow_exit
+fi
+
 # ─── Read ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Read" ]]; then
   # .env files — always block, including narrow reads and fallback mode.
@@ -1708,6 +1809,22 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
       "get_env_vars {} lists env vars across .env files; get_env_vars { \"pattern\": \"DB_\" } filters by key prefix. Never cat/grep .env via shell — secrets leak into context. Templates (.env.example/.env.sample) are allowed."
   fi
 
+  # Guard state is managed by trace-mcp, not by the agent running shell
+  # commands: `echo coach > .trace-mcp/guard-mode` would silently disable
+  # enforcement. Host permissions also deny Write/Edit there.
+  GUARD_STATE_WRITE_RE='(\.trace-mcp/(guard-mode|install-date))|((>|>>|tee|sed[[:space:]]+-i|rm|mv|cp|touch|chmod)[^;&|]*\.trace-mcp(/|[^A-Za-z0-9._-]|$))'
+  if printf '%s' "$COMMAND" | grep -qE "$GUARD_STATE_WRITE_RE"; then
+    deny \
+      "trace-mcp guard state (.trace-mcp/guard-mode) is read-only for the agent." \
+      "Do not modify .trace-mcp/guard-mode or install-date. Set TRACE_MCP_GUARD_MODE / TRACE_MCP_ENFORCE in the environment or change the mode in the trace-mcp app."
+  fi
+
+  # Strip grep/rg --exclude* option arguments before classification. An
+  # `--exclude-dir=.git --exclude-dir=.trace-mcp` filter is a search option,
+  # NOT proof the searched tree is excluded: `grep -rn foo . --exclude-dir=.git`
+  # still greps every source file in the repo and used to slip through.
+  CLASSIFY_CMD=$(printf '%s' "$COMMAND" | sed -E 's/--exclude-(dir|from)(=|[[:space:]]+)[^[:space:]]+//g; s/--exclude(=|[[:space:]]+)[^[:space:]]+//g')
+
   # Git stash internals: `git stash list/show/pop/push/drop/save/apply`,
   # and `git show stash@{N}[:path]` for stash inspection/extraction. These
   # are workflow ops on git-internal refs, not source-code reading, so
@@ -1777,20 +1894,34 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # trailing file extension on the whole command) catches pathless/recursive
   # forms like `grep -rn foo src/` or `find src -type f` where no filename
   # with an extension ever appears.
-  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd)([/ ]|$)'
+  # Deliberately excludes docs/ and config/ (and resources/): read-only shell
+  # access to non-code config/docs must stay allowed (cat config/app.yaml,
+  # grep -rn db config/, grep -rn TODO docs/).
+  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|database|templates|migrations|bootstrap|public|traits|entities|domain|infra)([/ ]|$)'
   SAFE_ROOT_RE='(^|[ ])(/tmp|/var|/private|/usr|/etc|~/|\$HOME)'
 
   # Command-position match: `ls`/`find` at the start of a simple command (after
   # separators, env assignments, `command`, or `xargs`) — not `echo ls src/`.
   LS_FIND_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(ls|find)([[:space:]]|$)|xargs[[:space:]]+(ls|find)([[:space:]]|$)'
 
+  # Recursive text search over the repo root (`.` / `./`) is code exploration
+  # even without a source-dir token or file extension — exactly the shape
+  # Claude Code emitted itself (`grep -rn ... . --exclude-dir=.git`).
+  SEARCH_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(grep|rg|ag)([[:space:]]|$)|xargs[[:space:]]+(grep|rg|ag)([[:space:]]|$)'
+  REPO_ROOT_SCAN=0
+  if printf '%s' "$CLASSIFY_CMD" | grep -qE "$SEARCH_CMD_RE"; then
+    case " $CLASSIFY_CMD " in
+      *" . "*|*" ./ "*|*' "." '*|*' "./" '*|*" \"\.\" "*|*" \"\./\" "*) REPO_ROOT_SCAN=1 ;;
+    esac
+  fi
+
   # `ls` / `find` on source-tree paths — code exploration disguised as listing.
   # Allows: `ls`, `ls .`, `ls -la`, `ls /tmp/...`, `ls dist/`, `find . -name foo`,
   #         `find /tmp -type f`; denies: `ls src/...`, `find src -type f`.
-  if printf '%s' "$COMMAND" | grep -qE "$LS_FIND_CMD_RE" \
-     && printf '%s' "$COMMAND" | grep -qE "$SOURCE_DIR_RE" \
-     && ! printf '%s' "$COMMAND" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
-     && ! printf '%s' "$COMMAND" | grep -qE "$SAFE_ROOT_RE"; then
+  if printf '%s' "$CLASSIFY_CMD" | grep -qE "$LS_FIND_CMD_RE" \
+     && printf '%s' "$CLASSIFY_CMD" | grep -qE "$SOURCE_DIR_RE" \
+     && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
+     && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$SAFE_ROOT_RE"; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-ls-find"
@@ -1806,13 +1937,54 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
 
   # Code exploration via shell on code files — block.
   # Triggers: grep/rg/find/cat/head/tail/less/more/awk/sed/bat/code/subl/view
-  # in command position combined with EITHER a code-file extension anywhere
-  # OR a known source-tree directory argument with no extension at all.
+  # in command position combined with EITHER a code-file extension anywhere,
+  # a known source-tree directory argument, OR a recursive search over the
+  # repo root. `--exclude-dir` options were stripped above, so they cannot
+  # whitelist the command.
   SHELL_READ_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)([[:space:]]|$)|xargs[[:space:]]+(grep|rg|find|cat|head|tail|less|more|awk|sed|bat)([[:space:]]|$)'
-  if printf '%s' "$COMMAND" | grep -qE "$SHELL_READ_CMD_RE" \
-     && ! printf '%s' "$COMMAND" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
-     && ! printf '%s' "$COMMAND" | grep -qE "$SAFE_ROOT_RE" \
-     && { printf '%s' "$COMMAND" | grep -qiE "$CODE_EXT_ANYWHERE_RE" || printf '%s' "$COMMAND" | grep -qE "$SOURCE_DIR_RE"; }; then
+
+  # Non-code operands: a command may target ONLY non-code files (e.g.
+  # `cat templates/page.yaml`, `cat templates/page.html`), but a non-code
+  # extension mentioned anywhere must not clear a scan that still targets
+  # code (`grep -rn foo src/ README.md`, `rg -n foo . -g "!*.md"`). Check the
+  # path operands themselves; a source-dir operand must be a non-code file OR
+  # the command must carry a positive non-code include/glob
+  # (`grep -rn key src/ --include="*.json"`), and a repo-root scan always needs
+  # that positive non-code include/glob. Uses the same NONCODE ext set as the
+  # Read branch (NONCODE_GLOB_RE).
+  NONCODE_GLOB_ARG_RE="(^|[[:space:]])(--include|-g|--glob)(=|[[:space:]]+)[\"']?[^\"'![:space:]]*${NONCODE_GLOB_RE}"
+  HAS_NONCODE_GLOB_ARG=0
+  if printf '%s' "$CLASSIFY_CMD" | grep -qE "$NONCODE_GLOB_ARG_RE"; then
+    HAS_NONCODE_GLOB_ARG=1
+  fi
+  NONCODE_TARGETS_ONLY=0
+  if printf '%s' "$CLASSIFY_CMD" | grep -qiE "$NONCODE_GLOB_RE"; then
+    NONCODE_TARGETS_ONLY=1
+    while IFS= read -r _tok; do
+      [[ -n "$_tok" ]] || continue
+      _tok="${_tok#\"}"
+      _tok="${_tok%\"}"
+      _tok="${_tok#\'}"
+      _tok="${_tok%\'}"
+      if printf '%s' "$_tok" | grep -qE "$SOURCE_DIR_RE" \
+         && ! printf '%s' "$_tok" | grep -qiE "$NONCODE_GLOB_RE" \
+         && (( HAS_NONCODE_GLOB_ARG == 0 )); then
+        NONCODE_TARGETS_ONLY=0
+        break
+      fi
+    done < <(printf '%s' "$CLASSIFY_CMD" | tr '[:blank:]' '\n')
+    if (( NONCODE_TARGETS_ONLY == 1 )) && (( REPO_ROOT_SCAN == 1 )) \
+       && (( HAS_NONCODE_GLOB_ARG == 0 )); then
+      NONCODE_TARGETS_ONLY=0
+    fi
+  fi
+
+  if printf '%s' "$CLASSIFY_CMD" | grep -qE "$SHELL_READ_CMD_RE" \
+     && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
+     && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$SAFE_ROOT_RE" \
+     && { printf '%s' "$CLASSIFY_CMD" | grep -qiE "$CODE_EXT_ANYWHERE_RE" \
+          || { { printf '%s' "$CLASSIFY_CMD" | grep -qE "$SOURCE_DIR_RE" || (( REPO_ROOT_SCAN == 1 )); } \
+               && (( NONCODE_TARGETS_ONLY == 0 )); }; }; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-code-shell"
@@ -1837,7 +2009,7 @@ fi
 # ─── Agent ─────────────────────────────────────────────────────────
 # Whitelist-based: allow Agent(general-purpose) only when description
 # contains an explicit non-exploration verb. Agent(Explore) is always denied.
-if [[ "$TOOL_NAME" == "Agent" ]]; then
+if [[ "$TOOL_NAME" == "Agent" || "$TOOL_NAME" == "Task" ]]; then
   # SUBAGENT_TYPE and DESCRIPTION were parsed above in one jq. The allowlist
   # match is case-insensitive (grep -qiE), staying bash-3.2 portable.
 

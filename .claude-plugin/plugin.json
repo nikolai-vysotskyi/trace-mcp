@@ -1,7 +1,7 @@
 {
   "name": "trace-mcp",
   "version": "3.48.1",
-  "description": "Framework-aware code intelligence MCP server for Claude Code: routing hooks, project-guide skill, quality command, semantic search, change-impact analysis, refactoring, and decision memory across 91 frameworks and 81 languages.",
+  "description": "Framework-aware code intelligence MCP server for Claude Code: routing guard hooks, one-shot pack flow, semantic search, change-impact analysis, refactoring, and decision memory across 91 frameworks and 81 languages.",
   "author": {
     "name": "Nikolai Vysotskyi",
     "url": "https://github.com/nikolai-vysotskyi"
@@ -25,11 +25,10 @@
     "memory"
   ],
   "hooks": "./.claude-plugin/hooks/hooks.json",
-  "skills": "./.claude-plugin/skills",
-  "commands": "./.claude-plugin/commands",
   "mcpServers": {
     "trace": {
-      "command": "trace-mcp"
+      "command": "trace-mcp",
+      "alwaysLoad": false
     }
   }
 }
