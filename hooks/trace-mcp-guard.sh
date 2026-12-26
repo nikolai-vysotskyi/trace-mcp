@@ -669,7 +669,19 @@ TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 # One-shot hints shared with the plugin wrappers and docs.
 # One unified post-pack note: classification-independent, so a question can
 # answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two reads (Read/Grep/search/get_symbol) are allowed.'
+# Two corrective reads per pack, for what the pack left out. A flat deny costs
+# the same turn and can leave the edit impossible.
+pack_recovery() {
+  local id saved="" used=0
+  [[ "$INPUT" == *.env* ]] && return 1
+  id=$(head -n1 "$PACK_DONE_FILE" 2>/dev/null)
+  id=${id:-none}
+  [[ -f "$READS_DIR/.pack-recovery" ]] && read -r saved used < "$READS_DIR/.pack-recovery"
+  [[ "$saved" == "$id" && "$used" =~ ^[0-9]+$ ]] || used=0
+  (( used < 2 )) || return 1
+  printf '%s %s\n' "$id" "$((used + 1))" > "$READS_DIR/.pack-recovery"
+}
 TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
 
 # ─── Trace MCP tools: pack budget rewrite + one-shot latches ───────
@@ -689,10 +701,11 @@ if (( IS_TRACE_TOOL == 1 )); then
   # note covers questions (answer from the pack) and edits (verify_patch);
   # verify_patch stays allowed in both cases.
   if [[ -f "$PACK_DONE_FILE" ]]; then
-    if [[ "$TRACE_BARE" != "verify_patch" ]]; then
-      deny "$TRACE_PACK_HINT" ""
-    fi
-    exit 0
+    case "$TRACE_BARE" in
+      verify_patch) exit 0 ;;
+      search|get_symbol|get_outline|get_task_context) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
+      *) deny "$TRACE_PACK_HINT" "" ;;
+    esac
   fi
   # Rewrite get_task_context(mode:"pack") to the per-prompt budget (4000 small
   # edits / 8000 otherwise) and force JSON output so the pack carries packId.
@@ -1478,6 +1491,9 @@ if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
   deny "$TRACE_DONE_HINT" ""
 fi
 if [[ -f "$PACK_DONE_FILE" ]]; then
+  case "$TOOL_NAME" in
+    Read|Grep|Glob) pack_recovery && exit 0 ;;
+  esac
   deny "$TRACE_PACK_HINT" ""
 fi
 

@@ -2392,17 +2392,16 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
       expect(decision.reason ?? '').toContain('no other tool calls');
     };
 
-    const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
-    expect(read.allowed).toBe(false);
-    unified(read);
-
+    // Bash and .env never pass; two reads cover what the pack left out.
     const bash = forcing('Bash', { command: 'npm test' });
     expect(bash.allowed).toBe(false);
     unified(bash);
+    expect(forcing('Read', { file_path: path.join(projectDir, '.env') }).allowed).toBe(false);
 
-    const search = forcing('mcp__trace__search', { query: 'demo' });
-    expect(search.allowed).toBe(false);
-    unified(search);
+    expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
+      true,
+    );
+    expect(forcing('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);
