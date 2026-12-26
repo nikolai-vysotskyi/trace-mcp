@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
-# trace-mcp-guard v0.21 (Codex plugin)
+# trace-mcp-guard v0.22 (Codex plugin)
 # REQUIRES: trace-mcp >= 1.32.7   (status JSON sentinel introduced in this version)
+#
+# v0.22 changes (Codex post-pack recovery):
+#   - The post-pack stop keeps denying native edits/shell/other tools and always
+#     allows verify_patch, but now permits a BOUNDED corrective recovery when a
+#     pack is incomplete/rejected: ONE search-class trace call (search,
+#     search_text, get_symbol, get_outline) and ONE get_task_context re-pack
+#     call (args preserved, pack budget/output_format rewrite still applies).
+#     Usage is counted in $READS_DIR/.pack-recovery; after the allowance is
+#     spent the call is denied with the unified note (now naming the recovery).
+#   - Batch calls stay pure-verify only; native apply_patch stays denied (the
+#     path is re-pack -> verify_patch, never a native edit).
+#   - PostToolUse detects a failed/not-applied verify_patch and clears
+#     .pack-recovery so the model can search or re-pack and retry verify_patch;
+#     a new pack delivery (PostToolUse) resets the search allowance.
 #
 # v0.21 changes (Codex hard forcing):
 #   - Handles Codex's native `apply_patch` (and Write/Edit aliases): patches to
@@ -1206,8 +1220,10 @@ case "$TOOL_NAME" in
     ;;
 esac
 IS_TRACE_MCP=0
+TRACE_TOOL_BASE=""
 case "$TOOL_NAME" in
-  mcp__trace__*|mcp__trace-mcp__*) IS_TRACE_MCP=1 ;;
+  mcp__trace__*) IS_TRACE_MCP=1; TRACE_TOOL_BASE="${TOOL_NAME#mcp__trace__}" ;;
+  mcp__trace-mcp__*) IS_TRACE_MCP=1; TRACE_TOOL_BASE="${TOOL_NAME#mcp__trace-mcp__}" ;;
 esac
 
 # True when this PreToolUse call is exactly one verify_patch dispatch (direct
@@ -1228,6 +1244,39 @@ is_pure_verify_call() {
   return 1
 }
 
+# Bounded corrective recovery while the post-pack stop is armed: ONE
+# search-class trace call (search / search_text / get_symbol / get_outline) to
+# locate files the pack missed, and ONE get_task_context re-pack call (args
+# preserved; the pack budget/output_format rewrite still applies) to ask for a
+# better pack. Counts live in .pack-recovery as "<search_used> <repack_used>";
+# the post-tool hook resets the search count on a new pack delivery and clears
+# the file when verify_patch fails (re-opening both). Only direct trace calls
+# qualify; batches remain pure-verify only. Returns 0 (and consumes the
+# allowance) when the call is allowed.
+PACK_RECOVERY_FILE="$READS_DIR/.pack-recovery"
+try_pack_recovery() {
+  local kind="" search_used=0 repack_used=0
+  case "$TRACE_TOOL_BASE" in
+    search|search_text|get_symbol|get_outline) kind="search" ;;
+    get_task_context) kind="repack" ;;
+    *) return 1 ;;
+  esac
+  if [[ -f "$PACK_RECOVERY_FILE" ]]; then
+    read -r search_used repack_used < "$PACK_RECOVERY_FILE" 2>/dev/null || true
+    [[ "$search_used" =~ ^[0-9]+$ ]] || search_used=0
+    [[ "$repack_used" =~ ^[0-9]+$ ]] || repack_used=0
+  fi
+  if [[ "$kind" == "search" ]]; then
+    (( search_used < 1 )) || return 1
+    search_used=1
+  else
+    (( repack_used < 1 )) || return 1
+    repack_used=1
+  fi
+  printf '%s %s\n' "$search_used" "$repack_used" > "$PACK_RECOVERY_FILE" 2>/dev/null || true
+  return 0
+}
+
 # Stop gates only apply while the MCP channel is healthy: HEARTBEAT_DEAD
 # means the server is stopped/bypassed/stalled, so a session that can no
 # longer consult trace-mcp falls back to native tools (same policy as the
@@ -1241,15 +1290,23 @@ if (( CODEX_GUARDED_TOOL == 1 && HEARTBEAT_DEAD == 0 )); then
   fi
 
   # Post-pack stop (classification-independent, Claude/OpenCode parity):
-  # once a pack was delivered only a verify_patch call may run. The one
-  # unified note covers both valid paths — answer from the pack for a
-  # question, ONE verify_patch for a code change — and verify_patch is ALWAYS
-  # allowed after a pack regardless of edit-intent classification, so a
-  # misclassified prompt can never trap the agent.
+  # once a pack was delivered only a verify_patch call (or one bounded
+  # recovery call) may run. The one unified note covers both valid paths —
+  # answer from the pack for a question, ONE verify_patch for a code change —
+  # and verify_patch is ALWAYS allowed after a pack regardless of edit-intent
+  # classification, so a misclassified prompt can never trap the agent.
   if [[ -f "$PACK_DONE_FILE" ]] && ! is_pure_verify_call; then
-    deny \
-      "Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls." \
-      "The pack from get_task_context mode pack already carries the context. Question: answer from the pack now with no more tool calls. Code change: get_task_context and native edits stay disabled - call ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true } with the complete change."
+    # Recovery only replaces an actual hard deny (strict enforcement); under
+    # coach/advisory the advisory note below stays unchanged.
+    if [[ "$ENFORCE_TIER" == "strict" \
+          || ( "$ENFORCE_TIER" == "" && "$GUARD_MODE" == "strict" ) ]] \
+       && try_pack_recovery; then
+      : # one bounded corrective recovery call — fall through (get_task_context gets its pack rewrite)
+    else
+      deny \
+        "Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack looks incomplete, ONE corrective call is allowed (search/get_symbol/get_outline, or get_task_context re-pack with explicit files/task)." \
+        "The pack from get_task_context mode pack already carries the context. Question: answer from the pack now with no more tool calls. Code change: get_task_context and native edits stay disabled - call ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true } with the complete change. If the pack missed files: ONE search/get_symbol/get_outline or ONE get_task_context re-pack (explicit files or a refined task; the pack budget still applies) is allowed, and a failed verify_patch re-opens that recovery."
+    fi
   fi
 fi
 
@@ -1291,7 +1348,7 @@ case "$TOOL_NAME" in
       fi
       deny \
         "Native apply_patch on source files is disabled by trace-mcp policy - edit through verify_patch." \
-        "Required flow: get_task_context { task, mode: \\\"pack\\\", token_budget: ${PACK_BUDGET} } (if not already called) then ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true }. Native apply_patch stays allowed for non-code files (.md, .json, .yaml, configs)."
+        "Required flow: get_task_context { task, mode: \\\"pack\\\", token_budget: ${PACK_BUDGET} } (if not already called) then ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true }. If a delivered pack missed files, ONE search/get_symbol/get_outline or ONE get_task_context re-pack (explicit files/task) is allowed first. Native apply_patch stays allowed for non-code files (.md, .json, .yaml, configs)."
     fi
     exit 0
     ;;

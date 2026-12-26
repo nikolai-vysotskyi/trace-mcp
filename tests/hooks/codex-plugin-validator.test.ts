@@ -21,5 +21,9 @@ describe('Codex plugin hooks — offline validator', () => {
     expect(out).toContain('0 failed');
     expect(out).toContain('apply_patch on a source file is denied');
     expect(out).toContain('post-pack stop denies Bash');
+    expect(out).toContain('post-pack recovery allows the first search-class call after a pack');
+    expect(out).toContain('post-pack recovery allows one get_task_context re-pack');
+    expect(out).toContain('failed verify_patch re-opens recovery');
+    expect(out).toContain('post-pack recovery never relaxes native apply_patch');
   });
 });
