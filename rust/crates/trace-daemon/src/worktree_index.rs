@@ -1125,6 +1125,12 @@ impl WorktreeIndexManager {
         now: u64,
     ) {
         if let Some(entry) = inner.entries.get_mut(&link.worktree_root) {
+            if entry.last_error.as_deref() != Some(reason) {
+                eprintln!(
+                    "trace-daemon: worktree index refused for {} (canonical: {}): {}",
+                    link.worktree_root, link.canonical_root, reason
+                );
+            }
             entry.last_error = Some(reason.to_string());
             entry.retry_at = now.saturating_add(retry_ms);
             entry.slot_reserved = false;
@@ -1147,6 +1153,17 @@ impl WorktreeIndexManager {
         }
         let delta_files = worktree_delta_size(delta);
         if delta_files > self.settings.max_delta_files {
+            if inner
+                .entries
+                .get(&link.worktree_root)
+                .and_then(|e| e.last_error.as_deref())
+                != Some("delta_too_large")
+            {
+                eprintln!(
+                    "trace-daemon: worktree delta too large for {} ({delta_files} > max_delta_files {}) — falling back to canonical index {}",
+                    link.worktree_root, self.settings.max_delta_files, link.canonical_root
+                );
+            }
             self.refuse(inner, link, "delta_too_large", BUILD_REFUSED_RETRY_MS, now);
             return Err("delta_too_large".into());
         }
