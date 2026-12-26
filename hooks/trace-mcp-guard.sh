@@ -669,12 +669,17 @@ TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 # One-shot hints shared with the plugin wrappers and docs.
 # One unified post-pack note: classification-independent, so a question can
 # answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two reads (Read/Grep/search/get_symbol) are allowed.'
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol.'
 # Two corrective reads per pack, for what the pack left out. A flat deny costs
 # the same turn and can leave the edit impossible.
 pack_recovery() {
-  local id saved="" used=0
-  [[ "$INPUT" == *.env* ]] && return 1
+  local id saved="" used=0 target
+  # This path skips the normal guard and its secret rules, so native reads are
+  # allowlisted: one named code file, never a directory, symlink or glob.
+  if [[ "$TOOL_NAME" == "Read" || "$TOOL_NAME" == "Grep" ]]; then
+    target=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null)
+    [[ "$target" =~ $CODE_EXT_RE && ! -L "$target" && ! -d "$target" ]] || return 1
+  fi
   id=$(head -n1 "$PACK_DONE_FILE" 2>/dev/null)
   id=${id:-none}
   [[ -f "$READS_DIR/.pack-recovery" ]] && read -r saved used < "$READS_DIR/.pack-recovery"
@@ -1492,7 +1497,7 @@ if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
 fi
 if [[ -f "$PACK_DONE_FILE" ]]; then
   case "$TOOL_NAME" in
-    Read|Grep|Glob) pack_recovery && exit 0 ;;
+    Read|Grep) pack_recovery && exit 0 ;;
   esac
   deny "$TRACE_PACK_HINT" ""
 fi

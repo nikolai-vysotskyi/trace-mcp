@@ -2401,6 +2401,10 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
       true,
     );
+    // Native lookups name one code file: no directories, globs or secrets.
+    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
+    expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
+    expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
     expect(forcing('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });

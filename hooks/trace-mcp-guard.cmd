@@ -77,7 +77,7 @@ set "PACK_DONE_FILE=%READS_DIR%\.pack-done"
 set "VERIFY_APPLIED_FILE=%READS_DIR%\.verify-applied"
 set "PACK_BUDGET_FILE=%READS_DIR%\.pack-budget"
 set "EDIT_INTENT_FILE=%READS_DIR%\.edit-intent"
-set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two reads (Read/Grep/search/get_symbol) are allowed."
+set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol."
 set "TRACE_DONE_HINT=[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools."
 
 REM Trace MCP tool names: one-shot latches + pack budget rewrite.
@@ -95,7 +95,7 @@ goto :cleanup
 :latch_check_pack
 if not exist "%PACK_DONE_FILE%" goto :latch_check_done
 set "RECOVERY_OK=0"
-for %%t in (Read Grep Glob) do if /i "%TOOL_NAME%"=="%%t" call :pack_recovery
+for %%t in (Read Grep) do if /i "%TOOL_NAME%"=="%%t" call :pack_recovery
 if "!RECOVERY_OK!"=="1" goto :allow
 call :deny "!TRACE_PACK_HINT!" ""
 goto :cleanup
@@ -614,8 +614,11 @@ goto :eof
 
 :pack_recovery
 REM Two corrective reads per pack, parity with trace-mcp-guard.sh.
-powershell -NoProfile -Command "if ((Get-Content '%TMPINPUT%' -Raw) -match '\.env') { exit 1 }" >nul 2>&1
-if errorlevel 1 goto :eof
+REM Native reads skip the secret rules: allow one named code file only.
+set "PR_NATIVE="
+for %%t in (Read Grep) do if /i "%TOOL_NAME%"=="%%t" set "PR_NATIVE=1"
+if defined PR_NATIVE powershell -NoProfile -Command "$t = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input; $p = [string]$t.file_path; if (-not $p) { $p = [string]$t.path }; if ($p -cnotmatch '\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|pyi|go|rs|java|kt|kts|rb|php|cs|cpp|c|h|hpp|swift|scala|vue|svelte|astro)$') { exit 1 }; $i = Get-Item -LiteralPath $p -ErrorAction SilentlyContinue; if ($i -and ($i.PSIsContainer -or $i.LinkType)) { exit 1 }" >nul 2>&1
+if defined PR_NATIVE if errorlevel 1 goto :eof
 set "PR_ID="
 for /f "usebackq delims=" %%i in ("%PACK_DONE_FILE%") do set "PR_ID=%%i"
 if not defined PR_ID set "PR_ID=none"
