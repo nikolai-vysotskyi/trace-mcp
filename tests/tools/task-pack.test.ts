@@ -179,16 +179,74 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(pack.tokenBudget).toBe(3000);
     expect(pack.base).toBeNull();
     expect(pack.files).toEqual([
-      { path: 'app.js', status: 'new', content: '' },
-      { path: 'index.html', status: 'new', content: '' },
-      { path: 'style.css', status: 'new', content: '' },
+      { path: 'app.js', status: 'new', content: '', optional: true },
+      { path: 'index.html', status: 'new', content: '', optional: true },
+      { path: 'style.css', status: 'new', content: '', optional: true },
     ]);
-    expect(pack.allowedPaths).toEqual(['app.js', 'index.html', 'style.css']);
+    expect(pack.allowedPaths).toEqual(['*', 'app.js', 'index.html', 'style.css']);
     // Greenfield stays on the small default and defers syntax checks to
     // verify_patch (new files still get node --check for changed files).
     expect(pack.checks).toEqual([]);
     expect(pack.estimatedTokens).toBeGreaterThan(0);
     expect(readPack(pack.packId)).toEqual(pack);
+  });
+
+  it('distinguishes new builds from docs explanations and existing-app builds', async () => {
+    const docsRoot = tmpFixture({
+      'AGENTS.md': '# instructions\n',
+      'CLAUDE.md': '# agent rules\n',
+      'README.md': '# project\n',
+      LICENSE: 'MIT\n',
+      '.gitignore': 'node_modules\n',
+      'docs/notes.txt': 'scratch notes\n',
+    });
+    const docsStore = createTestStore();
+    docsStore.insertFile('AGENTS.md', 'markdown', 'h-docs', 14);
+    docsStore.insertFile('README.md', 'markdown', 'h-readme', 10);
+    docsStore.insertFile('.gitignore', 'gitignore', 'h-gitignore', 15);
+
+    const nokiaTask =
+      'Build a polished responsive interactive retro Nokia 3310 web app with pixel LCD, ' +
+      'original snake-style game, SMS composer with phone keypad, classic-style ringtone ' +
+      'visualizer, Russian UI. Inspect entry points and available files.';
+    const docsPack = await getTaskPack(docsStore, docsRoot, {
+      task: nokiaTask,
+      tokenBudget: 4000,
+      verifyConfig: { checks: [] },
+    });
+    expect(docsPack.mode).toBe('create');
+    expect(docsPack.allowedPaths).toContain('*');
+    expect(docsPack.files.every((f) => f.status === 'new')).toBe(true);
+
+    const explanation = await getTaskPack(docsStore, docsRoot, {
+      task: 'Explain the project documentation',
+    });
+    expect(explanation.mode).toBe('understand');
+    expect(explanation.allowedPaths).not.toContain('*');
+    expect(explanation.files).toContainEqual(expect.objectContaining({ path: 'README.md' }));
+
+    const codeRoot = tmpFixture({ 'src/app.js': 'export const app = 1;\n' });
+    const codeStore = createTestStore();
+    indexFile(codeStore, 'src/app.js', 'export const app = 1;\n');
+
+    const buildApp = await getTaskPack(codeStore, codeRoot, {
+      task: nokiaTask.replace('Build a', 'Build a new'),
+      verifyConfig: { checks: [] },
+    });
+    expect(buildApp.mode).toBe('create');
+    expect(buildApp.allowedPaths).toContain('*');
+
+    // Edit-intent build prompts ("build and run tests", "build and test the
+    // app") must not flip an existing code repo into create mode.
+    for (const task of [
+      'Build the existing web app and run tests',
+      nokiaTask,
+      'build and run tests for app.js',
+      'build and test the todo app/parser flow in src/app.js',
+    ]) {
+      const pack = await getTaskPack(codeStore, codeRoot, { task });
+      expect(pack.mode).toBe('edit');
+    }
   });
 
   it('derives new filenames from the task, and explicit files override everything', async () => {
@@ -208,7 +266,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       files: ['lib/main.js'],
     });
     expect(explicit.files).toEqual([{ path: 'lib/main.js', status: 'new', content: '' }]);
-    expect(explicit.allowedPaths).toEqual(['lib/main.js']);
+    expect(explicit.allowedPaths).toEqual(['*', 'lib/main.js']);
     expect(explicit.checks).toEqual([]);
   });
 
@@ -486,7 +544,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       files: ['src/server.js', 'index.html', 'app.js', 'untracked.js', 'ignored.js'],
     });
     expect(pack.mode).toBe('create');
-    expect(pack.allowedPaths).toEqual(['app.js', 'index.html', 'src/server.js']);
+    expect(pack.allowedPaths).toEqual(['*', 'app.js', 'index.html', 'src/server.js']);
     const byPath = new Map(pack.files.map((f) => [f.path, f]));
     expect(byPath.get('src/server.js')).toEqual({
       path: 'src/server.js',
@@ -846,6 +904,27 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
     expect(cyrTight.mode).toBe('understand');
     expect(cyrTight.files.find((f) => f.path === gateTestRel)?.content).toBe(gateTestSource);
+
+    // Trailing sentence punctuation on a route hint captured from prose
+    // (`GET /api/my/leads.`) must still resolve to the handler and route file.
+    const p2Dotted = p2.replace('GET /api/my/leads ', 'GET /api/my/leads. ');
+    const dotted = await getTaskPack(store, fixtureRoot, {
+      task: p2Dotted,
+      verifyConfig: { checks: [] },
+      tokenBudget: 4000,
+    });
+    expect(dotted.mode).toBe('edit');
+    const dottedController = dotted.files.find((f) => f.path === controllerRel);
+    expect(dottedController?.content).toContain('$user = auth()->user();');
+    const dottedRoutes = dotted.files.find((f) => f.path === routesRel);
+    expect(dottedRoutes?.content).toContain('GET /my/leads -> LeadController::index');
+    const preferredRouteIdx =
+      dottedRoutes?.content.indexOf('GET /my/leads -> LeadController::index') ?? -1;
+    const nextRouteIdx =
+      dottedRoutes?.content.indexOf('GET /my/leads/unread-count -> LeadController::unreadCount') ??
+      -1;
+    expect(preferredRouteIdx).toBeGreaterThan(-1);
+    expect(preferredRouteIdx).toBeLessThan(nextRouteIdx);
 
     // Phase 3 promotes a file skipped by phase 1 to its full content even
     // when its phase-2 structural summary is longer than the file itself.

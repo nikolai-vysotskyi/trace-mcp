@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTmpDir, removeTmpDir } from '../test-utils.js';
 import {
   TASK_PACKS_DIR,
@@ -55,12 +55,13 @@ function newPackId(): string {
 }
 
 interface PackOptions {
-  files: Array<{ path: string; status?: string; content?: string }>;
+  files: Array<{ path: string; status?: string; content?: string; optional?: boolean }>;
   checks?: Array<{ name: string; command: string | string[]; timeoutMs?: number }>;
   maxAttempts?: number;
   attempts?: number;
   failedAttempts?: number;
   mode?: string;
+  allowedPaths?: string[];
   root?: string;
 }
 
@@ -69,7 +70,7 @@ function writeTestPack(opts: PackOptions, packId = newPackId()): string {
   const files = opts.files.map((f) => {
     const status = f.status ?? 'existing';
     if (status === 'new') {
-      return { path: f.path, status, content: '' };
+      return { path: f.path, status, content: '', optional: f.optional };
     }
     const content = f.content ?? fs.readFileSync(path.join(root, f.path), 'utf8');
     return { path: f.path, status, sha256: sha256Hex(content), content };
@@ -85,6 +86,7 @@ function writeTestPack(opts: PackOptions, packId = newPackId()): string {
     maxAttempts: opts.maxAttempts ?? 3,
     attempts: opts.attempts ?? 0,
     failedAttempts: opts.failedAttempts ?? 0,
+    ...(opts.allowedPaths ? { allowedPaths: opts.allowedPaths } : {}),
     patchContract: {
       files: 'map path -> full new content',
       edits: 'array of {file, old, new}',
@@ -697,6 +699,189 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(full.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'web-quality']);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
+  });
+
+  it('requires explicitly listed new files even with a create-mode wildcard', async () => {
+    const root = tmp();
+    const packId = writeTestPack({
+      mode: 'create',
+      files: [{ path: 'lib/main.js', status: 'new' }],
+      allowedPaths: ['*', 'lib/main.js'],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'other.js': 'console.log(1);' } }, applyOnPass: true },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({ ok: false, attempt: 0, missingFiles: ['lib/main.js'] });
+    expect(fs.existsSync(path.join(root, 'other.js'))).toBe(false);
+  });
+
+  it('preserves a wildcard destination created while checks are running', async () => {
+    const root = tmp();
+    const destination = path.join(root, 'new.js');
+    const packId = writeTestPack({
+      mode: 'create',
+      allowedPaths: ['*'],
+      files: [],
+      checks: [
+        {
+          name: 'Concurrent workspace write',
+          command: [
+            'node',
+            '-e',
+            'require("node:fs").writeFileSync(process.argv[1], "keep\\n")',
+            destination,
+          ],
+        },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'new.js': 'console.log(1);' } }, applyOnPass: true },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      applied: false,
+      error: 'stale',
+    });
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ name: 'Concurrent workspace write', ok: true }),
+    );
+    expect(fs.readFileSync(destination, 'utf8')).toBe('keep\n');
+  });
+
+  it('restores earlier writes when a later exclusive publish fails', async () => {
+    const root = tmp();
+    const realRoot = fs.realpathSync(root);
+    const race = path.join(realRoot, 'late.js');
+    writeFile(root, 'existing.js', 'console.log("original");');
+    const packId = writeTestPack({
+      mode: 'create',
+      allowedPaths: ['*'],
+      files: [{ path: 'existing.js' }],
+    });
+    const linkSync = fs.linkSync;
+    const publish = vi.spyOn(fs, 'linkSync').mockImplementation((source, destination) => {
+      if (
+        path.basename(String(destination)) === 'late.js' &&
+        fs.realpathSync(path.dirname(String(destination))) === realRoot
+      ) {
+        fs.writeFileSync(race, 'concurrent content', { flag: 'wx' });
+      }
+      linkSync(source, destination);
+    });
+
+    try {
+      const result = await verifyPatch(
+        {
+          packId,
+          applyOnPass: true,
+          patch: {
+            files: {
+              'new.js': 'console.log(1);',
+              'existing.js': 'console.log(2);',
+              'late.js': 'console.log(3);',
+            },
+          },
+        },
+        { projectRoot: root },
+      );
+      expect(result).toMatchObject({ ok: false, applied: false, error: 'stale' });
+      expect(fs.existsSync(path.join(root, 'new.js'))).toBe(false);
+      expect(fs.readFileSync(path.join(root, 'existing.js'), 'utf8')).toBe(
+        'console.log("original");',
+      );
+      expect(fs.readFileSync(race, 'utf8')).toBe('concurrent content');
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it('rejects case aliases before checks on a case-insensitive scratch filesystem', async () => {
+    const root = tmp();
+    const scratch = createIsolatedCopy(root);
+    let caseInsensitive: boolean;
+    try {
+      writeFile(scratch.dir, 'CaseProbe', '');
+      caseInsensitive = fs.existsSync(path.join(scratch.dir, 'caseprobe'));
+    } finally {
+      scratch.cleanup();
+    }
+    if (!caseInsensitive) return;
+
+    const packId = writeTestPack({ mode: 'create', allowedPaths: ['*'], files: [] });
+    const result = await verifyPatch(
+      {
+        packId,
+        applyOnPass: true,
+        patch: { files: { 'App.js': 'console.log(1);', 'app.js': 'console.log(2);' } },
+      },
+      { projectRoot: root },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, attempt: 0 });
+    expect(fs.existsSync(path.join(root, 'App.js'))).toBe(false);
+  });
+
+  it('accepts safe new files under a create-mode wildcard but rejects unlisted existing files', async () => {
+    const root = tmp();
+    writeFile(root, '.git/HEAD', 'ref: refs/heads/main\n');
+    writeFile(root, 'existing.txt', 'keep\n');
+    writeFile(root, 'secret.txt', 'private\n');
+    const packId = writeTestPack({
+      mode: 'create',
+      allowedPaths: ['*', 'app.js'],
+      files: [{ path: 'existing.txt' }, { path: 'app.js', status: 'new', optional: true }],
+      checks: [],
+    });
+    const deps = { projectRoot: root, config: { verify: { checks: [] } } };
+
+    const newFile = await verifyPatch(
+      {
+        packId,
+        patch: { files: { 'src/index.js': 'console.log("ok");\n' } },
+        applyOnPass: true,
+      },
+      deps,
+    );
+    expect(newFile.ok).toBe(true);
+    expect(newFile.applied).toBe(true);
+    expect(newFile.changedFiles).toEqual(['src/index.js']);
+    expect(fs.readFileSync(path.join(root, 'src/index.js'), 'utf8')).toBe('console.log("ok");\n');
+
+    const unlistedExisting = await verifyPatch(
+      { packId, patch: { files: { 'secret.txt': 'overwrite\n' } } },
+      deps,
+    );
+    expect(unlistedExisting.ok).toBe(false);
+    expect(unlistedExisting.error).toContain('path not allowed: secret.txt');
+    expect(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8')).toBe('private\n');
+
+    for (const restricted of [
+      'config/.env.local',
+      'credentials.json',
+      'secrets/config.yaml',
+      '.git/blocked.txt',
+      'nested/.GIT/blocked.txt',
+    ]) {
+      const blocked = await verifyPatch(
+        {
+          packId,
+          patch: { files: { [restricted]: 'placeholder', 'other.js': 'console.log(1);' } },
+          applyOnPass: true,
+        },
+        deps,
+      );
+      expect(blocked.error).toContain(`path not allowed: ${restricted}`);
+      expect(fs.existsSync(path.join(root, restricted))).toBe(false);
+      expect(fs.existsSync(path.join(root, 'other.js'))).toBe(false);
+    }
+
+    const escaping = await verifyPatch(
+      { packId, patch: { files: { '../escape.js': 'nope\n' } } },
+      deps,
+    );
+    expect(escaping.ok).toBe(false);
+    expect(escaping.error).toContain('invalid path');
   });
 
   it('filters php-lint checks to changed files and keeps configured checks', async () => {

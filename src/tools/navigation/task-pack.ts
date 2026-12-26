@@ -40,7 +40,7 @@ import type { EmbeddingService, VectorStore } from '../../ai/interfaces.js';
 import type { TraceMcpConfig } from '../../config.js';
 import type { FileRow, SymbolRow } from '../../db/types.js';
 import type { Store } from '../../db/store.js';
-import { isSensitiveFile } from '../../utils/security.js';
+import { isExternalPath, isRestrictedPackPath } from '../verification/pack-path-policy.js';
 import { estimateTokensCalibrated } from '../../utils/token-counter.js';
 import {
   DEFAULT_CHECK_TIMEOUT_MS,
@@ -242,6 +242,16 @@ const LEXICAL_RU_STOP_ROOTS = [
 
 const GREENFIELD_FILES = ['index.html', 'style.css', 'app.js'];
 const CREATE_TASK_RE = /\b(create|scaffold|bootstrap|from scratch|new project|greenfield)\b/i;
+/**
+ * English "build ... (web) app/site/page/game/dashboard/tool/demo" prompts on
+ * a near-empty repo, or with explicit "new" wording in a code repo. Edit-intent prompts
+ * are excluded: the captured span before the target noun may not contain a
+ * test/fix/update/refactor verb.
+ */
+const BUILD_CREATE_TASK_RE =
+  /\bbuild\b([^.!?\n]{0,120}?)\b(?:web\s+)?(?:app|application|site|website|page|game|dashboard|tool|demo)\b/gi;
+const BUILD_CREATE_EXCLUDE_RE =
+  /\b(?:existing|tests?|testing|spec|specs|fix|fixes|fixed|bug|bugs|refactor|update|updates|modify|modifies|change|changes|edit|edits|patch|migrate|migration|deploy)\b/i;
 const PACK_GIT_TIMEOUT_MS = 5000;
 
 const PATCH_CONTRACT = {
@@ -293,6 +303,7 @@ export interface PackFileEntry {
    */
   content: string;
   truncated?: boolean;
+  optional?: boolean;
 }
 
 export interface PackCheckEntry {
@@ -384,6 +395,30 @@ function lexicalPrefix(token: string): string {
   return Array.from(token).slice(0, LEXICAL_PREFIX_LEN).join('');
 }
 
+/**
+ * Query/document token variants: keep the original token plus a simple
+ * singular form so `leads` matches `lead`/`Lead*` and `LeadController` matches
+ * `leads` (prefix length is 5, which otherwise splits 4-letter stems from 5+
+ * letter plurals). Mirrors Rust `lexical_token_variants`.
+ */
+function lexicalTokenVariants(token: string): string[] {
+  const out = new Set<string>([token]);
+  if (token.length >= 5 && token.endsWith('ies')) {
+    const singular = `${token.slice(0, -3)}y`;
+    if (singular.length >= LEXICAL_MIN_TOKEN_LEN) out.add(singular);
+  } else if (token.length >= 5 && token.endsWith('s') && !token.endsWith('ss')) {
+    const singular = token.slice(0, -1);
+    if (singular.length >= LEXICAL_MIN_TOKEN_LEN) out.add(singular);
+  }
+  return [...out];
+}
+
+function lexicalPrefixVariants(token: string): string[] {
+  const out = new Set<string>();
+  for (const variant of lexicalTokenVariants(token)) out.add(lexicalPrefix(variant));
+  return [...out];
+}
+
 function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -392,23 +427,9 @@ function sha256Hex(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-function isExternalPath(filePath: string): boolean {
-  return filePath.startsWith('__external__/') || filePath.includes('/__external__/');
-}
-
-function isEnvPackPath(relPath: string): boolean {
-  const base = relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase();
-  return base === '.env' || base.startsWith('.env.') || base.endsWith('.env');
-}
-
-/** Sensitive credential paths and env files are never eligible for a pack. */
-function isUnsafePackPath(relPath: string): boolean {
-  return isSensitiveFile(relPath) || isEnvPackPath(relPath);
-}
-
 /** Reject sensitive/env paths and gitignored, env or external indexed rows. */
 function isRejectedPackPath(relPath: string, row: FileRow | undefined): boolean {
-  if (isExternalPath(relPath) || isUnsafePackPath(relPath)) return true;
+  if (isRestrictedPackPath(relPath)) return true;
   if (!row) return false;
   if (row.gitignored === 1) return true;
   return (row.language ?? '').toLowerCase() === 'env';
@@ -423,6 +444,8 @@ interface TaskMentionFlags {
   behavior: boolean;
   controller: boolean;
   service: boolean;
+  route: boolean;
+  gate: boolean;
 }
 
 const TASK_TEST_MENTION_RE =
@@ -441,6 +464,9 @@ const TASK_BEHAVIOR_MENTION_RE =
   /\b(?:how|where|why|explain|understand|behavior|behaviour|logic|flow|condition|conditions|gate|guard|access|permission|permissions|policy|mask|masks|masked|hidden|visible|visibility|applies|applied|works?)\b|объясн|как(?![\p{L}\p{N}_])|где(?![\p{L}\p{N}_])|почему|поведен|логик|услови|гейт|доступ|проверк|маск|скрыт|видим|огранич|применя|правил/iu;
 const TASK_CONTROLLER_MENTION_RE = /\bcontrollers?\b|контроллер/iu;
 const TASK_SERVICE_MENTION_RE = /\bservices?\b|сервис/iu;
+const TASK_ROUTE_MENTION_RE = /\broutes?\b|\bendpoints?\b|маршрут/iu;
+const TASK_GATE_MENTION_RE =
+  /\b(?:gate|gates|guard|guards|middleware|polic(?:y|ies)|authoriz(?:e|ation)|permissions?|access\s+control)\b|гейт|политик|огранич/iu;
 
 function taskMentionFlags(task: string): TaskMentionFlags {
   return {
@@ -452,6 +478,8 @@ function taskMentionFlags(task: string): TaskMentionFlags {
     behavior: TASK_BEHAVIOR_MENTION_RE.test(task),
     controller: TASK_CONTROLLER_MENTION_RE.test(task),
     service: TASK_SERVICE_MENTION_RE.test(task),
+    route: TASK_ROUTE_MENTION_RE.test(task),
+    gate: TASK_GATE_MENTION_RE.test(task),
   };
 }
 
@@ -506,6 +534,35 @@ function isDocPackPath(relPath: string): boolean {
   const segments = relPath.toLowerCase().split('/');
   if (segments.some((s) => s === 'docs' || s === 'documentation')) return true;
   return DOC_EXTENSIONS.has(packPathExtension(relPath));
+}
+
+const NO_CODE_BASENAMES = new Set([
+  'license',
+  'licence',
+  'readme',
+  'changelog',
+  'contributing',
+  'authors',
+  'notice',
+  'copying',
+  'agents',
+  'claude',
+  'codeowners',
+]);
+
+/**
+ * Files that carry no application code: docs/instructions, configs, lockfiles,
+ * dotfiles and bare README/LICENSE-style files. A repo whose indexed files are
+ * all of these is treated as greenfield for pack mode.
+ */
+function isNonCodePackPath(relPath: string): boolean {
+  const base = packPathBaseLower(relPath);
+  if (base.startsWith('.')) return true;
+  if (DOC_EXTENSIONS.has(packPathExtension(relPath))) return true;
+  if (CONFIG_EXTENSIONS.has(packPathExtension(relPath))) return true;
+  if (isLockPackPath(relPath)) return true;
+  const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+  return NO_CODE_BASENAMES.has(base) || NO_CODE_BASENAMES.has(stem);
 }
 
 /** Test basename stripped of extension and Test/Spec suffix, lowercased. */
@@ -673,11 +730,28 @@ function gitHeadSha(root: string): string | null {
   }
 }
 
-function packModeFor(task: string, indexedCount: number): PackMode {
+function matchesCreateTask(task: string, docsOnly: boolean): boolean {
+  if (CREATE_TASK_RE.test(task)) return true;
+  BUILD_CREATE_TASK_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = BUILD_CREATE_TASK_RE.exec(task)) !== null) {
+    const between = match[1] ?? '';
+    if (!BUILD_CREATE_EXCLUDE_RE.test(between) && (docsOnly || /\bnew\b/i.test(between))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function packModeFor(task: string, indexed: ReadonlyArray<{ path: string }>): PackMode {
   const intent = classifyIntent(task);
-  if (indexedCount === 0) return 'create';
+  if (indexed.length === 0) return 'create';
   if (intent === 'bugfix' || intent === 'refactor') return 'edit';
-  if (CREATE_TASK_RE.test(task)) return 'create';
+  // A near-empty repo that only has docs/config/instructions (AGENTS.md,
+  // README, LICENSE, dotfiles, ...) has no code to edit: a build task is
+  // greenfield creation, even when the prompt does not say "create".
+  const docsOnly = indexed.every((row) => isNonCodePackPath(row.path));
+  if (matchesCreateTask(task, docsOnly)) return 'create';
   if (intent === 'understand') return 'understand';
   return 'edit';
 }
@@ -687,6 +761,8 @@ interface RankedCandidate {
   score: number;
   /** Task names this path/basename or caller passed it explicitly. */
   hinted: boolean;
+  /** Task-named/hinted target reserved ahead of generic candidates. */
+  priority: boolean;
   /** Highest context-engine item score for this file (0 when none). */
   contextScore: number;
   /** Eligible for full body content in the pack (otherwise structural summary). */
@@ -752,8 +828,9 @@ function cachedLexicalDoc(abs: string): LexicalDocStats | null {
   if (terms.length === 0) return null;
   const tf = new Map<string, number>();
   for (const term of terms) {
-    const prefix = lexicalPrefix(term);
-    tf.set(prefix, (tf.get(prefix) ?? 0) + 1);
+    for (const prefix of lexicalPrefixVariants(term)) {
+      tf.set(prefix, (tf.get(prefix) ?? 0) + 1);
+    }
   }
   const doc: LexicalDocStats = { size: stat.size, mtimeMs: stat.mtimeMs, tf, len: terms.length };
   if (lexicalDocCache.size >= LEXICAL_CACHE_MAX_ENTRIES) lexicalDocCache.clear();
@@ -790,8 +867,9 @@ function buildStructuredFieldMap(rows: FileRow[], store: Store): Map<string, Map
       out.set(filePath, field);
     }
     for (const token of structuredTokens(text)) {
-      const prefix = lexicalPrefix(token);
-      field.set(prefix, (field.get(prefix) ?? 0) + weight);
+      for (const prefix of lexicalPrefixVariants(token)) {
+        field.set(prefix, (field.get(prefix) ?? 0) + weight);
+      }
     }
   };
   const symbolsByFile = new Map<number, SymbolRow[]>();
@@ -839,7 +917,7 @@ function addLexicalRanking(
   task: string,
   add: (p: string, s: number) => void,
 ): void {
-  const query = [...new Set(lexicalTerms(task).map(lexicalPrefix))];
+  const query = [...new Set(lexicalTerms(task).flatMap((term) => lexicalPrefixVariants(term)))];
   if (query.length === 0) return;
 
   const docs = new Map<string, { tf: Map<string, number>; len: number }>();
@@ -879,7 +957,9 @@ function addLexicalRanking(
       const base = path.posix.basename(filePath).toLowerCase();
       const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
       for (const stemTerm of lexicalTerms(stem.replace(/[_.-]+/g, ' '))) {
-        if (query.includes(lexicalPrefix(stemTerm))) score += LEXICAL_STEM_BONUS;
+        if (lexicalPrefixVariants(stemTerm).some((prefix) => query.includes(prefix))) {
+          score += LEXICAL_STEM_BONUS;
+        }
       }
       if (score <= 0) continue;
       contentNormalized.set(filePath, score);
@@ -921,11 +1001,20 @@ function addLexicalRanking(
   }
 }
 
+/**
+ * Normalize a route hint or indexed URI for matching: trim, strip sentence
+ * punctuation captured from prose (`GET /api/my/leads.`), collapse a trailing
+ * slash and lowercase. Mirrors Rust `normalize_route_hint_path`.
+ */
+function normalizeRouteHintPath(value: string): string {
+  let out = value.trim().replace(/[.,;:!?]+$/g, '');
+  while (out.length > 1 && out.endsWith('/')) out = out.slice(0, -1);
+  return out.toLowerCase();
+}
+
 function routeHintMatchesUri(hintPath: string, uri: string): boolean {
-  const normalizeSlash = (value: string): string =>
-    value.length > 1 && value.endsWith('/') ? value.slice(0, -1) : value;
-  const h = normalizeSlash(hintPath.trim());
-  const u = normalizeSlash(uri.trim());
+  const h = normalizeRouteHintPath(hintPath);
+  const u = normalizeRouteHintPath(uri);
   if (h.length === 0 || u.length === 0) return false;
   if (h === u) return true;
   if (u.startsWith('/') && u.length > 1 && h.endsWith(u)) return true;
@@ -1113,6 +1202,36 @@ function behaviorLinkedTestPaths(
   return [...linked].sort(compareStrings);
 }
 
+function isGatePolicyMiddlewarePath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  if (
+    lower
+      .split('/')
+      .some((s) => ['policies', 'policy', 'middleware', 'guards', 'gates'].includes(s))
+  ) {
+    return true;
+  }
+  const base = packPathBaseLower(relPath);
+  return /gate|guard|policy|policies|middleware|permission|authoriz/.test(base);
+}
+
+function pathMentionTokens(relPath: string): string[] {
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1);
+  const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+  const spaced = stem.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return lexicalTokenize(spaced).filter((token) => token.length >= LEXICAL_MIN_TOKEN_LEN);
+}
+
+function pathTaskMatchCount(relPath: string, taskTerms: ReadonlySet<string>): number {
+  const matched = new Set<string>();
+  for (const token of pathMentionTokens(relPath)) {
+    for (const variant of lexicalTokenVariants(token)) {
+      if (taskTerms.has(variant)) matched.add(variant);
+    }
+  }
+  return matched.size;
+}
+
 function rankCandidates(
   root: string,
   store: Store,
@@ -1127,7 +1246,13 @@ function rankCandidates(
   const taskLower = task.toLowerCase();
   const taskTokens = new Set(taskLower.split(/[^a-z0-9_]+/).filter(Boolean));
   const flags = taskMentionFlags(task);
+  const taskMentionTerms = new Set(
+    lexicalTerms(task).flatMap((term) => lexicalTokenVariants(term)),
+  );
   const behaviorQuestion = mode === 'understand' && flags.behavior;
+  // Route/gate recall boosts are for edit packs; understand questions must
+  // not pull route/gate context into the pack (keeps p1 overview unchanged).
+  const editMode = mode === 'edit';
 
   const contextRelevant = new Set<string>();
   const contextStems = new Set<string>();
@@ -1219,6 +1344,7 @@ function rankCandidates(
     }
   }
 
+  const gatePolicyMatches = new Map<string, number>();
   for (const entry of pool) {
     const base = path.posix.basename(entry.path).toLowerCase();
     const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
@@ -1231,7 +1357,34 @@ function rankCandidates(
     if (flags.service && /(?:^|\/)services?\//i.test(entry.path)) {
       add(entry.path, 15);
     }
+    if (editMode && flags.route && /(?:^|\/)routes?\//i.test(entry.path)) {
+      add(entry.path, 25);
+    }
+    if (editMode && flags.gate && isGatePolicyMiddlewarePath(entry.path)) {
+      add(entry.path, 40);
+      const matches = pathTaskMatchCount(entry.path, taskMentionTerms);
+      if (matches > 0) {
+        gatePolicyMatches.set(entry.path, matches);
+        add(entry.path, 80 + 30 * matches);
+      }
+    }
   }
+  const gatePolicyHintedPaths = new Set<string>();
+  const gateRanked = [...gatePolicyMatches.entries()]
+    .sort((a, b) => b[1] - a[1] || compareStrings(a[0], b[0]))
+    .slice(0, 3);
+  for (const [path] of gateRanked) gatePolicyHintedPaths.add(path);
+
+  const explicitPriorityPaths = new Set<string>();
+  for (const hint of hints) {
+    if (poolSet.has(hint)) explicitPriorityPaths.add(hint);
+    const suffixMatches = poolPaths.filter((p) => p.endsWith(`/${hint}`));
+    for (const match of suffixMatches) explicitPriorityPaths.add(match);
+  }
+  for (const p of routeHintedPaths) explicitPriorityPaths.add(p);
+  for (const p of routeHandlerHintedPaths) explicitPriorityPaths.add(p);
+  for (const p of routeHintedFilesSeen) explicitPriorityPaths.add(p);
+  for (const p of gatePolicyHintedPaths) explicitPriorityPaths.add(p);
 
   addLexicalRanking(root, store, pool, task, add);
 
@@ -1324,15 +1477,22 @@ function rankCandidates(
         routeHintedPaths.has(p) ||
         routeHandlerHintedPaths.has(p) ||
         taskExplicitlyNamedFile(p, taskLower, hints),
+      priority: explicitPriorityPaths.has(p) || taskExplicitlyNamedFile(p, taskLower, hints),
       contextScore: maxContextScore.get(p) ?? 0,
       fullEligible: false,
     }))
     .filter((c) => c.score > 0)
-    .sort((a, b) => b.score - a.score || compareStrings(a.path, b.path));
+    .sort(
+      (a, b) =>
+        Number(b.priority) - Number(a.priority) ||
+        b.score - a.score ||
+        compareStrings(a.path, b.path),
+    );
 
   const hasStrongSignal = ranked.some(
     (c) =>
       c.hinted ||
+      c.priority ||
       behaviorPriorityPaths.has(c.path) ||
       (!overviewContext && c.contextScore >= contextMinScore),
   );
@@ -1346,6 +1506,7 @@ function rankCandidates(
     for (const candidate of ranked) {
       if (
         candidate.hinted ||
+        candidate.priority ||
         behaviorPriorityPaths.has(candidate.path) ||
         candidate.contextScore > 0
       ) {
@@ -1361,11 +1522,14 @@ function rankCandidates(
   }
   for (let i = 0; i < poolRanked.length; i++) {
     const c = poolRanked[i]!;
+    const routeDefinition =
+      routeHintedFilesSeen.has(c.path) && !taskExplicitlyNamedFile(c.path, taskLower, hints);
     c.fullEligible =
-      c.hinted ||
-      behaviorPriorityPaths.has(c.path) ||
-      (!overviewContext && c.contextScore >= contextMinScore) ||
-      ((overviewContext || !hasStrongSignal) && i < 3);
+      !routeDefinition &&
+      (c.hinted ||
+        behaviorPriorityPaths.has(c.path) ||
+        (!overviewContext && c.contextScore >= contextMinScore) ||
+        ((overviewContext || !hasStrongSignal) && i < 3));
   }
 
   // Select top-ranked files, suppressing exact-content duplicates unless the
@@ -1377,7 +1541,7 @@ function rankCandidates(
     const hash = existingContentSha(root, store, candidate.path);
     // sha256 hex digest or null; truthiness avoids a noisy null comparison.
     if (hash) {
-      if (seenHashes.has(hash) && !candidate.hinted) continue;
+      if (seenHashes.has(hash) && !candidate.hinted && !candidate.priority) continue;
       seenHashes.add(hash);
     }
     selected.push(candidate);
@@ -1399,6 +1563,7 @@ function rankCandidates(
     path: p,
     score: 0,
     hinted: false,
+    priority: false,
     contextScore: 0,
     fullEligible: true,
   }));
@@ -1696,28 +1861,36 @@ function routeHandlerTargets(store: Store, route: RouteLike): RouteHandlerTarget
   return out;
 }
 
+function routeSummaryLine(route: RouteLike): string {
+  const method = (route.method ?? '').toUpperCase();
+  if (!route.uri) return '';
+  const label = routeHandlerLabel(route);
+  return `${method} ${route.uri}${label ? ` -> ${label}` : ''}`.trim();
+}
+
 function routesForFileSummary(
   allRoutes: RouteLike[],
   row: FileRow,
   symbols: SymbolRow[],
+  preferredRouteLines?: ReadonlySet<string>,
 ): string[] {
   const topNames = new Set(
     symbols.filter((s) => s.parent_id == null && s.name.length > 0).map((s) => s.name),
   );
-  const lines: string[] = [];
+  const preferred: string[] = [];
+  const rest: string[] = [];
   const seen = new Set<string>();
   for (const route of allRoutes) {
     const cls = routeControllerClass(route);
     if (route.file_id !== row.id && !(cls.length > 0 && topNames.has(cls))) continue;
-    const method = (route.method ?? '').toUpperCase();
     if (!route.uri) continue;
-    const label = routeHandlerLabel(route);
-    const line = `${method} ${route.uri}${label ? ` -> ${label}` : ''}`.trim();
+    const line = routeSummaryLine(route);
     if (!line || seen.has(line)) continue;
     seen.add(line);
-    lines.push(line);
+    if (preferredRouteLines?.has(line)) preferred.push(line);
+    else rest.push(line);
   }
-  return lines;
+  return [...preferred, ...rest];
 }
 
 interface StructuralOutlineParts {
@@ -1727,11 +1900,16 @@ interface StructuralOutlineParts {
 }
 
 /** Structured outline: total size, imports, symbol signatures with line ranges, routes. */
+function isRouteDefinitionPath(relPath: string): boolean {
+  return /(?:^|\/)routes?\//i.test(relPath);
+}
+
 function buildStructuralOutlineParts(
   store: Store,
   row: FileRow | undefined,
   fullContent: string,
   allRoutes: RouteLike[],
+  preferredRouteLines?: ReadonlySet<string>,
 ): StructuralOutlineParts {
   const lines: string[] = [];
   const seen = new Set<string>();
@@ -1803,7 +1981,7 @@ function buildStructuralOutlineParts(
   }
 
   if (row) {
-    const routes = routesForFileSummary(allRoutes, row, symbols);
+    const routes = routesForFileSummary(allRoutes, row, symbols, preferredRouteLines);
     for (const route of routes.slice(0, PACK_SUMMARY_MAX_ROUTE_LINES)) push(route);
     if (routes.length > PACK_SUMMARY_MAX_ROUTE_LINES) {
       push(`... +${routes.length - PACK_SUMMARY_MAX_ROUTE_LINES} more routes`);
@@ -1819,6 +1997,7 @@ function buildStructuralOutlineParts(
 interface SummaryTargetContext {
   queryPrefixes: ReadonlySet<string>;
   preferredSymbolsByFile: ReadonlyMap<string, readonly string[]>;
+  preferredRouteLines: ReadonlySet<string>;
   identifierHints: readonly string[];
 }
 
@@ -2057,13 +2236,21 @@ function buildStructuralSummary(
 ): { outline: string; summary: string } {
   const full = state.fullContent;
   if (full.length === 0) return { outline: '', summary: '' };
-  const parts = buildStructuralOutlineParts(store, row, full, allRoutes);
+  const parts = buildStructuralOutlineParts(
+    store,
+    row,
+    full,
+    allRoutes,
+    targetCtx.preferredRouteLines,
+  );
   const outline = parts.outline;
   const compacted = compactCodeLines(full, row?.language ?? null);
   const rawSnippet = includeContextSnippet ? state.snippetBase.trim() : '';
   const snippet =
     rawSnippet.length > 0 ? compactCodeLines(rawSnippet, row?.language ?? null).trim() : '';
-  if (compacted === full && snippet.length === 0 && full.length <= maxChars) {
+  const routeOutline =
+    targetCtx.preferredRouteLines.size > 0 && row != null && isRouteDefinitionPath(row.path);
+  if (compacted === full && snippet.length === 0 && full.length <= maxChars && !routeOutline) {
     return { outline, summary: full };
   }
   const targetBodies = buildTargetSymbolSnippets(store, row, full, targetCtx, state.fullEligible);
@@ -2081,6 +2268,7 @@ function buildStructuralSummary(
 }
 
 interface PackFileState {
+  optional?: boolean;
   path: string;
   status: PackFileStatus;
   sha256?: string;
@@ -2107,7 +2295,9 @@ function assemblePack(
   // do not re-sort alphabetically or the payload loses its priority signal.
   const files: PackFileEntry[] = orderedStates.map((state) => {
     if (state.status === 'new') {
-      return { path: state.path, status: 'new', content: '' };
+      const entry: PackFileEntry = { path: state.path, status: 'new', content: '' };
+      if (state.optional) entry.optional = true;
+      return entry;
     }
     const entry: PackFileEntry = {
       path: state.path,
@@ -2118,6 +2308,10 @@ function assemblePack(
     if (state.truncated) entry.truncated = true;
     return entry;
   });
+  const allowedPaths = orderedStates.map((s) => s.path);
+  // Create mode accepts any safe new file under the project root; the
+  // wildcard is explicit in the pack contract and handled by patch-plan.
+  if (mode === 'create') allowedPaths.unshift('*');
   return {
     packId,
     task,
@@ -2130,7 +2324,7 @@ function assemblePack(
     patchContract: { files: PATCH_CONTRACT.files, edits: PATCH_CONTRACT.edits },
     tokenBudget,
     estimatedTokens: 0,
-    allowedPaths: orderedStates.map((s) => s.path),
+    allowedPaths,
     attempts: 0,
   };
 }
@@ -2177,6 +2371,7 @@ function fitContentWithinBudget(
   rankedOrder: string[],
   checks: PackCheckEntry[],
   tokenBudget: number,
+  priorityPaths: ReadonlySet<string> = new Set(),
 ): TaskPackOutput {
   // Reserve room for the digits of `estimatedTokens` itself (placeholder 0).
   const fitLimit = Math.max(0, tokenBudget - Math.max(2, String(tokenBudget).length));
@@ -2230,11 +2425,16 @@ function fitContentWithinBudget(
 
   // Phase 1: give task-relevant files their FULL content in rank order while
   // leaving enough budget for structural summaries of lower-ranked files.
-  // Stop at the first eligible file that cannot fit: a smaller lower-ranked
-  // file must not take full-body room that the higher-ranked key file needs.
+  // When task-named/hinted priority targets exist, only they may claim full
+  // bodies here: generic candidates wait so they cannot crowd them out.
   const fullPaths = new Set<string>();
+  const phase1Order =
+    priorityPaths.size > 0
+      ? existingOrdered.filter((state) => priorityPaths.has(state.path))
+      : existingOrdered;
   for (let i = 0; i < existingOrdered.length; i++) {
     const state = existingOrdered[i]!;
+    if (!phase1Order.includes(state)) continue;
     if (!state.fullEligible || state.fullContent.length === 0) continue;
     const reserveAfter = Math.min(reserveCap, suffixReserve[i + 1] ?? 0);
     const fullLimit = fitLimit - reserveAfter;
@@ -2247,52 +2447,68 @@ function fitContentWithinBudget(
     }
   }
 
-  // Phase 2: structural summaries for every remaining existing file. Fit the
-  // largest line-aligned summary prefix within the per-file share. Full-body
-  // promotion for a skipped full-eligible file happens only in phase 3, in
-  // rank order, after the higher-ranked files have claimed their room.
+  // Phase 2: structural summaries for every remaining existing file. Priority
+  // targets are allocated first from their reserved share (leaving room for
+  // generic outlines), so unrelated files cannot starve them; generic files
+  // then share the remaining budget. Full-body promotion for a skipped
+  // full-eligible file happens only in phase 3.
   const remaining = existingOrdered.filter((s) => !fullPaths.has(s.path));
-  let remainingCount = remaining.length;
-  for (const state of remaining) {
-    const desired = state.summary.length > 0 ? state.summary : state.fullContent;
-    remainingCount -= 1;
-    if (desired.length === 0) continue;
-    const current = estimateCurrent();
-    const available = Math.max(0, fitLimit - current);
-    // Higher-ranked remaining files get a larger share (weights N..1), so a
-    // truncated key file is not starved equally by lower-ranked summaries.
-    const totalRemaining = remainingCount + 1;
-    const weightTotal = (totalRemaining * (totalRemaining + 1)) / 2;
-    const shareTokens = (available * totalRemaining) / weightTotal;
-    const shareLimit = Math.min(fitLimit, current + Math.max(1, Math.floor(shareTokens)));
+  const priorityRemaining = remaining.filter((s) => priorityPaths.has(s.path));
+  const genericRemaining = remaining.filter((s) => !priorityPaths.has(s.path));
+  const genericOutlineReserve = Math.min(
+    genericRemaining.reduce(
+      (sum, state) =>
+        sum +
+        Math.max(
+          8,
+          estimateFileEntryTokens(minimalSummaryContent(state), state.path, state.sha256 ?? ''),
+        ),
+      0,
+    ),
+    reserveCap,
+  );
+  const allocateSummaries = (group: PackFileState[], groupLimit: number): void => {
+    let groupRemaining = group.length;
+    for (const state of group) {
+      const desired = state.summary.length > 0 ? state.summary : state.fullContent;
+      groupRemaining -= 1;
+      if (desired.length === 0) continue;
+      const current = estimateCurrent();
+      const available = Math.max(0, groupLimit - current);
+      // Higher-ranked remaining files get a larger share (weights N..1).
+      const totalRemaining = groupRemaining + 1;
+      const weightTotal = (totalRemaining * (totalRemaining + 1)) / 2;
+      const shareTokens = (available * totalRemaining) / weightTotal;
+      const shareLimit = Math.min(groupLimit, current + Math.max(1, Math.floor(shareTokens)));
 
-    if (
-      desired === state.fullContent &&
-      estimateWith(state, state.fullContent, false) <= shareLimit
-    ) {
-      state.content = state.fullContent;
-      state.truncated = false;
-      continue;
-    }
+      if (
+        desired === state.fullContent &&
+        estimateWith(state, state.fullContent, false) <= shareLimit
+      ) {
+        state.content = state.fullContent;
+        state.truncated = false;
+        continue;
+      }
 
-    const maxCut = desired.length;
-    let lo = 0;
-    let hi = maxCut;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi + 1) / 2);
-      if (estimateWith(state, snippetPrefix(desired, mid), true) <= shareLimit) lo = mid;
-      else hi = mid - 1;
+      const maxCut = desired.length;
+      let lo = 0;
+      let hi = maxCut;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi + 1) / 2);
+        if (estimateWith(state, snippetPrefix(desired, mid), true) <= shareLimit) lo = mid;
+        else hi = mid - 1;
+      }
+      if (lo > 0) {
+        state.content = snippetPrefix(desired, lo);
+      } else {
+        state.content = snippetPrefix(desired, Math.min(desired.length, PACK_SNIPPET_MIN_CHARS));
+      }
+      state.truncated = state.content !== state.fullContent;
     }
-    if (lo > 0) {
-      state.content = snippetPrefix(desired, lo);
-    } else {
-      // Even the smallest fitting summary prefix is impossible (budget below
-      // envelope): still emit a non-empty summary head; `estimatedTokens`
-      // reflects the actual payload.
-      state.content = snippetPrefix(desired, Math.min(desired.length, PACK_SNIPPET_MIN_CHARS));
-    }
-    state.truncated = state.content !== state.fullContent;
-  }
+  };
+  const priorityLimit = Math.max(0, fitLimit - genericOutlineReserve);
+  allocateSummaries(priorityRemaining, priorityLimit);
+  allocateSummaries(genericRemaining, fitLimit);
 
   // Phase 3: top up remaining budget in rank order. Shares in phase 2 are
   // fair-share estimates; if lower-ranked summaries are small they leave
@@ -2353,6 +2569,11 @@ export function formatPackForModel(pack: TaskPackOutput): string {
   const out: string[] = [];
   out.push('# Task', pack.task.trimEnd(), '');
   const meta: string[] = [`Mode: ${pack.mode}`];
+  if (pack.mode === 'create') {
+    meta.push(
+      'Create mode: you may create new files under the project root; existing listed files are for edits only.',
+    );
+  }
   const checkNames = pack.checks.map((c) => c.name).filter((n) => n.length > 0);
   if (checkNames.length > 0) meta.push(`Checks: ${checkNames.join(', ')}`);
   out.push(meta.join('\n'), '');
@@ -2374,6 +2595,7 @@ export function formatPackForModel(pack: TaskPackOutput): string {
   for (const file of pack.files) {
     const flags: string[] = [file.status];
     if (file.truncated) flags.push('truncated');
+    if (file.optional) flags.push('optional');
     out.push(`## ${file.path} (${flags.join(', ')})`);
     if (file.content.length > 0) {
       out.push(fence, file.content.replace(/\n$/, ''), fence);
@@ -2392,6 +2614,7 @@ function buildSummaryTargetContext(
   identifierHints: readonly string[],
 ): SummaryTargetContext {
   const preferredSymbolsByFile = new Map<string, string[]>();
+  const preferredRouteLines = new Set<string>();
   const addPreferred = (filePath: string, symbolName: string): void => {
     if (!filePath || !symbolName) return;
     let list = preferredSymbolsByFile.get(filePath);
@@ -2406,6 +2629,8 @@ function buildSummaryTargetContext(
     const matchingRoutes = routesMatchingRouteHints(allRoutes, routeHints);
     for (const route of allRoutes) {
       if (!matchingRoutes.has(route)) continue;
+      const line = routeSummaryLine(route);
+      if (line) preferredRouteLines.add(line);
       for (const target of routeHandlerTargets(store, route)) {
         addPreferred(target.filePath, target.symbolName);
         const routeFile = route.file_id != null ? store.getFileById(route.file_id) : undefined;
@@ -2426,8 +2651,9 @@ function buildSummaryTargetContext(
     }
   }
   return {
-    queryPrefixes: new Set(lexicalTerms(task).map(lexicalPrefix)),
+    queryPrefixes: new Set(lexicalTerms(task).flatMap((term) => lexicalPrefixVariants(term))),
     preferredSymbolsByFile,
+    preferredRouteLines,
     identifierHints,
   };
 }
@@ -2443,7 +2669,7 @@ export async function getTaskPack(
   const task = opts.task;
   const root = path.resolve(rootPath);
   const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
-  const mode = packModeFor(task, indexed.length);
+  const mode = packModeFor(task, indexed);
   // Existing-repo edit/understand packs need room for full file bodies; new
   // projects stay on the small greenfield default.
   const defaultBudget =
@@ -2466,8 +2692,10 @@ export async function getTaskPack(
   }
 
   const stateByPath = new Map<string, PackFileState>();
+  const priorityPaths = new Set<string>();
   let packContextResult: Awaited<ReturnType<typeof getTaskContext>> | null = null;
   if (mode === 'create') {
+    const optional = explicit.length === 0 && hints.length === 0;
     const chosen =
       explicit.length > 0
         ? [...explicit].sort(compareStrings)
@@ -2479,6 +2707,7 @@ export async function getTaskPack(
       const state = packFileStateForPath(root, p, store.getFile(p), '');
       if (!state) continue;
       state.fullEligible = state.status === 'existing';
+      state.optional = optional;
       stateByPath.set(p, state);
     }
   } else {
@@ -2503,6 +2732,7 @@ export async function getTaskPack(
         path: p,
         score: 0,
         hinted: true,
+        priority: true,
         contextScore: 0,
         fullEligible: true,
       }));
@@ -2519,6 +2749,7 @@ export async function getTaskPack(
       if (!state) continue;
       state.fullEligible = candidate.fullEligible;
       stateByPath.set(candidate.path, state);
+      if (candidate.priority) priorityPaths.add(candidate.path);
     }
   }
 
@@ -2584,6 +2815,7 @@ export async function getTaskPack(
     ordered,
     checks,
     tokenBudget,
+    priorityPaths,
   );
   writePack(packId, pack as unknown as TaskPack);
   return pack;
