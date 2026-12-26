@@ -932,6 +932,113 @@ fn verify_patch_create_mode_requires_all_new_files_before_checks_and_attempts() 
     );
 }
 
+#[test]
+fn verify_patch_create_mode_wildcard_allows_safe_new_files_only() {
+    let ctx = setup("create-wildcard");
+    write_file(&ctx.repo, ".git/HEAD", "ref: refs/heads/main\n");
+    write_file(&ctx.repo, "existing.txt", "keep\n");
+    write_file(&ctx.repo, "secret.txt", "private\n");
+    let id = "aaaa000000000016";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![
+            existing_entry("existing.txt", "keep\n"),
+            new_entry("app.js"),
+        ],
+        json!([]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["mode"] = json!("create");
+    pack["allowedPaths"] = json!(["*", "app.js"]);
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+
+    let missing = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "src/index.js": "console.log('ok');\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(missing["ok"], false, "{missing}");
+    assert_eq!(missing["attempt"], 0);
+    assert_eq!(missing["missingFiles"], json!(["app.js"]));
+    assert!(!ctx.repo.join("src/index.js").exists());
+
+    pack["files"][1]["optional"] = json!(true);
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+    let created = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "src/index.js": "console.log('ok');\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(created["ok"], true, "{created}");
+    assert_eq!(created["applied"], true, "{created}");
+    assert_eq!(created["changedFiles"], json!(["src/index.js"]));
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("src/index.js")).unwrap(),
+        "console.log('ok');\n"
+    );
+
+    let unlisted = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "secret.txt": "overwrite\n" } }
+        }),
+    );
+    assert_eq!(unlisted["ok"], false, "{unlisted}");
+    assert!(
+        unlisted["error"]
+            .as_str()
+            .unwrap()
+            .contains("path not allowed: secret.txt"),
+        "{unlisted}"
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.repo.join("secret.txt")).unwrap(),
+        "private\n"
+    );
+
+    for restricted in [
+        "config/.env.local",
+        "credentials.json",
+        "secrets/config.yaml",
+        ".git/blocked.txt",
+        "nested/.GIT/blocked.txt",
+    ] {
+        let blocked = call_verify(
+            &ctx,
+            json!({
+                "pack_id": id,
+                "patch": { "files": { (restricted): "placeholder", "other.js": "console.log(1);" } },
+                "apply_on_pass": true
+            }),
+        );
+        assert_eq!(blocked["error"], format!("path not allowed: {restricted}"));
+        assert!(!ctx.repo.join(restricted).exists());
+        assert!(!ctx.repo.join("other.js").exists());
+    }
+
+    let escaping = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "../escape.js": "nope\n" } }
+        }),
+    );
+    assert_eq!(escaping["ok"], false, "{escaping}");
+    assert!(
+        escaping["error"].as_str().unwrap().contains("invalid path"),
+        "{escaping}"
+    );
+}
+
 #[cfg(unix)]
 fn write_fake_php(path: &Path, version: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();

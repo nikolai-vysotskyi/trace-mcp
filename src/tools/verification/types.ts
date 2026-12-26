@@ -14,6 +14,8 @@ export type VerifyConfig = NonNullable<TraceMcpConfig['verify']>;
 export interface TaskPackFile {
   path: string;
   status?: string;
+  /** A fallback scaffold suggestion that may be omitted from a create-mode patch. */
+  optional?: boolean;
   sha256?: string;
   content?: string;
   [key: string]: unknown;

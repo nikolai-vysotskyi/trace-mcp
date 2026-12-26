@@ -26,11 +26,13 @@ export const MAX_FEEDBACK_CHARS = 1600;
 export const ONESHOT_SYSTEM_PROMPT =
   'You are a code editor. Reply with ONLY one JSON object, no markdown or explanation: ' +
   '{"files":{"path":"complete content"},"edits":[{"file":"path","old":"exact unique text","new":"replacement"}]}. ' +
-  'Use only paths listed in the pack. Every pack file with status:"new" MUST appear in ' +
-  '"files" with complete content; a missing new file fails verification. Never use "files" ' +
-  'for existing files, and never rewrite an entry marked "truncated": true (its pack content ' +
-  'is incomplete) — use "edits" for those. For edits, use the smallest unique "old" snippet ' +
-  'that contains the change (1-5 lines) and do not touch unrelated lines.';
+  'In edit packs use only paths listed in the pack; in create packs you may create new files ' +
+  'under the project root and edit only the existing files listed in the pack. Pack files ' +
+  'with status:"new" that the task requires MUST appear in "files" with complete content; ' +
+  'a missing required new file fails verification. Never use "files" for existing files, ' +
+  'and never rewrite an entry marked "truncated": true (its pack content is incomplete) — ' +
+  'use "edits" for those. For edits, use the smallest unique "old" snippet that contains ' +
+  'the change (1-5 lines) and do not touch unrelated lines.';
 
 /**
  * Compact generic definition of done for greenfield UI/page creation tasks
@@ -126,7 +128,15 @@ export function formatPackForModel(
       Array.isArray(pack.allowedPaths) && pack.allowedPaths.length > 0
         ? pack.allowedPaths
         : pack.files.map((file) => file.path);
-    sections.push(`Allowed paths (only these):\n${allowed.map((p) => `- ${p}`).join('\n')}`);
+    if (pack.mode === 'create') {
+      const listed = allowed.filter((p) => p !== '*');
+      sections.push(
+        `Allowed paths: create new files under the project root; edit only existing listed files. Include every required new file. Scaffold suggestions are optional:` +
+          (listed.length > 0 ? `\n${listed.map((p) => `- ${p}`).join('\n')}` : ''),
+      );
+    } else {
+      sections.push(`Allowed paths (only these):\n${allowed.map((p) => `- ${p}`).join('\n')}`);
+    }
   }
   for (const file of pack.files) {
     const content = typeof file.content === 'string' ? file.content : '';
@@ -139,7 +149,8 @@ export function formatPackForModel(
         `truncated: ${truncated} | lines: ${lineRange}`;
     const fence = fenceForContent(content);
     const body = content.length === 0 || content.endsWith('\n') ? content : `${content}\n`;
-    sections.push(`${header}\n${fence}\n${body}${fence}`);
+    const optional = file.optional ? ' | optional: true' : '';
+    sections.push(`${header}${optional}\n${fence}\n${body}${fence}`);
   }
   return sections.join('\n\n');
 }

@@ -1474,14 +1474,14 @@ impl Tool for GetTaskContextTool {
         if mode.as_deref() == Some("pack") {
             // Existing-repo edit/understand packs need room for full file
             // bodies; new projects stay on the small greenfield default.
-            let indexed_count = ctx
+            let indexed: Vec<_> = ctx
                 .store
                 .list_files()
                 .unwrap_or_default()
-                .iter()
+                .into_iter()
                 .filter(|f| !pack_is_external(&f.path))
-                .count();
-            let pack_mode = pack_mode_for(task, indexed_count);
+                .collect();
+            let pack_mode = pack_mode_for(task, &indexed);
             let default_budget = if pack_mode == "create" {
                 PACK_DEFAULT_TOKEN_BUDGET
             } else {
@@ -3065,14 +3065,14 @@ mod tests {
         assert_eq!(
             pack["files"],
             json!([
-                {"path": "app.js", "status": "new", "content": ""},
-                {"path": "index.html", "status": "new", "content": ""},
-                {"path": "style.css", "status": "new", "content": ""}
+                {"path": "app.js", "status": "new", "content": "", "optional": true},
+                {"path": "index.html", "status": "new", "content": "", "optional": true},
+                {"path": "style.css", "status": "new", "content": "", "optional": true}
             ])
         );
         assert_eq!(
             pack["allowedPaths"],
-            json!(["app.js", "index.html", "style.css"])
+            json!(["*", "app.js", "index.html", "style.css"])
         );
         assert_eq!(pack["checks"], json!([]));
         assert!(pack["estimatedTokens"].as_i64().unwrap() > 0);
@@ -3129,7 +3129,7 @@ mod tests {
             explicit["files"],
             json!([{"path": "lib/main.js", "status": "new", "content": ""}])
         );
-        assert_eq!(explicit["allowedPaths"], json!(["lib/main.js"]));
+        assert_eq!(explicit["allowedPaths"], json!(["*", "lib/main.js"]));
         assert_eq!(explicit["checks"], json!([]));
     }
 
@@ -3521,7 +3521,7 @@ mod tests {
         assert_eq!(pack["mode"], "create");
         assert_eq!(
             pack["allowedPaths"],
-            json!(["app.js", "index.html", "src/server.js"])
+            json!(["*", "app.js", "index.html", "src/server.js"])
         );
         let files = pack["files"].as_array().unwrap();
         let server = files.iter().find(|f| f["path"] == "src/server.js").unwrap();

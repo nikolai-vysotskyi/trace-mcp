@@ -37,6 +37,8 @@ export interface AtomicWriteOptions {
    * the link target is trusted.
    */
   rejectSymlinks?: boolean;
+  /** Publish only if the destination is still absent. */
+  noReplace?: boolean;
 }
 
 /**
@@ -115,7 +117,16 @@ export function atomicWriteBuffer(
     }
     fs.closeSync(fd);
     fd = null;
-    fs.renameSync(tmp, targetPath);
+    if (opts.noReplace) {
+      fs.linkSync(tmp, targetPath);
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // The destination is already published. The orphan can be swept later.
+      }
+    } else {
+      fs.renameSync(tmp, targetPath);
+    }
   } catch (e) {
     if (fd !== null) {
       try {
