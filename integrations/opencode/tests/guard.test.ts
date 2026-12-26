@@ -707,11 +707,10 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     );
     assert.equal(guard.snapshot('s1')?.packDone, true);
     assert.equal(guard.snapshot('s1')?.packKind, 'answer');
-    assert.match(noteResult.note ?? '', /Pack delivered\. Answer now from the pack/);
-    assert.match(
-      guard.consumeGuidance('s1').join('\n'),
-      /Pack delivered\. Answer now from the pack/,
-    );
+    assert.match(noteResult.note ?? '', /Pack already delivered/);
+    assert.match(noteResult.note ?? '', /Answer now from the pack/);
+    assert.match(noteResult.note ?? '', /verify_patch/);
+    assert.match(guard.consumeGuidance('s1').join('\n'), /Pack already delivered/);
 
     const blockRead = guard.beforeTool('s1', 'read', { filePath: CODE });
     assert.equal(blockRead.action, 'deny');
@@ -802,7 +801,10 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.match(nested.note ?? '', /single-line `old` anchors/);
     const outer = guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
     assert.match(outer.note ?? '', /verify_patch/);
-    assert.equal(guard.consumeGuidance('s1').filter((g) => /Pack delivered/.test(g)).length, 1);
+    assert.equal(
+      guard.consumeGuidance('s1').filter((g) => /Pack already delivered/.test(g)).length,
+      1,
+    );
     assert.equal(guard.snapshot('s1')?.packKind, 'patch');
 
     const blockRead = guard.beforeTool('s1', 'read', { filePath: CODE });
@@ -830,6 +832,8 @@ describe('guard: hard routing for edits and post-apply stop', () => {
       ['Please also add a helper', true, 4000, 'patch'],
       ['Can you also update the gate?', true, 4000, 'patch'],
       ['We should also add a test', true, 8000, 'patch'],
+      ['Replace the timeout in Config with 30', true, 4000, 'patch'],
+      ['Make the handler return 404', true, 4000, 'patch'],
       ['How does the patch verification work?', false, 8000, 'answer'],
     ] as const;
     for (const [prompt, editIntent, budget, packKind] of cases) {
@@ -847,12 +851,10 @@ describe('guard: hard routing for edits and post-apply stop', () => {
         '{"packId":"abcdef123456"}',
       );
       assert.equal(guard.snapshot('s1')?.packKind, packKind, prompt);
-      assert.match(packRes.note ?? '', /Pack delivered/, prompt);
-      if (packKind === 'patch') {
-        assert.match(packRes.note ?? '', /verify_patch/, prompt);
-      } else {
-        assert.match(packRes.note ?? '', /Answer now from the pack/, prompt);
-      }
+      // The note is unified and always offers both answer and verify_patch.
+      assert.match(packRes.note ?? '', /Pack already delivered/, prompt);
+      assert.match(packRes.note ?? '', /Answer now from the pack/, prompt);
+      assert.match(packRes.note ?? '', /verify_patch/, prompt);
       const read = guard.beforeTool('s1', 'read', { filePath: CODE });
       assert.equal(read.action, 'deny', prompt);
       assert.match(read.message ?? '', /Pack already delivered/, prompt);
@@ -954,7 +956,9 @@ describe('guard: hard routing for edits and post-apply stop', () => {
       const packCode = 'return await tools.trace.get_task_context({ task: "t", mode: "pack" });';
       guard.beforeTool('s1', 'execute', { code: packCode });
       const res = guard.afterTool('s1', 'execute', { code: packCode }, '{"packId":"abcdef123456"}');
-      assert.match(res.note ?? '', /Pack delivered/, name);
+      assert.match(res.note ?? '', /Pack already delivered/, name);
+      assert.match(res.note ?? '', /Answer now from the pack/, name);
+      assert.match(res.note ?? '', /verify_patch/, name);
       assert.match(res.note ?? '', noteRe, name);
     }
   });

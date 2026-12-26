@@ -11,15 +11,11 @@ import { looksLikeRelationshipQuestion } from './policy.ts';
 
 export type HintAdapter = 'v1' | 'v2';
 
-/** Compact system-level routing reminder for v2 Code Mode. */
-export const PACK_ANSWER_HINT =
-  '[trace-mcp guard] Pack delivered. Answer now from the pack; no more tool calls.';
-export const PACK_PATCH_HINT =
-  '[trace-mcp guard] Pack delivered - it contains every editable line (truncated summaries strip comments, so use single-line `old` anchors there). Native read/edit/grep/glob/shell are disabled. Now call ONE tools.trace.verify_patch({pack_id, patch:{edits:[{file,old,new}]} or {files:{path:"full content"}}, apply_on_pass:true}); no other tool calls. verify_patch runs php -l and reports mismatches.';
 /**
- * Post-pack stop message, identical for comprehension and edit sessions: the
- * gate never relies on edit-intent classification. The model may answer with
- * no further tool calls, or (if it is editing) call verify_patch.
+ * Unified post-pack stop message used as the pack note, in block decisions
+ * and in system hints. It never depends on edit-intent classification: the
+ * model may answer from the pack with no further tool calls, or (if it is
+ * editing) call verify_patch.
  */
 export const PACK_STOP_MESSAGE =
   '[trace-mcp guard] Pack already delivered. Answer now from the pack with no more tool calls, or — if you are editing — call ONE tools.trace.verify_patch({pack_id, patch:{edits or files}, apply_on_pass:true}) now (for truncated summaries use single-line `old` anchors). No other tools.';

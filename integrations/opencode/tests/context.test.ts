@@ -5,8 +5,6 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   DONE_HINT,
-  PACK_ANSWER_HINT,
-  PACK_PATCH_HINT,
   PACK_STOP_MESSAGE,
   RELATIONSHIP_HINT,
   ROUTING_HINT,
@@ -39,12 +37,7 @@ describe('routing hints', () => {
     assert.match(ROUTING_HINT, /verify_patch/);
   });
 
-  it('provides compact post-pack stop hints for comprehension and edit packs', () => {
-    assert.match(PACK_ANSWER_HINT, /Answer now from the pack/);
-    assert.match(PACK_ANSWER_HINT, /no more tool calls/);
-    assert.match(PACK_PATCH_HINT, /verify_patch/);
-    assert.match(PACK_PATCH_HINT, /single-line `old` anchors/);
-    assert.match(PACK_PATCH_HINT, /apply_on_pass:true/);
+  it('provides one unified post-pack stop hint for every session', () => {
     assert.match(PACK_STOP_MESSAGE, /Pack already delivered/);
     assert.match(PACK_STOP_MESSAGE, /no more tool calls/);
     assert.match(PACK_STOP_MESSAGE, /Answer now from the pack/);

@@ -148,8 +148,9 @@ The plugin rewrites the pack call's `token_budget` to the session budget:
 4000 for small single-file edits (no test/feature mention in the prompt) and
 8000 for comprehension or cross-file/test edits. After the pack, the guard
 blocks every tool call except `verify_patch`, so the model either answers from
-the pack with no tool call or submits the patch; the edit-intent classification
-only chooses the soft pack note and budget. `truncated: true` or a missing-file
+the pack with no tool call or submits the patch; the unified pack note, block
+message and system hint always offer both options. Edit-intent classification
+only chooses the soft pack budget. `truncated: true` or a missing-file
 error permits targeted follow-up; older servers without `verify_patch` fall back
 to normal trace routing.
 

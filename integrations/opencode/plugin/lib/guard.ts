@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DONE_HINT, PACK_ANSWER_HINT, PACK_PATCH_HINT, PACK_STOP_MESSAGE } from './context.ts';
+import { DONE_HINT, PACK_STOP_MESSAGE } from './context.ts';
 import {
   bareTraceToolName,
   canonicalMarkerKey,
@@ -771,10 +771,11 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
             s.packDone = true;
             s.packKind = s.editIntent ? 'patch' : 'answer';
           }
-          // Return the hint on BOTH the nested trace event and the outer
-          // execute event, so the model-visible tool result carries it.
+          // Return the unified stop note on BOTH the nested trace event and
+          // the outer execute event, so the model-visible tool result carries
+          // it. The note never depends on edit-intent classification.
           if (options.mode !== 'off' && options.stopAfterPack) {
-            note = s.packKind === 'answer' ? PACK_ANSWER_HINT : PACK_PATCH_HINT;
+            note = PACK_STOP_MESSAGE;
             if (first) s.pendingGuidance.push(note);
           }
         }

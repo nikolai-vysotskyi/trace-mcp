@@ -472,7 +472,7 @@ const NO_CHANGE_RE =
 
 /** Edit verbs (EN): imperative context below decides whether they apply. */
 const EN_EDIT_VERB_SOURCE =
-  '(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|clamp)(?![a-zA-Z])';
+  '(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|clamp|replace|make|set|ensure|move|return|allow|enable|disable|extract|handle|drop|register)(?![a-zA-Z])';
 
 /**
  * Text that must precede an English edit verb: command start, sentence
@@ -484,7 +484,7 @@ const IMPERATIVE_CUE_RE =
 
 /** Russian imperative edit verbs only (no nouns or how-to infinitives). */
 const EDIT_VERB_RE_RU =
-  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|поправь|поправьте|исправь|исправьте|расширь|расширьте|обнови|обновите|создай|создайте|реализуй|реализуйте|удали|удалите|переименуй|переименуйте|измени|измените|поменяй|поменяйте|замени|замените|внедри|внедрите|настрой|настройте|почини|почините|допиши|допишите|впиши|впишите)(?![а-яёА-ЯЁ])/i;
+  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|поправь|поправьте|исправь|исправьте|расширь|расширьте|обнови|обновите|создай|создайте|реализуй|реализуйте|удали|удалите|переименуй|переименуйте|измени|измените|поменяй|поменяйте|замени|замените|внедри|внедрите|настрой|настройте|почини|почините|допиши|допишите|впиши|впишите|убери|уберите|сделай|сделайте|переделай|переделайте|вынеси|вынесите)(?![а-яёА-ЯЁ])/i;
 
 function hasEnglishEditVerb(prompt: string): boolean {
   for (const m of prompt.matchAll(new RegExp(EN_EDIT_VERB_SOURCE, 'gi'))) {

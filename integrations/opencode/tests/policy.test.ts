@@ -568,6 +568,24 @@ describe('looksLikeEditTask', () => {
       'исправь баг в DiscountHelper',
       'добавь константу AVITO в EventLead',
       'refactor the controller',
+      // Common edit verbs beyond the original list.
+      'Replace the timeout in Config with 30',
+      'Make the handler return 404',
+      'Set the timeout to 30',
+      'Ensure the response includes the status',
+      'Move the helper into src/utils.ts',
+      'Return 404 when the lead is missing',
+      'Allow admins to read contacts',
+      'Enable the clockwork flag',
+      'Disable the legacy route',
+      'Extract the validation into a helper',
+      'Handle the empty payload',
+      'Drop the unused column',
+      'Register the new source',
+      'убери лишнюю проверку',
+      'сделай обработчик возвращающим 404',
+      'переделай гейт доступа',
+      'вынеси логику в трейт',
     ]) {
       assert.equal(looksLikeEditTask(prompt), true, prompt);
     }
@@ -606,6 +624,17 @@ describe('looksLikeEditTask', () => {
       'как создать миграцию?',
       'как добавить новую роль?',
       'как расширить гейт?',
+      'как сделать миграцию?',
+      'как убрать лишнюю проверку?',
+      // Expanded verb list still needs imperative context.
+      'How does the handler return 404?',
+      'Why does it allow access?',
+      'What does make do?',
+      'Where is the set defined?',
+      'How do you ensure the token stays valid?',
+      'Why did we drop the table?',
+      'How does the system handle retries?',
+      'What does register do?',
     ]) {
       assert.equal(looksLikeEditTask(prompt), false, prompt);
     }

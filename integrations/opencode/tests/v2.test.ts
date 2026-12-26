@@ -342,11 +342,11 @@ describe('v2 plugin: tool guard', () => {
     const nested = nestedEvent('{"packId":"abcdef123456"}');
     comp.hooks['tool:execute.after'](nested);
     assert.match(nested.result.output, /\[trace-mcp guard\]/);
-    assert.match(nested.result.output, /Pack delivered/);
+    assert.match(nested.result.output, /Pack already delivered/);
     const outer = outerEvent(packScript, '{"packId":"abcdef123456"}');
     comp.hooks['tool:execute.after'](outer);
-    assert.match(outer.result.output.content[0].text, /Pack delivered/);
-    assert.match(outer.result.content[0].text, /Pack delivered/);
+    assert.match(outer.result.output.content[0].text, /Pack already delivered/);
+    assert.match(outer.result.content[0].text, /Pack already delivered/);
     assert.equal(
       (outer.result.output.content[0].text.match(/\[trace-mcp guard\]/g) ?? []).length,
       1,
