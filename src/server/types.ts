@@ -81,6 +81,8 @@ export interface ServerContext {
   registry: PluginRegistry;
   config: TraceMcpConfig;
   projectRoot: string;
+  /** Direct calls permitted by the current MCP registration surface. */
+  isToolCallable?: (name: string) => boolean;
   /** Verified linked worktree for a daemon session bound to the canonical root. */
   worktreeRoot?: string;
   savings: SessionTracker;

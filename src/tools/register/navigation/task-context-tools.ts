@@ -77,6 +77,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           tokenBudget: token_budget,
           files,
           verifyConfig: ctx.config?.verify,
+          verificationCallable: ctx.isToolCallable?.('verify_patch'),
         });
         if (output_format === 'markdown') {
           return {

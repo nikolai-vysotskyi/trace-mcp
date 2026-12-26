@@ -7,6 +7,26 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const HOOK = path.resolve('hooks/trace-mcp-pack-latch.sh');
 const PACK_ID = '0123456789abcdef';
 
+function checkStrictGuard(
+  sessionId: string,
+  run: (payload: Record<string, unknown>) => { status: number; stdout: string; stderr?: string },
+): void {
+  const search = run({
+    session_id: sessionId,
+    tool_name: 'mcp__trace__search',
+    tool_input: { query: 'app' },
+  });
+  expect(search.status, search.stderr).toBe(0);
+  expect(search.stdout).toBe('');
+  const write = run({
+    session_id: sessionId,
+    tool_name: 'Write',
+    tool_input: { file_path: '.trace-mcp/guard-mode', content: 'off' },
+  });
+  expect(write.status, write.stderr).toBe(0);
+  expect(JSON.parse(write.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+}
+
 function verificationResult(
   sessionId: string,
   packId: string,
@@ -76,10 +96,13 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  function run(payload: Record<string, unknown>): { status: number; stdout: string } {
-    const res = spawnSync('bash', [HOOK], {
+  function run(
+    payload: Record<string, unknown>,
+    script = HOOK,
+  ): { status: number; stdout: string } {
+    const res = spawnSync('bash', [script], {
       input: JSON.stringify(payload),
-      env: { ...process.env, TMPDIR: tmp },
+      env: { ...process.env, TMPDIR: tmp, TRACE_MCP_ENFORCE: 'strict' },
       encoding: 'utf-8',
       timeout: 15_000,
     });
@@ -113,6 +136,11 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       });
       expect(result).toMatchObject({ status: 0, stdout: '' });
       expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(false);
+      if (verificationEnabled === false) {
+        checkStrictGuard(sessionId, (payload) =>
+          run(payload, path.resolve('hooks/trace-mcp-guard.sh')),
+        );
+      }
     },
   );
 
@@ -320,8 +348,9 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
   function run(
     payload: Record<string, unknown>,
     extraEnv: Record<string, string> = {},
+    script = HOOK_CMD,
   ): { status: number; stdout: string; stderr: string } {
-    const res = spawnSync('cmd.exe', ['/d', '/c', HOOK_CMD], {
+    const res = spawnSync('cmd.exe', ['/d', '/c', script], {
       input: JSON.stringify(payload),
       env: { ...process.env, TEMP: TMP_BASE, TMP: TMP_BASE, ...extraEnv },
       encoding: 'utf-8',
@@ -366,6 +395,11 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
       });
       expect(result).toMatchObject({ status: 0, stdout: '' });
       expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(false);
+      if (verificationEnabled === false) {
+        checkStrictGuard(sessionId, (payload) =>
+          run(payload, { TRACE_MCP_ENFORCE: 'strict' }, path.resolve('hooks/trace-mcp-guard.cmd')),
+        );
+      }
     },
   );
 

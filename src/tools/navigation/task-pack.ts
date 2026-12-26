@@ -327,6 +327,8 @@ export interface GetTaskPackOptions {
   files?: string[];
   /** Config `verify` section; missing fields fall back to documented defaults. */
   verifyConfig?: Partial<NonNullable<TraceMcpConfig['verify']>> | null;
+  /** Whether the session can call verify_patch directly. */
+  verificationCallable?: boolean;
   ai?: { vectorStore: VectorStore | null; embeddingService: EmbeddingService | null } | null;
 }
 
@@ -2616,7 +2618,7 @@ export async function getTaskPack(
     states,
     ordered,
     checks,
-    opts.verifyConfig?.enabled !== false,
+    opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
     tokenBudget,
   );
   writePack(packId, pack as unknown as TaskPack);
