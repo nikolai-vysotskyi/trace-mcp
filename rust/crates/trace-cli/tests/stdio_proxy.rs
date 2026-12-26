@@ -213,6 +213,9 @@ impl StdioProbe {
         .env("TRACE_MCP_DATA_DIR", data_dir)
         .env("TRACE_MCP_ALLOW_TEST_ROOTS", "1")
         .env("TRACE_MCP_DAEMON_PORT", port.to_string())
+        // The 1s production budget times out on loaded CI runners and silently
+        // drops the session to local mode; stay under the probe's 10s read.
+        .env("TRACE_MCP_PROXY_INITIALIZE_TIMEOUT", "8000")
         .env_remove("TRACE_MCP_NO_DAEMON")
         .env_remove("TRACE_MCP_PRESET")
         .env_remove("TRACE_MCP_CLIENT_PROFILE");
