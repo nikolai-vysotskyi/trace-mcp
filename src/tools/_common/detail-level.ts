@@ -295,6 +295,11 @@ export function compactBatchResult(tool: string, payload: unknown): unknown {
     if (r._auto_indexed !== undefined) out._auto_indexed = r._auto_indexed;
     if (r._warnings !== undefined) out._warnings = r._warnings;
     if (r.stale_on_branch !== undefined) out.stale_on_branch = r.stale_on_branch;
+    // Keep response-cap notices so a batched caller still knows the outline
+    // was trimmed and how to get the rest.
+    for (const key of ['truncated', '_truncated', '_hint']) {
+      if (r[key] !== undefined) out[key] = r[key];
+    }
     return out;
   }
   if (tool === 'get_symbol' && typeof r.symbol_id === 'string') {
@@ -308,6 +313,8 @@ export function compactBatchResult(tool: string, payload: unknown): unknown {
       'line_end',
       'source',
       'truncated',
+      '_truncated',
+      '_hint',
       'git_mismatch',
       '_warnings',
       'stale_on_branch',
@@ -316,7 +323,32 @@ export function compactBatchResult(tool: string, payload: unknown): unknown {
     }
     return out;
   }
-  return r;
+  // Repeated per-call envelope headers add nothing when many results sit in
+  // one batch response (and pull in per-call verdict/coverage/freshness noise).
+  // Drop them for every other tool, keeping the payload itself intact —
+  // including cap notices (`truncated`, `_truncated`, `_hint`) and every
+  // result entry.
+  return stripBatchHeaders(r);
+}
+
+const BATCH_REPEATED_HEADERS = [
+  '_meta',
+  '_freshness',
+  '_hints',
+  '_optimization_hint',
+  '_budget_warning',
+  '_budget_level',
+] as const;
+
+function stripBatchHeaders(payload: Record<string, unknown>): Record<string, unknown> {
+  let out: Record<string, unknown> | undefined;
+  for (const key of BATCH_REPEATED_HEADERS) {
+    if (key in payload) {
+      if (!out) out = { ...payload };
+      delete out[key];
+    }
+  }
+  return out ?? payload;
 }
 
 export interface BriefContextItem {

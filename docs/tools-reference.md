@@ -62,7 +62,7 @@ Verdict meanings:
 
 - **`found`** — one or more results. A listed `index_stale` or `index_partial` caveat does not change the verdict.
 - **`absent`** — confidently no match: zero results on a complete index with no trust caveat. `reasons` is always `["no_match"]`.
-- **`partial`** — results are present but capped (`results_truncated` by `limit` or `max_lines`).
+- **`partial`** — results are present but capped (`results_truncated` by `limit`, `max_lines`, or a response char cap).
 - **`degraded`** — the answer cannot be trusted as complete: the index is empty, partial, or stale for a zero result, a fallback scan ran, the target is not indexed or unsupported, a lookup was ambiguous, or call-edge coverage is inadequate.
 
 Precedence is `degraded` > `partial` > `found` / `absent`. A hard degradation
@@ -87,7 +87,7 @@ Reason codes:
 | `low_edge_resolution` | Fewer than 50% of the target language's call edges resolve | `find_usages` zero result |
 | `resolver_gap_suspected` | Symbol is indexed with no incoming edges, but its name appears more than twice in text | `find_usages` zero result |
 | `fallback_scan` | A zero-index or text fallback scan produced this response | `search`, `get_outline` fallback |
-| `results_truncated` | Response was capped by `limit`, `offset` remainder, or `max_lines` | `search`, `find_usages`, `get_symbol` |
+| `results_truncated` | Response was capped by `limit`, `offset` remainder, `max_lines`, or a response char cap | `search`, `find_usages`, `get_symbol`, `get_outline` |
 
 `coverage` fields:
 
@@ -109,6 +109,32 @@ Under `detail_level: "minimal"` (`search`, `get_outline`, `find_usages`)
 pre-existing `_meta` keys (for example `freshness`) remain unchanged.
 `get_symbol` has no `detail_level` parameter. `output_format: "toon"` encodes
 the same fields in compact form and `markdown` behaves as JSON for these tools.
+
+### Response caps
+
+Oversized MCP responses are capped at the serialization boundary so a single
+call cannot dominate a session's context. Small payloads are returned
+unchanged; capped payloads keep identity fields plus `truncated: true`, a
+structured `_truncated` descriptor, and an `_hint` naming the cheapest way to
+fetch the rest.
+
+| Tool | Default cap | Opt out / expand |
+|---|---|---|
+| `get_outline` | 2,500 chars — trailing symbols trimmed (or the first signature clipped when one row alone exceeds the cap) | `detail_level: "full"`; `detail_level: "minimal"` shrinks rows further |
+| `get_symbol` | 4,000 chars on `source` | `full: true` (or `max_lines` for a precise slice) |
+| `search` | 5 results (`total` still reports the full count) | pass a higher `limit` (max 500) |
+| `search_text` | 5 matches | pass a higher `max_results` (max 200) |
+| `get_task_context` | 15,000 chars for comprehension packs (`intent: "understand"`); tests/types are trimmed first | name a file/route/symbol in the task or use `focus: "minimal"`; edit intents keep the token budget |
+| `verify_patch` | on failure, only failing checks and the clipped diagnostic/error are returned (passing checks and `changed_files` dropped) | successful responses are unchanged |
+
+When `batch` embeds many sub-results it strips repeated per-call envelope
+headers (`_meta`, `_freshness`, `_hints`, budget notices), keeps every call's
+result, and preserves `truncated` / `_truncated` / `_hint` notices.
+
+Repeating an identical content-heavy read (`get_symbol`, `get_outline`,
+`get_context_bundle`, ...) in a session is served as a compact reference with
+`_dedup.hint: "Unchanged since last call, see earlier result..."` instead of
+re-sending the full payload.
 
 Example (`search` on a healthy index):
 

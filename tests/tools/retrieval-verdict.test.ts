@@ -181,7 +181,9 @@ describe('search — _meta.verdict', () => {
   }
 
   it('found', async () => {
-    const payload = parse(await call({ query: 'User' }));
+    // Explicit higher limit: the default result cap (5) would make the
+    // fixture's User matches report `partial` / results_truncated.
+    const payload = parse(await call({ query: 'User', limit: 50 }));
     expect(meta(payload).verdict).toBe('found');
     expect(meta(payload).reasons).toEqual([]);
     expect((meta(payload).coverage as Record<string, unknown>).indexed_files).toBeGreaterThan(0);
@@ -209,7 +211,7 @@ describe('search — _meta.verdict', () => {
   });
 
   it('minimal detail keeps verdict+reasons and drops coverage', async () => {
-    const payload = parse(await call({ query: 'User', detail_level: 'minimal' }));
+    const payload = parse(await call({ query: 'User', limit: 50, detail_level: 'minimal' }));
     expect(meta(payload).verdict).toBe('found');
     expect(meta(payload).reasons).toEqual([]);
     expect(meta(payload).coverage).toBeUndefined();

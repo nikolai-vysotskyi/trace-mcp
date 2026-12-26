@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { optionalNonEmptyString } from './_zod-helpers.js';
+import { SEARCH_TEXT_DEFAULT_LIMIT } from '../_common/result-caps.js';
 import { formatToolError } from '../../errors.js';
 import { logger } from '../../logger.js';
 import { RuntimeIntelligence } from '../../runtime/lifecycle.js';
@@ -1198,7 +1199,7 @@ export function registerAdvancedTools(server: McpServer, ctx: ServerContext): vo
         .min(1)
         .max(200)
         .optional()
-        .describe('Max matches to return (default 50)'),
+        .describe('Max matches to return (default 5)'),
       context_lines: z
         .number()
         .int()
@@ -1248,7 +1249,7 @@ export function registerAdvancedTools(server: McpServer, ctx: ServerContext): vo
         isRegex: is_regex,
         filePattern: file_pattern,
         language,
-        maxResults: max_results,
+        maxResults: max_results ?? SEARCH_TEXT_DEFAULT_LIMIT,
         contextLines: context_lines,
         caseSensitive: case_sensitive,
         timeoutMs: timeout_ms,
