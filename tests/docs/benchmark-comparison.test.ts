@@ -53,11 +53,85 @@ describe('head-to-head benchmark comparison', () => {
     expect(index).not.toContain('bench-demos');
   });
 
-  it('shows the model for every arm', () => {
+  it('labels the Nokia model selector and shows DeepSeek by default', () => {
     expect(html).toContain('deepseek-v4.1-flash');
     expect(html).toContain('low effort');
     expect(html).toContain('opencode-go/deepseek-v4.1-flash#low');
-    expect(html).toMatch(/Model &middot; every arm|Model · every arm/);
+    const select = doc.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
+    expect(select.labels?.[0].textContent).toBe('Model · Nokia 3310');
+    expect(select.getAttribute('aria-controls')).toBe('bench-nokia');
+    expect(select.value).toBe('deepseek');
+  });
+
+  it('updates both cards with each published pair and restores the original comparison', () => {
+    type PublishedPair = {
+      name: string;
+      saving: string;
+      arms: Record<
+        'without' | 'with',
+        {
+          href: string;
+          image: string;
+          tokens: string;
+          time: string;
+          cost: string | null;
+          observation: string;
+        }
+      >;
+    };
+    const data = read('docs/_data/nokia_model_pairs.json');
+    const pairs: Record<string, PublishedPair> = JSON.parse(data);
+    expect(Object.keys(pairs)).toEqual(['haiku', 'sonnet', 'opus', 'luna', 'sol', 'astra']);
+    const { window } = new JSDOM(html, { runScripts: 'outside-only' });
+    const { document } = window;
+    const select = document.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
+    const defaultDuel = document.getElementById('bench-nokia')!.outerHTML;
+    const laravel = document.querySelector('.bench-more')!.outerHTML;
+
+    // Supply the data and options that Jekyll generates from the shared JSON.
+    document.getElementById('bench-nokia-pairs')!.textContent = data;
+    select.options[1].remove();
+    for (const [key, model] of Object.entries(pairs)) {
+      select.add(new window.Option(model.name, key));
+    }
+    window.eval(read('docs/assets/js/bench-compare.js'));
+    expect(select.hidden).toBe(false);
+    select.focus();
+
+    for (const [key, model] of Object.entries(pairs)) {
+      select.value = key;
+      select.dispatchEvent(new window.Event('change'));
+      expect(document.activeElement).toBe(select);
+      expect(document.querySelector('.bench-save strong')!.textContent).toBe(model.saving);
+      expect(document.querySelector('.bench-duel-task')!.textContent).toContain(
+        'loaded in headless Chrome without JavaScript errors',
+      );
+
+      for (const [arm, selector] of [
+        ['without', '.bench-side-against'],
+        ['with', '.bench-side-with'],
+      ] as const) {
+        const demo = model.arms[arm];
+        const card = document.querySelector(selector)!;
+        const img = card.querySelector('img')!;
+        expect(card.getAttribute('href')).toBe(demo.href);
+        expect(img.getAttribute('src')).toBe(demo.image);
+        expect(img.alt).toContain(model.name);
+        expect(img.alt).toContain(demo.observation);
+        expect(document.querySelector('.bench-duel-task')!.textContent).toContain(demo.observation);
+        expect(existsSync(join(DOCS, demo.href, 'index.html'))).toBe(true);
+        expect(existsSync(join(DOCS, demo.image))).toBe(true);
+        expect(
+          [...card.querySelectorAll('.bench-stat strong')].map((node) => node.textContent),
+        ).toEqual(demo.cost ? [demo.tokens, demo.time, demo.cost] : [demo.tokens, demo.time]);
+      }
+    }
+
+    select.value = 'deepseek';
+    select.dispatchEvent(new window.Event('change'));
+    expect(document.getElementById('bench-nokia')!.outerHTML).toBe(defaultDuel);
+    expect(document.querySelector('.bench-more')!.outerHTML).toBe(laravel);
+    window.close();
   });
 
   it('labels both sides with big WITHOUT / WITH trace-mcp names', () => {

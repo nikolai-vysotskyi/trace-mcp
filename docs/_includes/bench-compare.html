@@ -1,7 +1,4 @@
-<!-- Shared head-to-head benchmark block (homepage + benchmarks page).
-     One model, three tasks. Update the numbers and demo hrefs here; both pages
-     get the change. Screenshots: docs/images/bench-nokia-without.webp and
-     docs/images/bench-nokia-with.webp (captured from the demo pages listed). -->
+<!-- Shared head-to-head benchmark block (homepage + benchmarks page). -->
 <div class="bench-showcase reveal">
   <div class="bench-showcase-top">
     <div class="bench-showcase-intro">
@@ -9,13 +6,20 @@
       <p class="bench-showcase-lede">Click either card to open and play the real output. <strong>WITHOUT</strong> is the stock agent loop; <strong>WITH</strong> is <code>trace-mcp oneshot</code> &mdash; one task pack, one model call, one verified patch.</p>
     </div>
     <div class="bench-model">
-      <span class="bench-model-kicker">Model &middot; every arm</span>
-      <span class="bench-model-name">deepseek-v4.1-flash <em>low effort</em></span>
+      <label class="bench-model-kicker" for="bench-nokia-model">Model &middot; Nokia 3310</label>
+      <span class="bench-model-name" data-model-fallback>deepseek-v4.1-flash <em>low effort</em></span>
+      <select class="bench-model-name" id="bench-nokia-model" aria-controls="bench-nokia" hidden>
+        <option value="deepseek">deepseek-v4.1-flash · low effort</option>
+        {% for entry in site.data.nokia_model_pairs %}
+        <option value="{{ entry[0] }}">{{ entry[1].name }}</option>
+        {% endfor %}
+      </select>
       <code class="bench-model-id">opencode-go/deepseek-v4.1-flash#low</code>
+      <span class="bench-model-status" role="status"></span>
     </div>
   </div>
 
-  <article class="bench-duel" aria-labelledby="bench-nokia-title">
+  <article class="bench-duel" id="bench-nokia" aria-labelledby="bench-nokia-title">
     <header class="bench-duel-head">
       <div>
         <span class="label">Example 01 &middot; from scratch &middot; Nokia 3310</span>
@@ -127,7 +131,9 @@
   </div>
 
   <p class="bench-showcase-foot">
-    <span>One model for every arm: deepseek-v4.1-flash at low effort. WITHOUT is the agentic rc.6 baseline on OpenCode v2.6.7; WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10. Static checks only (<code>node --check</code> / <code>php -l</code>), no browser or PHPUnit run.</span>
+    <span>The DeepSeek examples use deepseek-v4.1-flash at low effort. WITHOUT is the agentic rc.6 baseline on OpenCode v2.6.7; WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10. Static checks only (<code>node --check</code> / <code>php -l</code>), no browser or PHPUnit run.</span>
     <a href="/benchmarks.html#headline-results">All examples, per-run data and caveats &rarr;</a>
   </p>
 </div>
+<script type="application/json" id="bench-nokia-pairs">{{ site.data.nokia_model_pairs | jsonify }}</script>
+<script src="{{ '/assets/js/bench-compare.js' | relative_url }}" defer></script>
