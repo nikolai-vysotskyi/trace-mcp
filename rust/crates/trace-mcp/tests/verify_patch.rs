@@ -935,6 +935,7 @@ fn verify_patch_create_mode_requires_all_new_files_before_checks_and_attempts() 
 #[test]
 fn verify_patch_create_mode_wildcard_allows_safe_new_files_only() {
     let ctx = setup("create-wildcard");
+    write_file(&ctx.repo, ".git/HEAD", "ref: refs/heads/main\n");
     write_file(&ctx.repo, "existing.txt", "keep\n");
     write_file(&ctx.repo, "secret.txt", "private\n");
     let id = "aaaa000000000016";
@@ -1008,6 +1009,8 @@ fn verify_patch_create_mode_wildcard_allows_safe_new_files_only() {
         "config/.env.local",
         "credentials.json",
         "secrets/config.yaml",
+        ".git/blocked.txt",
+        "nested/.GIT/blocked.txt",
     ] {
         let blocked = call_verify(
             &ctx,

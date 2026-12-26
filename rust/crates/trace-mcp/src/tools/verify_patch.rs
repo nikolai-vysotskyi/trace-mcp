@@ -624,6 +624,12 @@ fn validate_patch_path(
     if normalized != raw {
         return Err(format!("invalid path: {raw}"));
     }
+    if normalized
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+    {
+        return Err(format!("path not allowed: {raw}"));
+    }
     let explicitly_allowed = allowed.contains(&normalized);
     if !explicitly_allowed {
         if !allowed.contains("*") || pack_is_restricted_path(&normalized) {

@@ -824,6 +824,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
 
   it('accepts safe new files under a create-mode wildcard but rejects unlisted existing files', async () => {
     const root = tmp();
+    writeFile(root, '.git/HEAD', 'ref: refs/heads/main\n');
     writeFile(root, 'existing.txt', 'keep\n');
     writeFile(root, 'secret.txt', 'private\n');
     const packId = writeTestPack({
@@ -855,7 +856,13 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(unlistedExisting.error).toContain('path not allowed: secret.txt');
     expect(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8')).toBe('private\n');
 
-    for (const restricted of ['config/.env.local', 'credentials.json', 'secrets/config.yaml']) {
+    for (const restricted of [
+      'config/.env.local',
+      'credentials.json',
+      'secrets/config.yaml',
+      '.git/blocked.txt',
+      'nested/.GIT/blocked.txt',
+    ]) {
       const blocked = await verifyPatch(
         {
           packId,
