@@ -260,6 +260,49 @@ describe('installGuardHook', () => {
     expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)']);
   });
 
+  it.each(['downgrade', 'uninstall'])(
+    'retains deny ownership until a %s saves settings',
+    (action) => {
+      const settingsPath = path.resolve('.claude', 'settings.local.json');
+      const recordPath = path.join(
+        '/home/user',
+        '.claude',
+        'hooks',
+        'trace-mcp-guard.permissions.json',
+      );
+      const owned = 'Read(**/*.ts)';
+      const userRule = 'Read(**/secrets/**)';
+      const otherScope = path.join('/home/user', '.claude', 'settings.json');
+      const initialOwnership = { [settingsPath]: [owned], [otherScope]: [owned] };
+      const files = new Map([
+        [settingsPath, JSON.stringify({ permissions: { deny: [owned, userRule] } })],
+        [recordPath, JSON.stringify(initialOwnership)],
+      ]);
+      mockFs.existsSync.mockImplementation((p) => {
+        const file = String(p);
+        return files.has(file) || (!file.includes('.claude') && file.includes('trace-mcp-guard'));
+      });
+      mockFs.readFileSync.mockImplementation((p) => files.get(String(p)) ?? '{}');
+      let rejectSettingsWrite = true;
+      mockFs.writeFileSync.mockImplementation((p, data) => {
+        const file = String(p);
+        if (file === settingsPath && rejectSettingsWrite) throw new Error('settings are read-only');
+        files.set(file, String(data));
+      });
+      const withdraw = () =>
+        action === 'downgrade' ? installGuardHook({ enforce: 'advisory' }) : uninstallGuardHook({});
+
+      expect(withdraw).toThrow('settings are read-only');
+      expect(JSON.parse(files.get(recordPath)!)).toEqual(initialOwnership);
+      expect(JSON.parse(files.get(settingsPath)!).permissions.deny).toEqual([owned, userRule]);
+
+      rejectSettingsWrite = false;
+      withdraw();
+      expect(JSON.parse(files.get(settingsPath)!).permissions.deny).toEqual([userRule]);
+      expect(JSON.parse(files.get(recordPath)!)).toEqual({ [otherScope]: [owned] });
+    },
+  );
+
   it('preserves owned strict rules on an automatic refresh (enforce undefined)', () => {
     // init/upgrade/updater call installGuardHook without enforce: a refresh
     // must not withdraw a backstop the user opted into with --strict.
@@ -486,29 +529,67 @@ describe('installPackLatchHook', () => {
     expect(result.detail).toContain('Would install');
   });
 
-  it('installs the PostToolUse trace-tool latch hook with the trace matcher', () => {
-    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
-      const s = String(p).replace(/\\/g, '/');
-      if (s.includes('hooks') && s.includes('hooks/trace-mcp-pack-latch') && !s.includes('.claude'))
-        return true;
-      return false;
-    });
+  it.each([true, false])(
+    'installs the latch and prompt reset at the same scope (global=%s)',
+    (global) => {
+      const settingsPath = global
+        ? path.join('/home/user', '.claude', 'settings.json')
+        : path.resolve('.claude', 'settings.local.json');
+      mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+        const s = String(p).replace(/\\/g, '/');
+        return (
+          /\/hooks\/trace-mcp-(pack-latch|user-prompt-submit)\./.test(s) && !s.includes('.claude')
+        );
+      });
+      if (!global) {
+        mockFs.readFileSync.mockReturnValue(
+          JSON.stringify({
+            hooks: {
+              UserPromptSubmit: [
+                {
+                  hooks: [
+                    { command: 'other-prompt-hook' },
+                    { command: '/old/hooks/trace-mcp-user-prompt-submit.sh', env: { CUSTOM: '1' } },
+                  ],
+                },
+              ],
+            },
+          }),
+        );
+      }
 
-    const result = installPackLatchHook({ global: true });
-    expect(result.action).toBe('created');
+      const result = installPackLatchHook({ global });
+      expect(result.action).toBe('created');
 
-    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
-      String(c[0]).includes('settings.json'),
-    );
-    expect(writeCall).toBeDefined();
-    const settings = JSON.parse(String(writeCall![1]).trim());
-    const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
-      h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
-    );
-    expect(entry).toBeDefined();
-    expect(entry.matcher).toBe('mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*');
-    expect(entry.hooks[0].type).toBe('command');
-  });
+      const settingsWrites = mockFs.writeFileSync.mock.calls.filter(([file]) =>
+        String(file).endsWith(global ? 'settings.json' : 'settings.local.json'),
+      );
+      expect(settingsWrites).toHaveLength(1);
+      expect(settingsWrites[0][0]).toBe(settingsPath);
+      const settings = JSON.parse(String(settingsWrites[0][1]));
+      const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
+        h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
+      );
+      expect(entry).toBeDefined();
+      expect(entry.matcher).toBe(
+        'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+      );
+      expect(entry.hooks[0].type).toBe('command');
+      expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+      const promptHandlers = settings.hooks.UserPromptSubmit[0].hooks;
+      const promptHook = promptHandlers[global ? 0 : 1];
+      expect(promptHook.command).toContain('trace-mcp-user-prompt-submit');
+      expect(promptHook.command).not.toContain('/old/hooks/');
+      expect(mockFs.copyFileSync).toHaveBeenCalledWith(
+        expect.stringContaining('trace-mcp-user-prompt-submit'),
+        expect.stringContaining('.claude'),
+      );
+      if (!global) {
+        expect(promptHandlers[0].command).toBe('other-prompt-hook');
+        expect(promptHook.env).toEqual({ CUSTOM: '1' });
+      }
+    },
+  );
 
   it('uninstalls the PostToolUse latch entry and removes the script', () => {
     const existingSettings = JSON.stringify({
@@ -947,7 +1028,10 @@ describe('Windows hidden-hook command form (issue #230)', () => {
     try {
       mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
         const s = String(p).replace(/\\/g, '/');
-        if (s.includes('hooks') && s.includes('trace-mcp-pack-latch.cmd') && !s.includes('.claude'))
+        if (
+          /\/hooks\/trace-mcp-(pack-latch|user-prompt-submit)\.cmd$/.test(s) &&
+          !s.includes('.claude')
+        )
           return true;
         if (s.includes('hooks') && s.includes('trace-mcp-hidden-run.ps1') && !s.includes('.claude'))
           return true;
@@ -977,6 +1061,9 @@ describe('Windows hidden-hook command form (issue #230)', () => {
       expect(command).toContain('trace-mcp-hidden-run.ps1');
       expect(command).toContain('trace-mcp-pack-latch.cmd');
       expect(command).not.toContain('cmd /c');
+      expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
+        'trace-mcp-user-prompt-submit.cmd',
+      );
     } finally {
       restore();
     }
@@ -1083,6 +1170,36 @@ describe('installLifecycleHooks', () => {
 });
 
 describe('uninstallLifecycleHooks', () => {
+  it('retains a reset-only prompt hook while the pack latch is installed', () => {
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const promptScript = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-user-prompt-submit',
+    );
+    let stored = JSON.stringify({
+      hooks: {
+        UserPromptSubmit: [{ hooks: [{ command: promptScript }] }],
+        PostToolUse: [{ hooks: [{ command: 'trace-mcp-pack-latch' }] }],
+      },
+    });
+    mockFs.existsSync.mockImplementation((p) => String(p) === settingsPath);
+    mockFs.readFileSync.mockImplementation((p) => (String(p) === settingsPath ? stored : '{}'));
+    mockFs.writeFileSync.mockImplementation((p, data) => {
+      if (String(p) === settingsPath) stored = String(data);
+    });
+
+    uninstallLifecycleHooks({ global: true });
+
+    const settings = JSON.parse(stored);
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0]).toMatchObject({
+      command: expect.stringContaining('trace-mcp-user-prompt-submit'),
+      env: { TRACE_MCP_USER_PROMPT_OFF: '1' },
+    });
+    expect(settings.hooks.PostToolUse[0].hooks[0].command).toBe('trace-mcp-pack-latch');
+  });
+
   it('removes the matching lifecycle hook entry per uninstall and preserves PreToolUse', () => {
     // Each uninstall reads the SAME mocked initial settings, removes one
     // lifecycle key, and writes the result. We assert per-write that the

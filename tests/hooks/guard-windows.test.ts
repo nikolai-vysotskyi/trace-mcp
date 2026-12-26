@@ -521,4 +521,18 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
       expect(readState('.pack-budget'), text).toBe('8000');
     }
   });
+
+  it('still resets the latch when lifecycle context is disabled', { retry: WIN_RETRY }, () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '0123456789abcdef\n');
+    const result = raw(
+      PROMPT_CMD,
+      { prompt: 'Next task', session_id: sessionId },
+      {
+        TRACE_MCP_USER_PROMPT_OFF: '1',
+      },
+    );
+    expect(result).toEqual({ status: 0, stdout: '', stderr: '' });
+    expect(fs.existsSync(path.join(readsDir(), '.pack-done'))).toBe(false);
+  });
 });

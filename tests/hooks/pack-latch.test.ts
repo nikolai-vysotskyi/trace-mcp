@@ -5,6 +5,56 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const HOOK = path.resolve('hooks/trace-mcp-pack-latch.sh');
+const PACK_ID = '0123456789abcdef';
+
+function verificationResult(
+  sessionId: string,
+  packId: string,
+  next: 'exhausted' | 'fix',
+): Record<string, unknown> {
+  return {
+    session_id: sessionId,
+    tool_name: 'mcp__trace__verify_patch',
+    tool_input: { pack_id: packId, patch: {} },
+    tool_response: {
+      content: [
+        { type: 'text', text: JSON.stringify({ ok: false, applied: false, packId, next }) },
+      ],
+    },
+  };
+}
+
+function checkExhaustion(
+  run: (payload: Record<string, unknown>) => { status: number; stdout: string; stderr?: string },
+  pack: Record<string, unknown>,
+  sessionId: string,
+  readsDir: string,
+): void {
+  const packMarker = path.join(readsDir, '.pack-done');
+  const appliedMarker = path.join(readsDir, '.verify-applied');
+  expect(run(pack).status).toBe(0);
+  expect(fs.readFileSync(packMarker, 'utf8').trim()).toBe(PACK_ID);
+
+  for (const [packId, next] of [
+    [PACK_ID, 'fix'],
+    ['fedcba9876543210', 'exhausted'],
+  ] as const) {
+    const result = run(verificationResult(sessionId, packId, next));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(fs.existsSync(packMarker)).toBe(true);
+  }
+
+  const result = run(verificationResult(sessionId, PACK_ID, 'exhausted'));
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('fresh pack');
+  expect(fs.existsSync(packMarker)).toBe(false);
+  expect(fs.existsSync(appliedMarker)).toBe(false);
+  const replacementId = 'fedcba9876543210';
+  const replacement = run({ ...pack, tool_response: { packId: replacementId } });
+  expect(replacement.status, replacement.stderr).toBe(0);
+  expect(fs.readFileSync(packMarker, 'utf8').trim()).toBe(replacementId);
+}
 
 describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
   let tmp: string;
@@ -43,6 +93,10 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       tool_response: { content: [{ type: 'text', text }] },
     };
   }
+
+  it('releases the matching exhausted pack and can latch a replacement', () => {
+    checkExhaustion(run, packPayload(), sessionId, readsDir);
+  });
 
   it('parses cleanly and stays silent for non-trace tools', () => {
     const res = run({ session_id: sessionId, tool_name: 'Bash', tool_input: {} });
@@ -273,6 +327,12 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
   }
 
   const WIN_RETRY = 2;
+
+  it('releases the matching exhausted pack and can latch a replacement', {
+    retry: WIN_RETRY,
+  }, () => {
+    checkExhaustion(run, packPayload(), sessionId, readsDir);
+  });
 
   it('stays silent for non-trace tools', { retry: WIN_RETRY }, () => {
     const res = run({ session_id: sessionId, tool_name: 'Bash', tool_input: {} });

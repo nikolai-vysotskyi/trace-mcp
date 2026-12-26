@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.5.0
+# trace-mcp-user-prompt-submit v0.6.0
 # trace-mcp UserPromptSubmit hook
 #
 # Three jobs, in this order:
@@ -39,24 +39,26 @@ set -uo pipefail
 
 INPUT=$(cat 2>/dev/null || true)
 
-# Per-user opt-out without uninstalling.
+command -v jq >/dev/null 2>&1 || exit 0
+
+# ─── Guard v2 routing signal (TRA-711) ─────────────────────────────
+# Shares the guard's per-session state directory verbatim; keep the path
+# construction in sync with hooks/trace-mcp-guard.sh.
+UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -er '.session_id // "default"' 2>/dev/null) || exit 0
+UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
+UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
+rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
+  "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
+
+# The lifecycle opt-out still allows the reset required by the pack latch.
 if [[ "${TRACE_MCP_USER_PROMPT_OFF:-0}" == "1" ]]; then
   exit 0
 fi
-
-command -v jq >/dev/null 2>&1 || exit 0
 
 PROMPT=$(printf '%s' "$INPUT" | jq -r '.prompt // .user_prompt // .input // empty' 2>/dev/null || true)
 if [[ -z "$PROMPT" ]]; then
   exit 0
 fi
-
-# ─── Guard v2 routing signal (TRA-711) ─────────────────────────────
-# Shares the guard's per-session state directory verbatim; keep the path
-# construction in sync with hooks/trace-mcp-guard.sh.
-UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // "default"' 2>/dev/null || true)
-UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
-UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
 mkdir -p "$UPS_READS_DIR" 2>/dev/null || true
 
 # A new prompt is a new question: the previous navigation streak should not
@@ -78,8 +80,7 @@ else
   rm -f "$UPS_READS_DIR/.nav-force" 2>/dev/null || true
 fi
 
-# ─── One-shot pack flow: edit intent + soft pack budget + latch reset ───
-# A new prompt is a new task: forget the previous pack/verify_patch latches.
+# ─── One-shot pack flow: edit intent + soft pack budget ───
 # Edit intent is ONLY a soft pack-budget hint (never a gate — the post-pack
 # guard uses one unified note and always allows verify_patch). Conservative
 # rule, no object/noun whitelist:
@@ -89,9 +90,6 @@ fi
 #     (b) is a short (<=140 chars) non-question prompt (no "?", no leading
 #         question/explain cue) containing an edit verb at word boundaries.
 # Everything else defaults to editIntent = 0 / budget 8000.
-rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
-  "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
-
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
 UPS_EDIT_WORD_EN='(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|implemented|create|creates|created|modify|modifies|modified|change|changes|changed|refactor|refactors|refactored|rename|renames|renamed|remove|removes|removed|delete|deletes|deleted|patch|patches|patched|introduce|introduces|introduced|wire|wires|wired|extend|extends|extended|support|supports|supported|replace|replaces|replaced|make|makes|made|set|sets|ensure|ensures|ensured|move|moves|moved|return|returns|returned|allow|allows|allowed|enable|enables|enabled|disable|disables|disabled|extract|extracts|extracted|handle|handles|handled|drop|drops|dropped|register|registers|registered)'
 UPS_EDIT_WORD_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|сдела|установ|зада|обеспеч|перемест|верн|разреш|включ|отключ|извлеч|выдел|обработ|убер|зарегистр)'

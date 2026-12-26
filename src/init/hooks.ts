@@ -528,6 +528,22 @@ function writeSettings(filePath: string, settings: Record<string, unknown>): voi
   atomicWriteJson(filePath, settings);
 }
 
+function writeSettingsWithoutOwnedPermissions(
+  client: ClientDir,
+  filePath: string,
+  settings: Record<string, unknown>,
+): void {
+  const record = readPermissionRecord(client);
+  const owned = record[filePath] ?? [];
+  removeClaudePermissionDeny(settings, owned);
+  // A failed settings write must leave ownership intact for a retry.
+  writeSettings(filePath, settings);
+  if (owned.length > 0) {
+    delete record[filePath];
+    writePermissionRecord(client, record);
+  }
+}
+
 function addHookEntry(
   settings: Record<string, unknown>,
   desc: HookDescriptor,
@@ -554,23 +570,25 @@ function addHookEntry(
     innerHook.env = { ...hookEnv };
   }
 
-  const existing = entries.find((h) =>
-    h.hooks?.some((hh) => hh.command?.includes(desc.scriptName)),
+  const existing = entries.find((entry) =>
+    entry.hooks?.some((handler) => handler.command?.includes(desc.scriptName)),
   );
-  if (existing) {
-    // Refresh command, env, and matcher in case the schema changed between versions.
-    // On an automatic refresh (no explicit tier) keep the installed env block:
-    // TRACE_MCP_ENFORCE=strict/off must survive init/upgrade/updater refreshes.
+  const handlers = existing?.hooks;
+  const index = handlers?.findIndex((handler) => handler.command?.includes(desc.scriptName)) ?? -1;
+  if (existing && handlers && index >= 0) {
     if (preserveExistingEnv) {
-      const prevEnv = existing.hooks?.[0]?.env;
+      const prevEnv = handlers[index]?.env;
       if (prevEnv && Object.keys(prevEnv).length > 0) {
         innerHook.env = { ...prevEnv };
       }
     }
-    existing.hooks = [innerHook];
-    if (desc.matcher) existing.matcher = desc.matcher;
-    else existing.matcher = undefined;
-    return;
+    if (handlers.length === 1 || existing.matcher === desc.matcher) {
+      handlers[index] = innerHook;
+      existing.matcher = desc.matcher;
+      return;
+    }
+    // Keep other handlers under their original matcher when our matcher changes.
+    handlers.splice(index, 1);
   }
 
   const entry: Record<string, unknown> = {
@@ -596,11 +614,35 @@ function removeHookEntry(settings: Record<string, unknown>, desc: HookDescriptor
 
 // --- Generic install/uninstall ---
 
+function copyHook(client: ClientDir, desc: HookDescriptor, source: string): string {
+  const dest = hookDest(client, desc);
+  ensureDir(path.dirname(dest));
+  fs.copyFileSync(source, dest);
+  if (!IS_WINDOWS) fs.chmodSync(dest, 0o755);
+
+  // Windows launches each hook through the shared hidden-run shim.
+  const auxFiles = [...(desc.auxFiles ?? [])];
+  if (IS_WINDOWS && !auxFiles.some((a) => a.file === HIDDEN_RUN_PS1)) {
+    auxFiles.push(WINDOWS_HIDDEN_AUX);
+  }
+  for (const aux of auxFiles) {
+    if (aux.platforms && !aux.platforms.includes(process.platform)) continue;
+    const auxSrc = findAuxFile(aux.file);
+    if (!auxSrc) continue;
+    const auxDest = path.join(path.dirname(dest), aux.file);
+    // The BOM makes Windows PowerShell 5.1 decode .ps1 helpers as UTF-8.
+    fs.writeFileSync(auxDest, withPs1Bom(auxDest, fs.readFileSync(auxSrc)));
+    if (!IS_WINDOWS) fs.chmodSync(auxDest, 0o644);
+  }
+  return dest;
+}
+
 function installHook(
   desc: HookDescriptor,
   opts: {
     global?: boolean;
     dryRun?: boolean;
+    requiredHook?: HookDescriptor;
     hookEnv?: Record<string, string>;
     /** Keep the existing hook entry's env block (automatic refresh, no tier). */
     preserveHookEnv?: boolean;
@@ -621,57 +663,32 @@ function installHook(
   }
 
   const hookSrc = findHookSource(desc.scriptName);
+  const requiredHook = opts.requiredHook;
+  const requiredSrc = requiredHook && findHookSource(requiredHook.scriptName);
   const isUpdate = fs.existsSync(primaryDest);
 
   for (const client of CLIENTS) {
     // Skip non-primary clients if their config dir doesn't exist
     if (client !== CLIENTS[0] && !clientExists(client)) continue;
 
-    const dest = hookDest(client, desc);
-    ensureDir(path.dirname(dest));
-    fs.copyFileSync(hookSrc, dest);
-    if (!IS_WINDOWS) fs.chmodSync(dest, 0o755);
-
-    // Copy aux files (e.g. Windows .ps1 helpers) into the same hooks dir.
-    // On Windows every hook is launched through the hidden-run shim, so that
-    // shim is always installed next to the .cmd it runs (issue #230).
-    const auxFiles = [...(desc.auxFiles ?? [])];
-    if (IS_WINDOWS && !auxFiles.some((a) => a.file === HIDDEN_RUN_PS1)) {
-      auxFiles.push(WINDOWS_HIDDEN_AUX);
-    }
-    for (const aux of auxFiles) {
-      if (aux.platforms && !aux.platforms.includes(process.platform)) continue;
-      const auxSrc = findAuxFile(aux.file);
-      if (!auxSrc) continue; // soft-fail: main script still works, fallback path handles missing helper
-      const auxDest = path.join(path.dirname(dest), aux.file);
-      // Prepend a UTF-8 BOM for .ps1 helpers so Windows PowerShell 5.1 decodes
-      // them as UTF-8 regardless of the machine's system codepage.
-      fs.writeFileSync(auxDest, withPs1Bom(auxDest, fs.readFileSync(auxSrc)));
-      if (!IS_WINDOWS) fs.chmodSync(auxDest, 0o644);
-    }
-
     const sPath = settingsPath(client, !!opts.global);
+    const dest = copyHook(client, desc, hookSrc);
     const settings = readSettings(sPath);
+    if (requiredHook && requiredSrc) {
+      const requiredDest = copyHook(client, requiredHook, requiredSrc);
+      addHookEntry(settings, requiredHook, requiredDest, undefined, true);
+    }
     addHookEntry(settings, desc, dest, opts.hookEnv, opts.preserveHookEnv);
-    if (desc.permissionsDeny) {
+    if (desc.permissionsDeny && opts.installPermissions === false) {
+      writeSettingsWithoutOwnedPermissions(client, sPath, settings);
+      continue;
+    }
+    if (desc.permissionsDeny && opts.installPermissions === true) {
       const record = readPermissionRecord(client);
       const ownedForPath = record[sPath] ?? [];
-      if (opts.installPermissions === true) {
-        // Explicit strict opt-in: merge only rules not already present, and
-        // remember exactly which ones WE added so uninstall can remove those
-        // without touching a user's pre-existing identical rule.
-        const added = mergeClaudePermissionDeny(settings, desc.permissionsDeny);
-        if (added.length > 0) {
-          record[sPath] = [...new Set([...ownedForPath, ...added])];
-          writePermissionRecord(client, record);
-        }
-      } else if (opts.installPermissions === false && ownedForPath.length > 0) {
-        // An EXPLICIT non-strict tier (e.g. `setup-hooks --enforce advisory`)
-        // withdraws a previously installed strict backstop. Automatic refresh
-        // paths leave installPermissions undefined and preserve both rules and
-        // ownership record.
-        removeClaudePermissionDeny(settings, ownedForPath);
-        delete record[sPath];
+      const added = mergeClaudePermissionDeny(settings, desc.permissionsDeny);
+      if (added.length > 0) {
+        record[sPath] = [...new Set([...ownedForPath, ...added])];
         writePermissionRecord(client, record);
       }
     }
@@ -686,27 +703,43 @@ function installHook(
 }
 
 function uninstallHook(desc: HookDescriptor, opts: { global?: boolean }): InitStepResult {
+  const isPromptReset = desc === USER_PROMPT_SUBMIT_HOOK;
   for (const client of CLIENTS) {
     const sPath = settingsPath(client, !!opts.global);
     if (fs.existsSync(sPath)) {
       const settings = readSettings(sPath);
+      const hooks = settings.hooks as Record<string, unknown> | undefined;
+      const postToolUse = hooks?.[PACK_LATCH_HOOK.settingsKey];
+      if (
+        isPromptReset &&
+        Array.isArray(postToolUse) &&
+        postToolUse.some(
+          (entry) =>
+            Array.isArray(entry?.hooks) &&
+            entry.hooks.some((handler: { command?: string }) =>
+              handler?.command?.includes(PACK_LATCH_HOOK.scriptName),
+            ),
+        )
+      ) {
+        addHookEntry(settings, USER_PROMPT_SUBMIT_HOOK, hookDest(client, desc), {
+          TRACE_MCP_USER_PROMPT_OFF: '1',
+        });
+        writeSettings(sPath, settings);
+        continue;
+      }
       removeHookEntry(settings, desc);
       // Only remove deny rules this tool recorded as added for THIS settings
       // file. No record (hook never installed, or pre-existing user rules) →
       // leave permissions untouched.
       if (desc.permissionsDeny) {
-        const record = readPermissionRecord(client);
-        const owned = record[sPath] ?? [];
-        if (owned.length > 0) {
-          removeClaudePermissionDeny(settings, owned);
-          delete record[sPath];
-          writePermissionRecord(client, record);
-        }
+        writeSettingsWithoutOwnedPermissions(client, sPath, settings);
+      } else {
+        writeSettings(sPath, settings);
       }
-      writeSettings(sPath, settings);
     }
     const dest = hookDest(client, desc);
-    if (fs.existsSync(dest)) fs.unlinkSync(dest);
+    // Other projects can still reference the shared prompt reset script.
+    if (!isPromptReset && fs.existsSync(dest)) fs.unlinkSync(dest);
 
     // Remove aux files shipped alongside the main script.
     if (desc.auxFiles) {
@@ -766,9 +799,9 @@ export function uninstallGuardHook(opts: { global?: boolean }): InitStepResult {
   return uninstallHook(GUARD_HOOK, opts);
 }
 
-/** PostToolUse pack/verify_patch latch recorder (paired with the guard). */
+/** Install the latch and its per-prompt reset in the same settings file. */
 export function installPackLatchHook(opts: { global?: boolean; dryRun?: boolean }): InitStepResult {
-  return installHook(PACK_LATCH_HOOK, opts);
+  return installHook(PACK_LATCH_HOOK, { ...opts, requiredHook: USER_PROMPT_SUBMIT_HOOK });
 }
 
 export function uninstallPackLatchHook(opts: { global?: boolean }): InitStepResult {

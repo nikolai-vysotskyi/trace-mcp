@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-pack-latch v0.2.0
+REM trace-mcp-pack-latch v0.3.0
 REM trace-mcp PostToolUse pack-latch hook (Windows)
 REM
 REM Records the two one-shot moments of the pack workflow so the guard can
@@ -7,7 +7,7 @@ REM stop the loop:
 REM   1. get_task_context(mode:"pack") delivered a pack (JSON carries a 16-hex
 REM      packId): write .pack-done (no kind classification).
 REM   2. verify_patch returned top-level ok:true and applied:true: write
-REM      .verify-applied.
+REM      .verify-applied. An exhausted verification releases only the matching pending pack.
 REM State dir: %TEMP%\trace-mcp-reads-<session_id> (same as guard.cmd).
 REM Never blocks; always exits 0. Opt-out: TRACE_MCP_PACK_LATCH_OFF=1
 
@@ -28,6 +28,7 @@ powershell -NoProfile -Command ^
   "$sid = [string]$env_obj.session_id; if (-not $sid) { $sid = 'default' };" ^
   "$readsDir = Join-Path $env:TEMP ('trace-mcp-reads-' + $sid);" ^
   "if (-not (Test-Path $readsDir)) { New-Item -ItemType Directory -Force -Path $readsDir | Out-Null };" ^
+  "$packDone = Join-Path $readsDir '.pack-done';" ^
   "$resp = $env_obj.tool_response;" ^
   "$payload = $null;" ^
   "$candidates = @();" ^
@@ -44,7 +45,7 @@ powershell -NoProfile -Command ^
   "  if ($mode -ne 'pack') { exit 0 };" ^
   "  $packId = [string]$payload.packId; if (-not $packId) { $packId = [string]$payload.pack_id };" ^
   "  if ($packId -match '^[0-9a-fA-F]{8,}$') {" ^
-  "    New-Item -ItemType File -Force -Path (Join-Path $readsDir '.pack-done') | Out-Null;" ^
+  "    [System.IO.File]::WriteAllText($packDone, $packId);" ^
   "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.pack-kind');" ^
   "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.verify-applied');" ^
   "    $ctx = '[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.';" ^
@@ -63,6 +64,12 @@ powershell -NoProfile -Command ^
   "  } elseif ($ok) {" ^
   "    $ctx = '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.';" ^
   "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
+  "  } elseif (($payload.ok -is [bool]) -and ($payload.ok -eq $false) -and ($payload.applied -is [bool]) -and ($payload.applied -eq $false) -and ($payload.next -ceq 'exhausted') -and ($payload.packId -is [string]) -and (Test-Path -LiteralPath $packDone)) {" ^
+  "    if ([string]$payload.packId -ceq (Get-Content -LiteralPath $packDone)) {" ^
+  "      try { Remove-Item -LiteralPath $packDone -Force -ErrorAction Stop } catch { exit 0 };" ^
+  "      $ctx = '[trace-mcp] Verification attempts exhausted for this pack. Investigate the failing checks with trace tools and request a fresh pack before retrying.';" ^
+  "      @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
+  "    }" ^
   "  }" ^
   "  exit 0;" ^
   "}"

@@ -469,6 +469,23 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
           expect(fs.existsSync(path.join(dir, f)), f).toBe(false);
         }
       });
+
+      it('still resets the latch when lifecycle context is disabled', () => {
+        const dir = path.join(tmpRoot, `trace-mcp-reads-${sessionId}`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, '.pack-done'), '0123456789abcdef\n');
+        const result = runHook(
+          USER_PROMPT_SUBMIT,
+          JSON.stringify({ prompt: 'Next task', session_id: sessionId }),
+          {
+            stubDir,
+            cwd: projectDir,
+            env: { TMPDIR: tmpRoot, TRACE_MCP_USER_PROMPT_OFF: '1' },
+          },
+        );
+        expect(result).toEqual({ status: 0, stdout: '' });
+        expect(fs.existsSync(path.join(dir, '.pack-done'))).toBe(false);
+      });
     });
   });
 

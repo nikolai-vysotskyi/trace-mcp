@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-user-prompt-submit v0.4.0
+REM trace-mcp-user-prompt-submit v0.6.0
 REM trace-mcp UserPromptSubmit hook (Windows)
 REM
 REM Three jobs, in this order:
@@ -25,8 +25,6 @@ REM
 REM Soft budget ~10s; degrades silently.
 
 setlocal enabledelayedexpansion
-
-if "%TRACE_MCP_USER_PROMPT_OFF%"=="1" exit /b 0
 
 REM A missing CLI must not cost us the guard signal (job 1 needs no binary), so
 REM it leaves TRACE_MCP_BIN empty and PowerShell skips job 2 instead of exiting.
@@ -57,6 +55,8 @@ powershell -NoProfile -Command ^
   "$prompt = $env_obj.prompt; if (-not $prompt) { $prompt = $env_obj.user_prompt }; if (-not $prompt) { $prompt = $env_obj.input };" ^
   "$sid = $env_obj.session_id; if (-not $sid) { $sid = 'default' };" ^
   "$navDir = Join-Path $env:TEMP ('trace-mcp-reads-' + $sid);" ^
+  "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.pack-done'), (Join-Path $navDir '.pack-kind'), (Join-Path $navDir '.verify-applied');" ^
+  "if ($env:TRACE_MCP_USER_PROMPT_OFF -eq '1') { exit 0 };" ^
   "New-Item -ItemType Directory -Force -Path $navDir | Out-Null;" ^
   "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.nav-streak');" ^
   "$navForce = Join-Path $navDir '.nav-force';" ^
@@ -64,7 +64,6 @@ powershell -NoProfile -Command ^
   "$navReRu = '(\u043a\u0442\u043e (\u0432\u044b\u0437\u044b\u0432\u0430\u0435\u0442|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442|\u0438\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0435\u0442)|\u0447\u0442\u043e \u0441\u043b\u043e\u043c\u0430\u0435\u0442\u0441\u044f|\u0447\u0442\u043e \u0437\u0430\u0442\u0440\u043e\u043d|\u043d\u0430 \u0447\u0442\u043e \u043f\u043e\u0432\u043b\u0438\u044f|\u043a\u0430\u043a\u0438\u0435 \u0442\u0435\u0441\u0442\u044b|\u0433\u0434\u0435 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442\u0441\u044f|\u043a\u0442\u043e \u0437\u0430\u0432\u0438\u0441\u0438\u0442|\u0432\u0441\u0435 (\u0432\u044b\u0437\u043e\u0432\u044b|\u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u044f|\u043c\u0435\u0441\u0442\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u043d\u0438\u044f))';" ^
   "if ($prompt -and ($prompt -imatch $navRe -or $prompt -imatch $navReRu)) { New-Item -ItemType File -Force -Path $navForce | Out-Null } else { Remove-Item -Force -ErrorAction SilentlyContinue $navForce };" ^
   "if (-not $prompt) { exit 0 };" ^
-  "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.pack-done'), (Join-Path $navDir '.pack-kind'), (Join-Path $navDir '.verify-applied');" ^
   "$noChangeRe = '(\u043d\u0438\u0447\u0435\u0433\u043e \u043d\u0435 \u043c\u0435\u043d[\u044f\u0438]|\u043d\u0435 \u043c\u0435\u043d[\u044f\u0438] (\u043a\u043e\u0434|\u0444\u0430\u0439\u043b|\u0444\u0430\u0439\u043b\u044b|\u043f\u0440\u043e\u0435\u043a\u0442)|\u0431\u0435\u0437 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439 (\u0432 )?\u043a\u043e\u0434|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)';" ^
   "$editWordEn = '(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|implemented|create|creates|created|modify|modifies|modified|change|changes|changed|refactor|refactors|refactored|rename|renames|renamed|remove|removes|removed|delete|deletes|deleted|patch|patches|patched|introduce|introduces|introduced|wire|wires|wired|extend|extends|extended|support|supports|supported|replace|replaces|replaced|make|makes|made|set|sets|ensure|ensures|ensured|move|moves|moved|return|returns|returned|allow|allows|allowed|enable|enables|enabled|disable|disables|disabled|extract|extracts|extracted|handle|handles|handled|drop|drops|dropped|register|registers|registered)';" ^
   "$editWordRu = '(\u0434\u043e\u0431\u0430\u0432|\u043f\u043e\u043f\u0440\u0430\u0432|\u0438\u0441\u043f\u0440\u0430\u0432|\u0440\u0430\u0441\u0448\u0438\u0440|\u043e\u0431\u043d\u043e\u0432|\u0441\u043e\u0437\u0434\u0430|\u0440\u0435\u0430\u043b\u0438\u0437|\u0443\u0434\u0430\u043b|\u043f\u0435\u0440\u0435\u0438\u043c\u0435\u043d|\u0438\u0437\u043c\u0435\u043d\u0438|\u043f\u043e\u043c\u0435\u043d\u044f|\u0437\u0430\u043c\u0435\u043d\u0438|\u0432\u043d\u0435\u0434\u0440|\u043d\u0430\u0441\u0442\u0440\u043e\u0439|\u043f\u043e\u0447\u0438\u043d\u0438|\u0434\u043e\u043f\u0438\u0448|\u0432\u043f\u0438\u0448|\u0441\u0434\u0435\u043b\u0430|\u0443\u0441\u0442\u0430\u043d\u043e\u0432|\u0437\u0430\u0434\u0430|\u043e\u0431\u0435\u0441\u043f\u0435\u0447|\u043f\u0435\u0440\u0435\u043c\u0435\u0441\u0442|\u0432\u0435\u0440\u043d|\u0440\u0430\u0437\u0440\u0435\u0448|\u0432\u043a\u043b\u044e\u0447|\u043e\u0442\u043a\u043b\u044e\u0447|\u0438\u0437\u0432\u043b\u0435\u0447|\u0432\u044b\u0434\u0435\u043b|\u043e\u0431\u0440\u0430\u0431\u043e\u0442|\u0443\u0431\u0435\u0440|\u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440)';" ^
