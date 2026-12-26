@@ -129,6 +129,62 @@ describe('scan_security — legacy argument shapes', () => {
     const findings = parse(res).findings as Array<{ rule_id: string }>;
     expect(findings.every((f) => f.rule_id === 'CWE-89')).toBe(true);
   });
+
+  it('bare-string files/paths aliases are ONE file, never spread into characters', async () => {
+    // batch bypasses zod: `files: "src/route.ts"` used to spread the string
+    // into ["s","r","c",…], match no DB row and silently return 0 files
+    // scanned with no warning even though the file has findings.
+    const viaFiles = await handler({ files: 'src/route.ts' });
+    expect(viaFiles.isError).toBeFalsy();
+    const filesData = parse(viaFiles);
+    expect(filesData.files_scanned).toBe(1);
+    const filesFindings = filesData.findings as Array<{ rule_id: string; file: string }>;
+    expect(filesFindings.some((f) => f.rule_id === 'CWE-89' && f.file === 'src/route.ts')).toBe(
+      true,
+    );
+
+    const viaPaths = await handler({ paths: 'src/route.ts' });
+    expect(viaPaths.isError).toBeFalsy();
+    expect(parse(viaPaths).files_scanned).toBe(1);
+  });
+
+  it('non-iterable files/paths values are ignored instead of throwing a TypeError', async () => {
+    for (const bad of [
+      { files: 42 },
+      { paths: { 'src/route.ts': true } },
+      { files: null, paths: null },
+      { files: [123, null] },
+    ]) {
+      const res = await handler(bad);
+      expect(res.isError).toBeFalsy();
+      // Nothing restricts the scan, so it falls back to the default
+      // whole-project scan rather than crashing or matching junk paths.
+      expect(parse(res).files_scanned).toBe(2);
+    }
+  });
+
+  it('a dotted directory in scope/path stays a directory scope (never an exact-file filter)', async () => {
+    // `src/v1.2` ends in a dot segment; the file heuristic used to move it
+    // into explicitFiles, where exact equality matched no row and the scan
+    // silently returned 0 files instead of the LIKE-prefix directory scan.
+    mkdirSync(path.join(dir, 'src/v1.2'), { recursive: true });
+    writeFileSync(
+      path.join(dir, 'src/v1.2/handler.ts'),
+      'function h(req: any) {\n  db.query(`SELECT * FROM t WHERE id = ${req.params.id}`);\n}\n',
+    );
+    store.insertFile('src/v1.2/handler.ts', 'typescript', 'h3', 100);
+
+    const viaScope = await handler({ scope: 'src/v1.2' });
+    expect(viaScope.isError).toBeFalsy();
+    const scopeData = parse(viaScope);
+    expect(scopeData.files_scanned).toBe(1);
+    const scopeFindings = scopeData.findings as Array<{ rule_id: string; file: string }>;
+    expect(scopeFindings.some((f) => f.file === 'src/v1.2/handler.ts')).toBe(true);
+
+    const viaPath = await handler({ path: 'src/v1.2' });
+    expect(viaPath.isError).toBeFalsy();
+    expect(parse(viaPath).files_scanned).toBe(1);
+  });
 });
 
 describe('scan_security — scope:"changed" on a clean git worktree', () => {

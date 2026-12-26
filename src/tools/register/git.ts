@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { optionalNonEmptyString } from './_zod-helpers.js';
@@ -282,8 +284,8 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
         path?: string;
         file_path?: string;
         file?: string;
-        files?: string[];
-        paths?: string[];
+        files?: string[] | string;
+        paths?: string[] | string;
         rules?: unknown;
         severity_threshold?: string;
         include_low_confidence?: boolean;
@@ -291,19 +293,46 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
       };
       const scopeKeywords = new Set(['project', 'all', 'file', 'files', 'changed']);
       const looksLikeFile = (p: string) => /[^/\\]+\.[A-Za-z0-9]+$/.test(p) || p.includes('.env');
+      // The extension heuristic misreads a directory whose name contains a dot
+      // (`src/v1.2`, `packages/app.v2`) as a file. Let the filesystem settle it
+      // whenever the path exists: true = directory, false = existing
+      // non-directory, undefined = missing path (fall back to the heuristic
+      // for file aliases, and to the documented directory meaning for scope).
+      const isExistingDir = (p: string): boolean | undefined => {
+        try {
+          const abs = path.isAbsolute(p) ? p : path.resolve(projectRoot, p);
+          return fs.statSync(abs).isDirectory();
+        } catch {
+          return undefined;
+        }
+      };
+      // batch bypasses zod: an array iterates, a bare string is ONE entry (not
+      // its characters — spreading `files: "src/a.ts"` produced ["s","r","c",…]),
+      // and anything else (number, object, null) is ignored instead of throwing
+      // a TypeError from the spread.
+      const asList = (v: unknown): unknown[] =>
+        Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
       const explicitFiles: string[] = [];
       let scope: string | undefined;
       const classify = (p: unknown) => {
         if (typeof p !== 'string' || !p.trim()) return;
         const v = p.trim();
         if (scopeKeywords.has(v.toLowerCase())) return;
-        if (looksLikeFile(v)) explicitFiles.push(v);
-        else if (!scope) scope = v;
+        const dir = isExistingDir(v);
+        // Existing directory → scope; existing non-directory or a file-looking
+        // missing path → explicit file; anything else → scope.
+        if (dir === true) {
+          if (!scope) scope = v;
+        } else if (dir === false || looksLikeFile(v)) {
+          explicitFiles.push(v);
+        } else if (!scope) {
+          scope = v;
+        }
       };
       classify(args.path);
       classify(args.file_path);
       classify(args.file);
-      for (const p of [...(args.files ?? []), ...(args.paths ?? [])]) {
+      for (const p of [...asList(args.files), ...asList(args.paths)]) {
         if (typeof p === 'string' && p.trim() && !scopeKeywords.has(p.trim().toLowerCase())) {
           explicitFiles.push(p.trim());
         }
@@ -319,12 +348,12 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
         explicitFiles.push(...changed);
         changedScopeNoFiles = changed.length === 0;
       } else if (rawScope && !scopeKeywords.has(rawScope)) {
-        if (looksLikeFile(args.scope!.trim())) explicitFiles.push(args.scope!.trim());
-        else scope = scope ?? args.scope!.trim();
-      }
-      if (scope && looksLikeFile(scope)) {
-        explicitFiles.push(scope);
-        scope = undefined;
+        const scopeArg = args.scope!.trim();
+        // `scope` is documented as a directory; only an existing non-directory
+        // is scanned as a single file. A dotted directory (`src/v1.2`) stays a
+        // scope instead of becoming an exact-file filter that matches nothing.
+        if (isExistingDir(scopeArg) === false) explicitFiles.push(scopeArg);
+        else scope = scope ?? scopeArg;
       }
       // Explicit files bypass any directory prefix.
       if (explicitFiles.length > 0) scope = undefined;
