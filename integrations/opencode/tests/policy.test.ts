@@ -631,6 +631,13 @@ describe('looksLikeEditTask', () => {
       'Then fix the handler in LeadController',
       'Just update the clamp in DiscountHelper',
       'Task:\nadd a helper to LeadController',
+      // Request marker followed by a connector.
+      'Please also add a helper to the gate',
+      'Can you also update the access gate?',
+      'Could you just fix the clamp?',
+      'We should also add a test',
+      'I need you to also update the docs',
+      'Please, also add a helper',
     ]) {
       assert.equal(looksLikeEditTask(prompt), true, prompt);
     }
