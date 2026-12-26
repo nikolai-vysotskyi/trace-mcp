@@ -3,7 +3,7 @@
  * description overrides, verbosity control, savings tracking, dedup, and journal.
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { TraceMcpConfig } from '../config.js';
+import { DEFAULT_DESCRIPTION_VERBOSITY, type TraceMcpConfig } from '../config.js';
 import type { SessionJournal } from '../session/journal.js';
 import type { SessionTracker } from '../session/tracker.js';
 import type { JournalEntryCallbackData } from './journal-broadcast.js';
@@ -19,7 +19,7 @@ import {
   type WrappedToolResponse,
 } from './tool-gate-helpers.js';
 import { getToolStateScope, type ToolStateScope } from './tool-annotations.js';
-import { createToolFilter } from './tool-filter.js';
+import { createToolFilter, SESSION_SCOPED_META_TOOLS } from './tool-filter.js';
 import type { ToolResponse } from './types.js';
 import type { WorktreeDelta } from '../worktree-delta.js';
 import type { WorktreeIndexRoute } from './worktree-index-route.js';
@@ -89,10 +89,20 @@ export function installToolGate(
   sessionId?: string,
   getWorktreeDelta?: () => Promise<WorktreeDelta | null>,
   worktreeIndex?: WorktreeIndexRoute,
+  /** Resolved session preset name; see createToolFilter. */
+  presetName?: string,
+  /**
+   * Shared full-surface server (`serveFullSurface`, TRA-951): registers every
+   * tool for many sessions and relies on ProxyBackend for session state. The
+   * session-scoped meta-tools (`SESSION_SCOPED_META_TOOLS`) are answered by the
+   * proxy on that path, so they stay out of `toolHandlers` there — otherwise
+   * `batch` sub-calls would run them against daemon-wide state.
+   */
+  serveFullSurface?: boolean,
 ): ToolGateResult {
   const descriptionOverrides = config.tools?.descriptions ?? {};
   const schemaTransformConfig: SchemaTransformConfig = {
-    descriptionVerbosity: config.tools?.description_verbosity ?? 'full',
+    descriptionVerbosity: config.tools?.description_verbosity ?? DEFAULT_DESCRIPTION_VERBOSITY,
     compactSchemas: config.tools?.compact_schemas ?? false,
     descriptionOverrides,
     sharedParamOverrides:
@@ -103,7 +113,7 @@ export function installToolGate(
 
   // Shared with the daemon proxy's per-session filter (TRA-250) so the local
   // and daemon-backed surfaces cannot drift apart.
-  const toolAllowed = createToolFilter(config, activePreset);
+  const toolAllowed = createToolFilter(config, activePreset, presetName);
 
   const _originalTool = server.tool.bind(server);
   const registeredToolNames: string[] = [];
@@ -240,13 +250,39 @@ export function installToolGate(
   // also get annotations injected automatically — and the always-load _meta
   // stamp, so meta-tools like `batch` (registered through this path) inherit
   // the same eager-load behaviour as gated tools.
+  //
+  // Ablation A1: the default (`minimal`) surface defers the eight on-demand
+  // meta-tools, so this path applies the same preset filter as gated tools —
+  // allowed meta-tools are advertised and batch-dispatchable, deferred ones
+  // register disabled and join `deferredTools` for load_tools / batch.
   const annotatedOriginalTool = ((...oArgs: unknown[]) => {
     const oName = oArgs[0] as string;
-    ungatedToolNames.push(oName);
+    const allowed = toolAllowed(oName);
+    if (allowed) ungatedToolNames.push(oName);
+
+    // Capture the raw callback before recordMetaToolCalls wraps it: handler
+    // maps (batch dispatch, load_tools re-enable) use the raw handler so a
+    // meta-tool call is recorded exactly once.
+    const cbIdx = oArgs.length - 1;
+    const originalCb = oArgs[cbIdx];
+    const handler =
+      typeof originalCb === 'function'
+        ? async (params: Record<string, unknown>) =>
+            (await (originalCb as (...a: unknown[]) => unknown)(params)) as ToolResponse
+        : undefined;
+    if (allowed && handler && !(serveFullSurface && SESSION_SCOPED_META_TOOLS.has(oName))) {
+      toolHandlers.set(oName, handler);
+    }
+
     injectAnnotations(oArgs);
     recordMetaToolCalls(oName, oArgs);
     const registered = (_originalTool as (...args: unknown[]) => unknown)(...oArgs);
     stampAlwaysLoad(oName, registered);
+    if (!allowed && registered && typeof registered === 'object') {
+      const entry = registered as { enabled: boolean; description?: string; inputSchema?: unknown };
+      entry.enabled = false;
+      if (handler) deferredTools.set(oName, { registered: entry, handler });
+    }
     return registered;
   }) as typeof _originalTool;
 

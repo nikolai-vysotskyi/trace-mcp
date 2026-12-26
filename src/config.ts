@@ -240,24 +240,43 @@ const ToolDescriptionOverrideSchema = z.union([
   z.record(z.string(), z.string()), // nested: _description + per-parameter overrides
 ]);
 
+/**
+ * Default tool-description verbosity (ablation A1).
+ *
+ * `minimal` keeps each tool's first sentence (plus the sibling-routing sentence
+ * for tool-family members) and strips per-parameter `describe()` prose from the
+ * emitted JSON Schema. Measured on the default surface: full → minimal removes
+ * ~5.8k chars from the Claude-style `tools/list` payload. `full` stays one
+ * config field (`tools.description_verbosity`) away for sessions that want the
+ * long-form descriptions back.
+ */
+export const DEFAULT_DESCRIPTION_VERBOSITY = 'minimal' as const;
+
+/**
+ * Default server-instructions verbosity (ablation A1): `minimal` is the short
+ * key-tools block (~1.7k chars shorter than `full`), still gated to the tools
+ * the session actually advertises. `full` remains an opt-in.
+ */
+export const DEFAULT_INSTRUCTIONS_VERBOSITY = 'minimal' as const;
+
 const ToolsConfigSchema = z
   .object({
-    // Default trimmed to 'standard' (~50 tools) per TRA-5: session mining of
-    // 1813 local sessions showed only 64/~170 tools ever get called, and the
-    // top dozen cover the vast majority of calls. TRA-402 took it one step
-    // further to 'minimal' (~25 tools) once `load_tools` made a preset a
-    // deferral rather than a permanent restriction — anything outside the
-    // default is now one call away instead of gone for the session. 'standard'
-    // and 'full' remain available as explicit opt-ins (config
-    // `tools.preset: "full"` or `TRACE_MCP_PRESET=full`).
+    // TRA-402 moved the default from `standard` to `minimal` once `load_tools`
+    // made a preset a deferral rather than a permanent restriction. Ablation A1
+    // slimmed `minimal` further: the eight on-demand meta-tools are deferred too,
+    // leaving the 10 preset tools plus `batch` and `load_tools` on the wire.
     preset: z.string().default('minimal'),
     include: z.array(z.string()).optional(),
     exclude: z.array(z.string()).optional(),
     descriptions: z.record(z.string(), ToolDescriptionOverrideSchema).optional(),
-    /** Global description verbosity: full (default), minimal (first sentence only), none (empty) */
-    description_verbosity: z.enum(['full', 'minimal', 'none']).default('full'),
-    /** Server instructions verbosity: full (default ~2K tokens), minimal (~200 tokens), none (empty) */
-    instructions_verbosity: z.enum(['full', 'minimal', 'none']).default('full'),
+    /** Global description verbosity: minimal (default — first sentence + routing sentence, no param prose), full, none (empty) */
+    description_verbosity: z
+      .enum(['full', 'minimal', 'none'])
+      .default(DEFAULT_DESCRIPTION_VERBOSITY),
+    /** Server instructions verbosity: minimal (default — short key-tools block), full (~2K tokens), none (empty) */
+    instructions_verbosity: z
+      .enum(['full', 'minimal', 'none'])
+      .default(DEFAULT_INSTRUCTIONS_VERBOSITY),
     /**
      * Per-client tailoring of the advertised surface (TRA-513). "auto" resolves
      * the profile from the `initialize` handshake's `clientInfo.name`; a profile

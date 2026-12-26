@@ -2,7 +2,7 @@
 title: "TokenSave Alternative: trace-mcp vs TokenSave for AI agents"
 description: "TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/tokensave
 ---
 
@@ -10,7 +10,7 @@ schema: vs/tokensave
 
 **TL;DR.** TokenSave is a Rust-based code intelligence MCP server that indexes code into an embedded libSQL (SQLite) database with tree-sitter parsers across 50+ languages. Its current README lists 11 core tools plus a meta-tool by default, with subprocess-isolated grammar extraction, multi-branch indexing, git blame integration, and text replacement editing primitives. It is now developed at `tokensave-dev/tokensave-cli`; readings that quote "86 tools / 85+ advertised" come from the older repository.
 
-The core architectural differences center on prompt surface, framework awareness, refactoring safety, and security. TokenSave's default surface is smaller than the older 85-tool figure suggested — 11 core tools plus `tokensave_more` — while trace-mcp ships a 19-tool `minimal` preset and escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
+The core architectural differences center on prompt surface, framework awareness, refactoring safety, and security. TokenSave's default surface is smaller than the older 85-tool figure suggested — 11 core tools plus `tokensave_more` — while trace-mcp ships an 11-tool `minimal` preset and escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
 
 Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ languages (including shaders, Basic dialects, and mainframe languages) with multi-branch database isolation. Pick trace-mcp if you develop web applications in modern frameworks, require compiler-calibrated 5-tier call graphs, need safe AST refactoring write tools, and want zero-setup distribution via npm.
 
@@ -27,7 +27,7 @@ Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ langua
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ✗ (syntax AST only, no framework semantics) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} | 80+ tools (11 core + `tokensave_more` listed by default) |
-| Default advertised tools | **19** (~4.8K tok, task presets) | **11 core + `tokensave_more`** (current README) |
+| Default advertised tools | **11** (~2.1K tok, task presets) | **11 core + `tokensave_more`** (current README) |
 | Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 11 core + `tokensave_more`; deferred schema loading where the host supports it |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Graph traversal (`callers`, `callees`, `call_chain`) over AST call sites |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | String replacement primitives (`str_replace`, `multi_str_replace`, `insert_at`) |
@@ -40,7 +40,7 @@ Verified on September 8, 2026 against TokenSave's repository at `master` (v7.11.
 
 ## Key architectural differences
 
-### 1. Tool Surface Management: 11 Core Tools + Meta-Tool vs. 19-Tool Minimal Preset
+### 1. Tool Surface Management: 11 Core Tools + Meta-Tool vs. 11-Tool Minimal Preset
 
 The number of tools an MCP server exposes directly impacts agent performance. Every tool definition consumes prompt tokens in the initial `tools/list` response, and large tool lists increase parameter hallucination and tool mis-selection rates (dispatch dilution).
 
@@ -49,7 +49,7 @@ TokenSave's current README (at `tokensave-dev/tokensave-cli`, benchmark v7.19.1,
 Its published retrieval savings — **96.0–98.5%** across 4 pinned repositories (TokenSave CLI, FastAPI, ripgrep, Vue; v7.19.1, 2026-12-06) — are measured against the **full content of every file** the context comes from, not grep-top-3, and its own docs state it does not run an agent or check answers. Its separate end-to-end agent pilot (December 20–24, 2026; n=20 per arm) publishes every arm, confidence intervals and failures, including a Sonnet cell that is worse (cost ×1.10, input tokens ×1.56) beside big winners — the honest half of its benchmark story.
 
 trace-mcp addresses context overhead architecturally through **Adaptive Task Presets**:
-- **19-tool `minimal` default**: Advertised by default (~4.8K tokens), providing search, navigation, outlines, and change impact without prompt bloat.
+- **11-tool `minimal` default**: Advertised by default (~2.1K tokens), providing search, navigation, outlines, and change impact without prompt bloat.
 - **Workflow-tailored presets**: Dedicated presets for `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - **Dynamic runtime escalation**: Any deferred tool can be loaded on demand in the live session via `load_tools` without server restarts or meta-tool indirection.
 
@@ -140,7 +140,7 @@ The control arm reads the raw files that answer each fixture — no index, the p
 ## When to choose trace-mcp
 
 - **Modern web and backend frameworks**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic edges between routes, middleware, templates, and ORM models.
-- **Prompt budget efficiency**: You want a lean 19-tool `minimal` preset (~4.8K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean 11-tool `minimal` preset (~2.1K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
 - **Safe, automated AST refactoring**: You want your AI agent to perform atomic renames, extractions, and file moves with syntax validation and import graph updates.
 - **High-confidence impact analysis**: You need a 5-tier call graph that explicitly distinguishes compiler-verified relationships from heuristic inferences.
 - **Integrated CI security & quality gates**: You want OWASP Top-10 taint analysis and SARIF reporting built into your code graph workflow.

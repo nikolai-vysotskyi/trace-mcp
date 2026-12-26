@@ -15,9 +15,21 @@ import { fileURLToPath } from 'node:url';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TraceMcpConfig } from '../../../config.js';
-import { createToolFilter, UNGATED_META_TOOLS } from '../../../server/tool-filter.js';
+import {
+  ALWAYS_ADVERTISED_META_TOOLS,
+  createToolFilter,
+  DEFERRED_META_TOOLS,
+  UNGATED_META_TOOLS,
+} from '../../../server/tool-filter.js';
 import { TOOL_PRESETS } from '../../../tools/project/presets.js';
 import { ProxyBackend, type ProxyTransport } from '../proxy-backend.js';
+
+/** What a session on `preset` should see: members plus that preset's meta set. */
+function expectedSurface(preset: string): Set<string> {
+  const members = TOOL_PRESETS[preset];
+  const meta = preset === 'minimal' ? ALWAYS_ADVERTISED_META_TOOLS : UNGATED_META_TOOLS;
+  return new Set([...(members as string[]), ...meta]);
+}
 
 /** Every tool name the daemon would advertise — presets are subsets of this. */
 function allDaemonToolNames(): string[] {
@@ -128,12 +140,16 @@ describe('daemon proxy honours the session tool preset (TRA-250)', () => {
   for (const preset of ['minimal', 'standard', 'review', 'architecture'] as const) {
     it(`filters the proxied tools/list down to the "${preset}" preset`, async () => {
       const names = await proxiedToolNames({ tools: { preset } } as TraceMcpConfig);
-      const expected = new Set([...(TOOL_PRESETS[preset] as string[]), ...UNGATED_META_TOOLS]);
+      const expected = expectedSurface(preset);
       const unexpected = names.filter((n) => !expected.has(n));
+      const missing = [...expected].filter((n) => !names.includes(n));
       expect(
         unexpected,
         `Tools leaked past the "${preset}" preset: ${unexpected.join(', ')}`,
       ).toEqual([]);
+      expect(missing, `Tools missing from the "${preset}" surface: ${missing.join(', ')}`).toEqual(
+        [],
+      );
       expect(names.length).toBeLessThan(DAEMON_TOOLS.length);
     });
   }
@@ -146,9 +162,17 @@ describe('daemon proxy honours the session tool preset (TRA-250)', () => {
   it('applies the shipped default (minimal) when no preset is configured', async () => {
     // The default moved standard → minimal in TRA-402, once load_tools made
     // everything outside the preset one call away instead of gone for good.
+    // Ablation A1 deferred the eight on-demand meta-tools from that default.
     const names = await proxiedToolNames({} as TraceMcpConfig);
-    const expected = new Set([...(TOOL_PRESETS.minimal as string[]), ...UNGATED_META_TOOLS]);
+    const expected = expectedSurface('minimal');
     expect(names.filter((n) => !expected.has(n))).toEqual([]);
+    expect([...names].sort()).toEqual([...expected].sort());
+    for (const name of DEFERRED_META_TOOLS) {
+      expect(names, `${name} must be deferred from the default surface`).not.toContain(name);
+    }
+    for (const name of ALWAYS_ADVERTISED_META_TOOLS) {
+      expect(names, `${name} must stay advertised`).toContain(name);
+    }
     // The whole point of the issue: the default must not be the full surface.
     expect(names.length).toBeLessThan(DAEMON_TOOLS.length / 4);
     expect(names, 'the default surface must carry its own escape hatch').toContain('load_tools');
@@ -157,7 +181,7 @@ describe('daemon proxy honours the session tool preset (TRA-250)', () => {
   it('lets TRACE_MCP_PRESET override the config on the proxied path', async () => {
     process.env.TRACE_MCP_PRESET = 'minimal';
     const names = await proxiedToolNames({ tools: { preset: 'full' } } as TraceMcpConfig);
-    const expected = new Set([...(TOOL_PRESETS.minimal as string[]), ...UNGATED_META_TOOLS]);
+    const expected = expectedSurface('minimal');
     expect(names.filter((n) => !expected.has(n))).toEqual([]);
   });
 
@@ -371,6 +395,26 @@ describe('daemon proxy answers load_tools locally (TRA-402)', () => {
     const result = (await p.loadTools({})) as { deferred_tools: string[] };
     expect(result.deferred_tools).toContain('get_pagerank');
     expect(result.deferred_tools).not.toContain('search');
+    for (const name of DEFERRED_META_TOOLS) {
+      expect(result.deferred_tools, `${name} should be deferred on minimal`).toContain(name);
+    }
+  });
+
+  it('loads a meta-tool deferred by the default surface (ablation A1)', async () => {
+    const p = await startEscalatingProxy(minimalConfig);
+    const before = await p.listTools();
+    for (const name of DEFERRED_META_TOOLS) expect(before).not.toContain(name);
+    expect(before).toContain('batch');
+    expect(before).toContain('load_tools');
+
+    const result = (await p.loadTools({ tools: ['get_preset_info'] })) as {
+      loaded: string[];
+      tools: Array<{ name: string; input_schema?: unknown }>;
+    };
+    expect(result.loaded).toEqual(['get_preset_info']);
+    expect(result.tools[0]).toMatchObject({ name: 'get_preset_info' });
+    expect(result.tools[0].input_schema).toBeDefined();
+    expect(await p.listTools()).toContain('get_preset_info');
   });
 
   it('refuses to escalate a tools.exclude entry', async () => {

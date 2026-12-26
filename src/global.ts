@@ -859,8 +859,8 @@ export const DEFAULT_CONFIG_JSONC = `{
     // "include": [],                            // whitelist specific tools
     // "exclude": [],                            // blacklist specific tools
     // "descriptions": {},                       // override tool descriptions
-    "description_verbosity": "full",             // "full" | "minimal" | "none"
-    "instructions_verbosity": "full",            // "full" | "minimal" | "none"
+    "description_verbosity": "minimal",         // "minimal" (default) | "full" | "none"
+    "instructions_verbosity": "minimal",         // "minimal" (default) | "full" | "none"
     "agent_behavior": "off",                     // "strict" | "minimal" | "off" — behavior rules (anti-sycophancy, goal-driven, etc.). Max-tier init sets to "strict".
     "meta_fields": true                          // true | false | ["_hints", "_budget_warning", ...]
   },

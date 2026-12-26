@@ -2,7 +2,7 @@
 title: "codebase-memory-mcp Alternative: trace-mcp vs codebase-memory-mcp"
 description: "Both build a persistent code knowledge graph for AI agents. Head-to-head on language coverage, tool cost, framework awareness, refactoring and security."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/codebase-memory-mcp
 ---
 
@@ -33,7 +33,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 | Code-linked decision memory | ✓ decisions bound to symbol IDs, staleness-verified | partial (`manage_adr` markdown documents) |
 | Runtime trace ingestion | ✗ | ✓ `ingest_traces` |
 | Graph visualization | ✓ desktop app | ✓ 3D web UI |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 17 (~7K tok); profiles: 11 / 7 |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | 17 (~7K tok); profiles: 11 / 7 |
 | Supply-chain posture | OpenSSF Scorecard, CodeQL, Semgrep | SLSA L3, VirusTotal, OpenSSF Scorecard |
 | Published benchmark | ✓ [PR review context](/pr-context-benchmark.html), one task, losses published | ✓ preprint, 31 repos, not independently reproduced |
 | Written in | TypeScript | C |
@@ -42,7 +42,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 
 This is the peer where the honest list is longest, so here it is in full:
 
-- **Your advertised tool budget is extremely tight.** 17 tools at roughly 7K tokens of schema — or 7 with `--tool-profile=scout` — against trace-mcp's 19 tools at ~4.8K including server instructions on the shipped default path (down from ~50K; the preset-bypass bug is fixed and the default is now `minimal`). Their full default is no longer cheaper than ours, but `scout` still advertises fewer tools than any trace-mcp preset.
+- **Your advertised tool budget is extremely tight.** 17 tools at roughly 7K tokens of schema — or 7 with `--tool-profile=scout` — against trace-mcp's 11 tools at ~2.1K including server instructions on the shipped default path (down from ~50K and from ~4.8K before the December 26 slim pass; the preset-bypass bug is fixed and the default is now `minimal`). Their full default is no longer cheaper than ours, but `scout` still advertises fewer tools than any trace-mcp preset.
 - **You need a language we do not parse.** 165 grammars against {{ site.data.counts.languages }}. If your repo has one in the gap, none of trace-mcp's depth helps you.
 - **You want evidence across a broad workload.** Its authors published a benchmark preprint (arXiv 2603.27277: 83% answer quality against 92% for file exploration, ~10× fewer tokens, 2.1× fewer tool calls across 31 repositories). We have not reproduced it and it is not peer-reviewed. Ours — the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories we do not maintain — is the more auditable of the two — it ships the exact revisions, the losing cases and the command that re-runs it — but it measures one task, not general exploration, and theirs runs on real open-source repositories too. If breadth of workload is what you need evidence for, theirs is the wider claim.
 - **Supply-chain requirements are strict.** SLSA Level 3 provenance plus VirusTotal-scanned reproducible release candidates is a stronger posture than ours, and in a regulated environment that can be the whole decision.
@@ -69,7 +69,7 @@ The closest pair in this space. Both parse with tree-sitter into a persistent kn
 Only if your repository contains a language in the gap. trace-mcp's coverage targets the real-world long tail rather than a count; the depth goes into per-framework semantics instead.
 
 **Is codebase-memory-mcp cheaper in tokens?**
-Not on its default: ~7K of schema against our ~4.8K including server instructions on the shipped default path as of December 24, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; its `scout` profile (7 tools) is the smaller surface by count.
+Not on its default: ~7K of schema against our ~2.1K including server instructions on the shipped default path as of December 26, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; its `scout` profile (7 tools) is the smaller surface by count.
 
 **Does it have a published benchmark?**
 Yes — a self-published preprint (arXiv 2603.27277) across 31 repositories: 10× fewer tokens, 2.1× fewer calls, and 83% answer quality against 92% for file-by-file exploration. Not independently reproduced and not peer-reviewed. So does trace-mcp, narrower: the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories nobody here maintains, with the losing cases and the re-run command shipped. Theirs is the wider workload; ours is the more auditable.

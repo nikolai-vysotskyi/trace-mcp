@@ -16,8 +16,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TraceMcpConfig } from '../../config.js';
 import { TOOL_PRESETS } from '../../tools/project/presets.js';
 import {
+  ALWAYS_ADVERTISED_META_TOOLS,
   createToolFilter,
   DEFAULT_PRESET,
+  DEFERRED_META_TOOLS,
   resolveSessionPreset,
   UNGATED_META_TOOLS,
 } from '../tool-filter.js';
@@ -79,8 +81,21 @@ describe('unknown preset names fail toward the cheap surface (TRA-648)', () => {
     expect(allowed(OUTSIDE_DEFAULT)).toBe(true);
   });
 
-  it('keeps the meta tools ungated whichever way the fallback goes', () => {
+  it('keeps only the escalation meta-tools advertised under the minimal fallback (A1)', () => {
     const allowed = createToolFilter({ tools: { preset: 'desgin' } } as TraceMcpConfig);
-    for (const name of UNGATED_META_TOOLS) expect(allowed(name), name).toBe(true);
+    for (const name of ALWAYS_ADVERTISED_META_TOOLS) expect(allowed(name), name).toBe(true);
+    for (const name of DEFERRED_META_TOOLS) expect(allowed(name), name).toBe(false);
+    // `batch` and `load_tools` are the whole always-on meta set.
+    expect([...ALWAYS_ADVERTISED_META_TOOLS].sort()).toEqual(['batch', 'load_tools']);
+    expect([...DEFERRED_META_TOOLS]).toHaveLength(8);
+    expect([...DEFERRED_META_TOOLS].every((n) => UNGATED_META_TOOLS.has(n))).toBe(true);
+  });
+
+  it('keeps the opt-in presets advertising the full ungated meta set, except minimal', () => {
+    const standard = createToolFilter({ tools: { preset: 'standard' } } as TraceMcpConfig);
+    for (const name of UNGATED_META_TOOLS) expect(standard(name), name).toBe(true);
+    // A non-minimal preset that explicitly names a meta tool keeps it.
+    const perf = createToolFilter({ tools: { preset: 'perf' } } as TraceMcpConfig);
+    expect(perf('get_real_savings')).toBe(true);
   });
 });

@@ -2,7 +2,7 @@
 title: "CodeGraphContext Alternative: trace-mcp vs CodeGraphContext for AI agents"
 description: "CodeGraphContext drives 11 SCIP indexers into a graph database you choose. trace-mcp ships one embedded store, framework edges and a write path."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/codegraphcontext
 ---
 
@@ -30,7 +30,7 @@ Pick CodeGraphContext when reference precision on a mainstream language justifie
 | Storage | embedded SQLite + FTS5, no choice to make | 6 backends: FalkorDB Lite / Remote, KuzuDB, LadybugDB, Nornic DB, Neo4j |
 | Runs fully local, no API key | ✓ | ✓ (embedded backends) |
 | MCP tools defined | {{ site.data.counts.tools }} | 29 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **29** (~3.7K tok) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **29** (~3.7K tok) |
 | Trimming the surface | ✓ presets + `load_tools` allowlist | `disabledTools` denylist |
 | Raw graph query escape hatch | ✗ fixed tool set | ✓ `execute_cypher_query` |
 | Portable pre-indexed bundles | ✗ | ✓ `.cgc` snapshots, Hugging Face registry |
@@ -51,7 +51,7 @@ Verified on September 6, 2026 against CodeGraphContext's source at repository he
 - **Someone else has already indexed the dependency you care about.** `.cgc` bundles are downloadable graph snapshots from a public registry. Skipping an index entirely is a capability nobody else here offers.
 - **Your graph question is not one of the shipped tools.** `execute_cypher_query` hands you the database. Our tool set is fixed by design; theirs has a back door, if you write Cypher.
 - **Your data layer is part of the architecture question.** Their MySQL, Redis and Cassandra ingesters put schema structure in the same graph as the code. We model code only.
-- **You want the whole surface listed without opting in.** All 29 tools are advertised, for about 3.7K tokens of schema — cheaper than our ~4.8K default, though no longer by a wide margin.
+- **You want the whole surface listed without opting in.** All 29 tools are advertised, for about 3.7K tokens of schema — a larger schema bill than our 11-tool ~2.1K default, but listed with no preset or configuration.
 
 ## When to pick trace-mcp
 
@@ -66,7 +66,7 @@ Verified on September 6, 2026 against CodeGraphContext's source at repository he
 
 **Their reference resolution beats ours where SCIP is installed.** Eleven driven indexer families against our three is not a rounding difference, and compiler-grade symbol data is more accurate than any tree-sitter heuristic, ours included. We publish our own limits per language as a `resolution_tier` rather than claiming parity.
 
-**Their default tool surface is cheaper than ours, narrowly.** 29 tools for ~3.7K tokens of schema against our 19 for ~4.8K including the server-instructions block. Our surface is trimmable per role and theirs only per denylist, which is the argument in our favour — but on the number itself they still win.
+**Their default tool surface is larger than ours now, not cheaper.** 29 tools for ~3.7K tokens of schema against our 11 for ~2.1K including the server-instructions block — our default is about 1.8× cheaper. Our surface is trimmable per role and theirs only per denylist, which is the argument in our favour; on the number itself the default now favours us, though theirs is fully listed without opting into anything.
 
 **Bundles are a genuinely good idea we do not have.** Downloading a pre-built graph of a dependency instead of indexing it is the kind of thing that only looks obvious afterwards.
 
@@ -85,7 +85,7 @@ They buy reference precision with setup — eleven SCIP indexer families and a g
 One of six backends. FalkorDB Lite is the default on Unix with Python 3.12+, and the embedded options are a pip install rather than a server — but KuzuDB and LadybugDB default to a 4 GiB buffer pool, so it is a decision with consequences. trace-mcp's index is an embedded SQLite file.
 
 **Which one has the larger MCP tool surface?**
-They define 29 and advertise 29 (~3.7K tokens), trimmable through a `disabledTools` denylist. We advertise 19 (~4.8K including server instructions) and keep the other {{ site.data.counts.tools }}-minus-19 one `load_tools` call away. Cheaper default: theirs.
+They define 29 and advertise 29 (~3.7K tokens), trimmable through a `disabledTools` denylist. We advertise 11 (~2.1K including server instructions) and keep the other {{ site.data.counts.tools }}-minus-11 one `load_tools` call away. Cheaper default: ours (~2.1K vs ~3.7K).
 
 **Can CodeGraphContext refactor code or scan for vulnerabilities?**
 No. Source read at head on September 6, 2026: no rename/move/codemod, no taint analysis, no SARIF, no cross-session memory. It finds dead code and computes complexity, and reports both.

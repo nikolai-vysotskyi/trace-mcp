@@ -2,7 +2,7 @@
 title: "Graft Alternative: trace-mcp vs Graft for AI agents"
 description: "Graft builds a markdown cache with paid LLM APIs. trace-mcp indexes code locally with zero token bills, typed tools, 91 frameworks, and AST refactoring."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/graft
 ---
 
@@ -32,7 +32,7 @@ Pick Graft if you want human-readable markdown documentation files committed dir
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | 0 (generic syntax AST only) |
 | Framework-aware edges | ✓ route → handler, controller → template, ORM → table | ✗ (syntax AST only) |
 | MCP tools defined | {{ site.data.counts.tools }} tools (adaptive task presets) | 6 tools (`graft_find_code`, `graft_trace_calls`, etc.) |
-| Default advertised tools | **19** (~4.8K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
+| Default advertised tools | **11** (~2.1K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
 | Refactoring write tools | ✓ AST-native transforms (rename, extract, move, codemods) | ✗ (read-only context retrieval) |
 | Security analysis | ✓ OWASP Top-10 taint analysis, SARIF 2.1.0 | ✗ |
 | Session & decision memory | ✓ Symbol-bound decision knowledge graph with staleness checks | ✗ (file freshness check only) |
