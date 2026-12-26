@@ -1,6 +1,6 @@
 {
   "name": "trace-mcp",
-  "version": "3.48.1",
+  "version": "4.0.0",
   "mcpName": "io.github.nikolai-vysotskyi/trace-mcp",
   "description": "Framework-aware code intelligence MCP server — 91 framework integrations, 81 languages, 86.9% fewer input tokens to review a pull request, comprehension at parity",
   "type": "module",
