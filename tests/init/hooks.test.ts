@@ -247,13 +247,54 @@ describe('installGuardHook', () => {
       String(p) === recordPath ? record : existingSettings,
     );
 
-    installGuardHook({ global: true }); // advisory/default
+    installGuardHook({ global: true, enforce: 'advisory' }); // explicit non-strict tier
 
     const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
       String(c[0]).includes('settings.json'),
     );
     const settings = JSON.parse(String(writeCall![1]).trim());
     expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)']);
+  });
+
+  it('preserves owned strict rules on an automatic refresh (enforce undefined)', () => {
+    // init/upgrade/updater call installGuardHook without enforce: a refresh
+    // must not withdraw a backstop the user opted into with --strict.
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const recordPath = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-guard.permissions.json',
+    );
+    const ours = ['Read(**/*.ts)', 'Read(**/src/**)'];
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: { deny: ['Read(**/secrets/**)', ...ours] },
+    });
+    const record = JSON.stringify({ [settingsPath]: ours });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      return false;
+    });
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p) === recordPath ? record : existingSettings,
+    );
+
+    installGuardHook({ global: true }); // refresh: enforce undefined
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)', ...ours]);
+    // Ownership record untouched (no delete/unlink of the record file).
+    const unlinked = mockFs.unlinkSync.mock.calls.some((c) => String(c[0]) === recordPath);
+    expect(unlinked).toBe(false);
   });
 
   it('reports updated when hook already exists at dest', () => {

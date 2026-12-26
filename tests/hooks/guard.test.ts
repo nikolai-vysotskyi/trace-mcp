@@ -2305,8 +2305,11 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
       "grep -rn 'TODO' docs/",
       'find . -name "*.md"',
       'cat templates/page.yaml',
+      'cat templates/page.html',
       'cat public/robots.txt',
+      'grep -rn x public/robots.txt',
       'grep -rn TODO . --include="*.md"',
+      'rg -n TODO . -g "*.md"',
     ];
     for (const command of allowed) {
       const decision = forcing('Bash', { command });
@@ -2315,6 +2318,15 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     // Code behind a source dir with an extension is still denied.
     expect(forcing('Bash', { command: 'cat templates/page.blade.php' }).allowed).toBe(false);
     expect(forcing('Bash', { command: 'grep -rn foo templates' }).allowed).toBe(false);
+    // A non-code extension mentioned anywhere must not clear a scan that
+    // still targets code: source dir + README, or repo root with a negated glob.
+    expect(forcing('Bash', { command: 'grep -rn foo src/ README.md' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'grep -rn foo src README.md' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'rg -n foo . -g "!*.md"' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'rg -n foo . --glob "!*.html"' }).allowed).toBe(false);
+    expect(forcing('Bash', { command: 'grep -rn foo src/README.md src/app.ts' }).allowed).toBe(
+      false,
+    );
   });
 
   it('blocks Write/Edit of .trace-mcp guard state but allows normal edits', () => {

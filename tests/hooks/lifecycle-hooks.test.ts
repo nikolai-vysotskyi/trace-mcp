@@ -413,7 +413,7 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         expect(read('.edit-intent')).toBe('0');
       });
 
-      it('does not classify substrings or explain prompts as edits', () => {
+      it('does not classify substrings or explanation-leading prompts as edits', () => {
         for (const prompt of [
           'explain the dispatch table',
           'what does the address field store',
@@ -421,14 +421,28 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
           'explain how the update flow works',
           'explain how to fix the clamp bug',
           'объясни, как исправить баг',
+          'where is the parser defined',
+          'which file defines the guard',
+          'why does the guard deny this call',
+          'who calls resolvePreset',
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('0');
           expect(read('.pack-budget'), prompt).toBe('8000');
         }
-        // A real imperative with a word-boundary verb is still an edit.
+        // A real imperative with a word-boundary verb is still an edit, even
+        // when it contains relative words or a trailing "which"/"where".
+        for (const prompt of [
+          'fix the fixture setup',
+          'fix the bug where the parser crashes',
+          'add retry logic which handles timeouts',
+          'explain the root cause and fix the bug',
+          'исправь баг в парсере',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('1');
+        }
         submit('fix the fixture setup', sessionId);
-        expect(read('.edit-intent')).toBe('1');
         expect(read('.pack-budget')).toBe('4000');
       });
 

@@ -577,7 +577,13 @@ function installHook(
     global?: boolean;
     dryRun?: boolean;
     hookEnv?: Record<string, string>;
-    /** Merge the descriptor's host permissions backstop (explicit strict only). */
+    /**
+     * Host permissions backstop action:
+     *   true  — explicit strict install/upgrade: merge owned rules;
+     *   false — explicit non-strict tier: withdraw rules we previously added;
+     *   undefined — automatic refresh (init/update/updater): preserve both the
+     *   ownership record and the installed rules.
+     */
     installPermissions?: boolean;
   },
 ): InitStepResult {
@@ -623,7 +629,7 @@ function installHook(
     if (desc.permissionsDeny) {
       const record = readPermissionRecord(client);
       const ownedForPath = record[sPath] ?? [];
-      if (opts.installPermissions) {
+      if (opts.installPermissions === true) {
         // Explicit strict opt-in: merge only rules not already present, and
         // remember exactly which ones WE added so uninstall can remove those
         // without touching a user's pre-existing identical rule.
@@ -632,9 +638,11 @@ function installHook(
           record[sPath] = [...new Set([...ownedForPath, ...added])];
           writePermissionRecord(client, record);
         }
-      } else if (ownedForPath.length > 0) {
-        // Re-installing a non-strict tier withdraws a previously installed
-        // strict backstop, so the host layer follows the chosen mode again.
+      } else if (opts.installPermissions === false && ownedForPath.length > 0) {
+        // An EXPLICIT non-strict tier (e.g. `setup-hooks --enforce advisory`)
+        // withdraws a previously installed strict backstop. Automatic refresh
+        // paths leave installPermissions undefined and preserve both rules and
+        // ownership record.
         removeClaudePermissionDeny(settings, ownedForPath);
         delete record[sPath];
         writePermissionRecord(client, record);
@@ -712,13 +720,16 @@ export function installGuardHook(opts: {
       ? {} // advisory is the default — no env needed (omitting keeps settings.json clean)
       : { TRACE_MCP_ENFORCE: tier };
   // The host permissions backstop is opt-in strict ONLY: static denies cannot
-  // honour GUARD_MODE=coach/off or TRACE_MCP_ENFORCE=advisory/off, so a plain
-  // init/update (tier advisory, guard-mode default strict is hook-level) must
-  // not lock users out of the documented non-enforcing modes.
+  // honour GUARD_MODE=coach/off or TRACE_MCP_ENFORCE=advisory/off, so an
+  // automatic refresh (init/update/updater, enforce undefined) must neither
+  // add denies nor withdraw a user's existing strict backstop. Only an
+  // explicit tier changes the host layer: strict merges, advisory/off (an
+  // explicit non-strict choice, e.g. `setup-hooks --enforce advisory`)
+  // withdraws rules we added.
   return installHook(GUARD_HOOK, {
     ...opts,
     hookEnv,
-    installPermissions: tier === 'strict',
+    installPermissions: opts.enforce === undefined ? undefined : tier === 'strict',
   });
 }
 

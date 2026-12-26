@@ -139,9 +139,11 @@ The hook is the message-rich layer; Claude Code's own `permissions.deny` is the
 optional hard layer that survives hook failure. Because static host denies
 ignore `GUARD_MODE=coach/off`, `TRACE_MCP_ENFORCE=advisory/off` and
 `TRACE_MCP_GUARD_OFF=1`, they are installed only on an explicit strict tier:
-`trace-mcp setup-hooks --strict` (or `--enforce strict`). A plain
-`trace-mcp init` / update (advisory tier) and the updater do not merge them, and
-re-installing a non-strict tier withdraws rules a previous strict install added.
+`trace-mcp setup-hooks --strict` (or `--enforce strict`). Automatic refresh
+paths (`trace-mcp init`, `trace-mcp upgrade`, the post-update hook refresh) pass
+no tier and preserve both the rules and the ownership record. An explicit
+non-strict tier (`setup-hooks --enforce advisory|off`) withdraws rules a
+previous strict install added.
 
 The strict backstop is 56 rules, merged next to the guard hook:
 

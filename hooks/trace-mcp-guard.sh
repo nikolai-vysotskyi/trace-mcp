@@ -1918,10 +1918,6 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # grep -rn db config/, grep -rn TODO docs/).
   SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|database|templates|migrations|bootstrap|public|traits|entities|domain|infra)([/ ]|$)'
   SAFE_ROOT_RE='(^|[ ])(/tmp|/var|/private|/usr|/etc|~/|\$HOME)'
-  # Non-code file extensions: when a shell read targets only these (e.g.
-  # `cat templates/page.yaml`, `grep -rn x public/robots.txt`) a source-dir
-  # token or repo-root scan does not make it code exploration.
-  NONCODE_EXT_RE='\.(md|markdown|json|jsonc|yaml|yml|toml|ini|cfg|txt|csv|tsv|xml|svg|lock|log|rst)([^A-Za-z0-9]|$)'
 
   # Command-position match: `ls`/`find` at the start of a simple command (after
   # separators, env assignments, `command`, or `xargs`) — not `echo ls src/`.
@@ -1965,12 +1961,43 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # repo root. `--exclude-dir` options were stripped above, so they cannot
   # whitelist the command.
   SHELL_READ_CMD_RE='(^|[|;&(`])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(command[[:space:]]+)?(grep|rg|find|cat|head|tail|less|more|awk|sed|bat|view|subl|code)([[:space:]]|$)|xargs[[:space:]]+(grep|rg|find|cat|head|tail|less|more|awk|sed|bat)([[:space:]]|$)'
+
+  # Non-code operands: a command may target ONLY non-code files (e.g.
+  # `cat templates/page.yaml`, `cat templates/page.html`), but a non-code
+  # extension mentioned anywhere must not clear a scan that still targets
+  # code (`grep -rn foo src/ README.md`, `rg -n foo . -g "!*.md"`). Check the
+  # path operands themselves; any source-dir operand must be a non-code file,
+  # and a repo-root scan needs a positive non-code include/glob. Uses the same
+  # NONCODE ext set as the Read branch (NONCODE_GLOB_RE).
+  NONCODE_TARGETS_ONLY=0
+  if printf '%s' "$CLASSIFY_CMD" | grep -qiE "$NONCODE_GLOB_RE"; then
+    NONCODE_TARGETS_ONLY=1
+    while IFS= read -r _tok; do
+      [[ -n "$_tok" ]] || continue
+      _tok="${_tok#\"}"
+      _tok="${_tok%\"}"
+      _tok="${_tok#\'}"
+      _tok="${_tok%\'}"
+      if printf '%s' "$_tok" | grep -qE "$SOURCE_DIR_RE" \
+         && ! printf '%s' "$_tok" | grep -qiE "$NONCODE_GLOB_RE"; then
+        NONCODE_TARGETS_ONLY=0
+        break
+      fi
+    done < <(printf '%s' "$CLASSIFY_CMD" | tr '[:blank:]' '\n')
+    if (( NONCODE_TARGETS_ONLY == 1 )) && (( REPO_ROOT_SCAN == 1 )); then
+      NONCODE_GLOB_ARG_RE="(^|[[:space:]])(--include|-g|--glob)(=|[[:space:]]+)[\"']?[^\"'![:space:]]*${NONCODE_GLOB_RE}"
+      if ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$NONCODE_GLOB_ARG_RE"; then
+        NONCODE_TARGETS_ONLY=0
+      fi
+    fi
+  fi
+
   if printf '%s' "$CLASSIFY_CMD" | grep -qE "$SHELL_READ_CMD_RE" \
      && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$EXCLUDE_DIR_CMD_RE" \
      && ! printf '%s' "$CLASSIFY_CMD" | grep -qE "$SAFE_ROOT_RE" \
      && { printf '%s' "$CLASSIFY_CMD" | grep -qiE "$CODE_EXT_ANYWHERE_RE" \
           || { { printf '%s' "$CLASSIFY_CMD" | grep -qE "$SOURCE_DIR_RE" || (( REPO_ROOT_SCAN == 1 )); } \
-               && ! printf '%s' "$CLASSIFY_CMD" | grep -qiE "$NONCODE_EXT_RE"; }; }; then
+               && (( NONCODE_TARGETS_ONLY == 0 )); }; }; then
     bash_fallback_if_unavailable
     nav_hit
     backoff_hit "bash-code-shell"

@@ -84,21 +84,30 @@ fi
 # (a small edit gets a 4000-token pack; comprehension and test/feature work get
 # 8000) — the PreToolUse guard rewrites get_task_context(mode:"pack") to it.
 # English verbs require word boundaries (a bare substring match classified
-# "dispatch" as patch, "address" as add, "fixture" as fix) and a question /
-# explanation prompt ("explain how the update flow works") is never an edit.
+# "dispatch" as patch, "address" as add, "fixture" as fix). An explanation /
+# question intent only counts when it is the LEADING intent (anchored at the
+# start): "where is X defined" / "explain the flow" are answers, while
+# "fix the bug where the parser crashes" and "add retry logic which handles
+# timeouts" are edits. A bare where/which/who/why anywhere no longer suppresses
+# an edit verb. "explain the root cause and fix the bug" is still an edit via
+# the explicit follow-up clause.
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
   "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
 
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
-UPS_EXPLAIN_RE='(^|[^[:alnum:]_])(explain|explains|describe|summari[sz]e|what does|what is|what are|how does|how do|how is|why|where|which|who)([^[:alnum:]_]|$)|(объясн|расскаж|опиши|поясни|что делает|как работает|как устроен|почему)'
+UPS_EXPLAIN_LEAD_RE='^[[:space:]]*(please[[:space:]]+)?(explain|explains|describe|summari[sz]e|what|how|why|where|which|who|is|are|does|do|tell me|show me|can you (explain|tell|show)|could you (explain|tell|show))([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?(объясн|расскаж|опиши|поясни|что([[:space:]]|$)|как([[:space:]]|$)|почему|где([[:space:]]|$)|какой|какие|кто)'
+UPS_EDIT_AFTER_EXPLAIN_RE='(^|[[:space:]])(and|then|,)[[:space:]]+(please[[:space:]]+)?(fix|add|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)([^[:alnum:]_]|$)|(^|[[:space:]])(и|потом|затем)[[:space:]]+(исправ|добав|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш)'
 UPS_EDIT_VERB_EN='(^|[^[:alnum:]_])(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|create|creates|modify|modifies|change|changes|refactor|refactors|rename|renames|remove|removes|delete|deletes|patch|patches|introduce|introduces|wire|wires|extend|extends|support|supports)([^[:alnum:]_]|$)'
 UPS_EDIT_VERB_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш)'
 
 UPS_EDIT_INTENT=0
-if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE" \
-   && ! printf '%s' "$PROMPT" | grep -qiE "$UPS_EXPLAIN_RE"; then
-  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_EN" \
-     || printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RU"; then
+if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
+  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EXPLAIN_LEAD_RE"; then
+    if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_AFTER_EXPLAIN_RE"; then
+      UPS_EDIT_INTENT=1
+    fi
+  elif printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_EN" \
+    || printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RU"; then
     UPS_EDIT_INTENT=1
   fi
 fi
