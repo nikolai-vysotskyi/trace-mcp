@@ -41,6 +41,8 @@ describe('check_quality_gates — behavioural contract', () => {
     expect(report._warnings).toBeDefined();
     expect(report._warnings?.length).toBeGreaterThan(0);
     expect(report._warnings?.[0]).toMatch(/quality_gates|configured/i);
+    // The advisory must tell the caller how to get a real answer next time.
+    expect(report._warnings?.[0]).toContain('use_default_gates');
   });
 
   it('a satisfied complexity rule yields a pass gate with name/status/value/threshold', () => {

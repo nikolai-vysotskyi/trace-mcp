@@ -58,6 +58,8 @@ export interface SecurityScanResult {
    * `includeLowConfidence: true` to get them in `findings` instead.
    */
   suppressed_low_confidence: number;
+  /** Advisory notes (e.g. `scope:"changed"` matched no git-changed files). */
+  _warnings?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1639,6 +1641,25 @@ function resolveRules(ruleNames: RuleName[]): SecurityRule[] {
   return result;
 }
 
+/**
+ * Normalize caller-supplied rule names. `batch` dispatches handlers without
+ * running the tool's zod schema, so `rules` can arrive undefined, a string, or
+ * contain unknown names. Returns only the valid names (empty when nothing
+ * usable was supplied); `scanSecurity` defaults an omitted list to `["all"]`
+ * and keeps rejecting an explicit empty/invalid list (no `undefined.includes`
+ * TypeError any more).
+ */
+export function normalizeSecurityRules(input: unknown): RuleName[] {
+  const raw = Array.isArray(input) ? input : typeof input === 'string' ? input.split(/[,\s]+/) : [];
+  const valid: RuleName[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const name = item.trim() as RuleName;
+    if (name === 'all' || RULE_BY_KEY.has(name)) valid.push(name);
+  }
+  return valid;
+}
+
 function severityRank(s: Severity): number {
   return s === 'critical' ? 4 : s === 'high' ? 3 : s === 'medium' ? 2 : 1;
 }
@@ -1653,13 +1674,19 @@ export function scanSecurity(
   projectRoot: string,
   opts: {
     scope?: string;
-    rules: RuleName[];
+    rules?: RuleName[];
     severityThreshold?: Severity;
     /** Report findings whose confidence is "low" (default: false). */
     includeLowConfidence?: boolean;
+    /** Restrict the scan to these exact project-relative file paths. */
+    filePaths?: string[];
   },
 ): TraceMcpResult<SecurityScanResult> {
-  const activeRules = resolveRules(opts.rules);
+  // `rules` omitted → full scan; an explicit empty/invalid list is a caller
+  // error (existing contract). batch bypasses zod, so normalize here.
+  const activeRules = resolveRules(
+    opts.rules === undefined ? ['all'] : normalizeSecurityRules(opts.rules),
+  );
   if (activeRules.length === 0) {
     return err(validationError('No valid rules specified'));
   }
@@ -1678,6 +1705,25 @@ export function scanSecurity(
         .prepare("SELECT path, language FROM files WHERE status = 'ok' OR status IS NULL")
         .all() as { path: string; language: string }[]);
 
+  // Optional exact-file restriction (path/file/files arguments, or the empty
+  // list from a `scope:"changed"` scan with no git changes). Normalize
+  // separators + `./` so `app\x.php`, `./app/x.php` and `app/x.php` agree.
+  // An EXPLICIT empty array means "restrict to no files" — it must scan
+  // nothing rather than silently fall back to the whole project; only an
+  // omitted `filePaths` lifts the restriction.
+  const onlyFiles =
+    opts.filePaths !== undefined
+      ? new Set(
+          opts.filePaths.map((p) =>
+            path
+              .relative(projectRoot, path.isAbsolute(p) ? p : path.resolve(projectRoot, p))
+              .split(path.sep)
+              .join('/')
+              .replace(/^\.\//, ''),
+          ),
+        )
+      : null;
+
   const findings: SecurityFinding[] = [];
   let scanned = 0;
 
@@ -1686,6 +1732,7 @@ export function scanSecurity(
     const batch = files.slice(i, i + BATCH_SIZE);
 
     for (const file of batch) {
+      if (onlyFiles && !onlyFiles.has(file.path)) continue;
       // Skip test files
       if (/\.(?:test|spec)\.|__tests__|\/tests?\//i.test(file.path)) continue;
 

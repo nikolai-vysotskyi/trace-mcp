@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { optionalNonEmptyString } from './_zod-helpers.js';
@@ -16,7 +19,12 @@ import {
 } from '../quality/antipatterns.js';
 import { type SmellCategory, type SmellPriority, scanCodeSmells } from '../quality/code-smells.js';
 import { antipatternFindingsToSarif, securityFindingsToSarif } from '../quality/sarif.js';
-import { type RuleName, type Severity, scanSecurity } from '../quality/security-scan.js';
+import {
+  type RuleName,
+  type Severity,
+  normalizeSecurityRules,
+  scanSecurity,
+} from '../quality/security-scan.js';
 import {
   type TaintSinkKind,
   type TaintSourceKind,
@@ -27,6 +35,27 @@ import { getDeadCodeReachability, getDeadCodeV2 } from '../refactoring/dead-code
 import { checkRenameSafe } from '../refactoring/rename-check.js';
 import { GIT_CHURN_METHODOLOGY } from '../shared/confidence.js';
 import { buildNegativeEvidence } from '../shared/evidence.js';
+
+/** Changed + untracked files relative to projectRoot (for `scope: "changed"`). */
+function gitChangedFiles(root: string): string[] {
+  const run = (args: string[]) =>
+    execFileSync('git', ['-C', root, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    });
+  try {
+    const diff = run(['diff', '--name-only', '--relative', 'HEAD']);
+    const untracked = run(['ls-files', '--others', '--exclude-standard']);
+    return [
+      ...new Set(
+        [...diff.split('\n'), ...untracked.split('\n')].map((s) => s.trim()).filter(Boolean),
+      ),
+    ];
+  } catch {
+    return [];
+  }
+}
 
 export function registerGitTools(server: McpServer, ctx: ServerContext): void {
   const { store, projectRoot, registry, guardPath, j, jh } = ctx;
@@ -206,9 +235,11 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'scan_security',
-    'Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence }.',
+    'Scan project files for OWASP Top-10 vulnerabilities (SQLi, XSS, command injection, path traversal, hardcoded secrets, insecure crypto, open redirects, SSRF — reported with CWE IDs). Skips test files. Low-confidence findings are held back by default and counted in suppressed_low_confidence — pass include_low_confidence to see them. `rules` defaults to all rules; `scope` is a directory or "changed" for git-changed files (none changed → nothing scanned + `_warnings`, never a whole-project scan); batch callers may also pass file/path/files/paths to limit the scan. For data-flow analysis use taint_analysis. Read-only. Returns JSON: { findings: [{ rule, severity, cwe, file, line, message }], total, summary, suppressed_low_confidence, _warnings? }.',
     {
-      scope: optionalNonEmptyString(512).describe('Directory to scan (default: whole project)'),
+      scope: optionalNonEmptyString(512).describe(
+        'Directory to scan (default: whole project) or "changed"',
+      ),
       rules: z
         .array(
           z.enum([
@@ -223,8 +254,8 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
             'all',
           ]),
         )
-        .min(1)
-        .describe('Rules to apply (use ["all"] for full scan)'),
+        .optional()
+        .describe('Rules to apply (default: ["all"] for full scan)'),
       severity_threshold: z
         .enum(['critical', 'high', 'medium', 'low'])
         .optional()
@@ -242,16 +273,120 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
           '"json" (default, native finding shape) or "sarif" (2.1.0 log) for GitHub/GitLab/Azure code-scanning ingestion.',
         ),
     },
-    async ({ scope, rules, severity_threshold, include_low_confidence, output_format }) => {
+    async (rawArgs) => {
+      // batch dispatches handlers without running the zod schema, so callers
+      // (the model) can pass legacy/alias shapes: `{path}`, `{file_path,
+      // scope:"changed"}`, `{file, files, scope:"file"}`. Normalize all of them
+      // before touching the scanner — missing `rules` used to crash in
+      // resolveRules (`undefined.includes`).
+      const args = rawArgs as {
+        scope?: string;
+        path?: string;
+        file_path?: string;
+        file?: string;
+        files?: string[] | string;
+        paths?: string[] | string;
+        rules?: unknown;
+        severity_threshold?: string;
+        include_low_confidence?: boolean;
+        output_format?: 'json' | 'sarif';
+      };
+      const scopeKeywords = new Set(['project', 'all', 'file', 'files', 'changed']);
+      const looksLikeFile = (p: string) => /[^/\\]+\.[A-Za-z0-9]+$/.test(p) || p.includes('.env');
+      // The extension heuristic misreads a directory whose name contains a dot
+      // (`src/v1.2`, `packages/app.v2`) as a file. Let the filesystem settle it
+      // whenever the path exists: true = directory, false = existing
+      // non-directory, undefined = missing path (fall back to the heuristic
+      // for file aliases, and to the documented directory meaning for scope).
+      const isExistingDir = (p: string): boolean | undefined => {
+        try {
+          const abs = path.isAbsolute(p) ? p : path.resolve(projectRoot, p);
+          return fs.statSync(abs).isDirectory();
+        } catch {
+          return undefined;
+        }
+      };
+      // batch bypasses zod: an array iterates, a bare string is ONE entry (not
+      // its characters — spreading `files: "src/a.ts"` produced ["s","r","c",…]),
+      // and anything else (number, object, null) is ignored instead of throwing
+      // a TypeError from the spread.
+      const asList = (v: unknown): unknown[] =>
+        Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
+      const explicitFiles: string[] = [];
+      let scope: string | undefined;
+      const classify = (p: unknown) => {
+        if (typeof p !== 'string' || !p.trim()) return;
+        const v = p.trim();
+        if (scopeKeywords.has(v.toLowerCase())) return;
+        const dir = isExistingDir(v);
+        // Existing directory → scope; existing non-directory or a file-looking
+        // missing path → explicit file; anything else → scope.
+        if (dir === true) {
+          if (!scope) scope = v;
+        } else if (dir === false || looksLikeFile(v)) {
+          explicitFiles.push(v);
+        } else if (!scope) {
+          scope = v;
+        }
+      };
+      classify(args.path);
+      classify(args.file_path);
+      classify(args.file);
+      for (const p of [...asList(args.files), ...asList(args.paths)]) {
+        if (typeof p === 'string' && p.trim() && !scopeKeywords.has(p.trim().toLowerCase())) {
+          explicitFiles.push(p.trim());
+        }
+      }
+      const rawScope = typeof args.scope === 'string' ? args.scope.trim().toLowerCase() : '';
+      // `scope:"changed"` with zero git-changed files (clean worktree, or git
+      // unavailable / no HEAD) must scan NOTHING and say so — dropping the
+      // restriction here turned it into a whole-project scan whose findings
+      // the agent would attribute to its change.
+      let changedScopeNoFiles = false;
+      if (rawScope === 'changed') {
+        // Explicit file/path aliases take precedence over the git change set:
+        // they scan exactly the named files (whether or not they are changed),
+        // consistent with explicit files bypassing a directory scope. Only
+        // fall back to the git-changed files when the caller named none.
+        if (explicitFiles.length === 0) {
+          const changed = gitChangedFiles(projectRoot);
+          explicitFiles.push(...changed);
+          changedScopeNoFiles = changed.length === 0;
+        }
+      } else if (rawScope && !scopeKeywords.has(rawScope)) {
+        const scopeArg = args.scope!.trim();
+        // `scope` is documented as a directory; only an existing non-directory
+        // is scanned as a single file. A dotted directory (`src/v1.2`) stays a
+        // scope instead of becoming an exact-file filter that matches nothing.
+        if (isExistingDir(scopeArg) === false) explicitFiles.push(scopeArg);
+        else scope = scope ?? scopeArg;
+      }
+      // Explicit files bypass any directory prefix.
+      if (explicitFiles.length > 0) scope = undefined;
       if (scope) {
         const blocked = guardPath(scope);
         if (blocked) return blocked;
       }
+      const severity =
+        args.severity_threshold === 'critical' ||
+        args.severity_threshold === 'high' ||
+        args.severity_threshold === 'medium' ||
+        args.severity_threshold === 'low'
+          ? (args.severity_threshold as Severity)
+          : undefined;
+      // Default only when rules was omitted; an explicit empty/invalid list
+      // still returns the documented validation error.
+      const rules = args.rules == null ? undefined : normalizeSecurityRules(args.rules);
+      // An explicit empty `filePaths` restricts the scan to zero files (see
+      // scanSecurity); pass it when `scope:"changed"` matched nothing so the
+      // scan cannot widen back to the whole tree.
+      const restrictToExplicit = explicitFiles.length > 0 || changedScopeNoFiles;
       const result = scanSecurity(store, projectRoot, {
         scope,
-        rules: rules as RuleName[],
-        severityThreshold: severity_threshold as Severity | undefined,
-        includeLowConfidence: include_low_confidence,
+        rules: rules as RuleName[] | undefined,
+        severityThreshold: severity,
+        includeLowConfidence: args.include_low_confidence === true,
+        ...(restrictToExplicit ? { filePaths: explicitFiles } : {}),
       });
       if (result.isErr()) {
         return {
@@ -259,7 +394,13 @@ export function registerGitTools(server: McpServer, ctx: ServerContext): void {
           isError: true,
         };
       }
-      if (output_format === 'sarif') {
+      if (changedScopeNoFiles && explicitFiles.length === 0) {
+        result.value._warnings = [
+          ...(result.value._warnings ?? []),
+          'scope:"changed" matched no git-changed files (clean worktree, or git unavailable / no HEAD); nothing was scanned. Use scope:"project" or pass files/paths to scan the tree.',
+        ];
+      }
+      if (args.output_format === 'sarif') {
         return { content: [{ type: 'text', text: j(securityFindingsToSarif(result.value)) }] };
       }
       return { content: [{ type: 'text', text: j(result.value) }] };

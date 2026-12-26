@@ -104,6 +104,12 @@ export const CLAUDE_USER_MCP_PATH = path.join(os.homedir(), '.claude.json');
 /** Codex CLI per-user config (TOML). */
 export const CODEX_HOME = path.join(os.homedir(), '.codex');
 
+/** Codex CLI home resolved per call: `$CODEX_HOME` override, else `~/.codex`. */
+export function codexHome(): string {
+  const env = process.env.CODEX_HOME?.trim();
+  return env && env.length > 0 ? env : CODEX_HOME;
+}
+
 /** Cursor IDE per-user MCP config. */
 export const CURSOR_HOME = path.join(os.homedir(), '.cursor');
 

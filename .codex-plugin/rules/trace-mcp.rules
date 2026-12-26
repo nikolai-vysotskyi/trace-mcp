@@ -1,0 +1,15 @@
+# trace-mcp Codex execpolicy backstop (host-level, independent of hook trust).
+#
+# Install to $CODEX_HOME/rules/trace-mcp.rules (trace-mcp init --mcp-client codex
+# writes it), or copy to <project>/.codex/rules/ in a trusted project.
+# Check: codex execpolicy check -r trace-mcp.rules cat src/app.ts
+#
+# Execpolicy matches command tokens, not file extensions: `cat README.md` is
+# rejected too. Shell stays available for builds, tests, git status/commit and
+# other commands; code exploration goes through trace-mcp tools.
+prefix_rule(pattern=["cat"], decision="forbidden", justification="Use trace-mcp get_outline/get_symbol instead of cat")
+prefix_rule(pattern=["head"], decision="forbidden", justification="Use trace-mcp get_outline/get_symbol instead of head")
+prefix_rule(pattern=["tail"], decision="forbidden", justification="Use trace-mcp get_outline/get_symbol instead of tail")
+prefix_rule(pattern=["sed"], decision="forbidden", justification="Use trace-mcp get_symbol/get_outline instead of sed")
+prefix_rule(pattern=[["grep", "rg", "ag"]], decision="forbidden", justification="Use trace-mcp search/get_task_context instead of grep/rg")
+prefix_rule(pattern=["find"], decision="forbidden", justification="Use trace-mcp search/get_project_map instead of find")
