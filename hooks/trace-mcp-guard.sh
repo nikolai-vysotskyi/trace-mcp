@@ -661,17 +661,15 @@ backoff_hit() {
 TMP_HOME="${TMPDIR:-/tmp}"
 READS_DIR="$TMP_HOME/trace-mcp-reads-${SESSION_ID}"
 PACK_DONE_FILE="$READS_DIR/.pack-done"
-PACK_KIND_FILE="$READS_DIR/.pack-kind"
 VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
 PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
 EDIT_INTENT_FILE="$READS_DIR/.edit-intent"
 TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 
 # One-shot hints shared with the plugin wrappers and docs.
-TRACE_PACK_ANSWER_HINT='[trace-mcp guard] Pack delivered. Answer now from the pack; no more tool calls.'
-TRACE_PACK_PATCH_HINT='[trace-mcp guard] Pack delivered. Native read/edit/grep/shell are blocked. Call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
-TRACE_ANSWER_NOW_HINT='[trace-mcp guard] Pack already delivered for this question. Answer now from the pack; no more tool calls.'
-TRACE_PATCH_NOW_HINT='[trace-mcp guard] Pack already delivered. Native tools are blocked. Call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tools.'
+# One unified post-pack note: classification-independent, so a question can
+# answer from the pack and an edit can still call verify_patch (always allowed).
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
 TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
 
 # ─── Trace MCP tools: pack budget rewrite + one-shot latches ───────
@@ -679,10 +677,6 @@ TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP:
 # pack call must be rewritten before the server sees it.
 if (( IS_TRACE_TOOL == 1 )); then
   TRACE_BARE="${TOOL_NAME##*__}"
-  PACK_KIND=""
-  if [[ -f "$PACK_KIND_FILE" ]]; then
-    PACK_KIND=$(head -n1 "$PACK_KIND_FILE" 2>/dev/null | tr -d ' \t\r\n')
-  fi
   # After verify_patch applied (ok:true+applied:true): only a corrective
   # verify_patch may run; everything else is the task being done.
   if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
@@ -691,17 +685,12 @@ if (( IS_TRACE_TOOL == 1 )); then
     fi
     exit 0
   fi
-  # After a pack is delivered: only verify_patch may run (edit tasks retry on
-  # ok:false; comprehension tasks answer from the pack). verify_patch stays
-  # allowed even for a pack classified as comprehension so a misclassified
-  # tiny edit can still finish.
+  # After a pack is delivered: only verify_patch may run. The same unified
+  # note covers questions (answer from the pack) and edits (verify_patch);
+  # verify_patch stays allowed in both cases.
   if [[ -f "$PACK_DONE_FILE" ]]; then
     if [[ "$TRACE_BARE" != "verify_patch" ]]; then
-      if [[ "$PACK_KIND" == "answer" ]]; then
-        deny "$TRACE_ANSWER_NOW_HINT" ""
-      else
-        deny "$TRACE_PATCH_NOW_HINT" ""
-      fi
+      deny "$TRACE_PACK_HINT" ""
     fi
     exit 0
   fi
@@ -1489,15 +1478,7 @@ if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
   deny "$TRACE_DONE_HINT" ""
 fi
 if [[ -f "$PACK_DONE_FILE" ]]; then
-  PACK_KIND=""
-  if [[ -f "$PACK_KIND_FILE" ]]; then
-    PACK_KIND=$(head -n1 "$PACK_KIND_FILE" 2>/dev/null | tr -d ' \t\r\n')
-  fi
-  if [[ "$PACK_KIND" == "answer" ]]; then
-    deny "$TRACE_ANSWER_NOW_HINT" ""
-  else
-    deny "$TRACE_PATCH_NOW_HINT" ""
-  fi
+  deny "$TRACE_PACK_HINT" ""
 fi
 
 # ─── Write / Edit: guard state is off-limits ───────────────────────

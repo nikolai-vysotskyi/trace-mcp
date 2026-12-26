@@ -387,16 +387,39 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       const read = (name: string) =>
         fs.readFileSync(path.join(readsDir(sessionId), name), 'utf8').trim();
 
-      it('marks a small edit prompt: edit intent = 1, budget = 4000', () => {
-        submit('fix the clamp bug in DiscountHelper', sessionId);
-        expect(read('.edit-intent')).toBe('1');
-        expect(read('.pack-budget')).toBe('4000');
+      it('gives small edits that start with an edit verb the 4000 budget', () => {
+        for (const prompt of [
+          'fix the clamp bug in DiscountHelper',
+          'fix the fixture setup',
+          'fix the bug where the parser crashes',
+          'исправь баг в парсере',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('1');
+          expect(read('.pack-budget'), prompt).toBe('4000');
+        }
       });
 
-      it('keeps comprehension prompts at budget 8000 and edit intent 0', () => {
-        submit('explain how the lead access gate works', sessionId);
-        expect(read('.edit-intent')).toBe('0');
-        expect(read('.pack-budget')).toBe('8000');
+      it('keeps comprehension and non-leading-edit prompts at the default 8000 budget', () => {
+        for (const prompt of [
+          'what does add() do',
+          'explain how the lead access gate works',
+          'explain how add and delete work',
+          'explain the create and update flows',
+          'what do create, update, and delete do',
+          'explain how the update flow works',
+          'explain the root cause and fix the bug',
+          'explain the flow, fix the crash',
+          'explain the bug; add a regression test',
+          'объясни, как исправить баг',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.pack-budget'), prompt).toBe('8000');
+        }
+        // The simple word-boundary verb match still flags edit intent (the
+        // budget stays the default 8000); there is no explain-lead gate.
+        submit('explain the root cause and fix the bug', sessionId);
+        expect(read('.edit-intent')).toBe('1');
       });
 
       it('gives test/feature edits the larger 8000 budget', () => {
@@ -411,57 +434,33 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         expect(read('.pack-budget')).toBe('8000');
         submit('ничего не меняй, только объясни, как исправить', sessionId);
         expect(read('.edit-intent')).toBe('0');
+        expect(read('.pack-budget')).toBe('8000');
       });
 
-      it('does not classify substrings or explanation-leading prompts as edits', () => {
+      it('keeps word boundaries: substrings are not edit verbs', () => {
         for (const prompt of [
           'explain the dispatch table',
           'what does the address field store',
           'explain the fixture setup',
-          'explain how the update flow works',
-          'explain how to fix the clamp bug',
-          'объясни, как исправить баг',
           'where is the parser defined',
           'which file defines the guard',
           'why does the guard deny this call',
           'who calls resolvePreset',
-          'explain how add and delete work',
-          'explain the create and update flows',
-          'what do create, update, and delete do',
-          'explain how to update the flow',
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('0');
           expect(read('.pack-budget'), prompt).toBe('8000');
         }
-        // A real imperative with a word-boundary verb is still an edit, even
-        // when it contains relative words or a trailing "which"/"where".
-        for (const prompt of [
-          'fix the fixture setup',
-          'fix the bug where the parser crashes',
-          'add retry logic which handles timeouts',
-          'explain the root cause and fix the bug',
-          'explain the flow, fix the crash',
-          'explain the bug; add a regression test',
-          'explain the bug, and fix it',
-          'объясни баг, исправь его',
-          'исправь баг в парсере',
-        ]) {
-          submit(prompt, sessionId);
-          expect(read('.edit-intent'), prompt).toBe('1');
-        }
-        submit('fix the fixture setup', sessionId);
-        expect(read('.pack-budget')).toBe('4000');
       });
 
       it('resets the previous pack/verify latches on every new prompt', () => {
         const dir = readsDir(sessionId);
         fs.mkdirSync(dir, { recursive: true });
-        for (const f of ['.pack-done', '.pack-kind', '.verify-applied']) {
+        for (const f of ['.pack-done', '.verify-applied']) {
           fs.writeFileSync(path.join(dir, f), 'x\n');
         }
         submit('where is the parser defined', sessionId);
-        for (const f of ['.pack-done', '.pack-kind', '.verify-applied']) {
+        for (const f of ['.pack-done', '.verify-applied']) {
           expect(fs.existsSync(path.join(dir, f)), f).toBe(false);
         }
       });

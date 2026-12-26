@@ -12,9 +12,11 @@ the one-shot task-pack hooks for Claude Code.
 - **Forcing guard + one-shot pack flow** — the shared trace-mcp guard blocks
   native code exploration (`Read`/`Bash`) from the FIRST call, pins fresh
   projects to `strict`, and after `get_task_context(mode:"pack")` stops the
-  model (answer from the pack, or call `verify_patch` for edits). After
-  `verify_patch` applies, it stops again. `UserPromptSubmit` classifies edit
-  intent and sets the pack budget (4000 small edits / 8000 otherwise).
+  model with one unified note (answer from the pack, or call `verify_patch`
+  for edits — `verify_patch` always stays open). After `verify_patch` applies,
+  it stops again. `UserPromptSubmit` sets a soft pack budget (4000 only when
+  the prompt clearly starts as a small edit / 8000 otherwise); edit intent
+  never gates tools.
 - **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
   carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
   merges into Claude settings: code-extension and source-dir `Read` denies and

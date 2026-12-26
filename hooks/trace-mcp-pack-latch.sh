@@ -6,12 +6,10 @@
 # guard can stop the loop:
 #
 #   1. get_task_context(mode: "pack") returned a pack (JSON carries a 16-hex
-#      `packId` and a `mode`: edit/create/understand). Record `.pack-done` and
-#      the pack kind from that authoritative `mode` (edit/create → `edit`,
-#      understand → `answer`), falling back to the prompt `.edit-intent` only
-#      when the payload carries no mode. The guard then blocks every
-#      non-verify_patch tool call until verify passes (or the next user prompt
-#      resets the latch).
+#      `packId`). Record `.pack-done`. There is no pack-kind classification:
+#      the guard then blocks every non-verify_patch tool call with one unified
+#      note (answer from the pack, or call verify_patch for code changes) until
+#      verify passes or the next user prompt resets the latch.
 #   2. verify_patch returned ok:true AND applied:true. Record `.verify-applied`;
 #      the guard then blocks everything except a corrective verify_patch.
 #
@@ -83,32 +81,11 @@ case "$BARE" in
       ' 2>/dev/null || true)
     fi
     if [[ "$PACK_ID" =~ ^[0-9a-fA-F]{8,}$ ]]; then
-      # The pack's own `mode` is authoritative: edit/create → the model must
-      # write via verify_patch; understand → answer from the pack. Fall back
-      # to the prompt heuristic only when the payload carries no mode.
-      PACK_MODE=""
-      if [[ -n "$PAYLOAD" ]]; then
-        PACK_MODE=$(printf '%s' "$PAYLOAD" | jq -r '(.mode // "") | if type == "string" then . else "" end' 2>/dev/null || true)
-      fi
-      case "$PACK_MODE" in
-        edit|create) KIND="edit" ;;
-        understand) KIND="answer" ;;
-        *)
-          KIND="answer"
-          if [[ -f "$READS_DIR/.edit-intent" ]]; then
-            _ei=$(head -n1 "$READS_DIR/.edit-intent" 2>/dev/null | tr -d ' \t\r\n')
-            [[ "$_ei" == "1" ]] && KIND="edit"
-          fi
-          ;;
-      esac
-      printf '%s\n' "$KIND" > "$READS_DIR/.pack-kind" 2>/dev/null || true
       : > "$READS_DIR/.pack-done" 2>/dev/null || true
-      rm -f "$READS_DIR/.verify-applied" 2>/dev/null || true
-      if [[ "$KIND" == "edit" ]]; then
-        emit_context '[trace-mcp] Pack delivered. Call verify_patch({pack_id, patch, apply_on_pass:true}) with the patch now; native read/edit is blocked.'
-      else
-        emit_context '[trace-mcp] Pack delivered. Answer now from the pack; no more tool calls.'
-      fi
+      rm -f "$READS_DIR/.pack-kind" "$READS_DIR/.verify-applied" 2>/dev/null || true
+      # One unified note: question → answer from the pack; code changes →
+      # verify_patch (always allowed by the guard). No classification.
+      emit_context '[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
     fi
     ;;
   verify_patch)

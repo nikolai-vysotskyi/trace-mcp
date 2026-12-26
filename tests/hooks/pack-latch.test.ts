@@ -51,76 +51,39 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     expect(fs.existsSync(readsDir)).toBe(false);
   });
 
-  it('records a delivered pack as edit when the prompt edit-intent is 1', () => {
+  it('records a delivered pack with one unified classification-independent note', () => {
     fs.mkdirSync(readsDir, { recursive: true });
+    // Leftover prompt classification must not influence anything.
     fs.writeFileSync(path.join(readsDir, '.edit-intent'), '1\n');
+    // A stale kind from an older build is cleared.
+    fs.writeFileSync(path.join(readsDir, '.pack-kind'), 'answer\n');
 
-    const res = run(packPayload());
-    expect(res.status).toBe(0);
-    expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(true);
-    expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim()).toBe('edit');
-    expect(res.stdout).toContain('verify_patch');
-  });
-
-  it('records a delivered pack as answer for comprehension prompts', () => {
-    const res = run(packPayload());
-    expect(res.status).toBe(0);
-    expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim()).toBe('answer');
-    expect(res.stdout).toMatch(/Answer now/i);
-  });
-
-  it('trusts the pack mode over the prompt heuristic', () => {
-    fs.mkdirSync(readsDir, { recursive: true });
-    // Prompt heuristic wrongly says edit, pack says understand → answer latch.
-    fs.writeFileSync(path.join(readsDir, '.edit-intent'), '1\n');
-    const understand = run({
-      session_id: sessionId,
-      tool_name: 'mcp__plugin_trace-mcp_trace__get_task_context',
-      tool_input: { task: 'explain the flow', mode: 'pack' },
-      tool_response: {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              packId: '0123456789abcdef',
-              mode: 'understand',
-              files: [],
-              checks: [],
-            }),
-          },
-        ],
-      },
-    });
-    expect(understand.status).toBe(0);
-    expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim()).toBe('answer');
-    expect(understand.stdout).toMatch(/Answer now/i);
-    expect(understand.stdout).not.toContain('verify_patch');
-
-    // Prompt heuristic says answer, pack says edit/create → edit latch.
-    for (const mode of ['edit', 'create']) {
-      fs.rmSync(path.join(readsDir, '.pack-kind'), { force: true });
-      fs.writeFileSync(path.join(readsDir, '.edit-intent'), '0\n');
-      const res = run({
-        session_id: sessionId,
-        tool_name: 'mcp__plugin_trace-mcp_trace__get_task_context',
-        tool_input: { task: 'do the work', mode: 'pack' },
-        tool_response: {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                packId: '0123456789abcdef',
-                mode,
-                files: [],
-                checks: [],
-              }),
-            },
-          ],
-        },
-      });
-      expect(res.status).toBe(0);
-      expect(fs.readFileSync(path.join(readsDir, '.pack-kind'), 'utf8').trim(), mode).toBe('edit');
-      expect(res.stdout).toContain('verify_patch');
+    for (const mode of [undefined, 'understand', 'edit', 'create']) {
+      fs.rmSync(path.join(readsDir, '.pack-done'), { force: true });
+      const payload = packPayload();
+      if (mode) {
+        const body = {
+          packId: '0123456789abcdef',
+          mode,
+          files: [],
+          checks: [],
+        };
+        payload.tool_response = {
+          content: [{ type: 'text', text: JSON.stringify(body) }],
+        };
+      }
+      const res = run(payload);
+      expect(res.status, String(mode)).toBe(0);
+      expect(fs.existsSync(path.join(readsDir, '.pack-done')), String(mode)).toBe(true);
+      expect(fs.existsSync(path.join(readsDir, '.pack-kind')), String(mode)).toBe(false);
+      // One note covers both outcomes and keeps verify_patch available.
+      expect(res.stdout, String(mode)).toContain(
+        'If the task is a question, answer now from the pack',
+      );
+      expect(res.stdout, String(mode)).toContain(
+        'verify_patch({pack_id, patch, apply_on_pass:true})',
+      );
+      expect(res.stdout, String(mode)).toContain('no other tool calls');
     }
   });
 

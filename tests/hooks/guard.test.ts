@@ -2375,37 +2375,43 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(decision.updatedInput).toBeUndefined();
   });
 
-  it('after a delivered pack: blocks native tools and non-verify trace tools', () => {
+  it('after a delivered pack uses one unified classification-independent note', () => {
+    // No .pack-kind is written any more; a stale one from an older build must
+    // not change the message. A question ("explain how add and delete work",
+    // "explain the create and update flows") and an edit both get the same
+    // note: answer from the pack OR call verify_patch, which stays allowed.
     fs.mkdirSync(readsDir(), { recursive: true });
     fs.writeFileSync(path.join(readsDir(), '.pack-done'), '');
     fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'answer\n');
 
+    const unified = (decision: { reason?: string }) => {
+      expect(decision.reason ?? '').toContain(
+        'If the task is a question, answer now from the pack with no further tool calls.',
+      );
+      expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
+      expect(decision.reason ?? '').toContain('no other tool calls');
+    };
+
     const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
     expect(read.allowed).toBe(false);
-    expect(read.reason ?? '').toMatch(/Answer now/i);
-
-    const search = forcing('mcp__trace__search', { query: 'demo' });
-    expect(search.allowed).toBe(false);
-    expect(search.reason ?? '').toMatch(/Answer now/i);
-
-    // verify_patch stays open so a misclassified tiny edit can still finish.
-    expect(
-      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
-    ).toBe(true);
-  });
-
-  it('after a delivered edit pack: blocks native tools and points at verify_patch', () => {
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '');
-    fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'edit\n');
+    unified(read);
 
     const bash = forcing('Bash', { command: 'npm test' });
     expect(bash.allowed).toBe(false);
-    expect(bash.reason ?? '').toMatch(/verify_patch/);
+    unified(bash);
+
+    const search = forcing('mcp__trace__search', { query: 'demo' });
+    expect(search.allowed).toBe(false);
+    unified(search);
 
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);
-    expect(other.reason ?? '').toMatch(/verify_patch/);
+    unified(other);
+
+    // verify_patch stays open in both cases (question or edit).
+    expect(
+      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
+    ).toBe(true);
   });
 
   it('after an applied verify_patch: only a corrective verify_patch may run', () => {
