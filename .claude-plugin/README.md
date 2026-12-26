@@ -167,9 +167,14 @@ Code inherits (for example your shell profile or Claude Code settings `env`).
 
 Hook commands use `bash`. Claude Code runs hook commands with Git Bash when it
 is installed; without Git Bash, use `trace-mcp init`, which installs native
-`.cmd`/PowerShell hooks from `hooks/*.cmd` and `hooks/*.ps1`. The shared hook
-contract tests cover the POSIX scripts on macOS/Linux and the `.cmd` hooks on
-Windows CI.
+`.cmd`/PowerShell hooks from `hooks/*.cmd` and `hooks/*.ps1`. The Windows
+`.cmd` guard, UserPromptSubmit and pack-latch hooks implement the forcing
+defaults and one-shot flow (guard-mode resolution, nav default 1, pack budget
+rewrite, post-pack/post-verify latches, prompt latch reset +
+edit-intent/pack-budget); the `--exclude-dir` Bash classifier,
+heartbeat/consultation-marker fallback and worktree handling remain POSIX-only.
+The shared hook contract tests cover the POSIX scripts on macOS/Linux and the
+`.cmd` hooks on Windows CI.
 
 ## Measured context cost and benefit
 

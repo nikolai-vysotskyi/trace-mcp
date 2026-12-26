@@ -300,8 +300,18 @@ not loaded as plugin project context (instructions ship via hooks), and an
 icon is optional listing metadata. Neither affects hook loading or tool
 availability. On Windows, hook commands use `bash`; Claude Code uses Git Bash
 when available, otherwise use `trace-mcp init`, which installs the native
-`.cmd`/PowerShell hooks. The shared hook contract is covered by POSIX tests on
-macOS/Linux and Windows `.cmd` tests on Windows CI.
+`.cmd`/PowerShell hooks (`hooks/trace-mcp-guard.cmd`,
+`hooks/trace-mcp-user-prompt-submit.cmd`, `hooks/trace-mcp-pack-latch.cmd`,
+and the lifecycle hooks). The Windows `.cmd` hooks implement the forcing
+defaults and one-shot flow: `.trace-mcp/guard-mode` resolution (strict default,
+coach 7-day expiry, off), `TRACE_MCP_GUARD_NAV_MIN` default 1, the pack budget
+rewrite, the post-pack/post-verify latches, Write/Edit guard-state protection,
+and the UserPromptSubmit latch reset + `.edit-intent`/`.pack-budget` write.
+They do not yet have full POSIX parity: the `--exclude-dir`-aware Bash
+classifier, the heartbeat/consultation-marker fallback, linked-worktree
+handling, and the PowerShell worktree/stall checks remain POSIX-only. The
+shared hook contract is covered by POSIX tests on macOS/Linux and Windows
+`.cmd` tests on Windows CI.
 
 Troubleshooting forcing: run `claude --debug-file /tmp/claude-hooks.log` to see
 hook decisions. A model that suddenly sees bare `Permission to use Bash…` /
