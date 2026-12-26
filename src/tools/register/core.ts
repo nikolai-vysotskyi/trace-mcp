@@ -823,7 +823,7 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
 
   server.tool(
     'register_edit',
-    'Notify trace-mcp that files were edited: reindexes them and invalidates search caches. Call after Edit/Write/apply_patch; `file_path` (aliases `file`, `files`; batch also `path`/`filePath`/`edits`). `_duplication_warnings` flags possible duplicate logic once per file. Mutates the index; idempotent.',
+    'Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Call after Edit/Write/apply_patch; `file_path` (aliases `file`, `files`; batch also `path`/`filePath`/`edits`). `_duplication_warnings` flags possible duplicate logic once per file. Mutates the index; idempotent.',
     {
       // Keep the advertised schema lean (total serialized schema budget);
       // `collectRegisterEditPaths` still accepts path/filePath/edits, trims
