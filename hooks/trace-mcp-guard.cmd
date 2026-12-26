@@ -120,6 +120,12 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v=(Get
 if defined READ_OFFSET goto :allow
 if defined READ_LIMIT  goto :allow
 
+REM Extension of the target file, compared directly below. The quoted
+REM `echo "%FILE_PATH%" | findstr "\.ts$"` never matched: the closing quote
+REM defeated the $ anchor, so every code Read fell through to allow.
+set "FILE_EXT="
+for %%E in ("%FILE_PATH%") do set "FILE_EXT=%%~xE"
+
 REM Block .env files (example/template variants are exempt - placeholders only)
 call :is_env_example "%FILE_PATH%"
 if "%ENV_EXAMPLE%"=="0" (
@@ -132,15 +138,15 @@ if "%ENV_EXAMPLE%"=="0" (
 )
 
 REM Allow non-code, non-.md files (json, yaml, etc.) unconditionally.
-echo "%FILE_PATH%" | findstr /i /r "\.json$ \.jsonc$ \.yaml$ \.yml$ \.toml$ \.ini$ \.cfg$ \.txt$ \.html$ \.xml$ \.csv$ \.svg$ \.lock$ \.log$ \.sh$ \.bash$ \.zsh$ \.fish$ \.ps1$ \.bat$ \.cmd$" >nul 2>&1
-if %errorlevel%==0 goto :allow
+set "NON_CODE_EXT="
+for %%E in (.json .jsonc .yaml .yml .toml .ini .cfg .txt .html .xml .csv .svg .lock .log .sh .bash .zsh .fish .ps1 .bat .cmd) do if /i "!FILE_EXT!"=="%%E" set "NON_CODE_EXT=1"
+if defined NON_CODE_EXT goto :allow
 
 REM .md special-case: allow, but watch for "Second Brain" doc-tour patterns
 REM (per-feature .md docs co-located with code under src/, packages/, etc.).
 REM The helper either exits silently (clean allow) or writes a full
 REM PreToolUse JSON with additionalContext (hint, still allowed).
-echo "%FILE_PATH%" | findstr /i /r "\.md$" >nul 2>&1
-if %errorlevel%==0 (
+if /i "!FILE_EXT!"==".md" (
     set "TMG_FILE=%FILE_PATH%"
     set "TMG_SESSION=%SESSION_ID%"
     set "TMG_ROOT=%CD%"
@@ -155,8 +161,9 @@ echo "%FILE_PATH%" | findstr /i /r "node_modules\\ vendor\\ dist\\ build\\ \.git
 if %errorlevel%==0 goto :allow
 
 REM Block code file reads - redirect to trace-mcp
-echo "%FILE_PATH%" | findstr /i /r "\.ts$ \.tsx$ \.mts$ \.cts$ \.js$ \.jsx$ \.mjs$ \.cjs$ \.py$ \.pyi$ \.go$ \.rs$ \.java$ \.kt$ \.kts$ \.rb$ \.php$ \.cs$ \.cpp$ \.c$ \.h$ \.hpp$ \.swift$ \.scala$ \.vue$ \.svelte$ \.astro$" >nul 2>&1
-if not %errorlevel%==0 goto :allow
+set "CODE_EXT="
+for %%E in (.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .pyi .go .rs .java .kt .kts .rb .php .cs .cpp .c .h .hpp .swift .scala .vue .svelte .astro) do if /i "!FILE_EXT!"=="%%E" set "CODE_EXT=1"
+if not defined CODE_EXT goto :allow
 
 REM Delegate repeat-read dedup + consultation marker + deny-marker cycle to PowerShell helper.
 REM The helper lives next to this .cmd and is installed by trace-mcp init/upgrade.

@@ -340,6 +340,20 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(fs.existsSync(path.join(modeDir, 'install-date'))).toBe(false);
   });
 
+  // The extension lists used to be `echo "%FILE_PATH%" | findstr "\.ts$"`:
+  // the closing quote defeated the $ anchor, so code Reads were never matched
+  // and always fell through to allow.
+  it('classifies Read targets by extension: code denied, config and md allowed', {
+    retry: WIN_RETRY,
+  }, () => {
+    fs.writeFileSync(path.join(projectDir, 'package.json'), '{}\n');
+    fs.writeFileSync(path.join(projectDir, 'README.md'), '# demo\n');
+
+    expect(decide('Read', { file_path: path.join(projectDir, 'package.json') }).allowed).toBe(true);
+    expect(decide('Read', { file_path: path.join(projectDir, 'README.md') }).allowed).toBe(true);
+    expect(decide('Read', { file_path: codeFile('deep.ts') }).allowed).toBe(false);
+  });
+
   it('blocks Write/Edit of .trace-mcp guard state but allows normal edits', {
     retry: WIN_RETRY,
   }, () => {
