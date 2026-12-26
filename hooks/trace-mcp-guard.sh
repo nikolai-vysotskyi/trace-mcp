@@ -1505,9 +1505,13 @@ if [[ -f "$PACK_DONE_FILE" ]]; then
       if pack_recovery; then
         _gt=$(printf '%s' "$INPUT" | jq -r '.tool_input.path // empty' 2>/dev/null)
         if [[ -d "${_gt:-.}" ]]; then
-          printf '%s' "$INPUT" | jq -c '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
+          # Never let an un-narrowed search through: no rewrite, no pass.
+          [[ ! -L "$_gt" ]] || deny "$TRACE_PACK_HINT" ""
+          _rw=$(printf '%s' "$INPUT" | jq -c '{hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
             (.tool_input // {}) + {glob:"*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,pyi,go,rs,java,kt,kts,rb,php,cs,cpp,c,h,hpp,swift,scala,vue,svelte,astro}"}
-            | del(.type))}}'
+            | del(.type))}}' 2>/dev/null)
+          [[ -n "$_rw" ]] || deny "$TRACE_PACK_HINT" ""
+          printf '%s\n' "$_rw"
         fi
         exit 0
       fi ;;
