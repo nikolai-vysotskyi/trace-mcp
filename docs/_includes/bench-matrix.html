@@ -11,20 +11,14 @@
 <div class="bench-matrix">
 <h3>Claude and Codex, with and without trace-mcp (26 Dec 2026)</h3>
 <p><strong>Without</strong> is the stock Claude Code or Codex agent. <strong>With</strong> is <code>trace-mcp oneshot</code>: one task pack, one model call, one verified patch. It is not the plugin running inside the agent, which on our private-app edit showed no total-token saving. Both arms use the same model at its default effort (Codex: medium). Models are reached through a local bridge to <code>claude -p</code> / <code>codex exec</code>.</p>
-<h4>Nokia 3310 from scratch</h4>
+<h4 id="nokia-model-results">Nokia 3310 from scratch</h4>
 <table><thead><tr><th>Model</th><th>Arm</th><th>Total tokens</th><th>Cost</th><th>Time</th><th>Result</th><th>Runs</th></tr></thead><tbody>
-<tr class="bm-without"><td>Claude Haiku 5.5</td><td>without</td><td>978k</td><td>$0.062</td><td>360s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>67k <b>&minus;93%</b></td><td>$0.033</td><td>254s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-without"><td>Claude Sonnet 5.6</td><td>without</td><td>422k</td><td>$0.43</td><td>436s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>24k <b>&minus;94%</b></td><td>$0.24</td><td>134s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-without"><td>Claude Opus 5.6</td><td>without</td><td>525k</td><td>$1.89</td><td>766s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>37k <b>&minus;93%</b></td><td>$0.87</td><td>394s</td><td>loads, no JS errors</td><td>2</td></tr>
-<tr class="bm-without"><td>Codex GPT-6 Luna</td><td>without</td><td>79k</td><td>&mdash;</td><td>88s</td><td>loads, no JS errors</td><td>1</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>18k <b>&minus;78%</b></td><td>&mdash;</td><td>85s</td><td>loads, no JS errors</td><td>1</td></tr>
-<tr class="bm-without"><td>Codex GPT-6.2 Sol</td><td>without</td><td>257k</td><td>&mdash;</td><td>263s</td><td>loads, no JS errors</td><td>1</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>23k <b>&minus;91%</b></td><td>&mdash;</td><td>168s</td><td>loads, no JS errors</td><td>1</td></tr>
-<tr class="bm-without"><td>Codex GPT-6.3 Astra</td><td>without</td><td>395k</td><td>&mdash;</td><td>314s</td><td>loads, no JS errors</td><td>1</td></tr>
-<tr class="bm-with"><td></td><td>with</td><td>22k <b>&minus;95%</b></td><td>&mdash;</td><td>176s</td><td>loads, no JS errors</td><td>1</td></tr></tbody></table>
+{% for entry in site.data.nokia_model_pairs %}
+{% assign model = entry[1] %}
+<tr class="bm-without"><td>{{ model.name }}</td><td>without</td><td>{{ model.arms.without.tokens }}</td><td>{{ model.arms.without.cost | default: "&mdash;" }}</td><td>{{ model.arms.without.time }}</td><td>loads, no JS errors</td><td>{{ model.runs }}</td></tr>
+<tr class="bm-with"><td></td><td>with</td><td>{{ model.arms.with.tokens }} <b>&minus;{{ model.saving }}</b></td><td>{{ model.arms.with.cost | default: "&mdash;" }}</td><td>{{ model.arms.with.time }}</td><td>loads, no JS errors</td><td>{{ model.runs }}</td></tr>
+{% endfor %}
+</tbody></table>
 <h4>Edit in a private existing app</h4>
 <table><thead><tr><th>Model</th><th>Arm</th><th>Total tokens</th><th>Cost</th><th>Time</th><th>Result</th><th>Runs</th></tr></thead><tbody>
 <tr class="bm-without"><td>Claude Haiku 5.5</td><td>without</td><td>368k</td><td>$0.013</td><td>75s</td><td>2/2 pass</td><td>2</td></tr>
@@ -40,10 +34,14 @@
 <tr class="bm-without"><td>Codex GPT-6.3 Astra</td><td>without</td><td>161k</td><td>&mdash;</td><td>53s</td><td>1/1 pass</td><td>1</td></tr>
 <tr class="bm-with"><td></td><td>with</td><td>25k <b>&minus;84%</b></td><td>&mdash;</td><td>37s</td><td>1/1 pass</td><td>1</td></tr></tbody></table>
 <p>Small samples (Claude n=2, Codex n=1; Sonnet private-app baseline n=6). Total tokens include cache reads, which are billed cheaper, so compare cost too. Codex runs on a subscription, so no dollar figure. In the Codex Sol private-app run the bridge made one internal tool call, which inflates its WITH number. Codex Luna failed the private-app edit with trace-mcp (ambiguous edit, three attempts). Checks: syntax check and static task checks for the private app; Nokia apps were only loaded in headless Chrome and checked for JavaScript errors, not played through.</p>
-<figure><figcaption>Claude Haiku 5.5</figcaption><div><a href="/demos/nokia/haiku-without-trace-mcp/"><img src="/images/bench-haiku-without.webp" alt="Nokia 3310 built by Claude Haiku 5.5 without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/haiku-with-trace-mcp/"><img src="/images/bench-haiku-with.webp" alt="Nokia 3310 built by Claude Haiku 5.5 with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
-<figure><figcaption>Claude Sonnet 5.6</figcaption><div><a href="/demos/nokia/sonnet-without-trace-mcp/"><img src="/images/bench-sonnet-without.webp" alt="Nokia 3310 built by Claude Sonnet 5.6 without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/sonnet-with-trace-mcp/"><img src="/images/bench-sonnet-with.webp" alt="Nokia 3310 built by Claude Sonnet 5.6 with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
-<figure><figcaption>Claude Opus 5.6</figcaption><div><a href="/demos/nokia/opus-without-trace-mcp/"><img src="/images/bench-opus-without.webp" alt="Nokia 3310 built by Claude Opus 5.6 without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/opus-with-trace-mcp/"><img src="/images/bench-opus-with.webp" alt="Nokia 3310 built by Claude Opus 5.6 with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
-<figure><figcaption>Codex GPT-6 Luna</figcaption><div><a href="/demos/nokia/luna-without-trace-mcp/"><img src="/images/bench-luna-without.webp" alt="Nokia 3310 built by Codex GPT-6 Luna without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/luna-with-trace-mcp/"><img src="/images/bench-luna-with.webp" alt="Nokia 3310 built by Codex GPT-6 Luna with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
-<figure><figcaption>Codex GPT-6.2 Sol</figcaption><div><a href="/demos/nokia/sol-without-trace-mcp/"><img src="/images/bench-sol-without.webp" alt="Nokia 3310 built by Codex GPT-6.2 Sol without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/sol-with-trace-mcp/"><img src="/images/bench-sol-with.webp" alt="Nokia 3310 built by Codex GPT-6.2 Sol with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
-<figure><figcaption>Codex GPT-6.3 Astra</figcaption><div><a href="/demos/nokia/astra-without-trace-mcp/"><img src="/images/bench-astra-without.webp" alt="Nokia 3310 built by Codex GPT-6.3 Astra without trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITHOUT trace-mcp &rarr;</span></a><a href="/demos/nokia/astra-with-trace-mcp/"><img src="/images/bench-astra-with.webp" alt="Nokia 3310 built by Codex GPT-6.3 Astra with trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>WITH trace-mcp &rarr;</span></a></div></figure>
+{% assign arms = "without,with" | split: "," %}
+{% for entry in site.data.nokia_model_pairs %}
+{% assign model = entry[1] %}
+<figure><figcaption>{{ model.name }}</figcaption><div>
+{% for arm in arms %}
+{% assign demo = model.arms[arm] %}
+<a href="{{ demo.href }}"><img src="{{ demo.image }}" alt="Nokia 3310 built by {{ model.name }} {{ arm }} trace-mcp" width="960" height="720" loading="lazy" decoding="async"><span>{{ arm | upcase }} trace-mcp &rarr;</span></a>
+{% endfor %}
+</div></figure>
+{% endfor %}
 </div>
