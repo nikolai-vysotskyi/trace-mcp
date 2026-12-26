@@ -48,11 +48,10 @@ prefix_rule(pattern=["find"], decision="forbidden", justification="Use trace-mcp
 export const CODEX_AGENTS_BLOCK = `<!-- trace:start -->
 ## trace-mcp routing (Codex, enforced)
 
-- Code exploration uses trace-mcp tools only: \`search\`, \`get_outline\`, \`get_symbol\`, \`find_usages\`, \`get_task_context\`, \`batch\`. Shell \`cat\`, \`head\`, \`tail\`, \`sed\`, \`grep\`, \`rg\` and \`find\` on source files are rejected by Codex execpolicy and the PreToolUse guard; native \`apply_patch\` on source files is rejected too.
-- Shell remains for builds, tests, git status/commit, and non-code files (\`.md\`, \`.json\`, \`.yaml\`, config). Use \`apply_patch\` only for non-code edits.
-- FIRST call: \`get_task_context({task, mode: "pack", token_budget: 4000})\` for a small single-file edit, else \`token_budget: 8000\`. Do not batch \`get_project_map\`/\`get_outline\`/\`search\` first — the pack covers the files.
-- After the pack: edit task → ONE \`verify_patch({pack_id, patch: {files | edits}, apply_on_pass: true})\`; comprehension question → answer from the pack. \`ok: true\` → STOP with a 2-line summary and no more tool calls.
-- The \`minimal\` preset is enough; do not call \`load_tools\` unless a needed tool is genuinely absent. Never read \`.env\` directly — use \`get_env_vars\`. After a native non-code edit, call \`register_edit\`.
+- Use trace-mcp for code: \`get_project_map({ summary_only: true })\`, \`get_task_context\`, \`get_outline\` before reading, \`get_symbol\`, \`search\`, \`batch\` for 2+ independent calls. Shell \`cat\`/\`head\`/\`tail\`/\`sed\`/\`grep\`/\`rg\`/\`find\` on source and \`apply_patch\` on code are blocked by execpolicy and the PreToolUse guard; shell stays for builds, tests, git, and non-code files (\`.md\`, \`.json\`, \`.yaml\`, config), \`apply_patch\` for non-code edits.
+- Relationship questions ("who calls X", "what breaks if Y"): \`find_usages\`, \`get_call_graph\`, \`get_change_impact\` from the first call.
+- FIRST call for a task: \`get_task_context({ task, mode: "pack", token_budget: 4000 })\` for a small single-file edit, else \`8000\`; don't batch map/outline/search first. After the pack: edit → ONE \`verify_patch({ pack_id, patch: { files | edits }, apply_on_pass: true })\`; question → answer from the pack; \`ok: true\` → STOP.
+- Default \`minimal\` preset: 11 tools, ~2.3K tokens. Don't switch to \`full\` or call \`load_tools\` unless a needed tool is missing. Never read \`.env\` — use \`get_env_vars\`.
 <!-- trace:end -->`;
 
 export interface CodexHookInfo {
