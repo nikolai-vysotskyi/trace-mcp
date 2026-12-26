@@ -437,6 +437,7 @@ program
       getProject,
       resolveDbPath,
       scheduleBackgroundUpdate,
+      startServeGcPolicy,
     } = await import('./cli/serve-runtime.js');
 
     if (opts.preset) {
@@ -582,6 +583,13 @@ program
       { projectRoot, indexRoot, idleTimeoutMs, daemonStabilityMs },
       'Starting trace-mcp stdio session...',
     );
+
+    // P2 resource profile: keep the long-lived stdio process's V8 heap from
+    // inflating on repeated heavy responses (pack calls measured +100 MB over
+    // 30 calls under default GC pacing). Safe when GC is unavailable —
+    // tryCollectGarbage() degrades to a no-op. Tunable via TRACE_MCP_SERVE_GC_MB.
+    const serveGc = startServeGcPolicy();
+    process.once('exit', () => serveGc.stop());
 
     // Soft GC in stdio session: run once asynchronously after startup so we don't
     // delay handshake, but keep .config.json and orphan tmp files clean even when
@@ -749,6 +757,7 @@ program
       sqliteUtcToIso,
       startDaemonLogRotation,
       startHeapGuard,
+      startServeGcPolicy,
       startVitalsLog,
       stripRedactedSettingsSecrets,
       stripRedundantSchemaKeyword,
@@ -4324,6 +4333,8 @@ program
     // TRA-2056: heap-pressure guard timer — stopped here so shutdown never
     // re-triggers a restart mid-drain.
     let stopHeapGuard: (() => void) | null = null;
+    // P2 resource profile: opportunistic GC policy for the long-lived daemon.
+    let stopServeGc: (() => void) | null = null;
     const httpConnections = trackHttpConnections(httpServer);
     let memoryScheduler: MemorySchedulerType | null = null;
     let memorySchedulerInitPromise: Promise<void> | null = null;
@@ -4517,6 +4528,12 @@ program
         /* best-effort */
       }
       stopHeapGuard = null;
+      try {
+        stopServeGc?.();
+      } catch {
+        /* best-effort */
+      }
+      stopServeGc = null;
       try {
         stopActivityWatchdog?.();
       } catch {
@@ -4854,6 +4871,11 @@ program
           },
         });
       }
+      // P2 resource profile: reclaim transient V8 garbage after heavy pack
+      // responses and when heapUsed crosses the soft threshold. Degrades to a
+      // no-op when GC is unavailable; tunable via TRACE_MCP_SERVE_GC_MB.
+      const serveGc = startServeGcPolicy();
+      stopServeGc = () => serveGc.stop();
       // Track activity: wrap the client/session/SSE mutation points in-place via
       // a ticker that re-evaluates on every /health check (cheap, idempotent).
       // Plus explicit hook below on key mutations.

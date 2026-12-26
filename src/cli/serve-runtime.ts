@@ -14,3 +14,4 @@ export { attachFileLogging, logger } from '../logger.js';
 export { findProjectRoot, resolveServeRoots } from '../project-root.js';
 export { getProject, resolveDbPath } from '../registry.js';
 export { scheduleBackgroundUpdate } from '../updater.js';
+export { startServeGcPolicy } from '../daemon/gc-policy.js';

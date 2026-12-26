@@ -1265,6 +1265,12 @@ RSS is still reported alongside footprint in vitals logs and
 before each guard sample, empty allocator pages are returned to the OS
 (`malloc_zone_pressure_relief` on macOS, `malloc_trim` on Linux).
 
+The legacy TypeScript `serve`/`serve-http` processes also run an opportunistic
+V8 GC policy for repeated heavy tool calls: after a large tool response (for
+example a `get_task_context` pack) and when `heapUsed` crosses a soft threshold
+(default 256 MB). It is safe when V8 GC is unavailable and is tuned with
+`TRACE_MCP_SERVE_GC_MB` (MB; `0` disables) or `TRACE_MCP_SERVE_GC=0`.
+
 ---
 
 ## Hermes Agent sessions
@@ -1309,6 +1315,8 @@ With `enabled: "auto"` the provider is registered at boot; discovery returns an 
 | `TRACE_MCP_PRUNE_MISSING_PROJECTS` | Override `prune_missing_projects` (default `true`); `0`/`false`/`off` keeps registered projects whose folder no longer exists. |
 | `TRACE_MCP_HEAP_WARN_MB` / `TRACE_MCP_HEAP_RESTART_MB` | Override the heap guard's warn/restart thresholds (default 75 % / 87 % of `heap_limit_mb`). |
 | `TRACE_MCP_HEAP_GUARD` | Set to `0` to disable the daemon heap guard. |
+| `TRACE_MCP_SERVE_GC_MB` | Soft heap threshold (MB) for opportunistic V8 GC in long-lived `serve`/`serve-http` processes (default `256`; `0` disables). Collects after heavy tool responses (e.g. `get_task_context` pack) and on a 60 s heap check. |
+| `TRACE_MCP_SERVE_GC` | Set to `0` to disable the serve/stdio opportunistic GC policy. |
 
 ### Engine selection
 

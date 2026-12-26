@@ -27,6 +27,7 @@ import { encodeWire, type WireFormat } from './wire-format.js';
 import type { WorktreeDelta } from '../worktree-delta.js';
 import { delegateToWorktreeIndex, type WorktreeIndexRoute } from './worktree-index-route.js';
 import { markStaleOnBranch, staleOnBranchWarning } from './worktree-stale.js';
+import { noteServeToolResponse } from '../daemon/gc-policy.js';
 
 /** Shape of a tool response coming back from a wrapped callback. */
 export type WrappedToolResponse = {
@@ -387,7 +388,9 @@ async function handleDuplicate(
     });
     const dedupText = ctx.j(dedupResponse);
     ctx.savings.recordActualTokens(ctx.name, Math.ceil(dedupText.length / 4));
-    return { content: [{ type: 'text', text: dedupText }] };
+    const dedupWrapped = { content: [{ type: 'text', text: dedupText }] };
+    noteServeToolResponse(dedupWrapped);
+    return dedupWrapped;
   }
 
   // Warn-only path: run the tool, annotate the response with the dup warning.
@@ -414,6 +417,7 @@ async function handleDuplicate(
     latencyMs: warnLatency,
     isError: !!result?.isError,
   });
+  noteServeToolResponse(result);
   return result;
 }
 
@@ -629,6 +633,11 @@ export function createGatedCallback(
       if (resultObj?.isError) ctx.savings.recordFailedCall(ctx.name, wireTokens);
       else ctx.savings.recordActualTokens(ctx.name, wireTokens);
     }
+
+    // P2 resource profile: long-lived serve processes reclaim the transient
+    // garbage a heavy response (e.g. pack) leaves behind. No-op unless a serve
+    // runtime started the GC policy.
+    noteServeToolResponse(resultObj);
 
     return result;
   };
