@@ -1,115 +1,62 @@
 ---
 name: trace-mcp
-description: Use trace-mcp tools for code navigation, impact analysis, and framework-aware queries instead of Read/Grep/Glob/Bash. Activate whenever the agent needs to explore, understand, or modify a codebase that has trace-mcp indexed.
+description: Use trace-mcp tools for code navigation, impact analysis, and framework-aware queries instead of shell/Read/Grep. Activate whenever the agent needs to explore, understand, or modify a codebase that has trace-mcp indexed.
 ---
 
-# trace-mcp — Code Intelligence Routing
+# trace-mcp — Code Intelligence Routing (Codex)
 
-trace-mcp is a framework-aware code intelligence MCP server. It exposes 183 tools that return semantic, structured results over a cross-language dependency graph. When trace-mcp is available, it is almost always cheaper and more accurate than native file tools.
+trace-mcp is a framework-aware code intelligence MCP server. Its tools return semantic, structured results over a cross-language dependency graph and are cheaper and more accurate than native file exploration.
 
-## Codex Host Contract
+## Codex flow (enforced)
 
-In Codex, native exploration goes through `shell` (`cat`, `rg`, `find`) and edits go through `apply_patch`. Keep `shell` for builds, tests, git, commands, and non-code files (`.md`, `.json`, `.yaml`, configs); use trace-mcp tools for code exploration, relationships, refactors, security, and tests. The Codex client profile hides `search_text` from `tools/list` because the host already covers content search — use `rg` only for plain text outside the graph, or `load_tools` for `search_text` if the host search is unavailable.
+1. **Orient once:** `get_task_context` with `mode: "pack"` and `token_budget: 4000` for a small single-file edit, `8000` otherwise. Do not batch `get_project_map` / `get_outline` / `search` first.
+2. **Edit tasks:** after the pack, make ONE `verify_patch({ pack_id, patch: { files: {…} | edits: [{file, old, new}] }, apply_on_pass: true })` call with the complete change. It checks hashes, applies in an isolated copy, runs checks, then applies to the workspace on pass. Fix and retry on `ok: false` (max `pack.maxAttempts`).
+3. **Comprehension tasks:** after the pack, answer from the pack — no more tool calls.
+4. **Stop:** after `ok: true` + `applied: true`, reply with a short summary; do not call more tools.
 
-Keep the session lean. The server's shipped default is the `minimal` preset (~29 tools, ~11.6K tokens including instructions). Do not call `load_tools` or switch to `full` unless a needed tool is genuinely absent; when you must escalate, request only that tool. Prefer `batch` for 2+ independent calls, `get_outline` before reading a code file, and `get_symbol` for one symbol.
+Native shell `cat`/`head`/`tail`/`sed`/`grep`/`rg`/`find` on source files and native `apply_patch` on source files are blocked by Codex policy and the PreToolUse guard. Shell remains for builds, tests, git status/commit, and non-code files (`.md`, `.json`, `.yaml`, config); `apply_patch` is allowed for non-code edits only. After a non-code edit, call `register_edit({ file_path })` (or `files`/`edits`).
 
-Route by quality as well as cost. On relationship questions ("who calls X", "what breaks if Y", "which tests cover Z") use `find_usages` / `get_call_graph` / `get_change_impact` / `get_tests_for` from the first call; for an isolated light lookup the native host tool may be cheaper than a tool round trip. Before concluding a trace query found nothing, read its confidence/caveat or `_meta` fields. Verify edits with `check_quality_gates` (`scope: "changed"`) and relevant tests; screen security-sensitive changes with `scan_security`; use `check_rename` + `apply_rename` for cross-file renames.
+## Decision matrix
 
-## When to Use
+| Task | trace-mcp tool |
+|---|---|
+| Find a symbol by name | `search` |
+| Understand a file before editing | `get_outline` |
+| Read one symbol's source | `get_symbol` |
+| What breaks if I change X | `get_change_impact` |
+| Who calls this / what does it call | `get_call_graph` |
+| All usages of a symbol | `find_usages` |
+| Implementations / classes implementing X | `get_implementations` / `search` with `implements` |
+| Tests for a symbol, file, or route | `get_tests_for` |
+| Project overview | `get_project_map` (`summary_only: true`) |
+| Task context / patch pack | `get_task_context` / `get_feature_context` |
+| Request flow, model context, component tree | `get_request_flow` / `get_model_context` / `get_component_tree` |
+| Circular dependencies / dead code / audit | `get_circular_imports` / `get_dead_code` / `self_audit` |
+| Complexity, hotspots, debt | `get_complexity_report` / `get_risk_hotspots` / `get_tech_debt` |
+| Env keys or config discovery | `get_env_vars` (keys + types only, never values) |
 
-Activate this skill whenever you need to:
-- Find a function, class, method, route, component, or any symbol
-- Understand a file, module, or feature before editing
-- Determine what breaks if you change something
-- Trace a request flow, call graph, or data flow
-- Audit architecture, dead code, tests, or security
+Use the `minimal` preset; only call `load_tools({ tools: [...] })` when a needed tool is genuinely absent. `batch` runs 2+ independent calls in one request (max 10).
 
-**Do not use** `Read`, `Grep`, `Glob`, or shell `ls`/`find`/`cat`/`head`/`tail` for exploring source code (`.ts`, `.js`, `.py`, `.php`, `.go`, `.rb`, `.java`, etc.). Use trace-mcp tools instead. Native tools stay allowed only for non-code files (`.md`, `.json`, `.yaml`, configs) or immediately before an `Edit` on a known file.
+## Environment safety
 
-## Start-of-Session Checklist
+- Never read `.env` files directly (Read/Grep/Glob/shell `cat`) and never dump the environment (`os.environ`, `process.env`). Use `get_env_vars` — it masks sensitive values and returns keys, types and formats only.
+- `get_env_vars { pattern: "DB_" }` filters by key prefix; `get_env_vars { file: ".env", redacted: true }` gives a redacted per-file view.
 
-1. `get_project_map` with `summary_only=true` — orient yourself to the project structure
-2. `get_task_context` with `task: "<natural-language description>"` — gather all relevant code in a single call instead of chaining `search` → `get_symbol` → `Read`
+## Token rules
 
-## Decision Matrix
+1. Batch 2+ independent queries; never read the same file twice (`get_outline`, then `get_symbol`).
+2. Prefer `get_context_bundle` over chained `get_symbol` calls (it deduplicates shared imports).
+3. Do not re-read a file to verify an edit; `register_edit` keeps the index fresh.
+4. Before creating a new symbol, call `check_duplication({ name, kind })`.
+5. Do not delegate code exploration to subagents — they add ~50K tokens of overhead before doing any work.
 
-| Task | trace-mcp tool | Instead of |
-|---|---|---|
-| Find a symbol by name | `search` | Grep |
-| Understand a file before editing | `get_outline` | Read (full file) |
-| Read one symbol's source | `get_symbol` | Read (full file) |
-| Multiple symbols + shared imports | `get_context_bundle` | chained `get_symbol` |
-| What breaks if I change X | `get_change_impact` | guessing |
-| Who calls this / what does it call | `get_call_graph` | Grep |
-| All usages of a symbol | `find_usages` | Grep |
-| Implementations of an interface | `get_implementations` | Grep / ls |
-| Classes implementing X | `search` with `implements` filter | Grep |
-| Tests for a symbol or file | `get_tests_for` | Glob + Grep |
-| Project overview | `get_project_map` (summary_only) | Bash ls/find |
-| Context for a task | `get_task_context` / `get_feature_context` | reading many files |
-| HTTP request flow | `get_request_flow` | reading route + controller files |
-| DB model relationships | `get_model_context` | reading model + migrations |
-| Component tree | `get_component_tree` | reading component files |
-| Circular dependencies | `get_circular_imports` | manual tracing |
-| Dead code / dead exports | `get_dead_code` (`mode: "exports_only"`) | Grep for unused |
-| Project health / coverage gaps | `self_audit` | manual inspection |
-| Complexity / hotspots | `get_complexity_report` / `get_risk_hotspots` | guessing |
-| List env keys / what config exists | `get_env_vars` (keys + types/formats only, never values) | `os.environ` dump, `cat` of a `.env` file |
+## Quality routing
 
-## Environment Variables (Safe Path)
+- Cross-file renames: `check_rename` → `apply_rename`.
+- After edits: `get_tests_for`; use `scan_security` on security-sensitive changes; `check_quality_gates({ scope: "changed", use_default_gates: true })` only when you want a gate check (no configured gates returns `NO_GATES_CONFIGURED`).
+- If a trace result is empty, read its `confidence`/caveat or `_meta` fields before concluding the relationship does not exist.
 
-- Task "list env keys / what config exists" → `get_env_vars`. It returns keys plus
-  inferred types/formats only — never values, so it is safe for secrets.
-- `get_env_vars { "pattern": "DB_" }` filters by key prefix.
-  `get_env_vars { "file": ".env", "redacted": true }` gives a line-by-line redacted
-  per-file view (keys + type hints, no values, preserves order/comments; requires `file`).
-- Config file discovery goes via `search` / `get_symbol` / `get_outline` /
-  `get_task_context` — never by importing a module to see what it touches.
-
-> **FORBIDDEN — never use these for env/config discovery (values leak into model context):**
->
-> - never dump the environment: `python -c "import os; print(os.environ)"` or any
->   `os.environ` / `process.env` printout
-> - never import-diff the environment: `before = dict(os.environ)`, import a module,
->   then diff `os.environ` to see what it touched
-> - never `print(module.__file__)` for file discovery
-> - never `cat` or directly Read a `.env` file for discovery
-
-## Token-Efficiency Rules
-
-1. **Batch independent queries.** Use `batch` when you need 2+ independent tool calls:
-   ```
-   batch({ calls: [
-     { tool: "get_outline", args: { path: "src/foo.ts" } },
-     { tool: "get_outline", args: { path: "src/bar.ts" } },
-     { tool: "search",      args: { query: "handleRequest", kind: "function" } }
-   ]})
-   ```
-2. **Never read the same file twice.** Use `get_outline` once, then `get_symbol` for specific pieces.
-3. **Prefer `get_context_bundle`** over chained `get_symbol` calls — it deduplicates shared imports.
-4. **Read-before-Edit optimization.** When you must `Read` a file to edit it:
-   - Call `get_outline` first to find the line range of the target symbol.
-   - Read only that range with `offset` + `limit`. Never read a 500-line file to edit 5 lines.
-5. **Do not delegate code exploration to subagents.** Agent subprocesses carry ~50k tokens of overhead before doing anything. Use trace-mcp tools in the main conversation instead.
-
-## After Editing a File
-
-- Call `register_edit` with the edited `file_path` to reindex just that file and invalidate caches. This is much lighter than a full `reindex` and keeps subsequent queries accurate.
-- If the response includes `_duplication_warnings`, review the referenced symbols — you may be duplicating existing logic.
-- Do **not** re-read the file to "verify" the edit. The `Edit` tool already confirmed success.
-
-## Before Creating New Symbols
-
-- Call `check_duplication` with `{ name, kind }` to verify no similar symbol exists. Prevents reinventing existing logic.
-
-## Health Checks (Once Per Session)
-
-- `audit_config` — stale references in CLAUDE.md / settings
-- `self_audit` — dead exports, untested code, hotspots
-- `get_tech_debt` — per-module tech-debt grades
-- `get_optimization_report` — detects repeated reads, Bash grep usage, missed trace-mcp opportunities
-
-## Related Skills
+## Related skills
 
 - `trace-mcp-refactoring` — safe refactoring workflow (risk assessment → rename → impact check)
 - `trace-mcp-codemod` — bulk mechanical changes via `apply_codemod`

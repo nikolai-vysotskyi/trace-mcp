@@ -46,6 +46,19 @@ async function runBatch(
 ): Promise<{ batch_results: BatchResultEntry[]; total: number }> {
   const results: BatchResultEntry[] = [];
   for (const call of calls) {
+    // Client-profile-suppressed tools are hidden from tools/list and rejected
+    // here too (the profile gate marks their args with __client_profile_hidden).
+    if (
+      call.args &&
+      typeof call.args === 'object' &&
+      (call.args as Record<string, unknown>).__client_profile_hidden === true
+    ) {
+      results.push({
+        tool: call.tool,
+        error: `Tool "${call.tool}" is hidden for this client profile (your host already covers it). Use your host's equivalent, or load_tools to reinstate it.`,
+      });
+      continue;
+    }
     const handler = toolHandlers.get(call.tool);
     if (!handler) {
       results.push({ tool: call.tool, error: `Unknown tool: ${call.tool}` });
@@ -171,6 +184,24 @@ describe('batch dispatcher — behavioural contract (mirror of session.ts inline
   it('non-JSON handler text is embedded verbatim as result', async () => {
     const out = await runBatch(makeHandlers(), [{ tool: 'plain_text_tool', args: {} }]);
     expect(out.batch_results[0].result).toBe('not json at all');
+  });
+
+  it('rejects a client-profile-hidden sub-call before dispatching it', async () => {
+    let called = false;
+    const handlers = makeHandlers();
+    handlers.set('search_text', async () => {
+      called = true;
+      return { content: [{ type: 'text', text: JSON.stringify({ matches: [] }) }] };
+    });
+    const out = await runBatch(handlers, [
+      { tool: 'search_text', args: { query: 'x', __client_profile_hidden: true } },
+      { tool: 'search', args: { query: 'x' } },
+    ]);
+    expect(called).toBe(false);
+    expect(out.batch_results[0].error).toContain('hidden for this client profile');
+    expect(out.batch_results[0].error).toContain('load_tools');
+    // Sibling survives.
+    expect(out.batch_results[1].result).toBeDefined();
   });
 
   it('the documented 10-call cap is a schema-level invariant', () => {

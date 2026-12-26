@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -328,7 +328,12 @@ describe('Codex CLI plugin manifests', () => {
       const match = cmd.match(/hooks\/([\w.-]+\.(?:sh|cmd|ps1))/);
       expect(match, `command should reference a hook script: ${cmd}`).not.toBeNull();
       const scriptName = match?.[1];
-      expect(() => readFileSync(join(REPO_ROOT, 'hooks', scriptName ?? ''))).not.toThrow();
+      // The Codex plugin is self-contained (shipped under .codex-plugin/hooks
+      // and resolved via ${PLUGIN_ROOT}); hook-only scripts may still live in
+      // the shared root hooks/ directory.
+      const pluginLocal = join(REPO_ROOT, '.codex-plugin', 'hooks', scriptName ?? '');
+      const shared = join(REPO_ROOT, 'hooks', scriptName ?? '');
+      expect(() => readFileSync(existsSync(pluginLocal) ? pluginLocal : shared)).not.toThrow();
     }
   });
 });

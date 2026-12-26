@@ -34,6 +34,7 @@ declare const PKG_VERSION_INJECTED: string;
 const PKG_VERSION =
   typeof PKG_VERSION_INJECTED !== 'undefined' ? PKG_VERSION_INJECTED : '0.0.0-dev';
 import { installCursorRules, installWindsurfRules } from '../init/ide-rules.js';
+import { installCodexSetup } from '../init/codex.js';
 import { installTweakccPrompts, detectTweakccPrompts, TWEAKCC_SPEC } from '../init/tweakcc.js';
 import { formatReport } from '../init/reporter.js';
 import { ensureGlobalDirs, getDbPath, GLOBAL_CONFIG_PATH } from '../global.js';
@@ -157,7 +158,12 @@ export const initCommand = new Command('init')
       }
 
       // --- Interactive questions ---
-      let selectedClients: DetectedMcpClient['name'][] = [];
+      // `--mcp-client` picks the client for both modes: interactive Q1 is
+      // skipped when it is set, so seed the list here (leaving it empty made
+      // the Codex step never run for `init --mcp-client codex`).
+      let selectedClients: DetectedMcpClient['name'][] = opts.mcpClient
+        ? [opts.mcpClient as DetectedMcpClient['name']]
+        : [];
       let installHooks = !opts.skipHooks;
       let claudeMdScope: 'global' | 'skip' = opts.skipClaudeMd ? 'skip' : 'global';
       let installTweakcc = false;
@@ -321,9 +327,7 @@ export const initCommand = new Command('init')
         }
       } else {
         // Non-interactive defaults
-        if (opts.mcpClient) {
-          selectedClients = [opts.mcpClient as DetectedMcpClient['name']];
-        } else if (!opts.skipMcpClient) {
+        if (!opts.mcpClient && !opts.skipMcpClient) {
           selectedClients = ['claude-code'];
         }
         // Non-interactive defaults to Max when Claude Code is the target and
@@ -355,9 +359,10 @@ export const initCommand = new Command('init')
         const spin = p.spinner();
         spin.start('Setting up trace-mcp');
         try {
-          executeSteps(steps, {
+          await executeSteps(steps, {
             selectedClients,
             installHooks,
+            skipHooks: opts.skipHooks,
             installMirror: opts.mirror ?? false,
             installTweakcc,
             agentBehavior,
@@ -373,9 +378,10 @@ export const initCommand = new Command('init')
         }
         spin.stop('Done');
       } else {
-        executeSteps(steps, {
+        await executeSteps(steps, {
           selectedClients,
           installHooks,
+          skipHooks: opts.skipHooks,
           installMirror: opts.mirror ?? false,
           installTweakcc,
           agentBehavior,
@@ -664,11 +670,16 @@ export const initCommand = new Command('init')
 
 // --- Helpers ---
 
-function executeSteps(
+async function executeSteps(
   steps: InitStepResult[],
   opts: {
     selectedClients: DetectedMcpClient['name'][];
+    /** Claude Code enforcement-level hooks (Standard/Max) — Claude-only. */
     installHooks: boolean;
+    /** User's `--skip-hooks` opt-out. Codex hook setup is gated on this, not on
+     *  the Claude enforcement level: selecting only codex must never flip
+     *  `installHooks` off for the execpolicy rules, guard-mode and trust seed. */
+    skipHooks?: boolean;
     installMirror: boolean;
     installTweakcc: boolean;
     agentBehavior: 'strict' | 'off';
@@ -762,6 +773,24 @@ function executeSteps(
   if (opts.selectedClients.some((c) => agentsMdClients.includes(c))) {
     const agentsResult = updateAgentsMd(process.cwd(), { dryRun: opts.dryRun });
     steps.push(agentsResult);
+  }
+
+  // 4c. Codex CLI setup: the plugin carries hooks/skills, but Codex only runs a
+  // hook after it is trusted and it does not read a plugin's AGENTS.md. The
+  // installer writes the execpolicy backstop to $CODEX_HOME/rules, trusts the
+  // plugin hooks from `codex app-server` hooks/list, seeds guard-mode=strict,
+  // and upserts the Codex routing block into the project AGENTS.md (replacing
+  // the generic block 4b may have written, since the markers are shared).
+  // Gated on the user's `--skip-hooks` opt-out only — NOT on the Claude
+  // enforcement-level `installHooks`, which interactive mode turns off for
+  // every non-Claude client selection (that skipped rules/guard-mode/trust).
+  if (opts.selectedClients.includes('codex')) {
+    steps.push(
+      ...(await installCodexSetup(process.cwd(), {
+        dryRun: opts.dryRun,
+        installHooks: !opts.skipHooks,
+      })),
+    );
   }
 
   // 5. tweakcc system prompt rewrites

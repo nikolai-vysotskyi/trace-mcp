@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
-# trace-mcp-guard v0.20
+# trace-mcp-guard v0.21 (Codex plugin)
 # REQUIRES: trace-mcp >= 1.32.7   (status JSON sentinel introduced in this version)
+#
+# v0.21 changes (Codex hard forcing):
+#   - Handles Codex's native `apply_patch` (and Write/Edit aliases): patches to
+#     source files are denied and routed to get_task_context(mode:"pack") +
+#     verify_patch; non-code patches and .trace-mcp guard state are separate
+#     rules (guard state is never agent-writable).
+#   - Handles trace MCP tools (`mcp__trace__*`): rewrites get_task_context
+#     token_budget to the per-prompt pack budget (4000 small single-file edits,
+#     8000 otherwise), defaults mode to "pack" and verify_patch's
+#     apply_on_pass to true via PreToolUse updatedInput.
+#   - Post-pack stop (classification-independent): after a pack is delivered
+#     only a verify_patch call may run; any other call is denied with one
+#     unified note covering both paths (answer from the pack, or ONE
+#     verify_patch). verify_patch is always allowed after a pack. After an
+#     applied verify_patch every further tool call is denied (the DONE latch).
+#   - Shell writes to .trace-mcp/guard-mode|install-date are denied.
+#   - Wider SOURCE_DIR_RE (routes/config/database/tests/...), Codex parity
+#     with the OpenCode guard.
 #
 # v0.20 changes (GH #1481 — linked git worktrees):
 #   - A linked worktree is served from the MAIN checkout's index, so the index
@@ -1159,6 +1177,177 @@ state_hint_if_due() {
 
 state_hint_if_due || true
 
+# ─── Codex plugin: native edit guard + MCP pack/stop gate ──────────
+# Codex's only native code tools are shell (`Bash`) and `apply_patch`; the
+# trace tools arrive as `mcp__<server>__<tool>` (nested inside code-mode exec,
+# which Codex still dispatches through PreToolUse with these canonical names).
+# State files are written by trace-mcp-user-prompt-submit.sh (edit intent +
+# per-prompt pack budget) and trace-mcp-post-tool.sh (pack delivered /
+# verify_patch applied).
+PACK_DONE_FILE="$READS_DIR/.pack-done"
+VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
+PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
+
+PACK_BUDGET=8000
+if [[ -f "$PACK_BUDGET_FILE" ]]; then
+  PB_RAW=$(cat "$PACK_BUDGET_FILE" 2>/dev/null || echo 8000)
+  if [[ "$PB_RAW" =~ ^[0-9]+$ ]] && (( PB_RAW >= 100 && PB_RAW <= 100000 )); then
+    PACK_BUDGET="$PB_RAW"
+  fi
+fi
+
+# Tool names that participate in the post-pack / post-apply stop. Unknown
+# names (e.g. a code-mode `exec` wrapper, if the host ever reports it) are left
+# alone so the inner call can still be checked.
+CODEX_GUARDED_TOOL=0
+case "$TOOL_NAME" in
+  Bash|apply_patch|Write|Edit|write|edit|MultiEdit|Read|Grep|Glob|Agent|spawn_agent|mcp__*)
+    CODEX_GUARDED_TOOL=1
+    ;;
+esac
+IS_TRACE_MCP=0
+case "$TOOL_NAME" in
+  mcp__trace__*|mcp__trace-mcp__*) IS_TRACE_MCP=1 ;;
+esac
+
+# True when this PreToolUse call is exactly one verify_patch dispatch (direct
+# MCP call, or a batch containing only verify_patch). Anything else — a batch
+# mixing verify_patch with other calls, get_task_context, apply_patch, Bash —
+# is a violation while the stop gate is armed.
+is_pure_verify_call() {
+  case "$TOOL_NAME" in
+    mcp__trace__verify_patch|mcp__trace-mcp__verify_patch) return 0 ;;
+    mcp__trace__batch|mcp__trace-mcp__batch)
+      local calls_count tool_name
+      calls_count=$(printf '%s' "$INPUT" | jq -r '(.tool_input.calls // []) | length' 2>/dev/null || echo 0)
+      [[ "$calls_count" == "1" ]] || return 1
+      tool_name=$(printf '%s' "$INPUT" | jq -r '(.tool_input.calls // []) | .[0].tool // empty' 2>/dev/null || true)
+      [[ "$tool_name" == "verify_patch" ]] && return 0
+      ;;
+  esac
+  return 1
+}
+
+# Stop gates only apply while the MCP channel is healthy: HEARTBEAT_DEAD
+# means the server is stopped/bypassed/stalled, so a session that can no
+# longer consult trace-mcp falls back to native tools (same policy as the
+# navigation rules below — never leave the agent with no working path).
+if (( CODEX_GUARDED_TOOL == 1 && HEARTBEAT_DEAD == 0 )); then
+  # Post-apply latch: verify_patch already applied — stop spending tools.
+  if [[ -f "$VERIFY_APPLIED_FILE" ]] && ! is_pure_verify_call; then
+    deny \
+      "verify_patch already applied (ok:true) - stop here and reply with a short summary; do not call more tools." \
+      "The task pack was applied to the workspace. Reply with a short summary of what changed. No further tool calls (a corrective verify_patch is the only exception)."
+  fi
+
+  # Post-pack stop (classification-independent, Claude/OpenCode parity):
+  # once a pack was delivered only a verify_patch call may run. The one
+  # unified note covers both valid paths — answer from the pack for a
+  # question, ONE verify_patch for a code change — and verify_patch is ALWAYS
+  # allowed after a pack regardless of edit-intent classification, so a
+  # misclassified prompt can never trap the agent.
+  if [[ -f "$PACK_DONE_FILE" ]] && ! is_pure_verify_call; then
+    deny \
+      "Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls." \
+      "The pack from get_task_context mode pack already carries the context. Question: answer from the pack now with no more tool calls. Code change: get_task_context and native edits stay disabled - call ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true } with the complete change."
+  fi
+fi
+
+# ─── Codex native edits (apply_patch / Write / Edit) ───────────────
+case "$TOOL_NAME" in
+  apply_patch|Write|Edit|write|edit)
+    PATCH_TEXT=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
+    PATCH_PATHS=""
+    if [[ -n "$PATCH_TEXT" ]]; then
+      PATCH_PATHS=$(printf '%s\n' "$PATCH_TEXT" | sed -n -E 's/^\*\*\* (Update|Add|Delete) File: (.+)$/\2/p; s/^\*\*\* Move to: (.+)$/\1/p')
+    fi
+    if [[ -z "$PATCH_PATHS" ]]; then
+      PATCH_PATHS=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null)
+    fi
+    CODE_EDIT=0
+    STATE_EDIT=0
+    if [[ -n "$PATCH_PATHS" ]]; then
+      while IFS= read -r PATCH_PATH; do
+        [[ -n "$PATCH_PATH" ]] || continue
+        if echo "$PATCH_PATH" | grep -qE '(^|/)\.trace-mcp(/|$)'; then
+          STATE_EDIT=1
+        fi
+        if echo "$PATCH_PATH" | grep -qiE "$CODE_EXT_RE"; then
+          CODE_EDIT=1
+        fi
+      done <<< "$PATCH_PATHS"
+    fi
+    # Guard state is not agent-writable: a session must not switch the guard to
+    # coach/off (or rewrite its install date) to escape routing.
+    if (( STATE_EDIT == 1 )); then
+      deny \
+        "The trace-mcp guard state (.trace-mcp/**) cannot be modified from a session." \
+        "Do not edit .trace-mcp/guard-mode, install-date or other guard files. Ask the user to change trace-mcp guard settings themselves."
+    fi
+    if (( CODE_EDIT == 1 )); then
+      if (( HEARTBEAT_DEAD == 1 )); then
+        allow_with_context \
+          "trace-mcp guard: ${HEARTBEAT_REASON}. Allowing native apply_patch as fallback — restart trace-mcp to re-enable strict routing."
+      fi
+      deny \
+        "Native apply_patch on source files is disabled by trace-mcp policy - edit through verify_patch." \
+        "Required flow: get_task_context { task, mode: \\\"pack\\\", token_budget: ${PACK_BUDGET} } (if not already called) then ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true }. Native apply_patch stays allowed for non-code files (.md, .json, .yaml, configs)."
+    fi
+    exit 0
+    ;;
+esac
+
+# ─── Codex MCP tools: pack budget rewrite + verify_patch default ───
+if (( IS_TRACE_MCP == 1 )); then
+  # Rewrite get_task_context calls (direct, or nested inside batch) to the
+  # per-prompt pack budget: 4000 for small single-file edits, 8000 otherwise
+  # (from UserPromptSubmit). mode defaults to "pack" so the call produces a
+  # pack_id the verify_patch flow can use; an explicit mode:"context" is left
+  # untouched. output_format is forced to json: the pack markdown view omits
+  # packId, so a markdown pack could not be handed to verify_patch (the pack
+  # rewrite always returns the structured JSON pack carrying packId).
+  # verify_patch calls default apply_on_pass to true.
+  REWRITE=$(printf '%s' "$INPUT" | jq -c --argjson b "$PACK_BUDGET" '
+    def repack($a):
+      if (($a | type) == "object") and (($a.mode // "") != "context")
+      then ($a + { mode: "pack", token_budget: $b, output_format: "json" }) | del(.max_tokens)
+      else $a end;
+    def defapply($a):
+      if (($a | type) == "object") and ($a.apply_on_pass == null)
+      then $a + { apply_on_pass: true }
+      else $a end;
+    (.tool_input | if type == "object" then . else {} end) as $in
+    | if (.tool_name | endswith("__get_task_context")) then
+        if (($in.mode // "") == "context") then empty
+        else { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: repack($in) } }
+        end
+      elif (.tool_name | endswith("__verify_patch")) then
+        if ($in.apply_on_pass == null) then
+          { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: defapply($in) } }
+        else empty end
+      elif (.tool_name | endswith("__batch")) then
+        ($in.calls // []) as $calls
+        | ($calls | map(
+            if (.tool // "") == "get_task_context" then .args = repack(.args // {})
+            elif (.tool // "") == "verify_patch" then .args = defapply(.args // {})
+            else . end
+          )) as $new
+        | if ($new == $calls) then empty
+          else { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: ($in + { calls: $new }) } }
+          end
+      else empty end
+  ' 2>/dev/null)
+  if [[ -n "$REWRITE" ]]; then
+    printf '%s\n' "$REWRITE"
+    exit 0
+  fi
+  exit 0
+fi
+
+case "$TOOL_NAME" in
+  mcp__*) exit 0 ;;
+esac
+
 # ─── Read ──────────────────────────────────────────────────────────
 if [[ "$TOOL_NAME" == "Read" ]]; then
   FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // empty')
@@ -1453,6 +1642,15 @@ fi
 if [[ "$TOOL_NAME" == "Bash" ]]; then
   COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
 
+  # Guard state is not agent-writable: block shell writes/touches of
+  # .trace-mcp/guard-mode or install-date so a session cannot disable the guard.
+  if echo "$COMMAND" | grep -qE '\.trace-mcp/(guard-mode|install-date)' \
+     && echo "$COMMAND" | grep -qE '(>|>>|tee|sed +-i|rm |mv |cp |truncate|printf|echo )'; then
+    deny \
+      "The trace-mcp guard state (.trace-mcp/*) cannot be modified from a session." \
+      "Do not switch guard-mode/install-date to coach or off. Ask the user to change trace-mcp guard settings themselves."
+  fi
+
   # .env access via shell — block (independent of heartbeat).
   if echo "$COMMAND" | grep -qiE "$ENV_FILE_RE" && ! echo "$COMMAND" | grep -qiE "$ENV_EXAMPLE_RE"; then
     deny \
@@ -1526,7 +1724,7 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
   # requiring a trailing file extension on the whole command) is what lets
   # these rules catch pathless/recursive forms like `grep -rn foo src/` or
   # `find src -type f` where no filename with an extension ever appears.
-  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd)([/ ]|$)'
+  SOURCE_DIR_RE='(^|[ /])(src|lib|packages|apps?|server|client|pkg|internal|modules|services|pipelines|cmd|routes|config|database|resources|templates|migrations|bootstrap|public|traits|entities|domain|infra|tests?|specs?|features?)([/ ]|$)'
   EXCLUDE_DIR_RE='(node_modules|vendor|dist|build|coverage|\.git|\.trace-mcp|target|out)/'
   SAFE_ROOT_RE='(^|[ ])(/tmp|/var|/private|/usr|/etc|~/|\$HOME)'
 

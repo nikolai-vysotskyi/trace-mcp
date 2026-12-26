@@ -992,6 +992,20 @@ export function registerSessionTools(server: McpServer, ctx: MetaContext): void 
           results.push({ tool: call.tool, error: `Tool "${call.tool}" is excluded by config` });
           continue;
         }
+        // Client-profile-suppressed tools (e.g. `search_text` on Codex) are
+        // hidden from tools/list, but batch dispatches by name — reject them
+        // here unless the session reinstated the tool via load_tools.
+        if (
+          call.args &&
+          typeof call.args === 'object' &&
+          (call.args as Record<string, unknown>).__client_profile_hidden === true
+        ) {
+          results.push({
+            tool: call.tool,
+            error: `Tool "${call.tool}" is hidden for this client profile (your host already covers it). Use your host's equivalent, or load_tools to reinstate it.`,
+          });
+          continue;
+        }
         // Preset-deferred tools are dispatchable here on purpose (TRA-675):
         // the daemon-backed path has always behaved this way, and the `router`
         // preset depends on it. Falling back to `deferredTools` keeps the local
