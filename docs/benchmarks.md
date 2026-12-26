@@ -2,7 +2,7 @@
 title: "Token Benchmarks — One-Shot Runner and MCP Savings, Measured"
 description: "Measured token cost of trace-mcp oneshot on a Nokia 3310 task and an existing Laravel app, with demos, charts, baselines and caveats."
 category: benchmarks
-updated: 2026-12-25
+updated: 2026-12-26
 schema: benchmarks
 ---
 
