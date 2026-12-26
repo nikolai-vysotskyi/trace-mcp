@@ -86,6 +86,7 @@ fn signal_name(sig: libc::c_int) -> &'static str {
     match sig {
         libc::SIGINT => "SIGINT",
         libc::SIGTERM => "SIGTERM",
+        #[cfg(unix)]
         libc::SIGHUP => "SIGHUP",
         _ => "signal",
     }

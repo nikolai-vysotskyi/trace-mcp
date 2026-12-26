@@ -46,11 +46,19 @@ pub fn process_is_alive(pid: i64) -> bool {
     if pid <= 0 {
         return false;
     }
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if rc == 0 {
-        return true;
+    #[cfg(unix)]
+    {
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    #[cfg(not(unix))]
+    {
+        // Without a reliable PID probe, retain the DB rather than delete a live session.
+        true
+    }
 }
 
 /// `Number.parseInt(value, 10)` semantics: leading optional sign + digits.
