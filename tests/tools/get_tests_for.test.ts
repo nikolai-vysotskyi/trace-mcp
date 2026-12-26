@@ -2,7 +2,9 @@
  * Tests for get_tests_for tool.
  * Uses in-memory store to verify heuristic path matching and edge-based resolution.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Store } from '../../src/db/store.js';
 import { isTestFilePath } from '../../src/indexer/edge-resolvers/tests.js';
 import { getTestsFor } from '../../src/tools/framework/tests.js';
@@ -593,6 +595,77 @@ describe('get_tests_for', () => {
       });
       expect(result.isOk()).toBe(true);
       expect(result._unsafeUnwrap().tests).toHaveLength(0);
+    });
+  });
+
+  describe('lazy cached test-file scan (strategies 3/4)', () => {
+    let projectRoot: string | undefined;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      if (projectRoot) removeTmpDir(projectRoot);
+      projectRoot = undefined;
+    });
+
+    it('reads a test file once across repeated calls and re-reads it after an edit', () => {
+      const controller = 'app/Http/Controllers/LeadController.php';
+      const testFile = 'tests/Feature/LeadContactGateTest.php';
+      projectRoot = createTmpFixture({
+        [controller]: '<?php\nclass LeadController { public function index() {} }\n',
+        [testFile]:
+          "<?php\nclass LeadContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/leads'); }\n}\n",
+      });
+      const testAbs = path.join(projectRoot, testFile);
+      store = createTestStore();
+      const ctrlFileId = store.insertFile(controller, 'php', 'h-ctrl-cache', 100);
+      store.insertSymbol(ctrlFileId, {
+        symbolId: 'ctrl-index-cache',
+        name: 'index',
+        kind: 'method',
+        fqn: 'App\\Http\\Controllers\\LeadController::index',
+        byteStart: 0,
+        byteEnd: 50,
+      });
+      store.insertFile(testFile, 'php', 'h-test-cache', 100);
+      store.insertRoute(
+        {
+          method: 'GET',
+          uri: '/api/my/leads',
+          controllerSymbolId: 'App\\Http\\Controllers\\LeadController::index',
+        },
+        ctrlFileId,
+      );
+
+      const readSpy = vi.spyOn(fs, 'readFileSync');
+      const countTestReads = () =>
+        readSpy.mock.calls.filter((c) => String(c[0]) === testAbs).length;
+      const query = () =>
+        getTestsFor(store, {
+          fqn: 'App\\Http\\Controllers\\LeadController::index',
+          projectRoot,
+        });
+
+      const first = query();
+      expect(first.isOk()).toBe(true);
+      expect(first._unsafeUnwrap().tests.some((t) => t.edge_type === 'route_match')).toBe(true);
+      const readsAfterFirst = countTestReads();
+      expect(readsAfterFirst).toBe(1);
+
+      // Second call reuses the cached lines (same mtime and size): no disk read,
+      // including the symbol-level line lookup that follows the route match.
+      const second = query();
+      expect(second.isOk()).toBe(true);
+      expect(second._unsafeUnwrap().tests.some((t) => t.edge_type === 'route_match')).toBe(true);
+      expect(countTestReads()).toBe(readsAfterFirst);
+
+      // Editing the test file (size/mtime change) invalidates the cached entry.
+      fs.writeFileSync(
+        testAbs,
+        "<?php\nclass LeadContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/leads'); }\n  // touched with new content\n}\n",
+      );
+      const third = query();
+      expect(third.isOk()).toBe(true);
+      expect(countTestReads()).toBe(readsAfterFirst + 1);
     });
   });
 });

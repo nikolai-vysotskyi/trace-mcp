@@ -241,13 +241,8 @@ function collectFileLevelCandidates(
         for (const f of store.getAllFiles()) {
           if (seen.has(f.path) || !isTestFile(f.path)) continue;
           const abs = path.isAbsolute(f.path) ? f.path : path.join(opts.projectRoot, f.path);
-          let content: string;
-          try {
-            content = fs.readFileSync(abs, 'utf8');
-          } catch {
-            continue;
-          }
-          const lines = content.split(/\r?\n/);
+          const lines = readCachedFileLines(abs);
+          if (!lines) continue;
           let hitLine: number | undefined;
           for (const p of patterns) {
             const idx = lines.findIndex((l) => p.regex.test(l));
@@ -291,13 +286,8 @@ function collectFileLevelCandidates(
       for (const f of store.getAllFiles()) {
         if (seen.has(f.path) || !isTestFile(f.path)) continue;
         const abs = path.isAbsolute(f.path) ? f.path : path.join(opts.projectRoot, f.path);
-        let content: string;
-        try {
-          content = fs.readFileSync(abs, 'utf8');
-        } catch {
-          continue;
-        }
-        const lines = content.split(/\r?\n/);
+        const lines = readCachedFileLines(abs);
+        if (!lines) continue;
         const idx = lines.findIndex((l) => patterns.some((p) => p.test(l)));
         if (idx !== -1) {
           seen.add(f.path);
@@ -507,6 +497,50 @@ function buildWordBoundaryRegex(name: string): RegExp {
   return new RegExp(`\\b${escaped}\\b`);
 }
 
+/* ── Lazy, cached test-file reader ────────────────────────────────────
+ * Strategies 3/4 and the symbol-level line lookup used to read every test
+ * file from disk on every get_tests_for call. Lines are now read lazily per
+ * file and cached by (mtimeMs, size), so repeated calls (and the line lookup
+ * after a route/text hit) reuse the same content and any edited file is
+ * re-read. The cache is bounded (FIFO eviction) and holds lines only, never
+ * the whole file string twice.
+ */
+interface CachedTestFileLines {
+  mtimeMs: number;
+  size: number;
+  lines: string[];
+}
+const TEST_FILE_CACHE_MAX = 512;
+const testFileLinesCache = new Map<string, CachedTestFileLines>();
+
+function readCachedFileLines(abs: string): string[] | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(abs);
+  } catch {
+    testFileLinesCache.delete(abs);
+    return null;
+  }
+  const cached = testFileLinesCache.get(abs);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.lines;
+  }
+  let content: string;
+  try {
+    content = fs.readFileSync(abs, 'utf8');
+  } catch {
+    testFileLinesCache.delete(abs);
+    return null;
+  }
+  const lines = content.split(/\r?\n/);
+  if (testFileLinesCache.size >= TEST_FILE_CACHE_MAX) {
+    const oldest = testFileLinesCache.keys().next().value;
+    if (oldest !== undefined) testFileLinesCache.delete(oldest);
+  }
+  testFileLinesCache.set(abs, { mtimeMs: stat.mtimeMs, size: stat.size, lines });
+  return lines;
+}
+
 /**
  * Stream the file on disk looking for the first line that matches `pattern`.
  * Returns the 1-based line number, or undefined if no match / file missing.
@@ -517,13 +551,8 @@ function findFirstMatchingLine(
   pattern: RegExp,
 ): number | undefined {
   const abs = path.isAbsolute(relPath) ? relPath : path.join(projectRoot, relPath);
-  let content: string;
-  try {
-    content = fs.readFileSync(abs, 'utf8');
-  } catch {
-    return undefined;
-  }
-  const lines = content.split(/\r?\n/);
+  const lines = readCachedFileLines(abs);
+  if (!lines) return undefined;
   for (let i = 0; i < lines.length; i++) {
     if (pattern.test(lines[i])) return i + 1;
   }

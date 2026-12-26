@@ -11,9 +11,11 @@
 #     token_budget to the per-prompt pack budget (4000 small single-file edits,
 #     8000 otherwise), defaults mode to "pack" and verify_patch's
 #     apply_on_pass to true via PreToolUse updatedInput.
-#   - Post-pack stop: after a pack is delivered, comprehension tasks may only
-#     answer and edit tasks may only call verify_patch; after an applied
-#     verify_patch every further tool call is denied (the DONE latch).
+#   - Post-pack stop (classification-independent): after a pack is delivered
+#     only a verify_patch call may run; any other call is denied with one
+#     unified note covering both paths (answer from the pack, or ONE
+#     verify_patch). verify_patch is always allowed after a pack. After an
+#     applied verify_patch every further tool call is denied (the DONE latch).
 #   - Shell writes to .trace-mcp/guard-mode|install-date are denied.
 #   - Wider SOURCE_DIR_RE (routes/config/database/tests/...), Codex parity
 #     with the OpenCode guard.
@@ -1183,7 +1185,6 @@ state_hint_if_due || true
 # per-prompt pack budget) and trace-mcp-post-tool.sh (pack delivered /
 # verify_patch applied).
 PACK_DONE_FILE="$READS_DIR/.pack-done"
-PACK_KIND_FILE="$READS_DIR/.pack-kind"
 VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
 PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
 
@@ -1239,19 +1240,16 @@ if (( CODEX_GUARDED_TOOL == 1 && HEARTBEAT_DEAD == 0 )); then
       "The task pack was applied to the workspace. Reply with a short summary of what changed. No further tool calls (a corrective verify_patch is the only exception)."
   fi
 
-  # Post-pack stop: comprehension answers from the pack; edit tasks go straight
-  # to verify_patch. Only verify_patch (for edit tasks) may run after the pack.
-  if [[ -f "$PACK_DONE_FILE" ]]; then
-    PACK_KIND=$(cat "$PACK_KIND_FILE" 2>/dev/null || echo "")
-    if [[ "$PACK_KIND" == "answer" ]]; then
-      deny \
-        "Pack already delivered - answer the question from the pack; no more tool calls." \
-        "get_task_context mode pack already returned everything needed. Answer from the pack in the final message now."
-    elif [[ "$PACK_KIND" == "patch" ]] && ! is_pure_verify_call; then
-      deny \
-        "Pack already delivered - call ONE verify_patch now; no other tools." \
-        "Call verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true } with the complete change. Native apply_patch and shell are disabled for code edits. verify_patch reports mismatches and runs checks before applying."
-    fi
+  # Post-pack stop (classification-independent, Claude/OpenCode parity):
+  # once a pack was delivered only a verify_patch call may run. The one
+  # unified note covers both valid paths — answer from the pack for a
+  # question, ONE verify_patch for a code change — and verify_patch is ALWAYS
+  # allowed after a pack regardless of edit-intent classification, so a
+  # misclassified prompt can never trap the agent.
+  if [[ -f "$PACK_DONE_FILE" ]] && ! is_pure_verify_call; then
+    deny \
+      "Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call ONE verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls." \
+      "The pack from get_task_context mode pack already carries the context. Question: answer from the pack now with no more tool calls. Code change: get_task_context and native edits stay disabled - call ONE verify_patch { pack_id, patch: { files | edits }, apply_on_pass: true } with the complete change."
   fi
 fi
 

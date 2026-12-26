@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.3.1
+# trace-mcp-user-prompt-submit v0.4.0
 # trace-mcp UserPromptSubmit hook
 #
 # Two jobs, in this order:
@@ -75,38 +75,44 @@ fi
 # ─── Edit-intent + pack budget + per-prompt stop state ─────────────
 # A new user prompt is a new task: clear the previous prompt's pack ->
 # verify_patch latch and recompute what this prompt asks for. The PreToolUse
-# guard reads these files for the post-pack stop and pack budget rewrite.
+# guard reads .pack-done/.verify-applied for the post-pack stop and
+# .pack-budget for the get_task_context rewrite. (.pack-kind is no longer
+# written: the post-pack gate is classification-independent and always allows
+# verify_patch; the rm below only clears a stale file from older versions.)
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
       "$UPS_READS_DIR/.verify-applied" "$UPS_READS_DIR/.pack-pending" 2>/dev/null || true
 
-# One line for sentence-start matching (newlines become spaces).
+# One line for start/length matching (newlines become spaces).
 UPS_PROMPT_FLAT=$(printf '%s' "$PROMPT" | tr '\r\n' '  ')
 
 # Explicit "don't touch the code" instruction wins over edit verbs.
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'"'"'t (change|modify|edit|touch)|no (code )?changes)'
 
-# English edit verbs count only in IMPERATIVE or REQUEST position: the same
-# words are nouns / named symbols in comprehension prompts ("How does the
-# update pipeline work?", "Explain the patch in foo.ts", "What does add() do").
-#   imperative: start of the prompt or of a new sentence/clause/bullet,
-#               optionally after a softener ("also add", "then fix", "please
-#               update");
-#   request:    after a polite / modal request phrase anywhere ("can you add",
-#               "we need to fix", "make sure to update").
-UPS_EDIT_VERB_EN='(add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support)'
-UPS_EDIT_SOFTENER='(please|also|then|now|and|first|next|can you|could you|would you|will you|can we|could we|i want you to|i'"'"'d like you to)'
-UPS_EDIT_IMP_EN="(^[[:space:]]*|[.!?;:,][[:space:]]+)([-*][[:space:]]+)?(${UPS_EDIT_SOFTENER},?[[:space:]]+)?${UPS_EDIT_VERB_EN}([[:space:][:punct:]]|\$)"
-UPS_EDIT_REQUEST_EN="(^|[[:space:]])(please,?|can you|could you|would you|will you|can we|could we|i want you to|i'd like you to|you should|we should|we need to|you need to|need to|must|make sure to|don't forget to|remember to)[[:space:]]+${UPS_EDIT_VERB_EN}([[:space:][:punct:]]|\$)"
-# Russian imperatives/infinitives in this list have no noun homographs and stay
-# position-free; delimited by whitespace or punctuation so "настройки",
-# "реализация" or "исправление" never flip a question to edit intent.
-UPS_EDIT_VERB_RE_RU='(^|[[:space:][:punct:]])(добавь|добавьте|добавить|поправь|поправьте|поправить|исправь|исправьте|исправить|расширь|расширьте|расширить|обнови|обновите|обновить|создай|создайте|создать|реализуй|реализуйте|реализовать|удали|удалите|удалить|переименуй|переименуйте|переименовать|измени|измените|изменить|поменяй|поменяйте|поменять|замени|замените|заменить|внедри|внедрите|внедрить|настрой|настройте|настроить|почини|почините|починить|допиши|допишите|дописать|впиши|впишите|вписать)([[:space:][:punct:]]|$)'
+# Edit intent only selects the SOFT pack budget (4000 small edit vs 8000
+# default): the post-pack gate is classification-independent and verify_patch
+# is always allowed after a pack, so a wrong guess can never trap the agent.
+# Safe heuristic (Claude/OpenCode parity):
+#   1. the prompt STARTS (anchored ^, optional please/пожалуйста) with an
+#      imperative edit verb, or
+#   2. the prompt is short (<=140 chars), has no '?', and contains a
+#      word-boundary edit verb somewhere.
+# The 4000 budget additionally needs (1) and no test/feature wording;
+# everything else defaults to 8000.
+UPS_EDIT_VERBS_EN='add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|support|replace|make|set|ensure|move|return|allow|enable|disable|extract|handle|drop|register|expose|emit|log|print|type|doc|document'
+UPS_EDIT_VERBS_RU='добавь|добавьте|добавить|поправь|поправьте|поправить|исправь|исправьте|исправить|расширь|расширьте|расширить|обнови|обновите|обновить|создай|создайте|создать|реализуй|реализуйте|реализовать|удали|удалите|удалить|переименуй|переименуйте|переименовать|измени|измените|изменить|поменяй|поменяйте|поменять|замени|замените|заменить|внедри|внедрите|внедрить|настрой|настройте|настроить|почини|почините|починить|допиши|допишите|дописать|впиши|впишите|вписать'
+UPS_EDIT_VERB="(${UPS_EDIT_VERBS_EN}|${UPS_EDIT_VERBS_RU})"
+# (1) imperative position at the very start (optional please / пожалуйста).
+UPS_EDIT_START_RE="^[[:space:]]*(please,?[[:space:]]+|пожалуйста,?[[:space:]]+)?${UPS_EDIT_VERB}([^[:alnum:]_]|\$)"
+# (2) word-boundary edit verb anywhere (used only for short, '?'-free prompts).
+UPS_EDIT_WORD_RE="(^|[^[:alnum:]_])${UPS_EDIT_VERB}([^[:alnum:]_]|\$)"
 
 UPS_EDIT_INTENT=0
 if ! printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
-  if printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_IMP_EN" \
-     || printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_REQUEST_EN" \
-     || printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_VERB_RE_RU"; then
+  if printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_START_RE"; then
+    UPS_EDIT_INTENT=1
+  elif (( ${#UPS_PROMPT_FLAT} <= 140 )) \
+       && ! printf '%s' "$UPS_PROMPT_FLAT" | grep -qF '?' \
+       && printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_WORD_RE"; then
     UPS_EDIT_INTENT=1
   fi
 fi
@@ -116,10 +122,13 @@ else
   rm -f "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
 fi
 
-# Pack budget: small single-file edits get 4000 tokens; multi-file edits,
-# tests/features and comprehension questions get 8000 (OpenCode parity).
+# Pack budget: 4000 only for a prompt that STARTS with an imperative edit verb
+# and mentions no test/feature wording; comprehension and everything ambiguous
+# default to 8000.
 UPS_PACK_BUDGET=8000
-if (( UPS_EDIT_INTENT == 1 )) && ! printf '%s' "$PROMPT" | grep -qiE '(тест|test|feature|специф)'; then
+if (( UPS_EDIT_INTENT == 1 )) \
+   && printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE "$UPS_EDIT_START_RE" \
+   && ! printf '%s' "$UPS_PROMPT_FLAT" | grep -qiE '(тест|test|feature|специф)'; then
   UPS_PACK_BUDGET=4000
 fi
 echo "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true

@@ -258,6 +258,40 @@ describe('hooks/list parsing and trust seeding', () => {
     expect(upsertCodexHookTrust(configPath, hooks).action).toBe('already_configured');
   });
 
+  it('removes stale trace-mcp tables with their whole body (no orphaned keys)', () => {
+    const configPath = path.join(codexHome, 'config.toml');
+    writeFileSync(
+      configPath,
+      [
+        'model = "gpt-5"',
+        '',
+        '[hooks.state."/old/cache/trace-mcp/hooks/trace-mcp-guard.sh:pre_tool_use:0:0"]',
+        'trusted_hash = "sha256:stale"',
+        'enabled = true',
+        '',
+        '[hooks.state."/old/cache/trace-mcp/hooks/gone.sh:session_end:0:0"]',
+        'trusted_hash = "sha256:gone"',
+        '',
+        '[hooks.state."/home/u/.codex/hooks/lint.sh:pre_tool_use:0:0"]',
+        'trusted_hash = "sha256:ccc333"',
+        'enabled = true',
+        '',
+      ].join('\n'),
+    );
+    const hooks = parseCodexHooksList(JSON.stringify(HOOKS_LIST_RESULT)).filter(isTraceMcpHook);
+    expect(upsertCodexHookTrust(configPath, hooks).action).toBe('updated');
+    const after = readFileSync(configPath, 'utf8');
+    expect(after).not.toContain('sha256:stale');
+    expect(after).not.toContain('sha256:gone');
+    // The orphaned body field of the removed trace-mcp table is gone too.
+    expect(after.match(/enabled = true/g)).toHaveLength(1);
+    // The user's own multi-key table is preserved intact.
+    expect(after).toContain(
+      '[hooks.state."/home/u/.codex/hooks/lint.sh:pre_tool_use:0:0"]\ntrusted_hash = "sha256:ccc333"\nenabled = true',
+    );
+    expect(after).toContain('trusted_hash = "sha256:aaa111"');
+  });
+
   it('creates config.toml when none exists', () => {
     const configPath = path.join(codexHome, 'config.toml');
     const hooks = parseCodexHooksList(JSON.stringify(HOOKS_LIST_RESULT)).filter(isTraceMcpHook);

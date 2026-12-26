@@ -230,7 +230,12 @@ export function upsertCodexHookTrust(configPath: string, hooks: CodexHookInfo[])
     return { target: configPath, action: 'skipped', detail: 'no trace-mcp hooks to trust' };
   }
   const existing = readIfExists(configPath) ?? '';
-  const tableRe = /^\[hooks\.state\."([^"]+)"\]\r?\n(?:trusted_hash\s*=\s*"[^"]*"\r?\n?)*/gm;
+  // Remove every trace-mcp `[hooks.state."<key>"]` table — header AND body —
+  // so a stale key from an older install/upgrade (or an old key format) is
+  // cleaned up completely instead of leaving orphaned body lines behind in
+  // the next table. A table body runs until the next `[` table header (blank
+  // lines and comments included); non-trace-mcp tables are kept verbatim.
+  const tableRe = /^\[hooks\.state\."([^"]+)"\][^\n]*\n?(?:[^\[\n][^\n]*\n?)*/gm;
   let cleaned = existing.replace(tableRe, (m: string, key: string) =>
     /trace-mcp/i.test(key) ? '' : m,
   );

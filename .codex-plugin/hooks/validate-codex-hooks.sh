@@ -291,16 +291,16 @@ fi
 run_hook trace-mcp-post-tool.sh \
   '{"session_id":"s5","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":{"packId":"abcdef1234567890","task":"fix it","mode":"edit","files":[],"patchContract":{"files":"...","edits":"..."},"allowedPaths":["src/app.ts"]}}' \
   "$PROJECT"
-if [[ -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-kind" 2>/dev/null)" == "patch" ]]; then
-  ok "PostToolUse records a delivered pack (kind=patch for an edit-intent prompt)"
+if [[ -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-kind" ]]; then
+  ok "PostToolUse records a delivered pack (packId-bearing payload; no pack-kind classification)"
 else
-  bad "PostToolUse records a delivered pack (kind=patch for an edit-intent prompt)"
+  bad "PostToolUse records a delivered pack (packId-bearing payload; no pack-kind classification)"
 fi
 POST_PACK_BASH="$(run_hook trace-mcp-guard.sh \
   '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_8","tool_input":{"command":"git status"}}' \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
-assert_json "post-pack stop denies Bash and points at verify_patch" "$POST_PACK_BASH" \
-  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'verify_patch' in d['hookSpecificOutput']['additionalContext']"
+assert_json "post-pack stop denies Bash with the unified answer/verify_patch note" "$POST_PACK_BASH" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason'] and 'answer now from the pack' in d['hookSpecificOutput']['permissionDecisionReason'] and 'call ONE verify_patch' in d['hookSpecificOutput']['permissionDecisionReason']"
 VP_OUT="$(run_hook trace-mcp-guard.sh \
   '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_use_id":"call_9","tool_input":{"pack_id":"abcdef1234567890","patch":{"files":{}}}}' \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
@@ -324,6 +324,7 @@ run_hook trace-mcp-user-prompt-submit.sh \
   '{"session_id":"s5","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"how does src/app.ts work?"}' \
   "$PROJECT" >/dev/null
 if [[ ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s5/.verify-applied" \
+      && ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-kind" \
       && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-budget" 2>/dev/null)" == "8000" ]]; then
   ok "new prompt clears pack/verify latches and restores the 8000 budget"
 else
@@ -340,12 +341,20 @@ run_hook trace-mcp-post-tool.sh \
 ANSWER_BASH="$(run_hook trace-mcp-guard.sh \
   '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_13","tool_input":{"command":"git status"}}' \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
-assert_json "post-pack stop for a question denies further tool calls" "$ANSWER_BASH" \
-  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'answer the question from the pack' in d['hookSpecificOutput']['permissionDecisionReason']"
+assert_json "post-pack stop denies non-verify calls for an answer-kind prompt with the same unified note" "$ANSWER_BASH" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'Pack delivered.' in d['hookSpecificOutput']['permissionDecisionReason'] and 'answer now from the pack' in d['hookSpecificOutput']['permissionDecisionReason'] and 'call ONE verify_patch' in d['hookSpecificOutput']['permissionDecisionReason']"
+# Classification-independent: verify_patch is ALWAYS allowed after a pack, even
+# when the prompt was classified as a question (no .edit-intent).
+ANSWER_VP="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_use_id":"call_14","tool_input":{"pack_id":"00112233aabbccdd","patch":{"files":{}}}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack stop allows verify_patch for an answer-kind prompt (always allowed)" "$ANSWER_VP" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['apply_on_pass'] is True"
 
 # 3c5. PostToolUse must arm a pack only from a STRUCTURAL get_task_context pack
-# payload — never from a verify_patch echo, a batch with no pack entry, or a
-# packId-shaped literal quoted inside a source snippet.
+# payload that carries packId — never from a verify_patch echo, a batch with no
+# pack entry, a packId-shaped literal quoted inside a source snippet, a
+# packId-only object, or the markdown pack view (which omits packId).
 run_hook trace-mcp-user-prompt-submit.sh \
   '{"session_id":"s7","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"fix src/app.ts"}' \
   "$PROJECT" >/dev/null
@@ -361,17 +370,29 @@ run_hook trace-mcp-post-tool.sh \
 run_hook trace-mcp-post-tool.sh \
   '{"session_id":"s7","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":"{\"packId\":\"00112233aabbccdd\"}"}' \
   "$PROJECT"
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"s7","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":{"content":[{"type":"text","text":"# Task\nfix src/app.ts\n\nMode: edit\nChecks: test\n\nFiles (1, in priority order):\n\n## src/app.ts (existing)\n"}]}}' \
+  "$PROJECT"
 if [[ ! -f "$TMPHOME/trace-mcp-reads-s7/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s7/.verify-applied" ]]; then
-  ok "PostToolUse ignores verify_patch echoes / batch non-pack results / packId literals in snippets"
+  ok "PostToolUse ignores verify_patch echoes / batch non-pack results / snippet packId literals / packId-only / markdown pack view"
 else
   bad "PostToolUse armed state from a non-pack response (pack-done=$([[ -f "$TMPHOME/trace-mcp-reads-s7/.pack-done" ]] && echo yes || echo no) verify-applied=$([[ -f "$TMPHOME/trace-mcp-reads-s7/.verify-applied" ]] && echo yes || echo no))"
 fi
-# A batch whose get_task_context entry IS a pack payload arms the gate.
+# Markdown pack view must not arm the gate: the guard stays open for other tools.
+MARKDOWN_GUARD="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s7","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_md","tool_input":{"command":"git status"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ "$MARKDOWN_GUARD" != *'"permissionDecision":"deny"'* ]]; then
+  ok "markdown pack result does not arm the post-pack stop"
+else
+  bad "markdown pack result armed the post-pack stop (got: ${MARKDOWN_GUARD:0:200})"
+fi
+# A batch whose get_task_context entry IS a structured pack payload arms the gate.
 run_hook trace-mcp-post-tool.sh \
   '{"session_id":"s7","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__batch","tool_input":{},"tool_response":{"batch_results":[{"tool":"get_task_context","result":{"packId":"abcdef1234567890","task":"fix src/app.ts","mode":"edit","files":[],"patchContract":{"files":"...","edits":"..."}}},{"tool":"get_project_map","result":{}}],"total":2}}' \
   "$PROJECT"
-if [[ -f "$TMPHOME/trace-mcp-reads-s7/.pack-done" && "$(cat "$TMPHOME/trace-mcp-reads-s7/.pack-kind" 2>/dev/null)" == "patch" ]]; then
-  ok "PostToolUse arms from a batch get_task_context pack entry (kind=patch)"
+if [[ -f "$TMPHOME/trace-mcp-reads-s7/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s7/.pack-kind" ]]; then
+  ok "PostToolUse arms from a batch get_task_context pack entry"
 else
   bad "PostToolUse should arm from a batch get_task_context pack entry"
 fi
@@ -385,32 +406,42 @@ else
   bad "PostToolUse should latch verify_patch ok:true + applied:true"
 fi
 
-# 3c6. Edit-intent detection: noun forms in questions must not flip to edit
-# intent (they select the 4000 budget and tell the pack gate to demand
-# verify_patch); imperative / request forms must.
-for probe in "How does the update pipeline work?" "Explain the patch in foo.ts" "What does add() do"; do
-  sid="s8-$RANDOM"
-  run_hook trace-mcp-user-prompt-submit.sh \
-    '{"session_id":"'"$sid"'","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"'"$probe"'"}' \
-    "$PROJECT" >/dev/null
-  if [[ ! -f "$TMPHOME/trace-mcp-reads-$sid/.edit-intent" && "$(cat "$TMPHOME/trace-mcp-reads-$sid/.pack-budget" 2>/dev/null)" == "8000" ]]; then
-    ok "comprehension prompt stays answer-kind: $probe"
-  else
-    bad "comprehension prompt flipped to edit intent: $probe"
-  fi
-done
-for pair in "Can you add a test for the parser?|8000" "In src/app.ts, update the timeout to 30s|4000" "Could you please fix the login bug|4000"; do
+# 3c6. Edit intent only picks the SOFT pack budget (4000 vs 8000): the
+# post-pack gate is classification-independent and always allows verify_patch,
+# so a wrong guess only changes the token budget. 4000 requires a prompt that
+# STARTS with an imperative edit verb (no test/feature wording); a short
+# '?'-free prompt with a word-boundary edit verb may mark intent but stays at
+# 8000; everything else defaults to 8000.
+for pair in \
+  "Replace the timeout constant with 30s|4000" \
+  "fix the off-by-one bug in src/app.ts|4000" \
+  "explain how add and delete work|8000" \
+  "How does the update pipeline work?|8000" \
+  "Explain the patch in foo.ts|8000" \
+  "What does add() do|8000" \
+  "Can you add a test for the parser?|8000"; do
   probe="${pair%%|*}"; want="${pair##*|}"
   sid="s9-$RANDOM"
   run_hook trace-mcp-user-prompt-submit.sh \
     '{"session_id":"'"$sid"'","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"'"$probe"'"}' \
     "$PROJECT" >/dev/null
-  if [[ -f "$TMPHOME/trace-mcp-reads-$sid/.edit-intent" && "$(cat "$TMPHOME/trace-mcp-reads-$sid/.pack-budget" 2>/dev/null)" == "$want" ]]; then
-    ok "edit request keeps edit intent (budget $want): $probe"
+  got="$(cat "$TMPHOME/trace-mcp-reads-$sid/.pack-budget" 2>/dev/null)"
+  if [[ "$got" == "$want" ]]; then
+    ok "pack budget $want: $probe"
   else
-    bad "edit request lost edit intent or budget ($want): $probe"
+    bad "pack budget should be $want (got ${got:-none}): $probe"
   fi
 done
+# A '?'-led / question-led prompt sets no edit intent at all.
+QPUP_ID="s10-$RANDOM"
+run_hook trace-mcp-user-prompt-submit.sh \
+  '{"session_id":"'"$QPUP_ID"'","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"How does the update pipeline work?"}' \
+  "$PROJECT" >/dev/null
+if [[ ! -f "$TMPHOME/trace-mcp-reads-$QPUP_ID/.edit-intent" && "$(cat "$TMPHOME/trace-mcp-reads-$QPUP_ID/.pack-budget" 2>/dev/null)" == "8000" ]]; then
+  ok "question-led prompt sets no edit intent (default 8000)"
+else
+  bad "question-led prompt should set no edit intent and budget 8000"
+fi
 
 # 3d. PreToolUse fallback when heartbeat is absent: allow with context, never block
 rm -f "$STATE/status/trace-mcp-alive-$HASH" "$STATE/status/trace-mcp-status-$HASH.json"
