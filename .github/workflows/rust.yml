@@ -93,6 +93,20 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  windows-check:
+    name: rust (Windows compile)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check release binary on Windows
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo check --manifest-path rust/Cargo.toml --locked -p trace-cli --bin trace --bin trace-mcp-launcher --target x86_64-pc-windows-msvc
+
   clippy:
     name: rust (clippy)
     needs: changes
