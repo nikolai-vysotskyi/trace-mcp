@@ -1372,6 +1372,17 @@ fn enrich_canonical_response(
     else {
         return;
     };
+    let branch_info = state.worktree_index.describe(route);
+    let refused_delta_too_large =
+        branch_info.as_ref().and_then(|i| i.last_error.as_deref()) == Some("delta_too_large");
+    let refused_warning = refused_delta_too_large.then(|| {
+        format!(
+            "Worktree: branch index refused (delta_too_large: {} changed file(s) vs canonical {}). Serving canonical index from {} instead; update/reindex the canonical checkout or raise worktree_index.max_delta_files.",
+            crate::worktree_delta::worktree_delta_size(&delta),
+            &delta.canonical_head[..delta.canonical_head.len().min(9)],
+            delta.canonical_root,
+        )
+    });
     if is_batch {
         if let Some(items) = payload
             .get_mut("batch_results")
@@ -1389,32 +1400,40 @@ fn enrich_canonical_response(
                 if !is_index_scope_tool(&tool) || !result.is_object() {
                     continue;
                 }
-                if tool == "get_index_health" {
+                if tool == "get_index_health"
+                    || (tool == "get_project_map" && refused_delta_too_large)
+                {
                     if let Some(obj) = result.as_object_mut() {
                         obj.insert(
                             "worktree".into(),
                             crate::worktree_delta::summarize_worktree_delta(
                                 &delta,
                                 crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
-                                None,
+                                branch_info.as_ref(),
                             ),
                         );
+                    }
+                    if let Some(warning) = &refused_warning {
+                        crate::worktree_delta::push_warning(result, warning);
                     }
                 }
                 crate::worktree_delta::flag_stale_payload(result, &delta, false);
             }
         }
     } else {
-        if name == "get_index_health" {
+        if name == "get_index_health" || (name == "get_project_map" && refused_delta_too_large) {
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert(
                     "worktree".into(),
                     crate::worktree_delta::summarize_worktree_delta(
                         &delta,
                         crate::worktree_delta::WORKTREE_DELTA_SUMMARY_LIMIT,
-                        None,
+                        branch_info.as_ref(),
                     ),
                 );
+            }
+            if let Some(warning) = &refused_warning {
+                crate::worktree_delta::push_warning(&mut payload, warning);
             }
         }
         crate::worktree_delta::flag_stale_payload(&mut payload, &delta, false);

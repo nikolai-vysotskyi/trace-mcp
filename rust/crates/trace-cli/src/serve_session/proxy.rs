@@ -251,6 +251,14 @@ impl ProxyBackend {
             return self.send_initialize(msg);
         }
 
+        // Some MCP clients (e.g. Codex rmcp) send discovery/probe frames before
+        // `initialize`. Forwarding them with no `mcp-session-id` guarantees a
+        // 404 "Session expired, reinitialize required" from the daemon, which
+        // would falsely count toward proxy-mode circuit-breaking.
+        if self.session_id.is_none() && self.initialize_frame.is_none() {
+            return Ok(pre_initialize_response(msg));
+        }
+
         let session_id = self.session_id.clone();
         match self.post_mcp(msg, session_id.as_deref(), REQUEST_TIMEOUT_MS) {
             Ok(outcome) => Ok(self.shape_response(outcome, list_request)),
@@ -751,6 +759,24 @@ pub fn is_initialize_request(msg: &Value) -> bool {
     message_method(msg) == Some("initialize") && msg.get("id").is_some_and(|id| !id.is_null())
 }
 
+fn pre_initialize_response(msg: &Value) -> Vec<Value> {
+    let Some(id) = message_id(msg) else {
+        return Vec::new();
+    };
+    let method = message_method(msg).unwrap_or("");
+    if method == "ping" {
+        return vec![json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {},
+        })];
+    }
+    vec![method_not_found(
+        &id,
+        &format!("Server not initialized; method \"{method}\" requires initialize first"),
+    )]
+}
+
 fn message_method(msg: &Value) -> Option<&str> {
     msg.get("method").and_then(Value::as_str)
 }
@@ -1200,5 +1226,36 @@ mod tests {
         assert!(!is_initialize_request(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})
         ));
+    }
+
+    #[test]
+    fn pre_initialize_requests_avoid_daemon_session_error() {
+        assert!(pre_initialize_response(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {}
+        }))
+        .is_empty());
+
+        let ping = pre_initialize_response(&json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "ping"
+        }));
+        assert_eq!(ping, vec![json!({"jsonrpc": "2.0", "id": 7, "result": {}})]);
+
+        let discover = pre_initialize_response(&json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "server/discover",
+            "params": {}
+        }));
+        assert_eq!(discover.len(), 1);
+        assert_eq!(discover[0]["id"], 0);
+        assert_eq!(discover[0]["error"]["code"], -32601);
+        assert!(discover[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("requires initialize first"));
     }
 }

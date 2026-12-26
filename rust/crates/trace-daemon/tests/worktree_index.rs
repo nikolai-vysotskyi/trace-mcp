@@ -512,4 +512,30 @@ fn worktree_canonical_fallback_marks_stale_when_delta_too_large() {
     assert_eq!(body["status"], "no_copy");
     assert_eq!(body["path"], "src/app.ts");
     assert!(body["reason"].as_str().is_some(), "{body}");
+
+    // get_project_map surfaces the refusal instead of silently masquerading as fresh.
+    let project_map = tool_call(
+        &daemon,
+        &session,
+        "get_project_map",
+        json!({"summary_only": true}),
+    );
+    assert_eq!(
+        project_map["worktree"]["served_from"], "canonical_index",
+        "project_map should expose canonical fallback: {project_map}"
+    );
+    assert_eq!(
+        project_map["worktree"]["branch_index"]["last_error"], "delta_too_large",
+        "project_map should expose delta_too_large reason: {project_map}"
+    );
+    let map_warnings = project_map["_warnings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        map_warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("delta_too_large"))),
+        "project_map should warn on delta_too_large: {project_map}"
+    );
 }
