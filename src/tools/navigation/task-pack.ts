@@ -2313,7 +2313,16 @@ function fitContentWithinBudget(
     // can be longer than the file itself, and a skipped full-eligible file
     // must still be promoted to fullContent when it fits.
     if (!target || state.content === target) continue;
-    if (estimateCurrent() >= fitLimit) break;
+    if (estimateCurrent() >= fitLimit) {
+      // At the limit there is no room to grow, but a phase-2 structural
+      // summary can be LONGER than the file itself, so promoting it to full
+      // content can shrink the pack. Keep promoting later states that fit;
+      // skip the ones that do not instead of stopping at the first one.
+      if (estimateWith(state, target, target !== state.fullContent) > fitLimit) continue;
+      state.content = target;
+      state.truncated = target !== state.fullContent;
+      continue;
+    }
     if (estimateWith(state, target, target !== state.fullContent) <= fitLimit) {
       state.content = target;
       state.truncated = target !== state.fullContent;
