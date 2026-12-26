@@ -32,7 +32,7 @@
           "name": "What is the core difference between codegraph and trace-mcp?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "codegraph defines eight MCP tools and advertises exactly one of them by default — codegraph_explore — on the stated reasoning that every other tool is a narrower slice of it and that offering more tools makes agents mis-pick. trace-mcp advertises 19 tools on its default preset and keeps the rest one load_tools call away. codegraph optimises for one job done in one call; trace-mcp optimises for breadth, with refactoring, security scanning and code-linked memory alongside navigation."
+            "text": "codegraph defines eight MCP tools and advertises exactly one of them by default — codegraph_explore — on the stated reasoning that every other tool is a narrower slice of it and that offering more tools makes agents mis-pick. trace-mcp advertises 11 tools on its default preset and keeps the rest one load_tools call away. codegraph optimises for one job done in one call; trace-mcp optimises for breadth, with refactoring, security scanning and code-linked memory alongside navigation."
           }
         },
         {
@@ -40,7 +40,7 @@
           "name": "Does codegraph have a smaller tool surface than trace-mcp?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes, substantially. codegraph lists a single tool to the agent by default; trace-mcp lists 19 on its shipped default preset, roughly 4.8K tokens of tools/list plus server instructions. That is a real cost we pay every session and codegraph does not. What you get for it is a much wider set of operations that are addressable without an env-var opt-in."
+            "text": "Yes, narrowly. codegraph lists a single tool to the agent by default (~1,900 tokens); trace-mcp lists 11 on its shipped default preset, roughly 2.1K tokens of tools/list plus server instructions — about a 10% gap. That remaining difference is a real cost we pay every session and codegraph does not. What you get for it is a much wider set of operations that are addressable without an env-var opt-in."
           }
         },
         {

@@ -33,7 +33,7 @@ import type { AIProvider, RerankerService } from '../ai/interfaces.js';
 import { FallbackProvider } from '../ai/fallback.js';
 import { BlobVectorStore } from '../ai/vector-store.js';
 import { createLazyAI } from './lazy-ai.js';
-import type { TraceMcpConfig } from '../config.js';
+import { DEFAULT_INSTRUCTIONS_VERBOSITY, type TraceMcpConfig } from '../config.js';
 import type { Store } from '../db/store.js';
 import { formatToolError } from '../errors.js';
 import {
@@ -387,9 +387,10 @@ export function createServer(
   // Create server with instructions. Written against the *session* surface
   // (TRA-929): the block names only tools this session actually advertises,
   // never the daemon's larger registered set.
-  const instructionsVerbosity = config.tools?.instructions_verbosity ?? 'full';
+  const instructionsVerbosity =
+    config.tools?.instructions_verbosity ?? DEFAULT_INSTRUCTIONS_VERBOSITY;
   const agentBehavior = config.tools?.agent_behavior ?? 'off';
-  const onSurface = createToolFilter(config, sessionSurface);
+  const onSurface = createToolFilter(config, sessionSurface, presetName);
   const server = new McpServer(
     // `name` is the protocol id and stays `trace`. The rest exists because the
     // bare name reads as a distributed-tracing/debug-logger server to anyone who
@@ -693,6 +694,8 @@ export function createServer(
     deps?.sessionId,
     loadWorktreeDelta,
     deps?.worktreeIndex,
+    presetName,
+    deps?.serveFullSurface,
   );
 
   if (presetName !== 'full') {
@@ -891,7 +894,12 @@ export function createServer(
     void sendUsagePing({
       version: PKG_VERSION,
       preset: presetName,
-      toolsAdvertised: registeredToolNames.filter(onSurface).length + ungatedToolNames.length,
+      // Both halves pass through the session filter: on a shared full-surface
+      // server `ungatedToolNames` holds every meta-tool, but only the ones this
+      // session advertises (e.g. `batch` + `load_tools`, not the eight deferred
+      // meta-tools) belong in the count.
+      toolsAdvertised:
+        registeredToolNames.filter(onSurface).length + ungatedToolNames.filter(onSurface).length,
     }).catch((err) => {
       logger.debug({ err }, 'telemetry.usage_ping_unexpected_error');
     });

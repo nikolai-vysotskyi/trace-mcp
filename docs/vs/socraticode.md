@@ -2,7 +2,7 @@
 title: "SocratiCode Alternative: trace-mcp vs SocratiCode for AI agents"
 description: "SocratiCode pairs Qdrant vector search with ast-grep in Docker. trace-mcp runs locally with SQLite, 81 languages, framework edges, and refactoring."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/socraticode
 ---
 
@@ -27,7 +27,7 @@ Pick SocratiCode if you already run Qdrant and want hybrid vector-AST search wit
 | Framework integrations | **{{ site.data.counts.frameworks }}** integrations | ✗ (syntax AST only) |
 | Framework-aware edges | ✓ route → handler, template, ORM model | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} | 25 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **25** (~5.2K tok) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **25** (~5.2K tok) |
 | Surface trimming / Presets | ✓ adaptive presets (`minimal`, `review`, etc.) | ✗ (all 25 tools always advertised) |
 | Search mechanism | Structural AST + FTS5 + ONNX embeddings | Hybrid RRF (dense vector + keyword) |
 | Call flow & impact analysis | ✓ bidirectional call graph + blast radius | ✓ `codebase_flow` + `codebase_impact` |
@@ -68,8 +68,8 @@ Every tool advertised by an MCP server consumes prompt tokens on every turn of a
 
 SocratiCode registers and advertises all 25 tools unconditionally (~5.2K tokens of schema). There is no preset system or selective tool activation.
 
-trace-mcp advertises 19 tools on its default `minimal` preset (~4.8K tokens including comprehensive agent instructions). However, trace-mcp gives you active control over your context window:
-- Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
+trace-mcp advertises 11 tools on its default `minimal` preset (~2.1K tokens including server instructions) — a smaller schema bill than SocratiCode's ~5.2K. It also gives you active control over your context window:
+- Shipped default preset `minimal` advertises 11 tools (~2.1K tokens), keeping the rest of the surface deferred.
 - For focused workflows, select task-tailored presets: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the active preset remains accessible dynamically via `load_tools` without restarting the server.
 

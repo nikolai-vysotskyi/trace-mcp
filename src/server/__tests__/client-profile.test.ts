@@ -23,13 +23,16 @@ import {
   suppressionNotice,
 } from '../client-profile.js';
 import { HOST_TOOLS_GENERIC, buildInstructions, hostToolLines } from '../instructions.js';
-import { UNGATED_META_TOOLS } from '../tool-filter.js';
 
 const ALL_TOOLS = captureAllTools();
 
-/** The `tools/list` payload a `minimal`-preset session would receive. */
+/**
+ * The `tools/list` payload a default (`minimal`) session would receive: the
+ * preset members plus the two always-advertised meta-tools. The eight
+ * on-demand meta-tools are deferred from the default surface (ablation A1).
+ */
 function minimalPresetTools(): Array<{ name: string; description: string; inputSchema: unknown }> {
-  const allowed = new Set([...(TOOL_PRESETS.minimal as string[]), ...UNGATED_META_TOOLS]);
+  const allowed = new Set([...(TOOL_PRESETS.minimal as string[]), 'batch', 'load_tools']);
   return ALL_TOOLS.filter((t) => allowed.has(t.name)).map((t) => ({
     name: t.name,
     description: t.description,

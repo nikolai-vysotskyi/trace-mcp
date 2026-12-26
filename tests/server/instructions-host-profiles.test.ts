@@ -6,13 +6,13 @@ import {
   getClientProfile,
   retargetInstructions,
 } from '../../src/server/client-profile.js';
+import type { TraceMcpConfig } from '../../src/config.js';
 import {
   HOST_TOOLS_GENERIC,
   buildInstructions,
   hostToolLines,
 } from '../../src/server/instructions.js';
-import { UNGATED_META_TOOLS } from '../../src/server/tool-filter.js';
-import { resolvePreset } from '../../src/tools/project/presets.js';
+import { createToolFilter } from '../../src/server/tool-filter.js';
 
 /**
  * Instruction text is the one prompt every session pays for before its first
@@ -23,12 +23,8 @@ import { resolvePreset } from '../../src/tools/project/presets.js';
 
 const tokens = (text: string) => encode(text).length;
 
-const surfaceFor = (preset: string) => {
-  const resolved = resolvePreset(preset);
-  if (!resolved) throw new Error(`unknown preset: ${preset}`);
-  return (name: string) =>
-    resolved === 'all' || (resolved as Set<string>).has(name) || UNGATED_META_TOOLS.has(name);
-};
+const surfaceFor = (preset: string) =>
+  createToolFilter({ tools: { preset } } as unknown as TraceMcpConfig);
 
 const genericFull = buildInstructions('none', 'full', 'off', () => true);
 const genericMinimal = buildInstructions('none', 'minimal', 'off', () => true);

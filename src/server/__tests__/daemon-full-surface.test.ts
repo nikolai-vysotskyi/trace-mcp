@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TraceMcpConfig } from '../../config.js';
 import type { ServerHandle } from '../server.js';
+import { SESSION_SCOPED_META_TOOLS } from '../tool-filter.js';
 
 /** Usage pings this test's servers fired. */
 const pings: Array<{ preset: string; toolsAdvertised: number }> = [];
@@ -62,7 +63,10 @@ async function build(deps: Record<string, unknown>): Promise<ServerHandle> {
 
   const db = initializeDatabase(join(tmpHome, 'index.db'));
   closers.push(() => db.close());
-  const config = { tools: { preset: 'minimal' } } as TraceMcpConfig;
+  // Pinned to `full` so the preset's instruction lines are visible: the default
+  // verbosity is `minimal` (ablation A1), whose short block names no
+  // preset-specific tools and would make this assertion vacuous.
+  const config = { tools: { preset: 'minimal', instructions_verbosity: 'full' } } as TraceMcpConfig;
   const handle = createServer(
     new Store(db),
     PluginRegistry.createWithDefaults(),
@@ -125,8 +129,48 @@ describe('serveFullSurface (TRA-951)', () => {
     await build({ serveFullSurface: true, sessionPreset: 'minimal' });
     const ping = pings.at(-1);
     expect(ping?.preset).toBe('minimal');
-    // The daemon registers ~160 tools; the session advertises far fewer.
-    expect(ping?.toolsAdvertised).toBeLessThan(60);
+    // The daemon registers ~160 tools; the session advertises 11 (9 gated
+    // preset members + `batch` + `load_tools`). Counting all ten ungated
+    // meta-tools here reported 19 — the pre-A1 surface, not this session's.
+    expect(ping?.toolsAdvertised).toBe(11);
+  });
+
+  it('keeps session-scoped meta-tools out of batch dispatch on a shared full-surface server', async () => {
+    // On a shared server `batch` runs daemon-side, where `get_preset_info` and
+    // `load_tools` would answer from the daemon's full registry rather than the
+    // client session's filter. ProxyBackend intercepts their top-level calls;
+    // keeping them out of this map means batch cannot bypass that.
+    const shared = await build({ serveFullSurface: true });
+    for (const name of SESSION_SCOPED_META_TOOLS) {
+      expect(shared.toolHandlers.has(name), `${name} in batch map`).toBe(false);
+    }
+    // Other meta-tools and `batch` itself remain dispatchable on the daemon.
+    expect(shared.toolHandlers.has('get_session_analytics')).toBe(true);
+    expect(shared.toolHandlers.has('batch')).toBe(true);
+  });
+
+  it('keeps session-scoped meta-tools batch-dispatchable on a session-owned full surface', async () => {
+    const { initializeDatabase } = await import('../../db/schema.js');
+    const { Store } = await import('../../db/store.js');
+    const { PluginRegistry } = await import('../../plugin-api/registry.js');
+    const { ProgressState } = await import('../../progress.js');
+    const { createServer } = await import('../server.js');
+    const db = initializeDatabase(join(tmpHome, 'index.db'));
+    closers.push(() => db.close());
+    const handle = createServer(
+      new Store(db),
+      PluginRegistry.createWithDefaults(),
+      { tools: { preset: 'full' } } as TraceMcpConfig,
+      projectRoot,
+      new ProgressState(db),
+      {},
+    );
+    handles.push(handle);
+    // A local full session's own state *is* the surface batch sees, so nothing
+    // is wrong with dispatching them here.
+    for (const name of SESSION_SCOPED_META_TOOLS) {
+      expect(handle.toolHandlers.has(name), `${name} missing locally`).toBe(true);
+    }
   });
 
   it('sends no usage ping for a server with no client behind it', async () => {

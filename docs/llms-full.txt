@@ -1020,7 +1020,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/comparisons.html">MCP Code-Graph Tools Compared: Serena, Repomix + 20 More</a></h3>
 <p class="article-card-desc">Compare 20+ MCP code-graph tools head-to-head: token costs, 81 languages, 91 frameworks, GitHub stars. Pick the one that fits your stack.</p>
@@ -1029,7 +1029,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/repomix.html">Repomix Alternative: trace-mcp vs Repomix for AI code context</a></h3>
 <p class="article-card-desc">Repomix packs your repository into one prompt; trace-mcp indexes it into a queryable graph. Head-to-head on token cost, freshness, search, refactoring.</p>
@@ -1038,7 +1038,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/serena.html">Serena MCP Alternative: trace-mcp vs Serena for agent code navigation</a></h3>
 <p class="article-card-desc">Serena drives a live language server; trace-mcp precomputes a framework-aware code graph. Head-to-head on precision, startup cost, refactoring, memory.</p>
@@ -1047,7 +1047,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/codebase-memory-mcp.html">codebase-memory-mcp Alternative: trace-mcp vs codebase-memory-mcp</a></h3>
 <p class="article-card-desc">Both build a persistent code knowledge graph for AI agents. Head-to-head on language coverage, tool cost, framework awareness, refactoring and security.</p>
@@ -1056,7 +1056,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/codegraphcontext.html">CodeGraphContext Alternative: trace-mcp vs CodeGraphContext for AI agents</a></h3>
 <p class="article-card-desc">CodeGraphContext drives 11 SCIP indexers into a graph database you choose. trace-mcp ships one embedded store, framework edges and a write path.</p>
@@ -1065,7 +1065,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/socraticode.html">SocratiCode Alternative: trace-mcp vs SocratiCode for AI agents</a></h3>
 <p class="article-card-desc">SocratiCode pairs Qdrant vector search with ast-grep in Docker. trace-mcp runs locally with SQLite, 81 languages, framework edges, and refactoring.</p>
@@ -1074,7 +1074,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/jcodemunch.html">jCodeMunch Alternative: trace-mcp vs jCodeMunch for AI agents</a></h3>
 <p class="article-card-desc">Looking for a jCodeMunch alternative you can use commercially? Honest trace-mcp vs jCodeMunch comparison: license, framework edges, refactoring.</p>
@@ -1083,7 +1083,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/tokensave.html">TokenSave Alternative: trace-mcp vs TokenSave for AI agents</a></h3>
 <p class="article-card-desc">TokenSave offers 11 core tools + a meta-tool in Rust under MIT. trace-mcp adds 91 framework integrations, AST refactoring, and OWASP taint analysis.</p>
@@ -1092,7 +1092,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/gitnexus.html">GitNexus Alternative: trace-mcp vs GitNexus for AI agents</a></h3>
 <p class="article-card-desc">GitNexus couples LadybugDB with in-memory Leiden clustering under a non-commercial license. trace-mcp adds 91 frameworks, typed tools, and AST refactoring.</p>
@@ -1101,7 +1101,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/graft.html">Graft Alternative: trace-mcp vs Graft for AI agents</a></h3>
 <p class="article-card-desc">Graft builds a markdown cache with paid LLM APIs. trace-mcp indexes code locally with zero token bills, typed tools, 91 frameworks, and AST refactoring.</p>
@@ -1110,7 +1110,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/narsil-mcp.html">Narsil-MCP Alternative: trace-mcp vs Narsil-MCP for AI agents</a></h3>
 <p class="article-card-desc">Narsil-MCP offers 90 MCP tools and SPARQL RDF in Rust. trace-mcp adds 91 framework integrations, AST refactoring write tools, and OWASP taint analysis.</p>
@@ -1119,7 +1119,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/codegraph.html">CodeGraph MCP Alternative: trace-mcp vs codegraph for AI coding agents</a></h3>
 <p class="article-card-desc">codegraph ships one orientation tool; trace-mcp ships a broad graph with refactoring, security and memory. Head-to-head on tools, coverage, benchmarks.</p>
@@ -1128,7 +1128,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/context-mode.html">Context Mode alternative? trace-mcp vs Context Mode for AI coding agents</a></h3>
 <p class="article-card-desc">Context Mode keeps raw tool output out of the context window; trace-mcp makes questions about your code cheap to ask. Head-to-head — and why run both.</p>
@@ -1137,7 +1137,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/code-review-graph.html">code-review-graph Alternative: trace-mcp vs code-review-graph</a></h3>
 <p class="article-card-desc">code-review-graph builds an incremental SQLite graph; trace-mcp adds framework awareness, refactoring, security and memory. Head-to-head comparison.</p>
@@ -1146,7 +1146,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/repomix-vs-codegraph.html">Repomix vs codegraph: packing a repo vs indexing it for AI agents</a></h3>
 <p class="article-card-desc">Repomix packs a repo into one file an agent reads; codegraph indexes it into a graph an agent queries. Head-to-head on cost, freshness and benchmarks.</p>
@@ -1155,7 +1155,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/ast-grep.html">ast-grep Alternative: trace-mcp vs ast-grep for AI code context</a></h3>
 <p class="article-card-desc">ast-grep finds code by AST pattern; trace-mcp indexes it into a queryable graph. Search, rewriting, impact analysis, MCP use compared.</p>
@@ -1164,7 +1164,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/continue.html">Continue Alternative: trace-mcp vs Continue for AI coding agents</a></h3>
 <p class="article-card-desc">Continue is an open-source coding agent for VS Code, JetBrains and terminal. trace-mcp is the persistent code graph any agent queries. Compared.</p>
@@ -1173,7 +1173,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/aider.html">Aider Alternative: trace-mcp vs Aider for AI pair programming</a></h3>
 <p class="article-card-desc">Aider pair-programs in your terminal with a repo map; trace-mcp serves a persistent code graph over MCP. Map vs graph, git loop, memory compared.</p>
@@ -1182,7 +1182,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/cody.html">Cody Alternative: trace-mcp vs Sourcegraph Cody for code context</a></h3>
 <p class="article-card-desc">Cody is enterprise-only cloud search plus assistant. trace-mcp is the local-first graph alternative — no key, no cloud, framework edges compared.</p>
@@ -1191,7 +1191,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/ripwire.html">ripwire Alternative: trace-mcp vs ripwire for agent code maps</a></h3>
 <p class="article-card-desc">ripwire is the zero-dependency CLI map for agents with published evals; trace-mcp is the persistent MCP graph. Map vs graph, honesty, memory compared.</p>
@@ -1200,7 +1200,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/vs/ide-context.html">IDE Context Alternative: trace-mcp vs Cursor rules, Copilot setup</a></h3>
 <p class="article-card-desc">Cursor rules and Copilot instructions steer one IDE session; trace-mcp is the persistent graph every agent queries. Session context vs stored edges.</p>
@@ -1262,7 +1262,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/reduce-claude-code-token-usage.html">How to Reduce Claude Code Token Usage — 7 measured tactics</a></h3>
 <p class="article-card-desc">Seven ways to cut token usage in Claude Code, ordered by measured impact: stop full-file reads, trim your MCP tool surface, pick the output format.</p>
@@ -1271,7 +1271,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>
@@ -1387,7 +1387,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-26</time>
 </div>
 <h3 class="article-card-title"><a href="/config-index.html">Config index — every key trace-mcp accepts</a></h3>
 <p class="article-card-desc">Complete index of every trace-mcp configuration key, generated from the schema itself: type, allowed values and the real default.</p>
@@ -1526,7 +1526,7 @@ The first two cards are from the [PR review context benchmark](/pr-context-bench
 
 <div class="pick-card" markdown="1">
 <span class="pick-title">Pick trace-mcp if</span>
-You want one local graph that answers structure questions across a large or polyglot repo *and* the follow-up work: {{ site.data.counts.frameworks }} framework integrations (route → handler, controller → template, model → table), AST refactoring (`refactor_rename`, `refactor_extract`, `refactor_move`, `refactor_codemod`), OWASP Top-10 taint with SARIF 2.1.0 output, and decisions bound to symbols and checked for staleness. MIT, local, 19-tool `minimal` default at ~4.8K tokens.
+You want one local graph that answers structure questions across a large or polyglot repo *and* the follow-up work: {{ site.data.counts.frameworks }} framework integrations (route → handler, controller → template, model → table), AST refactoring (`refactor_rename`, `refactor_extract`, `refactor_move`, `refactor_codemod`), OWASP Top-10 taint with SARIF 2.1.0 output, and decisions bound to symbols and checked for staleness. MIT, local, 11-tool `minimal` default at ~2.1K tokens.
 </div>
 
 <div class="pick-card" markdown="1">
@@ -1571,7 +1571,7 @@ You need session memory beyond code (MemPalace, mem0, claude-mem) or embedding s
 
 </div>
 
-**Where we are not first:** codegraph advertises a smaller surface (~1,900 tokens vs our ~4.8K), jCodeMunch and code-review-graph ship explicit absence/degraded verdicts further ahead of ours, and codebase-memory-mcp has the wider language count and stronger supply-chain posture. The full list, including what is still open, is in [Honest assessment](#honest-assessment-where-competitors-lead). Across the field, the [public comparison of each project's own benchmark](#does-anyone-here-measure-quality-or-only-tokens) finds none that publishes a baseline-versus-tool result grading the answer.
+**Where we are not first:** codegraph advertises a smaller surface (~1,900 tokens vs our ~2.1K), jCodeMunch and code-review-graph ship explicit absence/degraded verdicts further ahead of ours, and codebase-memory-mcp has the wider language count and stronger supply-chain posture. The full list, including what is still open, is in [Honest assessment](#honest-assessment-where-competitors-lead). Across the field, the [public comparison of each project's own benchmark](#does-anyone-here-measure-quality-or-only-tokens) finds none that publishes a baseline-versus-tool result grading the answer.
 
 ## Comparison at a glance
 
@@ -1579,7 +1579,7 @@ The ten tools readers compare most often; the long tail and the full feature gri
 
 | Tool | Kind | Pick it when | Framework edges | Writes code | Session memory | Default surface |
 |---|---|---|---|---|---|---|
-| **trace-mcp** | Local code graph + memory | repeated structural Q&A, impact, refactors, security gates | ✓ {{ site.data.counts.frameworks }} integrations | ✓ rename/extract/move/codemod | ✓ code-linked decisions | 19 tools, ~4.8K (`minimal` default) |
+| **trace-mcp** | Local code graph + memory | repeated structural Q&A, impact, refactors, security gates | ✓ {{ site.data.counts.frameworks }} integrations | ✓ rename/extract/move/codemod | ✓ code-linked decisions | 11 tools, ~2.1K (`minimal` default) |
 | **Serena** | Live LSP proxy | one language with a first-class language server, or JetBrains debugging | ✗ | ✓ rename/safe-delete (move/inline via JetBrains bridge only) | notes, not code-linked | 29 default (52 defined) |
 | **codegraph** | Local code graph | orientation on the smallest possible surface | 17 frameworks (route → handler only) | ✗ | ✗ | 1 tool (~1,900 tok) |
 | **codebase-memory-mcp** | Local code graph | widest language coverage or supply-chain hardening | partial (REST routes) | ✗ | ✓ persistent graph / ADR docs | 17 all / 11 `analysis` / 7 `scout` (~7K schema) |
@@ -1680,7 +1680,7 @@ _¹ mcp-local-rag and knowledge-rag are document RAG tools (PDF, DOCX, Markdown)
 | Languages | {{ site.data.counts.languages }} | 40+ (73 LSP backends) | 23 + Jupyter | 165 | 19 | 32 | 28 |
 | Framework integrations | {{ site.data.counts.frameworks }} | ✗ | ✗ (Python entry points only) | ✗ | ✗ | ✗ | ~15 (ORM N+1 / API drift only) |
 | Cross-language edges | ✓ | ✗ | ✗ | ✓ cross-service HTTP | ✓ polyglot dep graph | ✗ | ✓ PHP↔TS API drift |
-| MCP tools advertised (default) | 19 `minimal` (~4.8K tok², default); 62 `standard` (~14.5K tok); {{ site.data.counts.tools }} `full` (~38K) | 29 default (52 defined) | 30 (all advertised) | 17 all / 11 `analysis` / 7 `scout` (~7K tok, schema only) | 25 (~5.2K tok) | 90 | 246 defined / 17 default `core` (8 presets) |
+| MCP tools advertised (default) | 11 `minimal` (~2.1K tok², default); 62 `standard` (~7.4K tok); {{ site.data.counts.tools }} `full` (~18.4K) | 29 default (52 defined) | 30 (all advertised) | 17 all / 11 `analysis` / 7 `scout` (~7K tok, schema only) | 25 (~5.2K tok) | 90 | 246 defined / 17 default `core` (8 presets) |
 | Session memory | ✓ | ✓ (notes, not code-linked) | ✗ | ✓ | partial (context artifacts, not code-linked) | ✗ | ✗ |
 | CI/PR reports | ✓ | ✗ | ✓ blast-radius GitHub Action | ✗ | ✗ | ✗ | ✓ SARIF 2.1.0 + GH/GL/Azure |
 | Multi-repo subprojects | ✓ | partial (`query_project`, optional, no cross-repo edges) | ✓ multi-repo daemon | ✓ cross-service | ✓ cross-project search | ✗ | ✗ |
@@ -1697,7 +1697,7 @@ _¹ mcp-local-rag and knowledge-rag are document RAG tools (PDF, DOCX, Markdown)
 | Token savings tracking | ✓ | ✗ | ✓ (~63× median claimed vs whole-codebase read; 6.65× vs grep-top-3) | ✓ | ✓ (~61% claimed) | ✗ | ✓ (−80% input tokens claimed on a 41-cell A/B, labelled measured-at-an-older-kernel) |
 | Written in | TypeScript | Python | Python | C | TypeScript | Rust | Python |
 
-_² Our token figures are the **whole session-start cost**: `tools/list` schema plus the server-instructions block, because that is what a client actually pays before asking anything. The schema-only split is in the measurement table under "Deep dive" below (`minimal` is ~4.3k schema + ~0.56K instructions). Peer figures are quoted on whatever basis their own source supports and labelled where it differs._
+_² Our token figures are the **whole session-start cost**: `tools/list` schema plus the server-instructions block, because that is what a client actually pays before asking anything. The schema-only split is in the measurement table under "Deep dive" below (`minimal` is ~1.9k schema + ~0.15K instructions at the shipped `minimal` verbosity). Peer figures are quoted on whatever basis their own source supports and labelled where it differs._
 
 _¹ `apply_codemod` now rewrites on `@ast-grep/napi` (true AST pattern matching, metavariable substitution, no false matches in strings/comments) with automatic regex fallback for non-AST languages; the native binding loads lazily and degrades to regex instead of crashing if missing. `extract_function` is re-enabled with AST free-variable analysis — it detects genuine multi-return-value slices and rejects them with a structured error rather than silently dropping a binding, and lowers `confidence` on shadowed-variable cases instead of misreporting them as clean (see "where competitors lead" below for what deep validation found)._
 
@@ -1748,7 +1748,7 @@ Where trace-mcp differs: **MIT** against a commercial-use-prohibited licence; 91
 <details markdown="1" class="competitor">
 <summary>trace-mcp vs codebase-memory-mcp — the closest peer, opposite bet</summary>
 
-[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (DeusData/codebase-memory-mcp, {{ site.data.competitors.codebase_memory_mcp.stars }} stars, C, MIT) is the peer with the same premise as ours — a persistent tree-sitter knowledge graph of functions, classes, call chains, HTTP routes and cross-service links, served over MCP, fully local, no API key — and the opposite bet on how to spend the effort. It goes wide: **165 vendored grammars** compiled into a single binary (against trace-mcp's {{ site.data.counts.languages }}), with Hybrid LSP semantic type resolution layered on about a dozen of them, 48 client integrations, and **17 MCP tools at roughly 7K tokens of schema** against our ~4.8K — trimmed further by positive allowlists, `--tool-profile scout` exposing seven tools and `analysis` eleven. That ~1.5× advertised-surface gap is the clearest place any competitor beats us, and this page is not going to pretend otherwise. Its supply-chain posture — SLSA Level 3 provenance, VirusTotal-scanned reproducible release candidates, OpenSSF Scorecard — is stronger than ours and can be the whole decision in a regulated shop. Its authors also published a vendor-authored, not-peer-reviewed preprint (arXiv 2603.27277, 31 repositories) reporting ~10× fewer tokens and 2.1× fewer tool calls but **83% answer quality against 92% for a file-exploration agent** — the file-exploration baseline answers better; we have not reproduced it.
+[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (DeusData/codebase-memory-mcp, {{ site.data.competitors.codebase_memory_mcp.stars }} stars, C, MIT) is the peer with the same premise as ours — a persistent tree-sitter knowledge graph of functions, classes, call chains, HTTP routes and cross-service links, served over MCP, fully local, no API key — and the opposite bet on how to spend the effort. It goes wide: **165 vendored grammars** compiled into a single binary (against trace-mcp's {{ site.data.counts.languages }}), with Hybrid LSP semantic type resolution layered on about a dozen of them, 48 client integrations, and **17 MCP tools at roughly 7K tokens of schema** against our ~2.1K — trimmed further by positive allowlists, `--tool-profile scout` exposing seven tools and `analysis` eleven, though the per-tool prose is unchanged. On advertised-surface cost trace-mcp is now the cheaper of the two; the place this peer still sits clearly ahead is its supply-chain posture — SLSA Level 3 provenance, VirusTotal-scanned reproducible release candidates, OpenSSF Scorecard — which is stronger than ours and can be the whole decision in a regulated shop. Its authors also published a vendor-authored, not-peer-reviewed preprint (arXiv 2603.27277, 31 repositories) reporting ~10× fewer tokens and 2.1× fewer tool calls but **83% answer quality against 92% for a file-exploration agent** — the file-exploration baseline answers better; we have not reproduced it.
 
 Where it stops is depth and writes. A language-agnostic parser produces no framework edges: it knows `UserController` exists, not that it renders `Users/Show.vue` through Inertia. It is read-only — no rename with import rewriting, no symbol moves, no signature changes, no AST codemods, no dead-code removal. Its memory primitive, `manage_adr`, writes flat markdown documents rather than code-linked decisions, so nothing stops a decision about a deleted function from being replayed as if it still held. And it has no code-security analysis — no taint analysis, no SARIF output, no CI quality gates. trace-mcp's OWASP taint analysis with type-aware pruning, configurable quality gates and SARIF 2.1.0 output make its graph a participant in CI rather than a chat aid. (Their supply-chain posture, above, is a different axis and a stronger one than ours.) One thing it has that we do not: `ingest_traces` folds observed runtime caller/callee counts into the graph — dynamic edges static analysis cannot see. → [trace-mcp vs codebase-memory-mcp](/vs/codebase-memory-mcp.html)
 
@@ -1757,7 +1757,7 @@ Where it stops is depth and writes. A language-agnostic parser produces no frame
 <details markdown="1" class="competitor">
 <summary>trace-mcp vs codegraph — one advertised tool, tuned for orientation</summary>
 
-[codegraph](https://github.com/colbymchenry/codegraph) (colbymchenry/codegraph, {{ site.data.competitors.codegraph.stars }} stars, MIT, v1.6.0 — TypeScript over a native Rust extraction kernel with vendored C grammars) is the largest peer by stars and the sharpest single idea in this field. It defines eight MCP tools — search, callers, callees, impact, node, explore, status, files — and by default **advertises exactly one**. Re-verified in its source at the current commit: `DEFAULT_MCP_TOOLS` is the single-element set `{explore}`, the other seven stay fully implemented and re-enablable through a `CODEGRAPH_MCP_TOOLS` allowlist, and the stated reason in their own comment is that every other tool is a narrower slice of `explore` and *presence itself steers mis-picks*. The whole advertised surface costs roughly **1,900 tokens** against our ~4.8K — about 6× cheaper, real money paid on every session. Its self-run August 2026 benchmark reports 88% fewer tool calls, 62% fewer tokens, 44% lower cost and 53% faster across seven repositories, disclosing the model, the queries, four runs per arm, and a correction to an earlier version of its own harness. It is not third-party reproduced, and it is still the most transparent self-benchmark here.
+[codegraph](https://github.com/colbymchenry/codegraph) (colbymchenry/codegraph, {{ site.data.competitors.codegraph.stars }} stars, MIT, v1.6.0 — TypeScript over a native Rust extraction kernel with vendored C grammars) is the largest peer by stars and the sharpest single idea in this field. It defines eight MCP tools — search, callers, callees, impact, node, explore, status, files — and by default **advertises exactly one**. Re-verified in its source at the current commit: `DEFAULT_MCP_TOOLS` is the single-element set `{explore}`, the other seven stay fully implemented and re-enablable through a `CODEGRAPH_MCP_TOOLS` allowlist, and the stated reason in their own comment is that every other tool is a narrower slice of `explore` and *presence itself steers mis-picks*. The whole advertised surface costs roughly **1,900 tokens** against our ~2.1K — still cheaper, though the gap is now about 10% rather than the ~6× it once was. Its self-run August 2026 benchmark reports 88% fewer tool calls, 62% fewer tokens, 44% lower cost and 53% faster across seven repositories, disclosing the model, the queries, four runs per arm, and a correction to an earlier version of its own harness. It is not third-party reproduced, and it is still the most transparent self-benchmark here.
 
 Two things it is honest about, which we repeat rather than quietly exploit: its README reports that its answers leave roughly 80% *more* retrieval context resident at the end of a multi-turn session than a file-reading agent's do (67K tokens against 18K on VS Code) — fewer tokens processed and a larger persistent footprint are both true at once. And its scope stops at navigation by its own README's account: no rename, no move, no codemod, no taint analysis, no SARIF, no dead-code removal, and no session memory of any kind. Its framework work links URL patterns to handlers across 17 frameworks and does it well, but does not model controller → template or model → table; it parses 34 languages against our {{ site.data.counts.languages }}. Pick codegraph when orientation in an unfamiliar codebase is the whole job and the advertised-surface budget is tight. Pick trace-mcp when the job continues past reading. → [trace-mcp vs codegraph](/vs/codegraph.html)
 
@@ -1778,7 +1778,7 @@ So the two products solve different halves of the same budget. Context Mode comp
 
 [CodeGraphContext](https://github.com/CodeGraphContext/CodeGraphContext) (CodeGraphContext/CodeGraphContext, started by Shashankss1205, {{ site.data.competitors.codegraphcontext.stars }} stars, Python, MIT, v0.6.13 — self-classified `Development Status :: 3 - Alpha`, last pushed September 2, 2026) goes further on compiler-grade references than anyone else here, ourselves included. Read at source today: tree-sitter parsers for the 23 languages its README lists, plus an opt-in SCIP path (`SCIP_INDEXER=true` in `~/.codegraphcontext/.env`) that shells out to **eleven** Sourcegraph indexer families — scip-python, scip-typescript, scip-go, scip-rust, scip-java, scip-clang, scip-dotnet, scip-php, scip-ruby, scip-swift and scip-ctags, covering more than twenty file extensions (nine at the September 4 reading; scip-rust and scip-swift landed since) — folds their symbol data into the same property graph, and supplements with tree-sitter for the files SCIP did not cover. We ship SCIP too and the table above says so, but our bridge auto-runs **three** (scip-typescript, scip-python, rust-analyzer) and otherwise ingests a `.scip` index you produced yourself, so their coverage of the driven-indexer path is three times ours. Both sides are opt-in and both cost the same thing: every language needs its indexer binary installed first, and C/C++ additionally need a `compile_commands.json` compilation database or CodeGraphContext logs a warning and falls back to tree-sitter for that repo. It also ships two things nobody else here has. **Bundles** are portable `.cgc` pre-indexed graph snapshots — exportable, importable, and downloadable from a public registry hosted as a Hugging Face dataset (`cgc bundle load flask`) — so you can skip indexing a dependency by fetching someone else's graph of it; no other peer, ours included, offers that. And its datasource ingesters pull **MySQL, Redis and Cassandra** structure into the graph alongside the code.
 
-Where it differs from us is surface, storage and scope. Its `tool_definitions.py` defines **29 tools and advertises all 29** — about 3.7K tokens of schema against our ~4.3k of schema, ~4.8K once the server-instructions block we also pay at session start is counted — with an `mcp.json` `disabledTools` **denylist** as the only trimming knob, the exact opposite of codegraph's one-tool opt-in allowlist and of our presets. Storage is a decision you have to make rather than a detail you never see: six backend options (FalkorDB Lite, FalkorDB Remote, KuzuDB, LadybugDB, Neo4j, Nornic DB), defaulting to FalkorDB Lite on Unix with Python 3.12+ and documented with unusual honesty — their own dependency comments record that Kùzu was archived upstream in October 2025 and that redis-py is pinned to 5.x to keep FalkorDB Lite's Unix-socket path working. trace-mcp ships one embedded SQLite+FTS5 store and no backend question at all. Framework awareness stops at two hardcoded Java Spring tools (`find_java_spring_endpoints`, `find_java_spring_beans`) rather than {{ site.data.counts.frameworks }} integrations resolving route → handler, controller → template and model → table. And it reads and analyses rather than writes: `find_dead_code`, cyclomatic complexity and `simulate_architectural_change` all report — no refactoring, codemods, taint analysis, SARIF output or code-linked decision memory. One thing it has that our fixed tool set does not: `execute_cypher_query`, a raw graph query escape hatch, if you are willing to write Cypher.
+Where it differs from us is surface, storage and scope. Its `tool_definitions.py` defines **29 tools and advertises all 29** — about 3.7K tokens of schema against our ~1.9k of schema, ~2.1K once the server-instructions block we also pay at session start is counted — with an `mcp.json` `disabledTools` **denylist** as the only trimming knob, the exact opposite of codegraph's one-tool opt-in allowlist and of our presets. Storage is a decision you have to make rather than a detail you never see: six backend options (FalkorDB Lite, FalkorDB Remote, KuzuDB, LadybugDB, Neo4j, Nornic DB), defaulting to FalkorDB Lite on Unix with Python 3.12+ and documented with unusual honesty — their own dependency comments record that Kùzu was archived upstream in October 2025 and that redis-py is pinned to 5.x to keep FalkorDB Lite's Unix-socket path working. trace-mcp ships one embedded SQLite+FTS5 store and no backend question at all. Framework awareness stops at two hardcoded Java Spring tools (`find_java_spring_endpoints`, `find_java_spring_beans`) rather than {{ site.data.counts.frameworks }} integrations resolving route → handler, controller → template and model → table. And it reads and analyses rather than writes: `find_dead_code`, cyclomatic complexity and `simulate_architectural_change` all report — no refactoring, codemods, taint analysis, SARIF output or code-linked decision memory. One thing it has that our fixed tool set does not: `execute_cypher_query`, a raw graph query escape hatch, if you are willing to write Cypher.
 
 Pick CodeGraphContext when compiler-grade references on a mainstream language justify installing an indexer toolchain, or when a pre-built bundle saves you an index you would otherwise build. If you are looking for a CodeGraphContext alternative, pick trace-mcp when you want one embedded store, framework edges and a write path. The full head-to-head, including where their reference resolution beats ours: [trace-mcp vs CodeGraphContext](/vs/codegraphcontext.html).
 
@@ -1804,7 +1804,7 @@ Where it differs is infrastructure and semantics. SocratiCode requires Docker ru
 
 Its published retrieval savings — **96.0–98.5%** across 4 pinned repositories (TokenSave CLI, FastAPI, ripgrep, Vue; v7.19.1, 2026-12-06) — are measured against the **full content of every file** the context comes from, not grep-top-3, and its own docs state it does not run an agent or check answers: do not compare that percentage directly with jCodeMunch's grep-top-3 figure or ours. Its separate end-to-end agent pilot (December 20–24, 2026; n=20 per arm) is the more honest artefact: it publishes every arm, confidence intervals and failures, including cells where it shows no difference and a Sonnet cell that is **worse** (cost ×1.10, input tokens ×1.56) beside big winners (cost ×0.28, input tokens ×0.20).
 
-Where it differs from us: framework depth, refactoring semantics and output accounting. Its extractors capture syntax with zero framework route/controller/model awareness, and its edit tools operate on text slices rather than AST-verified nodes. trace-mcp ships a lean 19-tool `minimal` default (~4.8K tokens), constructs typed semantic edges across {{ site.data.counts.frameworks }} frameworks, provides AST refactoring tools (`refactor_rename`, `refactor_extract`, `refactor_move`), and runs OWASP Top-10 taint analysis. Full head-to-head: [trace-mcp vs TokenSave](/vs/tokensave.html).
+Where it differs from us: framework depth, refactoring semantics and output accounting. Its extractors capture syntax with zero framework route/controller/model awareness, and its edit tools operate on text slices rather than AST-verified nodes. trace-mcp ships a lean 11-tool `minimal` default (~2.1K tokens), constructs typed semantic edges across {{ site.data.counts.frameworks }} frameworks, provides AST refactoring tools (`refactor_rename`, `refactor_extract`, `refactor_move`), and runs OWASP Top-10 taint analysis. Full head-to-head: [trace-mcp vs TokenSave](/vs/tokensave.html).
 
 </details>
 
@@ -1901,18 +1901,18 @@ Both of the biggest projects in this space (by stars) made the same product call
 
 **Take:** `manage_adr` is a flat markdown document with get/update/sections modes — not code-linked memory, and no reason to copy it; trace-mcp's decisions already bind to symbol IDs and surface inside `get_change_impact`. `ingest_traces` is a genuinely missing capability (runtime-observed dynamic call edges that static analysis cannot see) but is a three-field payload — a thin veneer, worth revisiting only if users ask. The 161-language race stays out of lane, as before.
 
-**What we took — and where it landed.** The August 2026 pass recorded a *default* tool surface small enough to be honest about as the thing to fix, and named a specific bug: the preset gate was silently bypassed on the default daemon-backed path, pinning every session at the full surface. **That is now shipped and closed.** Re-measured on August 30, 2026 with a real `initialize` + `tools/list` round-trip against the built server, reading the wire payload rather than counting names:
+**What we took — and where it landed.** The August 2026 pass recorded a *default* tool surface small enough to be honest about as the thing to fix, and named a specific bug: the preset gate was silently bypassed on the default daemon-backed path, pinning every session at the full surface. **That is now shipped and closed.** Re-measured on December 26, 2026 with a real `initialize` + `tools/list` round-trip against the built server, reading the wire payload (`name`/`description`/`inputSchema`) rather than counting names — each row at the shipped `minimal` verbosity unless stated otherwise:
 
 | Configuration | Tools | `tools/list` wire | Server instructions |
 |---|---:|---:|---:|
-| `preset: "minimal"` (shipped default) | 19 | ~4.3k tok | ~0.56K tok |
-| `preset: "standard"` | 55 | ~14.2k tok | ~0.75K tok |
-| `preset: "full"` (explicit opt-in) | 166 | ~37.0K tok | ~0.8K tok |
-| `standard` + `description_verbosity: "none"` | 55 | ~8.4K tok | 0 |
+| `preset: "minimal"` (shipped default) | 11 | ~1.9k tok | ~0.15K tok |
+| `preset: "standard"` | 57 | ~7.3k tok | ~0.15K tok |
+| `preset: "full"` (explicit opt-in) | 164 | ~18.2k tok | ~0.15K tok |
+| `standard` + `description_verbosity: "none"` | 57 | ~6.1k tok | ~0.15K tok |
 
-The tool counts in that table are what *this* repo serves, not the preset's ceiling: registration is gated on detected frameworks, so `minimal` (19 tools) hits its ceiling here while `standard` (62 tools) serves 57 of its 62 and `full` ({{ site.data.counts.tools }} tools) serves 166. Quote the ceilings when comparing on paper and the live numbers when comparing session cost — the comparison table above quotes ceilings, so it stays checkable in CI. Measure the live surface on a cold index and you will read low: framework-gated registration only settles once the first index pass completes (a cold run measured 24 / 54 / 165).
+The tool counts in that table are what *this* repo serves, not the preset's ceiling: registration is gated on detected frameworks, so `minimal` (11 tools) hits its ceiling here while `standard` (62 tools) serves 57 of its 62 and `full` ({{ site.data.counts.tools }} tools) serves 164. Quote the ceilings when comparing on paper and the live numbers when comparing session cost — the comparison table above quotes ceilings, so it stays checkable in CI. Measure the live surface on a cold index and you will read low on the framework-gated presets: registration only settles once the first index pass completes.
 
-So the honest default is **~4.8K tokens, not the ~51K this page used to quote** — a ~10.6× correction in our own favour, caused by five landed changes (preset honoured on the daemon path, seven deprecated aliases retired, `compact_schemas` extended to the whole surface, the default preset moved to `minimal` once `load_tools` made everything outside it one call away, and the 2026-12-24 surface trim to 19 tools with tightened descriptions) that this page had not caught up with. Re-measured on the wire December 24, 2026: 19 tools, 18,438 serialized chars / 4,286 o200k tokens of `tools/list` plus 559 tokens of server instructions.
+So the honest default is **~2.1K tokens, not the ~51K this page used to quote** — a ~24× correction in our own favour, caused by six landed changes (preset honoured on the daemon path, seven deprecated aliases retired, `compact_schemas` extended to the whole surface, the default preset moved to `minimal` once `load_tools` made everything outside it one call away, the 2026-12-24 surface trim to 19 tools with tightened descriptions, and the 2026-12-26 ablation-A1 pass) that this page had not caught up with. Re-measured on the wire December 26, 2026: 11 tools, 8,035 serialized chars / 1,939 o200k tokens of `tools/list` plus 153 tokens of server instructions (~2.1K total; generic profile). The A1 pass deferred the eight on-demand meta-tools from `minimal` and flipped `description_verbosity` / `instructions_verbosity` to `minimal` by default; `full` prose is one config field away.
 
 <details markdown="1">
 <summary>Three more mechanisms read at source: SDL-MCP, Serena and code-review-graph</summary>
@@ -2114,7 +2114,7 @@ quality result, preregistered and judged blind, that publishes a **MISS** and
 keeps its losing case — plus local-first operation with an anonymous, opt-out
 daily usage ping and an MIT licence. We do **not** claim the smallest default tool surface (codegraph ships
 one advertised tool at ~1,900 tokens; codebase-memory-mcp 17 at ~7K; our
-19-tool `minimal` default is ~4.8K, and our 10-tool `router` preset at ~1.3K
+11-tool `minimal` default is ~2.1K, and our 10-tool `router` preset at ~1.3K
 is opt-in), automatic compact wire output by default (we added per-call
 `output_format: "auto"` on December 25, 2026 — TOON when it is ≤85% of compact
 JSON bytes, the same 15% break-even as MUNCH — but `auto` is opt-in on the 13
@@ -2150,7 +2150,7 @@ No tool is uniformly ahead. trace-mcp is the only one combining framework-aware 
 
 **Still genuinely open (honest, not closed by the validation pass):**
 
-- **Advertised tool-surface cost — narrowed ~10.6×, behind only the cheapest peer.** Re-measured December 24, 2026: the shipped default is the `minimal` preset at 19 tools / ~4.3k tokens of `tools/list` plus ~0.56K tokens of server instructions — ~4.8K in total, down from ~11.6K in August and the ~51K this page quoted before that. (`standard`, an explicit opt-in, has a 62-tool ceiling and serves 57 of them here, for ~14.4k.) The preset-bypass bug behind that number is fixed and closed. What remains is codegraph at ~1,900 tokens, ~2.5× below our default, by shipping a one-tool *capability* surface, and codebase-memory-mcp's 17 tools at ~7K of schema, above our ~4.8K. We defer 164 tools out of the default and keep them one `load_tools` call away. What is still ours to fix is that ~54% of the wire is *descriptions* — measured on the 55-tool `standard` surface, 37.1 KB of the 67.2 KB payload, of which 22.4 KB is tool descriptions and 14.7 KB parameter descriptions. (The earlier "~57% / 22.5 KB of 67.7 KB" reading on this page mixed the two: the KB figure was tool descriptions alone, the percentage was both.) `description_verbosity: "none"` cuts that same surface to 29.4 KB — roughly halving whichever preset you run — but at a cost to tool-selection accuracy nobody has measured. The middle setting is **not** unexplored: `description_verbosity: "minimal"` (first sentence plus the routing sentence for tool-family members, parameter prose stripped) and `instructions_verbosity: "minimal"` (a short key-tools block) are already implemented in `src/server/tool-gate-helpers.ts`, `src/server/instructions.ts` and `src/config.ts`. What remains unmeasured is their effect on tool selection before either becomes the default; the opt-in `router` preset — 10 meta-tools, ~1.3k tokens measured December 24, 2026, 70% below `minimal` — is the other shipped-but-not-default lever.
+- **Advertised tool-surface cost — narrowed ~24×, behind only the cheapest peer.** Re-measured December 26, 2026: the shipped default is the `minimal` preset at 11 tools / ~1.9k tokens of `tools/list` plus ~0.15K tokens of server instructions — ~2.1K in total, down from ~11.6K in August, ~4.8K on December 24 and the ~51K this page quoted before that. (`standard`, an explicit opt-in, has a 62-tool ceiling and serves 57 of them here, for ~7.4k; `full` is ~18.4k at the shipped verbosity.) The preset-bypass bug behind that number is fixed and closed. What remains is codegraph at ~1,900 tokens, ~10% below our default, by shipping a one-tool *capability* surface, while codebase-memory-mcp's 17 tools at ~7K of schema is now above our ~2.1K. We defer 153 tools out of the default and keep them one `load_tools` call away. What is still ours to own is how much of the wire is *descriptions*: under the old full-prose default it was ~54% — measured on the 55-tool `standard` surface, 37.1 KB of the 67.2 KB payload, of which 22.4 KB is tool descriptions and 14.7 KB parameter descriptions. (The earlier "~57% / 22.5 KB of 67.7 KB" reading on this page mixed the two: the KB figure was tool descriptions alone, the percentage was both.) The new default (`description_verbosity: "minimal"`, `instructions_verbosity: "minimal"`) trims each description to its first sentence plus the routing sentence for tool-family members, strips per-parameter prose and swaps the instructions for the short key-tools block: on the 11-tool default that took `tools/list` from 14.8k chars / 3.5k tokens (`full`) to 8.0k chars / 1.9k tokens, and instructions from 2.2k chars / 0.55k tokens to 555 / 153. What remains unmeasured is the effect of that trim on tool-selection accuracy; `description_verbosity: "none"` cuts `standard` to 25.0k chars / 6.1k tokens and the default (with `instructions_verbosity: "none"`) to 6.6k chars / 1.6k tokens. The opt-in `router` preset — 10 meta-tools, ~1.3k tokens measured December 26, 2026, ~39% below `minimal` — is the other shipped-but-not-default lever.
 
 - **Validated code-health metric.** A temporal-holdout calibration script now correlates `predict_bugs`/`get_risk_hotspots` against real future-fix commits on this repo (churn Spearman ≈0.34, precision@20 ≈2.1–2.4× over random) and the tool descriptions were reworded to honest "heuristic triage" language. This is evidence, not CodeScene-grade external validation — the gap to a peer-reviewed, cross-repo-validated metric remains.
 - **Worst-case decision-verification latency.** The memoization fix above only helps when decisions cluster on a handful of files; a batch fully scattered across N distinct files is still O(N) git subprocess spawns. An async/batched redesign would be needed to bound the worst case.
@@ -2174,7 +2174,7 @@ Serena does by design — it is a language-server proxy, so its coverage is what
 
 ### How many tools does each server advertise, and why does it matter?
 
-Every tool a server advertises costs tokens in `tools/list` before the agent asks anything. On the shipped default preset trace-mcp advertises 19 tools at roughly 4.8K tokens; codegraph advertises one, at roughly 1,900 tokens; codebase-memory-mcp ships 17 at roughly 7K. We are behind the cheapest peer on that axis and say so in the deep dive above rather than leaving it to the tables.
+Every tool a server advertises costs tokens in `tools/list` before the agent asks anything. On the shipped default preset trace-mcp advertises 11 tools at roughly 2.1K tokens; codegraph advertises one, at roughly 1,900 tokens; codebase-memory-mcp ships 17 at roughly 7K. We are still marginally behind the cheapest peer on that axis (by ~10%) and say so in the deep dive above rather than leaving it to the tables.
 
 ### How current is this comparison?
 
@@ -2375,7 +2375,7 @@ Three mechanisms were read at source and each got a decision:
 
 Three mechanisms were read at source and each got a decision:
 
-- **The Counter meta-dispatch front door (`order`, `menu`, `route`): passing on meta-dispatch, validating the prompt budget lesson.** Fronting 90 tools with a single `order(action, args)` dispatch verb drastically cuts top-level schema tokens, but forces an extra indirection turn and bypasses client schema validation, increasing parameter hallucination risk. trace-mcp instead uses task-tailored presets (`minimal` default with 19 tools, `review`, `architecture`, `dev`) and dynamic runtime escalation via `load_tools`, preserving type-safe client schemas without meta-tool indirection. Nothing to take.
+- **The Counter meta-dispatch front door (`order`, `menu`, `route`): passing on meta-dispatch, validating the prompt budget lesson.** Fronting 90 tools with a single `order(action, args)` dispatch verb drastically cuts top-level schema tokens, but forces an extra indirection turn and bypasses client schema validation, increasing parameter hallucination risk. trace-mcp instead uses task-tailored presets (`minimal` default with 11 tools, `review`, `architecture`, `dev`) and dynamic runtime escalation via `load_tools`, preserving type-safe client schemas without meta-tool indirection. Nothing to take.
 - **Agent configuration hygiene auditing (`audit_agent_config`): taking the idea for doc and config linting.** `audit_agent_config` cross-references `CLAUDE.md`, `.cursorrules`, and `copilot-instructions.md` against the symbol index to find dead symbol names, broken paths, and token waste. We already check doc-to-code path integrity (`verify_docs`, `tests/docs/doc-path-refs.test.ts`), and extending this to user-facing agent instruction files is a high-value developer workflow.
 - **Text-based refactoring plan generation (`plan_refactoring`): passing, we already do better.** `plan_refactoring` generates text find-and-replace candidate blocks `{old_text, new_text}` using regexes on imports. trace-mcp provides native AST refactoring write tools (`refactor_rename`, `refactor_extract`, `refactor_move`, `refactor_codemod`) that execute atomic, syntax-verified transformations directly in the AST. Nothing to take.
 
@@ -2554,7 +2554,7 @@ Honest version, and it is a real list:
 
 ## The honest caveat on token cost
 
-trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 19 tools and roughly 4.8K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K, once the preset bypass on the daemon-backed path was fixed and the default preset moved to `minimal`; everything outside it is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
+trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 11 tools and roughly 2.1K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K (and from ~4.8K before the December 26 slim pass), once the preset bypass on the daemon-backed path was fixed, the default preset moved to `minimal` and its eight on-demand meta-tools were deferred behind `load_tools`; everything outside the 11 is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
 
 **Our security scanning has a ceiling, and it is stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser. A full AST/dataflow rewrite is out of scope for now.
 
@@ -2618,7 +2618,7 @@ Pick Serena if precision on one well-supported language is the whole job. Pick t
 | SARIF / CI output | ✓ 2.1.0, schema-validated | ✗ |
 | Multi-repo subprojects | ✓ cross-repo API linking | partial — query another project, no cross-repo edges |
 | Graph visualization | ✓ desktop app | ✗ |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 29; 52 defined |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | 29; 52 defined |
 | Written in | TypeScript | Python |
 
 ## When to pick Serena
@@ -2645,13 +2645,13 @@ First, **the table above used to be built from Serena's README, and reading the 
 - **It is not stateless.** We claimed "no persistent state, per-session". It persists two pickled document-symbol caches per language and loads them at startup (see the bullet above). Warm symbol lookups do survive a restart; only the edges do not exist.
 - **It can reach other repositories.** We claimed a flat ✗. `query_project` and `list_queryable_projects` run any read-only Serena tool against another registered project, through a small Flask project server. Both are optional tools, off unless enabled, and there are still no edges between repositories — but "cannot" was wrong.
 - **Its memories are more than notes.** We called them manual notes. They are markdown files under `.serena/memories` with topic namespacing, a global scope beside the project scope, and `mem:` cross-references with referential-integrity checking and autofix. What they are not is code-linked: nothing ties a memory to a symbol, and nothing rechecks it against the code when it is recalled. That narrower difference is the real one.
-- **Its default surface is 29 tools, not ~55.** The registry marks 52 tool classes, 23 of them optional (13 are the JetBrains bridge), leaving 29 enabled by default — so against our 19-name default theirs is the larger surface by count, not the smaller.
+- **Its default surface is 29 tools, not ~55.** The registry marks 52 tool classes, 23 of them optional (13 are the JetBrains bridge), leaving 29 enabled by default — so against our 11-name default theirs is the larger surface by count, not the smaller.
 
 Two rows moved the other way, and we state the evidence rather than the verdict. **Call graph**: `callHierarchy/incomingCalls` and `outgoingCalls` are implemented in the LSP client layer, but no tool class calls them, so an agent cannot ask Serena for a call graph. **Move and inline refactoring**: `JetBrainsMoveTool` and `JetBrainsInlineSymbol` proxy to a running JetBrains IDE; both are optional and beta. Native and always-on are `rename_symbol` and `safe_delete_symbol`.
 
 If you maintain Serena and something here is wrong, [open an issue](https://github.com/nikolai-vysotskyi/trace-mcp/issues) and we will fix it.
 
-Second, **our default tool surface is still not free.** trace-mcp advertises 19 tools, roughly 4.8K tokens, on the shipped default path as of December 24, 2026 — down from ~50K, once the preset bypass on the daemon-backed path was fixed and the default preset moved to `minimal`. Serena's default advertises 29 tools, so the name count is now on our side — but what costs tokens is the schema, and anything outside our default is one `load_tools` call away.
+Second, **our default tool surface is still not free.** trace-mcp advertises 11 tools, roughly 2.1K tokens, on the shipped default path as of December 26, 2026 — down from ~50K (and ~4.8K before the December 26 slim pass), once the preset bypass on the daemon-backed path was fixed, the default preset moved to `minimal` and its eight on-demand meta-tools were deferred behind `load_tools`. Serena's default advertises 29 tools, so the name count is now on our side — but what costs tokens is the schema, and anything outside our default is one `load_tools` call away.
 
 **Our security scanning has a ceiling, and it is stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser. A full AST/dataflow rewrite is out of scope for now.
 
@@ -2713,7 +2713,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 | Code-linked decision memory | ✓ decisions bound to symbol IDs, staleness-verified | partial (`manage_adr` markdown documents) |
 | Runtime trace ingestion | ✗ | ✓ `ingest_traces` |
 | Graph visualization | ✓ desktop app | ✓ 3D web UI |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 17 (~7K tok); profiles: 11 / 7 |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | 17 (~7K tok); profiles: 11 / 7 |
 | Supply-chain posture | OpenSSF Scorecard, CodeQL, Semgrep | SLSA L3, VirusTotal, OpenSSF Scorecard |
 | Published benchmark | ✓ [PR review context](/pr-context-benchmark.html), one task, losses published | ✓ preprint, 31 repos, not independently reproduced |
 | Written in | TypeScript | C |
@@ -2722,7 +2722,7 @@ The split is depth versus breadth, in both directions. codebase-memory-mcp is br
 
 This is the peer where the honest list is longest, so here it is in full:
 
-- **Your advertised tool budget is extremely tight.** 17 tools at roughly 7K tokens of schema — or 7 with `--tool-profile=scout` — against trace-mcp's 19 tools at ~4.8K including server instructions on the shipped default path (down from ~50K; the preset-bypass bug is fixed and the default is now `minimal`). Their full default is no longer cheaper than ours, but `scout` still advertises fewer tools than any trace-mcp preset.
+- **Your advertised tool budget is extremely tight.** 17 tools at roughly 7K tokens of schema — or 7 with `--tool-profile=scout` — against trace-mcp's 11 tools at ~2.1K including server instructions on the shipped default path (down from ~50K and from ~4.8K before the December 26 slim pass; the preset-bypass bug is fixed and the default is now `minimal`). Their full default is no longer cheaper than ours, but `scout` still advertises fewer tools than any trace-mcp preset.
 - **You need a language we do not parse.** 165 grammars against {{ site.data.counts.languages }}. If your repo has one in the gap, none of trace-mcp's depth helps you.
 - **You want evidence across a broad workload.** Its authors published a benchmark preprint (arXiv 2603.27277: 83% answer quality against 92% for file exploration, ~10× fewer tokens, 2.1× fewer tool calls across 31 repositories). We have not reproduced it and it is not peer-reviewed. Ours — the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories we do not maintain — is the more auditable of the two — it ships the exact revisions, the losing cases and the command that re-runs it — but it measures one task, not general exploration, and theirs runs on real open-source repositories too. If breadth of workload is what you need evidence for, theirs is the wider claim.
 - **Supply-chain requirements are strict.** SLSA Level 3 provenance plus VirusTotal-scanned reproducible release candidates is a stronger posture than ours, and in a regulated environment that can be the whole decision.
@@ -2749,7 +2749,7 @@ The closest pair in this space. Both parse with tree-sitter into a persistent kn
 Only if your repository contains a language in the gap. trace-mcp's coverage targets the real-world long tail rather than a count; the depth goes into per-framework semantics instead.
 
 **Is codebase-memory-mcp cheaper in tokens?**
-Not on its default: ~7K of schema against our ~4.8K including server instructions on the shipped default path as of December 24, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; its `scout` profile (7 tools) is the smaller surface by count.
+Not on its default: ~7K of schema against our ~2.1K including server instructions on the shipped default path as of December 26, 2026. The preset-bypass bug that put us at ~50K is fixed and the default preset is now `minimal`; its `scout` profile (7 tools) is the smaller surface by count.
 
 **Does it have a published benchmark?**
 Yes — a self-published preprint (arXiv 2603.27277) across 31 repositories: 10× fewer tokens, 2.1× fewer calls, and 83% answer quality against 92% for file-by-file exploration. Not independently reproduced and not peer-reviewed. So does trace-mcp, narrower: the [PR review context benchmark](/pr-context-benchmark.html), median {{ site.data.pr_context_bench.median_savings_pct }}% over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories nobody here maintains, with the losing cases and the re-run command shipped. Theirs is the wider workload; ours is the more auditable.
@@ -2795,7 +2795,7 @@ Pick CodeGraphContext when reference precision on a mainstream language justifie
 | Storage | embedded SQLite + FTS5, no choice to make | 6 backends: FalkorDB Lite / Remote, KuzuDB, LadybugDB, Nornic DB, Neo4j |
 | Runs fully local, no API key | ✓ | ✓ (embedded backends) |
 | MCP tools defined | {{ site.data.counts.tools }} | 29 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **29** (~3.7K tok) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **29** (~3.7K tok) |
 | Trimming the surface | ✓ presets + `load_tools` allowlist | `disabledTools` denylist |
 | Raw graph query escape hatch | ✗ fixed tool set | ✓ `execute_cypher_query` |
 | Portable pre-indexed bundles | ✗ | ✓ `.cgc` snapshots, Hugging Face registry |
@@ -2816,7 +2816,7 @@ Verified on September 6, 2026 against CodeGraphContext's source at repository he
 - **Someone else has already indexed the dependency you care about.** `.cgc` bundles are downloadable graph snapshots from a public registry. Skipping an index entirely is a capability nobody else here offers.
 - **Your graph question is not one of the shipped tools.** `execute_cypher_query` hands you the database. Our tool set is fixed by design; theirs has a back door, if you write Cypher.
 - **Your data layer is part of the architecture question.** Their MySQL, Redis and Cassandra ingesters put schema structure in the same graph as the code. We model code only.
-- **You want the whole surface listed without opting in.** All 29 tools are advertised, for about 3.7K tokens of schema — cheaper than our ~4.8K default, though no longer by a wide margin.
+- **You want the whole surface listed without opting in.** All 29 tools are advertised, for about 3.7K tokens of schema — a larger schema bill than our 11-tool ~2.1K default, but listed with no preset or configuration.
 
 ## When to pick trace-mcp
 
@@ -2831,7 +2831,7 @@ Verified on September 6, 2026 against CodeGraphContext's source at repository he
 
 **Their reference resolution beats ours where SCIP is installed.** Eleven driven indexer families against our three is not a rounding difference, and compiler-grade symbol data is more accurate than any tree-sitter heuristic, ours included. We publish our own limits per language as a `resolution_tier` rather than claiming parity.
 
-**Their default tool surface is cheaper than ours, narrowly.** 29 tools for ~3.7K tokens of schema against our 19 for ~4.8K including the server-instructions block. Our surface is trimmable per role and theirs only per denylist, which is the argument in our favour — but on the number itself they still win.
+**Their default tool surface is larger than ours now, not cheaper.** 29 tools for ~3.7K tokens of schema against our 11 for ~2.1K including the server-instructions block — our default is about 1.8× cheaper. Our surface is trimmable per role and theirs only per denylist, which is the argument in our favour; on the number itself the default now favours us, though theirs is fully listed without opting into anything.
 
 **Bundles are a genuinely good idea we do not have.** Downloading a pre-built graph of a dependency instead of indexing it is the kind of thing that only looks obvious afterwards.
 
@@ -2850,7 +2850,7 @@ They buy reference precision with setup — eleven SCIP indexer families and a g
 One of six backends. FalkorDB Lite is the default on Unix with Python 3.12+, and the embedded options are a pip install rather than a server — but KuzuDB and LadybugDB default to a 4 GiB buffer pool, so it is a decision with consequences. trace-mcp's index is an embedded SQLite file.
 
 **Which one has the larger MCP tool surface?**
-They define 29 and advertise 29 (~3.7K tokens), trimmable through a `disabledTools` denylist. We advertise 19 (~4.8K including server instructions) and keep the other {{ site.data.counts.tools }}-minus-19 one `load_tools` call away. Cheaper default: theirs.
+They define 29 and advertise 29 (~3.7K tokens), trimmable through a `disabledTools` denylist. We advertise 11 (~2.1K including server instructions) and keep the other {{ site.data.counts.tools }}-minus-11 one `load_tools` call away. Cheaper default: ours (~2.1K vs ~3.7K).
 
 **Can CodeGraphContext refactor code or scan for vulnerabilities?**
 No. Source read at head on September 6, 2026: no rename/move/codemod, no taint analysis, no SARIF, no cross-session memory. It finds dead code and computes complexity, and reports both.
@@ -2893,7 +2893,7 @@ Pick SocratiCode if you already run Qdrant and want hybrid vector-AST search wit
 | Framework integrations | **{{ site.data.counts.frameworks }}** integrations | ✗ (syntax AST only) |
 | Framework-aware edges | ✓ route → handler, template, ORM model | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} | 25 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **25** (~5.2K tok) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **25** (~5.2K tok) |
 | Surface trimming / Presets | ✓ adaptive presets (`minimal`, `review`, etc.) | ✗ (all 25 tools always advertised) |
 | Search mechanism | Structural AST + FTS5 + ONNX embeddings | Hybrid RRF (dense vector + keyword) |
 | Call flow & impact analysis | ✓ bidirectional call graph + blast radius | ✓ `codebase_flow` + `codebase_impact` |
@@ -2934,8 +2934,8 @@ Every tool advertised by an MCP server consumes prompt tokens on every turn of a
 
 SocratiCode registers and advertises all 25 tools unconditionally (~5.2K tokens of schema). There is no preset system or selective tool activation.
 
-trace-mcp advertises 19 tools on its default `minimal` preset (~4.8K tokens including comprehensive agent instructions). However, trace-mcp gives you active control over your context window:
-- Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
+trace-mcp advertises 11 tools on its default `minimal` preset (~2.1K tokens including server instructions) — a smaller schema bill than SocratiCode's ~5.2K. It also gives you active control over your context window:
+- Shipped default preset `minimal` advertises 11 tools (~2.1K tokens), keeping the rest of the surface deferred.
 - For focused workflows, select task-tailored presets: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the active preset remains accessible dynamically via `load_tools` without restarting the server.
 
@@ -3004,7 +3004,7 @@ Pick jCodeMunch for personal non-commercial projects where the small front door 
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ~13 context profiles (regex route matching) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ (text regex matches, no graph edges) |
 | MCP tools defined | {{ site.data.counts.tools }} | ~90 tools |
-| Default advertised tools | 19 (~4.8K tok, task presets) | **3–6 meta-tools** (Counter `order`, `menu`, `route`; + guide/announce/tier) or ~90 full |
+| Default advertised tools | 11 (~2.1K tok, task presets) | **3–6 meta-tools** (Counter `order`, `menu`, `route`; + guide/announce/tier) or ~90 full |
 | Published benchmark | PR review context: median {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens, judged blind (see below) | 96.3% fewer tokens/lookup vs grep-top-3 (15 queries, tiktoken cl100k_base); excludes answer quality, latency, task completion |
 | Tool dispatch model | Direct MCP tool invocation with presets | Meta-dispatch verb (`order(action, args)`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Multi-tier ladder (`dispatch` → `lsp` → `ast` → text heuristic fallback) |
@@ -3054,7 +3054,7 @@ jCodeMunch ships **"The Counter"** (`counter.py`) as three meta-tools, and the c
 While the front door reduces resident schema tokens, the dispatch path introduces friction into the agent loop. Running an action through `order` requires an extra turn of indirection and passes parameters inside generic unstructured objects, bypassing the client's native tool schema validation and increasing argument hallucination rates.
 
 trace-mcp addresses context cost through **Adaptive Task Presets**:
-- Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
+- Shipped default preset `minimal` advertises 11 tools (~2.1K tokens), keeping the rest of the surface deferred.
 - Task-specific presets curate tools for the active workflow: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the current preset remains immediately accessible dynamically via `load_tools` without restarting the server or adding meta-dispatch indirection.
 
@@ -3114,7 +3114,7 @@ trace-mcp provides a complete suite of **AST-native refactoring write tools**:
 
 ### Is trace-mcp a drop-in replacement for jCodeMunch?
 
-No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (19 default-preset tools vs the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
+No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (11 default-preset tools vs the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
 
 ### Can I use jCodeMunch for commercial work?
 
@@ -3144,7 +3144,7 @@ Source: https://trace-mcp.com/vs/tokensave.html
 
 **TL;DR.** TokenSave is a Rust-based code intelligence MCP server that indexes code into an embedded libSQL (SQLite) database with tree-sitter parsers across 50+ languages. Its current README lists 11 core tools plus a meta-tool by default, with subprocess-isolated grammar extraction, multi-branch indexing, git blame integration, and text replacement editing primitives. It is now developed at `tokensave-dev/tokensave-cli`; readings that quote "86 tools / 85+ advertised" come from the older repository.
 
-The core architectural differences center on prompt surface, framework awareness, refactoring safety, and security. TokenSave's default surface is smaller than the older 85-tool figure suggested — 11 core tools plus `tokensave_more` — while trace-mcp ships a 19-tool `minimal` preset and escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
+The core architectural differences center on prompt surface, framework awareness, refactoring safety, and security. TokenSave's default surface is smaller than the older 85-tool figure suggested — 11 core tools plus `tokensave_more` — while trace-mcp ships an 11-tool `minimal` preset and escalates via `load_tools`. TokenSave extracts language syntax without resolving framework connections; trace-mcp builds semantic graph edges across {{ site.data.counts.frameworks }} frameworks (routes, controllers, templates, ORM models). TokenSave edits code via string-replacement primitives; trace-mcp executes scope-aware AST refactorings with cross-file import rewrites and includes OWASP Top-10 taint analysis with SARIF output.
 
 Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ languages (including shaders, Basic dialects, and mainframe languages) with multi-branch database isolation. Pick trace-mcp if you develop web applications in modern frameworks, require compiler-calibrated 5-tier call graphs, need safe AST refactoring write tools, and want zero-setup distribution via npm.
 
@@ -3161,7 +3161,7 @@ Pick TokenSave if you want a Rust binary indexing broad syntax across 50+ langua
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ✗ (syntax AST only, no framework semantics) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} | 80+ tools (11 core + `tokensave_more` listed by default) |
-| Default advertised tools | **19** (~4.8K tok, task presets) | **11 core + `tokensave_more`** (current README) |
+| Default advertised tools | **11** (~2.1K tok, task presets) | **11 core + `tokensave_more`** (current README) |
 | Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 11 core + `tokensave_more`; deferred schema loading where the host supports it |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Graph traversal (`callers`, `callees`, `call_chain`) over AST call sites |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | String replacement primitives (`str_replace`, `multi_str_replace`, `insert_at`) |
@@ -3174,7 +3174,7 @@ Verified on September 8, 2026 against TokenSave's repository at `master` (v7.11.
 
 ## Key architectural differences
 
-### 1. Tool Surface Management: 11 Core Tools + Meta-Tool vs. 19-Tool Minimal Preset
+### 1. Tool Surface Management: 11 Core Tools + Meta-Tool vs. 11-Tool Minimal Preset
 
 The number of tools an MCP server exposes directly impacts agent performance. Every tool definition consumes prompt tokens in the initial `tools/list` response, and large tool lists increase parameter hallucination and tool mis-selection rates (dispatch dilution).
 
@@ -3183,7 +3183,7 @@ TokenSave's current README (at `tokensave-dev/tokensave-cli`, benchmark v7.19.1,
 Its published retrieval savings — **96.0–98.5%** across 4 pinned repositories (TokenSave CLI, FastAPI, ripgrep, Vue; v7.19.1, 2026-12-06) — are measured against the **full content of every file** the context comes from, not grep-top-3, and its own docs state it does not run an agent or check answers. Its separate end-to-end agent pilot (December 20–24, 2026; n=20 per arm) publishes every arm, confidence intervals and failures, including a Sonnet cell that is worse (cost ×1.10, input tokens ×1.56) beside big winners — the honest half of its benchmark story.
 
 trace-mcp addresses context overhead architecturally through **Adaptive Task Presets**:
-- **19-tool `minimal` default**: Advertised by default (~4.8K tokens), providing search, navigation, outlines, and change impact without prompt bloat.
+- **11-tool `minimal` default**: Advertised by default (~2.1K tokens), providing search, navigation, outlines, and change impact without prompt bloat.
 - **Workflow-tailored presets**: Dedicated presets for `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - **Dynamic runtime escalation**: Any deferred tool can be loaded on demand in the live session via `load_tools` without server restarts or meta-tool indirection.
 
@@ -3274,7 +3274,7 @@ The control arm reads the raw files that answer each fixture — no index, the p
 ## When to choose trace-mcp
 
 - **Modern web and backend frameworks**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic edges between routes, middleware, templates, and ORM models.
-- **Prompt budget efficiency**: You want a lean 19-tool `minimal` preset (~4.8K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean 11-tool `minimal` preset (~2.1K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
 - **Safe, automated AST refactoring**: You want your AI agent to perform atomic renames, extractions, and file moves with syntax validation and import graph updates.
 - **High-confidence impact analysis**: You need a 5-tier call graph that explicitly distinguishes compiler-verified relationships from heuristic inferences.
 - **Integrated CI security & quality gates**: You want OWASP Top-10 taint analysis and SARIF reporting built into your code graph workflow.
@@ -3317,7 +3317,7 @@ Pick GitNexus if you need an interactive visual web graph UI, want in-memory Lei
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | Basic HTTP route pattern detection |
 | Framework-aware edges | ✓ route → handler, controller → template, ORM → table | ✗ (syntax AST only, route strings to functions) |
 | MCP tools defined | {{ site.data.counts.tools }} tools | 17 tools |
-| Default advertised tools | **19** (~4.8K tok, task presets `minimal`, `review`, `dev`) | 17 tools advertised unconditionally |
+| Default advertised tools | **11** (~2.1K tok, task presets `minimal`, `review`, `dev`) | 17 tools advertised unconditionally |
 | Query paradigm | **Typed, schema-validated tools** (`get_callers`, `get_symbol`, `get_change_impact`) | Hybrid: typed tools + raw Cypher queries (`cypher`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) | Graph traversal over LadybugDB AST edges |
 | Community detection | Subsystem folder modularity cohesion | In-memory Leiden clustering (`calculateCohesion`) |
@@ -3420,7 +3420,7 @@ trace-mcp pairs architectural read analysis with **production-grade write tools*
 
 - **Commercial software and enterprise codebases**: You work at a commercial company, agency, or startup requiring a permissive **MIT** license without commercial restrictions.
 - **Modern web framework depth**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic connections between routes, controllers, middleware, and ORM models.
-- **Prompt budget efficiency**: You want a lean, 19-tool `minimal` preset (~4.8K tokens) that protects agent context windows, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean, 11-tool `minimal` preset (~2.1K tokens) that protects agent context windows, with dynamic escalation via `load_tools`.
 - **Deterministic typed tools**: You want reliable, schema-validated tools (`get_callers`, `get_change_impact`, `get_symbol`) rather than fragile raw Cypher queries.
 - **Safe AST refactoring**: You want your AI agent to perform verified symbol renames, code extractions, and file moves with automatic import graph updates.
 - **Built-in CI security & quality gates**: You need OWASP Top-10 taint analysis and SARIF 2.1.0 reporting integrated into your development pipeline.
@@ -3467,7 +3467,7 @@ Pick Graft if you want human-readable markdown documentation files committed dir
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | 0 (generic syntax AST only) |
 | Framework-aware edges | ✓ route → handler, controller → template, ORM → table | ✗ (syntax AST only) |
 | MCP tools defined | {{ site.data.counts.tools }} tools (adaptive task presets) | 6 tools (`graft_find_code`, `graft_trace_calls`, etc.) |
-| Default advertised tools | **19** (~4.8K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
+| Default advertised tools | **11** (~2.1K tok, task presets `minimal`, `review`, `dev`) | 6 tools advertised unconditionally |
 | Refactoring write tools | ✓ AST-native transforms (rename, extract, move, codemods) | ✗ (read-only context retrieval) |
 | Security analysis | ✓ OWASP Top-10 taint analysis, SARIF 2.1.0 | ✗ |
 | Session & decision memory | ✓ Symbol-bound decision knowledge graph with staleness checks | ✗ (file freshness check only) |
@@ -3599,7 +3599,7 @@ Pick Narsil-MCP if you need formal RDF/SPARQL knowledge graph querying, want a s
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ✗ (syntax AST only, no framework semantics) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ |
 | MCP tools defined | {{ site.data.counts.tools }} tools | 90 tools (11 categories) |
-| Default advertised tools | **19** (~4.8K tok, task presets) | 20-30 (`minimal`) up to 70+ (`full`) |
+| Default advertised tools | **11** (~2.1K tok, task presets) | 20-30 (`minimal`) up to 70+ (`full`) |
 | Tool surface management | Task presets (`minimal`, `review`, `architecture`, `dev`) + `load_tools` | 4 presets (`minimal`, `balanced`, `full`, `security-focused`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Graph traversal over AST call sites (`--call-graph` flag) |
 | Refactoring capability | ✓ AST-native safe transforms (rename, extract, move, codemods) | ✗ (analysis-only, zero refactoring write tools) |
@@ -3627,7 +3627,7 @@ trace-mcp is designed around **Deterministic, Strongly Typed MCP Primitives**:
 - Deterministic structured output formatted for model comprehension without RDF triple deserialization.
 - When flexible graph exploration is needed, `graph_query` provides a safe, domain-specific traversal interface without requiring SPARQL query generation.
 
-### 2. Context Delivery: 4-Layer CCG Disclosure vs. 19-Tool Minimal Preset with Dynamic Escalation
+### 2. Context Delivery: 4-Layer CCG Disclosure vs. 11-Tool Minimal Preset with Dynamic Escalation
 
 Managing model context window budgets is critical to prevent prompt dilution and excessive token costs. The two servers approach context efficiency from different angles.
 
@@ -3640,7 +3640,7 @@ Narsil-MCP structures repository data into four progressive CCG tiers:
 While Layer 0 provides an ultra-compact start, accessing granular symbols in Layers 2 and 3 requires fetching large chunks of serialized graph data. Furthermore, in tool discovery, Narsil-MCP's 90 tools across 11 categories must be managed via static presets (`minimal`, `balanced`, `full`, `security-focused`). If an agent on the `minimal` preset needs a specialized tool from `full`, it cannot load it without server re-configuration.
 
 trace-mcp addresses context overhead on both tool and data surfaces:
-- **Lean 19-tool `minimal` default**: Consumes ~4.8K tokens total (schema plus server instructions) at session start, preserving prompt capacity.
+- **Lean 11-tool `minimal` default**: Consumes ~2.1K tokens total (schema plus server instructions) at session start, preserving prompt capacity.
 - **Dynamic runtime escalation**: Any of the {{ site.data.counts.tools }} tools outside the active preset can be activated on demand in the live session via `load_tools`.
 - **Targeted context slices**: Tools like `get_outline`, `get_symbol`, and `get_change_impact` return exact AST slices and blast-radius summaries rather than requiring the agent to parse megabytes of raw RDF triples.
 
@@ -3701,7 +3701,7 @@ trace-mcp implements **True AST Dataflow Taint Analysis**:
 - **Modern web application development**: You build with Next.js, React, Vue, Express, Fastify, Django, FastAPI, Rails, Spring Boot, or Laravel, and need semantic edges between routes, middleware, templates, and ORMs.
 - **Deterministic agent tooling**: You want strongly typed, zero-hallucination MCP tools (`get_callers`, `get_change_impact`, `find_usages`) rather than generating complex SPARQL queries.
 - **Safe, automated AST refactoring**: You want your AI agent to perform atomic symbol renames, extractions, and file moves with syntax validation and cross-file import rewrites.
-- **Prompt budget efficiency**: You want a lean 19-tool `minimal` preset (~4.8K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
+- **Prompt budget efficiency**: You want a lean 11-tool `minimal` preset (~2.1K tokens) that protects the model's context window on every turn, with dynamic escalation via `load_tools`.
 - **High-confidence impact analysis**: You need a 5-tier call graph that explicitly distinguishes compiler-verified relationships from heuristic inferences.
 - **Integrated CI security & quality gates**: You want AST-grounded OWASP Top-10 taint analysis and OASIS SARIF 2.1.0 reporting built into your code graph workflow.
 - **Zero-setup npm distribution**: You want instant execution via `npx -y trace-mcp@latest` with embedded SQLite and bundled ONNX embeddings.
@@ -3725,7 +3725,7 @@ Source: https://trace-mcp.com/vs/codegraph.html
 
 **TL;DR.** codegraph is the largest project in this field by stars, and it made one design decision that is worth understanding before you compare anything else: it defines eight MCP tools and **advertises exactly one of them**. Everything an agent can ask it goes through `codegraph_explore`. The reasoning, stated in its own source, is that the other seven are narrower slices of `explore` and that the mere presence of a tool steers agents into mis-picking it.
 
-trace-mcp bets the other way. It advertises 19 tools on its default preset — navigation, impact analysis, refactoring, security scanning, code-linked memory — because those are genuinely different operations, not slices of one.
+trace-mcp bets the other way. It advertises 11 tools on its default preset — navigation, impact analysis, refactoring, security scanning, code-linked memory — because those are genuinely different operations, not slices of one.
 
 Pick codegraph if the job is *orient an agent in a repository it has never seen*, and you want that to cost almost nothing in advertised schema. Pick trace-mcp if the job continues after orientation.
 
@@ -3740,7 +3740,7 @@ Pick codegraph if the job is *orient an agent in a repository it has never seen*
 | Framework edges beyond routing | ✓ controller → template, model → table, component → component | partial — route → handler, plus React Native `component`/`property` nodes |
 | Cross-language edges | ✓ | ✓ Swift ↔ ObjC, RN bridge / TurboModules / Expo / Fabric |
 | MCP tools defined | {{ site.data.counts.tools }} | 8 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **1** (`codegraph_explore`) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **1** (`codegraph_explore`) |
 | Rest of the surface reachable | ✓ `load_tools`, one call | ✓ `CODEGRAPH_MCP_TOOLS` env allowlist, restart |
 | Persistent graph across restarts | ✓ SQLite + FTS5 | ✓ SQLite |
 | Runs fully local, no API key | ✓ | ✓ |
@@ -3761,7 +3761,7 @@ Verified on August 29, 2026 against codegraph's source and README at commit `6a0
 ## When to pick codegraph
 
 - **Your agent's expensive problem is orientation, not editing.** codegraph's own benchmark shows its largest wins exactly where an agent would otherwise burn a big slice of budget on find/grep/read before touching the right file — 2 tool calls against 28 on VS Code, 2 against 43 on Excalidraw, zero file reads in both. If most of your sessions are "understand this unfamiliar codebase", that is the shape of win you are buying.
-- **You want the cheapest possible advertised surface.** One tool. Nothing else is listed to the model at all. Our 19-tool default is real money next to that, paid on every session by every client that does not defer tool loading.
+- **You want the cheapest possible advertised surface.** One tool. Nothing else is listed to the model at all. Our 11-tool default is ~2.1K tokens against that ~1.9K — a ~10% gap, but still real money paid on every session by every client that does not defer tool loading.
 - **You want a published benchmark you can argue with.** codegraph reports 88% fewer tool calls, 62% fewer tokens, 44% lower cost and 53% faster across seven repositories, and it discloses the model, the queries, four runs per arm, and a correction to an earlier version of its own harness that had let the control arm reach CodeGraph through the shell. It is self-run, not independently reproduced — but it is the most transparent self-benchmark in this field, and it is more than we publish.
 - **Indexing speed on very large trees matters.** A native Rust extraction kernel with per-language tree-sitter grammars, a WASM fallback for unbuilt platforms, and cgroup-aware resource scaling for small VPS boxes is a different engineering investment than a TypeScript-only parser, and their reported numbers on the Swift compiler and the Linux kernel reflect it.
 - **Popularity.** codegraph is roughly 670× larger by stars, with the community answers and integrations that follow from that.
@@ -3778,7 +3778,7 @@ Verified on August 29, 2026 against codegraph's source and README at commit `6a0
 
 Four honest points.
 
-**Their default surface is cheaper than ours and it is not close.** One advertised tool against our 19 and ~4.8K tokens. Our number is down from ~50K after the preset bypass on the daemon path was fixed and the default preset moved to `minimal`, and everything outside it is one call away — but "much better than we were" is not "as cheap as theirs."
+**Their default surface is still cheaper than ours, by about 10%.** One advertised tool at ~1,900 tokens against our 11 and ~2.1K tokens. Our number is down from ~50K (and from ~4.8K before the December 26 slim pass) after the preset bypass on the daemon path was fixed, the default preset moved to `minimal`, its eight on-demand meta-tools were deferred and descriptions stopped carrying long-form prose by default — and everything outside the 11 is one call away. Still, on the raw session-start number theirs is cheaper.
 
 **Their benchmark covers more of the job than ours does.** Both projects now publish an A/B across named repositories with a disclosed harness — theirs across seven repos and a broad slice of session work, ours the [PR review context benchmark](/pr-context-benchmark.html): a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories nobody here maintains, with the losing cases and the re-run command shipped in the repo. Theirs covers the wider workload; ours publishes the revisions it ran on and the five cases where it lost. Both run on repositories their authors do not maintain — that is not a point of difference, and this page said otherwise until September 5, 2026. One task type measured well is not the same as a general claim. For everything else we now publish {{ site.data.response_tokens.reduction_pct }}%, measured on {{ site.data.response_tokens.calls_weighted }} real tool calls from one machine against a baseline that is still an estimate — it replaced an aggregate that turned out to be arithmetic on a constant, and [why it moved](/reduce-claude-code-token-usage.html#the-number-moved-on-5-september-2026-and-here-is-why) is published too.
 
@@ -3791,10 +3791,10 @@ If you maintain codegraph and something here is wrong, [open an issue](https://g
 ## FAQ
 
 **What is the core difference between codegraph and trace-mcp?**
-codegraph defines eight tools and advertises one, on the reasoning that the rest are narrower slices of `explore` and that presence itself steers mis-picks. trace-mcp advertises 19 and keeps ~159 more one `load_tools` call away, because refactoring, security scanning and memory are not slices of navigation.
+codegraph defines eight tools and advertises one, on the reasoning that the rest are narrower slices of `explore` and that presence itself steers mis-picks. trace-mcp advertises 11 and keeps ~153 more one `load_tools` call away, because refactoring, security scanning and memory are not slices of navigation.
 
 **Does codegraph have a smaller tool surface than trace-mcp?**
-Yes, substantially — one advertised tool against 19 and ~4.8K tokens. That is a cost we pay every session and they do not. What it buys is a much wider set of operations addressable without an env-var opt-in and a restart.
+Yes, on the wire — one advertised tool at ~1,900 tokens against our 11 and ~2.1K tokens, about a 10% gap now (it was several times wider before December 26, 2026). That remaining difference is a cost we pay every session and they do not. What it buys is a much wider set of operations addressable without an env-var opt-in and a restart.
 
 **Can codegraph do refactoring or security scanning?**
 No. Reading its source on August 29, 2026 found no rename/move/codemod, no taint analysis, no control-flow graph, no SARIF and no cross-session memory. It is a navigation and discovery tool, and scopes itself that way.
@@ -3837,7 +3837,7 @@ If your agent is drowning in tool output, Context Mode is aimed at your problem 
 | Licence | MIT | Elastic License 2.0 (source-available, not OSI) |
 | Written in | TypeScript | TypeScript |
 | MCP tools defined | {{ site.data.counts.tools }} | 9 (current README; 11 at the August read) |
-| MCP tools advertised (default) | 19 (~4.8K tok) | 9 — all of them (11 at the August read) |
+| MCP tools advertised (default) | 11 (~2.1K tok) | 9 — all of them (11 at the August read) |
 | Parses source code (AST) | ✓ tree-sitter, {{ site.data.counts.languages }} languages | ✗ no parser in its dependency tree |
 | Symbol index | ✓ | ✗ |
 | Cross-file dependency graph | ✓ directed edge graph | ✗ |
@@ -3886,7 +3886,7 @@ Four things are worth stating precisely, because the marketing word "context" co
 
 ## Where we are not being smug
 
-**Their advertised surface is smaller than ours and always fully loaded.** Nine tools in its current README (eleven at our August read) against our 19 at roughly 4.8K tokens at session start. If you run both servers, you pay both — that is a real cost of the "run them together" recommendation on this page, and you should weigh it rather than take the recommendation on faith.
+**Their advertised surface is smaller than ours and always fully loaded.** Nine tools in its current README (eleven at our August read) against our 11 at roughly 2.1K tokens at session start. If you run both servers, you pay both — that is a real cost of the "run them together" recommendation on this page, and you should weigh it rather than take the recommendation on faith.
 
 **Their measurement covers the session; ours covers one task in it.** We now have a benchmark with named fixtures — the [PR review context benchmark](/pr-context-benchmark.html), a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} open-source repositories nobody here maintains, re-runnable from the repo. It measures assembling code-review context, not a whole working session, so it does not answer the question Context Mode's numbers answer. For general use we quote {{ site.data.response_tokens.reduction_pct }}%, measured on {{ site.data.response_tokens.calls_weighted }} real tool calls from one machine against an estimated baseline — still our own instrumentation, not a benchmark, and it replaced an earlier aggregate we [disproved ourselves](/reduce-claude-code-token-usage.html#the-number-moved-on-5-september-2026-and-here-is-why).
 
@@ -3958,7 +3958,7 @@ The split is between code review triage and comprehensive codebase intelligence.
 | Multi-repo support | ✓ cross-repo API linking | ✓ multi-repo daemon |
 | CI / PR blast-radius Action | ✓ quality gates + SARIF | ✓ turnkey blast-radius GitHub Action |
 | Graph visualization | ✓ desktop app (cosmos.gl) | ✗ |
-| MCP tools advertised (default) | 19 (`minimal`, ~4.8K tok); {{ site.data.counts.tools }} on `full` | 30 advertised (~8K description tokens; 29 at the September read) |
+| MCP tools advertised (default) | 11 (`minimal`, ~2.1K tok); {{ site.data.counts.tools }} on `full` | 30 advertised (~8K description tokens; 29 at the September read) |
 | Tool surface trimming | ✓ dynamic `load_tools` in session; 3 presets | manual allowlist (`serve --tools`, `CRG_TOOLS=`) |
 
 Verified on September 2, 2026 against code-review-graph's source at commit `b58668751ab0` (v2.3.8); tool count and headline figures refreshed December 25, 2026 (PyPI 2.4.0.1, 2026-12-22). Tool registrations, parser dependencies, and graph architecture claims come directly from the source; star count from the GitHub API.
@@ -3991,7 +3991,7 @@ Cloning the repository at commit `b58668751ab0` and reading `pyproject.toml`, `c
 - **Security scanning and quality gates.** trace-mcp includes OWASP Top-10 rules, type-aware taint analysis, control-flow graphs with loop back-edges, and OASIS SARIF 2.1.0 output for CI quality gates.
 - **Code-linked session memory.** Architectural decisions and rationale persist across agent sessions bound to symbol IDs, verified against code staleness before recall, and surfaced in impact analysis. code-review-graph has no session memory.
 - **Language breadth and compiler-grade precision.** trace-mcp parses {{ site.data.counts.languages }} languages via tree-sitter, and offers an opt-in path for live LSP and offline SCIP index ingestion to raise edge resolution to compiler-grade tiers.
-- **Dynamic tool surface.** trace-mcp's default `minimal` preset advertises 19 tools (~4.8K tokens total), keeping ~164 additional tools one `load_tools` call away in-session without server restarts.
+- **Dynamic tool surface.** trace-mcp's default `minimal` preset advertises 11 tools (~2.1K tokens total), keeping ~153 additional tools one `load_tools` call away in-session without server restarts.
 
 ## Where we are not being smug
 
@@ -4016,7 +4016,7 @@ Both projects parse code with tree-sitter into an incremental SQLite knowledge g
 Its uncertainty module treats an empty result as an answer that owes the caller a reason. Under a hard 140-character cap, it explains whether a zero result is genuine or the result of a known parser gap or unindexed dependency. This prevents agents from drawing false conclusions or falling back to costly whole-repository file scans.
 
 **How do their advertised tool surfaces compare in token cost?**
-code-review-graph registers 30 MCP tools and advertises all 30 by default (29 at our September source read), costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 19 tools on its minimal preset costing roughly 4.8K tokens including instructions, and keeps ~164 additional tools reachable dynamically via `load_tools` without requiring an allowlist restart.
+code-review-graph registers 30 MCP tools and advertises all 30 by default (29 at our September source read), costing roughly 8K tokens of descriptions alone every turn, trimmable only via manual allowlists. trace-mcp advertises 11 tools on its minimal preset costing roughly 2.1K tokens including instructions, and keeps ~153 additional tools reachable dynamically via `load_tools` without requiring an allowlist restart.
 
 **Can code-review-graph refactor code or run security scans?**
 No. Reading code-review-graph's source at commit `b58668751ab0` confirmed it is read-only navigation and blast-radius analysis. It provides no rename, move, signature update, or AST codemods, and no OWASP taint analysis or SARIF reporting. trace-mcp ships full refactoring tools and OASIS SARIF 2.1.0 security scanning.
@@ -4105,7 +4105,7 @@ We are in codegraph's lane, not Repomix's, and it would be dishonest to pretend 
 
 [trace-mcp](/) is a precomputed graph like codegraph's, with two differences that matter and one that costs us. It ships {{ site.data.counts.frameworks }} framework integrations that model edges beyond routing — controller → template, model → table, component → component — across {{ site.data.counts.languages }} languages. And it has a write path: rename, move, signature change, AST codemod, dead-code removal, plus OWASP taint scanning and SARIF for CI, none of which either tool above has.
 
-What it costs: our default preset advertises 19 tools at roughly 4.8K tokens, against codegraph's one tool at ~1,900 tokens. That gap is the honest reason to pick codegraph if orientation is the whole job. It is real money paid every session, and what it buys is the write path above plus everything outside the preset one `load_tools` call away.
+What it costs: our default preset advertises 11 tools at roughly 2.1K tokens, against codegraph's one tool at ~1,900 tokens — a gap of about 10% now, where it was several times wider before the December 26 slim pass. The gap is still the honest reason to pick codegraph if orientation is the whole job: it is real money paid every session, and what our ~2.1K buys is the write path above plus everything outside the preset one `load_tools` call away.
 
 On measurement we can offer one thing neither of them does: the [PR review context benchmark](/pr-context-benchmark.html) is a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} open-source repositories nobody here maintains, with the base and head SHAs, the losing cases, and the command that re-runs it all shipped in the repository.
 
@@ -4159,7 +4159,7 @@ If the job is "find every `if (x && x())` and rewrite it", ast-grep wins outrigh
 | Cross-file call graph | ✓ bidirectional, graph-based | ✗ per-file pattern matches |
 | Impact analysis | ✓ reverse dependency traversal | ✗ |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 0 — CLI, no MCP server in README |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | 0 — CLI, no MCP server in README |
 | Works offline, no API keys | ✓ | ✓ |
 | CI / lint integration | ✓ SARIF 2.1.0, quality gates | ✓ YAML rules as lint |
 | Session memory | ✓ code-linked decisions, staleness-checked | ✗ |
@@ -4188,7 +4188,7 @@ Honest version, and it is a real list:
 
 Two of them. First, **ast-grep's pattern engine is the tool ours is not**: for "every call shaped like X", a pattern is more precise than our symbol search plus graph filter, and cheaper than any graph query. We would rather say that here than have you benchmark it yourself.
 
-Second, **our default tool surface is expensive next to a CLI.** trace-mcp advertises 19 tools at roughly 4.8K tokens on the shipped default path; ast-grep advertises nothing because there is no session to advertise into. A short scripted job genuinely costs less through ast-grep.
+Second, **our default tool surface is expensive next to a CLI.** trace-mcp advertises 11 tools at roughly 2.1K tokens on the shipped default path; ast-grep advertises nothing because there is no session to advertise into. A short scripted job genuinely costs less through ast-grep.
 
 **Our security scanning has a ceiling, stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser.
 
@@ -4242,7 +4242,7 @@ Read the maintenance notice first: Continue's README states the repository is no
 | Cross-file call graph | ✓ bidirectional, graph-based | not verified on reading date |
 | Impact analysis | ✓ reverse dependency traversal | not verified on reading date |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | not verified on reading date |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✓ agent edits via IDE/CLI |
 | Security scanning | ✓ OWASP Top-10 taint, SARIF 2.1.0 | ✗ (not its lane) |
 | Session memory | ✓ code-linked decisions, staleness-checked | configuration-dependent, not verified |
@@ -4269,7 +4269,7 @@ Verified on September 26, 2026 against the Continue README at `main` ({{ site.da
 
 The maintenance notice cuts both ways and we state it plainly: recommending "run both" against a read-only agent repository is a stranger recommendation than on our other pages. If you already run Continue 2.0.0 and it works, the graph composes with it. If you are choosing an agent today, choose a maintained one — and the graph still composes with that one instead.
 
-And the standing caveat on our side: **our default tool surface costs ~4.8K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
+And the standing caveat on our side: **our default tool surface costs ~2.1K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
 
 ## FAQ
 
@@ -4283,7 +4283,7 @@ Its README states the repository is no longer actively maintained and is read-on
 That is the intended composition — any MCP-capable agent calling scoped graph tools. Continue's current MCP client configuration was not verified on the reading date; check its docs.
 
 **Which has the lower session cost?**
-Different budgets. The agent pays per file read; the graph charges ~4.8K tokens up front on the default path and small per-query costs after. Many structural questions in a big repo favour the graph; a couple of edits in a small one do not.
+Different budgets. The agent pays per file read; the graph charges ~2.1K tokens up front on the default path and small per-query costs after. Many structural questions in a big repo favour the graph; a couple of edits in a small one do not.
 
 ## Next steps
 
@@ -4318,7 +4318,7 @@ Aider wins the edit; the graph wins the question before the edit.
 | Cross-file call graph | ✓ bidirectional, graph-based | ✗ map ranks context, edges not stored |
 | Impact analysis | ✓ reverse dependency traversal | ✗ (model reasons from mapped context) |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | 0 — none advertised in README |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | 0 — none advertised in README |
 | Git integration | ✓ change-aware reindex | ✓ auto-commit, diff, undo, watch mode |
 | Lint + test loop | ✓ quality gates, SARIF 2.1.0 | ✓ auto-lint/test with fix retries |
 | Languages (AST parsing) | {{ site.data.counts.languages }} (tree-sitter) | 100+ claimed |
@@ -4348,7 +4348,7 @@ Honest version, and it is a long list — Aider is genuinely excellent:
 
 ## The honest caveat
 
-Aider's repo map is the single best "just give the model context" mechanism in this field, and a graph does not obsolete it: on repos that fit comfortably in context, map-in-prompt is simpler and often cheaper than our ~4.8K-token default surface plus per-query costs. Saying the graph always wins would be precisely the kind of claim this site exists to refuse.
+Aider's repo map is the single best "just give the model context" mechanism in this field, and a graph does not obsolete it: on repos that fit comfortably in context, map-in-prompt is simpler and often cheaper than our ~2.1K-token default surface plus per-query costs. Saying the graph always wins would be precisely the kind of claim this site exists to refuse.
 
 And our standing ceiling, stated on the [comparisons page](/comparisons.html): line-based CFG, lexical taint with type-aware pruning — not a dataflow engine, and out of scope to become one.
 
@@ -4402,7 +4402,7 @@ If your organisation already pays for Sourcegraph and wants one vendor indexing 
 | Remote multi-repo search | ✓ cross-repo subprojects (local) | ✓ local + remote via Search API |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | not verified on reading date |
 | Impact analysis | ✓ reverse dependency traversal | not verified on reading date |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✓ agent edits; batch changes for migrations |
 | Security scanning | ✓ OWASP Top-10 taint, SARIF 2.1.0 | ✗ (not its lane) |
 | Session memory | ✓ code-linked decisions, staleness-checked | conversation-scoped, not verified as code-linked |
@@ -4430,7 +4430,7 @@ Verified on September 26, 2026: `sourcegraph/cody` returns 404 on both web and A
 
 Cody Enterprise at org scale is the single thing on this site a local tool cannot do: search and assist across every repository a company owns, with access controls, operated by someone else. If that is the job, this page is not going to talk you out of it.
 
-And the standing caveat on our side: **our default tool surface costs ~4.8K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
+And the standing caveat on our side: **our default tool surface costs ~2.1K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
 
 ## FAQ
 
@@ -4479,7 +4479,7 @@ The honest summary is that ripwire is the best-argued page in this field — pub
 | Call graph | ✓ bidirectional, graph-based | ✓ ranked, deterministic, per-edge uncertainty labels |
 | Impact / blast radius | ✓ reverse dependency traversal | ✓ blast radius + tests-to-run |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ not stated in README on reading date |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | optional second interface; CLI-first |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | optional second interface; CLI-first |
 | Languages (parsed) | {{ site.data.counts.languages }} (tree-sitter) | 25 named in README |
 | Published evals with losses | ✓ PR benchmark with blind judge | ✓ LocBench slice + 48-question duel, defeats named |
 | Refactoring write tools | ✓ AST rename, move, extract, codemod | ✗ map + verdicts, no write path stated |
@@ -4494,7 +4494,7 @@ Verified on September 26, 2026 against the ripwire README at `main` ({{ site.dat
 Honest version, and it is the strongest "theirs" section on this site:
 
 - **Zero-dependency single binary.** No Node, no daemon, no index server, no watcher — one process that maps a repo in a claimed quarter-second and exits. Our embedded daemon and SQLite files are strictly more machinery.
-- **The CLI pipe is cheaper than any MCP surface.** No schemas in context, no 4.8K-token advertised surface — the agent pays per answer, never per session. ripwire says this explicitly in its own README, and it is right.
+- **The CLI pipe is cheaper than any MCP surface.** No schemas in context, no 2.1K-token advertised surface — the agent pays per answer, never per session. ripwire says this explicitly in its own README, and it is right.
 - **Published evals with the losses.** A LocBench slice (58.3% vs 40.0% best alternative), a 48-question duel against a graph-database MCP server (won 27, lost 7, tied 14 — defeats named one by one), counterexamples published against itself, and a drift-check script that fails if the README disagrees with its own tables. Nobody else in this field documents losing; that is a reason to trust the wins.
 - **Per-edge honesty labels.** Uncertain calls drawn dashed, floors labelled floors, truncations disclosed, token budgets on the answer. Our resolution tiers are the same instinct; their per-edge rendering of it is better presentation than ours.
 - **Verdict-style outputs for orchestrators.** Quality delta, test gate, edit check — answers a lane can hand back instead of transcripts to re-read.
@@ -4562,7 +4562,7 @@ This is a conceptual comparison — there is no single repository on the other s
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
 | Per-file scoping | n/a (queries scope themselves) | ✓ globs (`**/*.py`), path-specific instruction files |
 | Team enforcement | n/a | ✓ team rules, enforced or optional |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | n/a — rules are prompt text; MCP servers attach per host |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | n/a — rules are prompt text; MCP servers attach per host |
 | Persists across sessions | ✓ SQLite index + code-linked memory | ✓ files persist; agent re-reads them per session |
 | Works across agents | ✓ any MCP client | partial — AGENTS.md travels; `.mdc` and team rules do not |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✗ (the agent edits; rules only constrain it) |
@@ -4650,14 +4650,14 @@ This is the tactic most people never check, and it can dominate everything else.
 
 Every MCP server you connect injects its tool schemas into the context **at session start, before you ask anything**. Three servers with large surfaces can cost tens of thousands of tokens on every single session, whether or not you call any of them.
 
-Measured on our own server, December 24, 2026: trace-mcp's shipped default is the `minimal` (19 tools) preset — ~4.3K tokens of `tools/list` plus ~0.56K tokens of server instructions, **~4.8K in total**, which is the number to budget against because a client pays both. (`full` ({{ site.data.counts.tools }} tools) is ~37.0K + ~0.8K if you opt into it.) That is still not free, and we say so on our own [comparisons page](/comparisons.html) — the leanest peer in this category advertises ~1.9K tokens by shipping a one-tool default surface, and codebase-memory-mcp ~7K of schema.
+Measured on our own server, December 26, 2026: trace-mcp's shipped default is the `minimal` (11-tool) preset — ~1.9K tokens of `tools/list` plus ~0.15K tokens of server instructions, **~2.1K in total**, which is the number to budget against because a client pays both. (`full` ({{ site.data.counts.tools }} tools) is ~18.2K + ~0.15K if you opt into it; switching `description_verbosity` and `instructions_verbosity` back to `full` restores the longer prose and roughly doubles that.) That is still not free, and we say so on our own [comparisons page](/comparisons.html) — the leanest peer in this category advertises ~1.9K tokens by shipping a one-tool default surface, and codebase-memory-mcp ~7K of schema.
 
 What to do about it:
 
 - Run `tools/list` against each server you have connected and count the tokens. Most people have never looked.
 - Disconnect servers you are not using in this project. A server connected "just in case" is a fixed tax.
-- Use a preset or allowlist where the server offers one. trace-mcp ships `minimal` (19 tools), `standard` (62 tools) and `full` ({{ site.data.counts.tools }} tools), plus `tools.include` / `tools.exclude` in config (see the full [tool index](/tools-index.html)).
-- **Previously noted here as broken, now fixed:** presets used to take effect only when the daemon was bypassed (`TRACE_MCP_NO_DAEMON=1`) and were silently ignored on the default daemon-backed path. That bug is shipped and closed — the preset is honoured on both paths, and `TRACE_MCP_NO_DAEMON=1` is no longer needed as a workaround. Measured on the default path: `standard` serves ~14.2K tokens of `tools/list` plus ~0.75K of server instructions (~15.0K), against ~37.0K + ~0.8K for `full`.
+- Use a preset or allowlist where the server offers one. trace-mcp ships `minimal` (11 tools), `standard` (62 tools) and `full` ({{ site.data.counts.tools }} tools), plus `tools.include` / `tools.exclude` in config (see the full [tool index](/tools-index.html)).
+- **Previously noted here as broken, now fixed:** presets used to take effect only when the daemon was bypassed (`TRACE_MCP_NO_DAEMON=1`) and were silently ignored on the default daemon-backed path. That bug is shipped and closed — the preset is honoured on both paths, and `TRACE_MCP_NO_DAEMON=1` is no longer needed as a workaround. Measured on the default path: `standard` serves ~7.3K tokens of `tools/list` plus ~0.15K of server instructions (~7.4K), against ~18.2K + ~0.15K for `full`.
 - **One caveat that is still live:** set these in the global `~/.trace/.config.json`. `tools.preset` is honoured from a project-local `.trace/.config.json` too, but `tools.description_verbosity` / `tools.instructions_verbosity` are not — set those globally until that is fixed.
 
 ## 4. Pick the output format per tool, not globally
@@ -5473,9 +5473,9 @@ The `tools.*` section controls what the MCP server injects into every session �
 ```jsonc
 {
   "tools": {
-    "preset": "standard",                // "full" | "standard" | "minimal" | "review" | "architecture" | "dev" | "security" | "design" | "perf" | "router"
-    "description_verbosity": "full",     // "full" | "minimal" | "none"
-    "instructions_verbosity": "full",    // "full" | "minimal" | "none" — controls the tool-routing block
+    "preset": "minimal",                 // "full" | "standard" | "minimal" | "review" | "architecture" | "dev" | "security" | "design" | "perf" | "router"
+    "description_verbosity": "minimal",  // "minimal" | "full" | "none"
+    "instructions_verbosity": "minimal", // "minimal" | "full" | "none" — controls the tool-routing block
     "client_profile": "auto",            // "auto" | "off" | "claude-code" | "codex" | "cursor" | "vscode" | "generic"
     "agent_behavior": "off",             // "strict" | "minimal" | "off" — see below
     "meta_fields": true,                 // true | false | ["_hints", "_budget_warning", ...]
@@ -5486,11 +5486,11 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 | Option | Default | Description |
 |---|---|---|
-| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (19 tools, default), `standard` (62 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
+| `tools.preset` | `"minimal"` | Tool preset — the number is the upper bound on the tool surface; framework-gated tools only appear when the framework is detected. `minimal` (11 tools, default — 10 preset members plus `load_tools`), `standard` (62 tools — covers >99% of real-world tool calls per session-log mining), `review` (33 tools), `architecture` (42 tools), `dev` (44 tools), `security` (36 tools), `design` (26 tools), `perf` (35 tools), `router` (10 tools — see [The router preset](#the-router-preset)), or `full` (every registered tool, opt-in). A preset is a *deferral*, not a restriction: everything outside it is registered but hidden, and `load_tools` pulls any of it in mid-session. `minimal` also defers the eight on-demand session meta-tools (`get_preset_info`, `get_session_analytics`, `get_optimization_report`, `get_coverage_report`, `get_real_savings`, `get_usage_trends`, `get_session_stats`, `plan_turn`); only `batch` and `load_tools` stay advertised by default. `tools.exclude` remains a hard restriction that `load_tools` cannot undo. |
 | `tools.include` | — | Whitelist specific tools by name |
 | `tools.exclude` | — | Blacklist specific tools by name |
-| `tools.description_verbosity` | `"full"` | Per-tool description length. `minimal` = first sentence. `none` = empty |
-| `tools.instructions_verbosity` | `"full"` | Server-level instructions (the tool-routing block). `full` ~2K tokens, `minimal` ~200 |
+| `tools.description_verbosity` | `"minimal"` | Per-tool description length. `minimal` = first sentence plus the routing sentence for tool-family members, with per-parameter prose stripped; `full` = the long-form descriptions; `none` = empty |
+| `tools.instructions_verbosity` | `"minimal"` | Server-level instructions (the tool-routing block). `minimal` = the short key-tools block (~0.15K tokens); `full` ~2K tokens; `none` = empty |
 | `tools.client_profile` | `"auto"` | Tailors the advertised surface to the connected host — see [Client profiles](#client-profiles). `auto` detects it from the `initialize` handshake, a profile name pins it, `off` disables the layer. Env override: `TRACE_MCP_CLIENT_PROFILE` |
 | `tools.agent_behavior` | `"off"` | Behavior rules appended to instructions — see [Agent behavior rules](#agent-behavior-rules) |
 | `tools.meta_fields` | `true` | Meta fields in responses (`_hints`, `_budget_warning`, etc.). Set `false` or list to narrow |
@@ -5573,27 +5573,32 @@ off. If you want a tool gone, exclude it — don't rely on the preset.
 A preset name that doesn't resolve — a typo, or a preset added in a version
 newer than the one installed — falls back to `minimal` and logs a warning naming
 the available presets. Before v3.12 it fell back to `full`, which turned a typo
-in a flag set to save tokens into a 36.3k-token surface instead of a 7.8k one.
+in a flag set to save tokens into the full surface instead of the cheap one.
 Failing toward the cheap surface costs at most one `load_tools` round-trip.
 
-Measured `tools/list` cost of each preset on this repo (serialized chars, then
-o200k tokens, 2026-12-24): `router` 5.5k / 1.3k,
-`design` 19.6k / 4.5k, `perf` 33.1k / 7.7k, `minimal`
-18.4k / 4.3k, `review` 35.2k / 8.2k, `security` 39.4k / 9.1k, `architecture`
-41.6k / 9.6k, `dev` 50.8k / 11.8k, `standard` 62.3k / 14.4k, `full` 161.8k /
-37.2k. Against `full`, that is a 68% cut on the widest role preset (`dev`) and
-88% on the narrowest (`design`) — framework-gated tools are excluded, so a
-project that detects the matching framework pays more.
-`load_tools` itself is 0.9k of that — the price of making the other 144k optional.
+Measured `tools/list` cost of each preset on this repo with the shipped default
+verbosity (serialized `name`/`description`/`inputSchema` chars, then o200k
+tokens, 2026-12-26): `router` 5.1k / 1.2k,
+`design` 11.8k / 2.8k, `perf` 18.8k / 4.5k, `minimal`
+8.0k / 1.9k, `review` 18.9k / 4.5k, `security` 20.9k / 5.0k, `architecture`
+21.5k / 5.1k, `dev` 26.0k / 6.3k, `standard` 30.2k / 7.3k, `full` 76.4k /
+18.2k. Against `full`, that is a 66% cut on the widest role preset (`dev`) and
+85% on the narrowest (`design`) — framework-gated tools are registered here only
+where the repo's stack is detected, so a project on another stack pays more.
+`load_tools` itself is 0.7k chars / 0.16k tokens of that — the price of making
+the other ~75k characters optional. Setting
+`description_verbosity: "full"` restores the long descriptions and roughly
+doubles these figures (the 11-tool default becomes 14.8k chars / 3.5k tokens).
 
 ### The router preset
 
 `"preset": "router"` advertises **no** code-intelligence tools at all — only the
 session meta-tools that are never gated, `load_tools` and `batch` among them. Ten
-tools, 1.3k tokens, 96.6% below `full` and 70% below the `minimal` default.
+tools, 1.2k tokens of `tools/list` (1.3k with its instructions), 93.5% below
+`full` and 39% below the `minimal` default.
 
 It is usable rather than crippled because the two halves cover each other:
-`load_tools()` names the ~170 deferred tools (names only — the schemas are what
+`load_tools()` names the ~154 deferred tools (names only — the schemas are what
 you are not paying for), and `batch` calls any of them directly. So the session
 pays for a catalog instead of a surface, and there is no escalation round-trip
 unless you want the schemas.
@@ -5602,12 +5607,12 @@ unless you want the schemas.
 { "tools": { "preset": "router" } }      // or: trace-mcp --preset router
 ```
 
-It is **opt-in and will not become the default.** On a host that already defers
-tool schemas itself — Claude Code's ToolSearch, which keeps only the 15
-`ALWAYS_LOAD_TOOLS` eagerly loaded — `router` saves ~2.9k tokens and takes away
-exactly the first-five-minutes tools that stamp exists to protect. On a host
-without such a mechanism it saves ~2.9k per session, every session. Take it if
-your client has no tool deferral of its own, or if you are running many short
+It is **opt-in and will not become the default.** At ~1.3k tokens on the wire it
+is ~0.8k cheaper than the shipped `minimal` default and ~17k cheaper than an
+explicit `full`, but it takes away exactly the first-five-minutes tools that the
+eager-load stamp exists to protect — and on a host that already defers tool
+schemas itself (Claude Code's ToolSearch) that trade buys less. Take it if your
+client has no tool deferral of its own, or if you are running many short
 sessions where the surface is most of what you pay. For what other MCP
 servers charge for the same surface, see [how trace-mcp
 compares](/comparisons.html).
@@ -5639,14 +5644,15 @@ back on `tools/list`, and `"client_profile": "off"` (or
 host resolves to `generic`, which suppresses nothing.
 
 Measured on a live `initialize` + `tools/list` round-trip against the built
-server, default `minimal` preset (serialized chars, 2026-12-24):
+server, default `minimal` preset and default `minimal` verbosity (serialized
+`name`/`description`/`inputSchema` chars + instructions, 2026-12-26):
 
 | Client | instructions | `tools/list` | advertised | handshake total |
 |---|---|---|---|---|
-| `generic` (or `client_profile: "off"`) | 2,248 | 18,438 | 19 | 20,686 |
-| `claude-code` | 2,497 | 16,831 | 18 | 19,328 (−6.6%) |
-| `codex` | 2,548 | 16,831 | 18 | 19,379 (−6.3%) |
-| `cursor` | 2,534 | 16,831 | 18 | 19,365 (−6.4%) |
+| `generic` (or `client_profile: "off"`) | 555 | 8,035 | 11 | 8,590 |
+| `claude-code` | 812 | 7,237 | 10 | 8,049 (−6.3%) |
+| `codex` | 841 | 7,237 | 10 | 8,078 (−6.0%) |
+| `cursor` | 837 | 7,237 | 10 | 8,074 (−6.0%) |
 
 The instructions grow slightly because the profile appends one line naming what
 it hid and how to get it back — without it a suppressed tool is invisible, since
@@ -6572,8 +6578,8 @@ supply it.
 | `tools.include` | string[] | _unset_ |
 | `tools.exclude` | string[] | _unset_ |
 | `tools.descriptions` | object | _unset_ |
-| `tools.description_verbosity` | `full` \| `minimal` \| `none` | `"full"` |
-| `tools.instructions_verbosity` | `full` \| `minimal` \| `none` | `"full"` |
+| `tools.description_verbosity` | `full` \| `minimal` \| `none` | `"minimal"` |
+| `tools.instructions_verbosity` | `full` \| `minimal` \| `none` | `"minimal"` |
 | `tools.client_profile` | `auto` \| `off` \| `claude-code` \| `codex` \| `cursor` \| `vscode` \| `generic` | `"auto"` |
 | `tools.agent_behavior` | `strict` \| `minimal` \| `off` | `"off"` |
 | `tools.meta_fields` | boolean \| (`_hints` \| `_budget_warning` \| `_budget_level` \| `_duplicate_warning` \| `_dedup` \| `_optimization_hint` \| `_meta` \| `_duplication_warnings` \| `_methodology` \| `_warnings`)[] | `true` |

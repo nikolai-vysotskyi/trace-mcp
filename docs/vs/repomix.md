@@ -2,7 +2,7 @@
 title: "Repomix Alternative: trace-mcp vs Repomix for AI code context"
 description: "Repomix packs your repository into one prompt; trace-mcp indexes it into a queryable graph. Head-to-head on token cost, freshness, search, refactoring."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/repomix
 ---
 
@@ -55,7 +55,7 @@ Honest version, and it is a real list:
 
 ## The honest caveat on token cost
 
-trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 19 tools and roughly 4.8K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K, once the preset bypass on the daemon-backed path was fixed and the default preset moved to `minimal`; everything outside it is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
+trace-mcp's per-query cost is small, but its *advertised* cost is not free: on the shipped default path, `tools/list` is 11 tools and roughly 2.1K tokens, paid by every client that does not support deferred tool loading. That is down from ~50K (and from ~4.8K before the December 26 slim pass), once the preset bypass on the daemon-backed path was fixed, the default preset moved to `minimal` and its eight on-demand meta-tools were deferred behind `load_tools`; everything outside the 11 is one `load_tools` call away. A short session on a small repo can still genuinely cost less through Repomix. We would rather say that here than have you discover it yourself.
 
 **Our security scanning has a ceiling, and it is stated on the [comparisons page](/comparisons.html) rather than only here.** The control-flow graph is line-based, not AST-based, and taint analysis is lexical/regex, not a real dataflow engine. Type-aware pruning cuts false positives; it does not turn this into a dataflow analyser. A full AST/dataflow rewrite is out of scope for now.
 

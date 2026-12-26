@@ -128,10 +128,10 @@ describe('instructions_verbosity config', () => {
     }
   });
 
-  it('defaults to full', () => {
+  it('defaults to minimal (ablation A1 — full is an opt-in)', () => {
     const result = TraceMcpConfigSchema.safeParse({ tools: {} });
     expect(result.success).toBe(true);
-    expect(result.data?.tools?.instructions_verbosity).toBe('full');
+    expect(result.data?.tools?.instructions_verbosity).toBe('minimal');
   });
 
   it('rejects invalid verbosity', () => {
@@ -153,10 +153,10 @@ describe('description_verbosity config', () => {
     }
   });
 
-  it('defaults to full', () => {
+  it('defaults to minimal (ablation A1 — full is an opt-in)', () => {
     const result = TraceMcpConfigSchema.safeParse({ tools: {} });
     expect(result.success).toBe(true);
-    expect(result.data?.tools?.description_verbosity).toBe('full');
+    expect(result.data?.tools?.description_verbosity).toBe('minimal');
   });
 
   it('rejects invalid verbosity', () => {

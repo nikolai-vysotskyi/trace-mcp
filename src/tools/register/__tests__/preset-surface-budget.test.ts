@@ -14,74 +14,81 @@
  */
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { UNGATED_META_TOOLS } from '../../../server/tool-filter.js';
+import type { TraceMcpConfig } from '../../../config.js';
+import {
+  ALWAYS_ADVERTISED_META_TOOLS,
+  createToolFilter,
+  DEFERRED_META_TOOLS,
+} from '../../../server/tool-filter.js';
 import { TOOL_PRESETS } from '../../project/presets.js';
 import { captureAllTools } from './_capture-tools.js';
 
 const ALL_TOOLS = captureAllTools();
 
 /** Serialized size of the `tools` array a client receives for `preset`. */
-function presetPayloadChars(preset: string): { chars: number; tools: number } {
-  const members = TOOL_PRESETS[preset];
-  const allowed =
-    members === 'all' ? null : new Set([...(members as string[]), ...UNGATED_META_TOOLS]);
-  const payload = ALL_TOOLS.filter((t) => !allowed || allowed.has(t.name)).map((t) => ({
+function presetPayloadChars(preset: string): { chars: number; tools: number; names: string[] } {
+  const filter = createToolFilter({ tools: { preset } } as unknown as TraceMcpConfig);
+  const payload = ALL_TOOLS.filter((t) => filter(t.name)).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: z.toJSONSchema(z.object(t.schemaShape)),
   }));
-  return { chars: JSON.stringify(payload).length, tools: payload.length };
+  return {
+    chars: JSON.stringify(payload).length,
+    tools: payload.length,
+    names: payload.map((t) => t.name),
+  };
 }
 
 /**
- * Measured 2026-12-24 against this reconstruction after tightening the default
- * surface to 10 preset members (10 ungated meta tools) and rewriting the
- * default-surface descriptions. Token column is gpt-tokenizer (o200k) over
- * the same serialized payload:
+ * Measured 2026-12-26 against this reconstruction after ablation A1 deferred
+ * the eight on-demand meta-tools from the shipped `minimal` default (11 tools
+ * left: 10 preset members + `load_tools`; `batch` is already a member). Token
+ * column is gpt-tokenizer (o200k) over the same serialized payload:
  *
  *   router        10 tools /   5,508 chars /  1,259 tok  (-96.6% vs full)
- *   state         20 tools /  14,132 chars /  3,241 tok  (-91.2%)
- *   minimal       19 tools /  18,438 chars /  4,286 tok  (-88.8%, shipped default)
- *   design        21 tools /  19,584 chars /  4,527 tok  (-87.8%)
- *   perf          35 tools /  33,130 chars /  7,743 tok  (-79.4%)
- *   review        33 tools /  35,162 chars /  8,180 tok  (-78.1%)
- *   security      36 tools /  39,424 chars /  9,146 tok  (-75.5%)
- *   architecture  42 tools /  41,581 chars /  9,625 tok  (-74.1%)
- *   dev           44 tools /  50,791 chars / 11,806 tok  (-68.4%)
- *   standard      56 tools /  61,284 chars / 14,204 tok  (-61.9%, previous default)
- *   full         163 tools / 160,793 chars / 37,021 tok
+ *   state         20 tools /  14,263 chars /  3,280 tok  (-91.2%)
+ *   minimal       11 tools /  15,255 chars /  3,582 tok  (-90.6%, shipped default)
+ *   design        21 tools /  19,816 chars /  4,596 tok  (-87.8%)
+ *   perf          35 tools /  33,773 chars /  7,911 tok  (-79.0%)
+ *   review        33 tools /  35,805 chars /  8,348 tok  (-77.8%)
+ *   security      36 tools /  40,087 chars /  9,320 tok  (-75.1%)
+ *   architecture  42 tools /  41,709 chars /  9,665 tok  (-74.1%)
+ *   dev           44 tools /  51,438 chars / 11,973 tok  (-68.1%)
+ *   standard      57 tools /  62,881 chars / 14,584 tok  (-61.1%)
+ *   full         164 tools / 162,270 chars / 37,365 tok
  *
- * Prior reading (2026-09-03): minimal 28 tools / 34,257 chars / 7,857 tok;
- * standard 55 / 64,814 / 14,953; full 158 / 161,702 / 37,164. Dropping the
- * decision-memory quartet, diagnostics, call graphs, feature/context bundles
- * and query suggestions from `minimal` plus trimming the default descriptions
- * cut the shipped default payload by 47% (TRA-402 token economy pass).
+ * Prior reading (2026-12-24): minimal 19 tools / 18,438 chars / 4,286 tok —
+ * the A1 deferral removes the eight unused meta-tools (~3.3k chars) from the
+ * default wire payload. Dropping the decision-memory quartet, diagnostics, call
+ * graphs, feature/context bundles and query suggestions from `minimal` plus
+ * trimming the default descriptions cut the shipped default payload by 47%
+ * (TRA-402 token economy pass).
  *
  * Counts exclude framework-gated tools, which `captureAllTools` does not
  * register — `design` and `standard` each name five framework-gated tools, so
  * a project with the matching framework detected pays more than the row above.
  *
- * These sit below the TRA-250 live-daemon measurement (minimal 32,914 /
- * standard 68,818 / full 187,790 chars) because that path serialized through a
- * daemon with framework-gated tools active; the ratios, which is what these
- * ceilings guard, match. Headroom is ~10-15%: enough for a tool or two, not
- * enough to hide a preset drifting back toward the full surface.
+ * These sit below the TRA-250 live-daemon measurement because that path
+ * serialized through a daemon with framework-gated tools active; the ratios,
+ * which is what these ceilings guard, match. Headroom is ~10-15%: enough for a
+ * tool or two, not enough to hide a preset drifting back toward the full surface.
  */
 const PRESET_CHAR_CEILINGS: Record<string, number> = {
   // TRA-675. Membership is empty, so this is exactly UNGATED_META_TOOLS:
   // 10 tools / 5,508 chars / 1,259 tok against this reconstruction — 96.6%
-  // below `full` (160,793 / 37,021) and 69.5% below the `minimal` default
-  // (18,438 / 4,286). The ceiling leaves room for a meta-tool or two and none
+  // below `full` (162,270 / 37,365) and 63.9% below the `minimal` default
+  // (15,255 / 3,582). The ceiling leaves room for a meta-tool or two and none
   // for the preset quietly acquiring members.
   router: 6_500,
   // TRA-596 shipped this preset without a ceiling and nothing failed, because
   // the loop below used to iterate this map instead of TOOL_PRESETS — so the
-  // preset went unguarded from #715 until now. 14,132 chars / 3,241 tok today.
+  // preset went unguarded from #715 until now. 14,263 chars / 3,280 tok today.
   state: 16_000,
-  // 19 tools / 18,438 chars / 4,286 tok today. The explicit default-surface
+  // 11 tools / 15,255 chars / 3,582 tok today. The explicit default-surface
   // regression test below caps this one more tightly than the ceiling; this
   // entry keeps the loop covering every preset uniformly.
-  minimal: 20_500,
+  minimal: 17_000,
   review: 40_000,
   dev: 58_000,
   security: 45_500,
@@ -124,15 +131,34 @@ describe('per-preset tools/list budget (TRA-402)', () => {
   it('caps the shipped default (minimal) surface explicitly', () => {
     // The loop above already enforces minimal's ceiling, but the default
     // surface is the one every new session pays before asking anything, so it
-    // gets its own hard regression cap: at most 20 advertised tools, under
-    // 20k chars (~4.3k tokens) of tools/list. Measured 19 tools / 18,438
-    // chars / 4,286 tok (gpt-tokenizer) on 2026-12-24.
+    // gets its own hard regression cap: 10 preset members + `load_tools`,
+    // under 17k chars of `tools/list` with full descriptions (15,255 chars /
+    // 3,582 o200k tok measured 2026-12-26).
     const members = TOOL_PRESETS.minimal;
     expect(Array.isArray(members)).toBe(true);
     const { chars, tools } = presetPayloadChars('minimal');
     expect(members as string[]).toHaveLength(10);
-    expect(tools).toBeLessThanOrEqual(20);
-    expect(chars).toBeLessThanOrEqual(20_000);
+    expect(tools).toBeLessThanOrEqual(12);
+    expect(chars).toBeLessThanOrEqual(17_000);
+  });
+
+  it('defers the eight on-demand meta-tools from the shipped default (ablation A1)', () => {
+    const { names } = presetPayloadChars('minimal');
+    expect(DEFERRED_META_TOOLS.size).toBe(8);
+    for (const name of DEFERRED_META_TOOLS) {
+      expect(names, `${name} must be deferred from the default surface`).not.toContain(name);
+    }
+    for (const name of ALWAYS_ADVERTISED_META_TOOLS) {
+      expect(names, `${name} must stay advertised`).toContain(name);
+    }
+    // `batch` is both a preset member and an always-advertised meta-tool; the
+    // union is 10 preset members + `load_tools` = 11 tools.
+    expect(names).toHaveLength(11);
+  });
+
+  it('keeps the full preset advertising the deferred meta-tools', () => {
+    const { names } = presetPayloadChars('full');
+    for (const name of DEFERRED_META_TOOLS) expect(names).toContain(name);
   });
 
   it('makes the minimal preset a real saving over the full surface', () => {
@@ -150,12 +176,9 @@ describe('per-preset tools/list budget (TRA-402)', () => {
     // own deferred half permanently unreachable, which is the trade progressive
     // disclosure exists to avoid.
     for (const preset of Object.keys(TOOL_PRESETS)) {
-      const members = TOOL_PRESETS[preset];
-      const allowed =
-        members === 'all' ? null : new Set([...(members as string[]), ...UNGATED_META_TOOLS]);
-      expect(!allowed || allowed.has('load_tools'), `"${preset}" preset hides load_tools`).toBe(
-        true,
-      );
+      const { names } = presetPayloadChars(preset);
+      expect(names, `"${preset}" preset hides load_tools`).toContain('load_tools');
+      expect(names, `"${preset}" preset hides batch`).toContain('batch');
     }
   });
 });
