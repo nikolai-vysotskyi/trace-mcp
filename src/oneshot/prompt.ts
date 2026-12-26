@@ -93,12 +93,26 @@ const ONESHOT_QUALITY_BAR_GENERIC = ONESHOT_QUALITY_BAR.replace(
 ).replace('reference fidelity including the default home/menu screen', 'reference fidelity');
 
 /**
- * Task wording that requests a simulated screen, device or pixel art. Matches
- * common English terms plus Russian equivalents used in the benchmark task
- * ("пиксельным экраном" = pixel screen).
+ * Task wording that requests a simulated screen, device or pixel art. Each
+ * alternative requires screen/device context (simulated screen, pixel art,
+ * retro phone, feature phone, smartwatch, brand name, ...) so a bare word like
+ * "device", "console", "phone", "pager", "экран" or "устройство" does not
+ * route an ordinary landing/docs/form page to the device quality bar.
  */
-const SIMULATED_SCREEN_TASK_PATTERN =
-  /\b(?:simulat\w*|emulat\w*|pixel[\s-]?(?:art\w*|screen|display|grid|graphics|perfect)|device|handheld|retro[\s-]?(?:phone|device|console|handheld|game|screen|computer)|feature[\s-]?phone|smartphone|cell[\s-]?phone|flip[\s-]?phone|phone|nokia|iphone|android|keypad|pager|calculator|smartwatch|digital[\s-]?watch|game[\s-]?boy|console|arcade|lcd)\b|пиксел|экран|устройств/iu;
+const SIMULATED_SCREEN_TASK_PATTERN = new RegExp(
+  [
+    // simulated/emulated screen, device, phone, console, display, ...
+    '\\b(?:simulat|emulat)\\w*\\s+(?:(?:a|an|the|small|mini|pocket|retro|classic)\\s+)*(?:screen|display|device|phone|console|keypad|interface|pixel|hardware|gadget|handheld|watch)\\b',
+    // pixel art / pixel screen / pixel grid / pixel-perfect display
+    '\\bpixel[\\s-]?(?:art\\w*|screen|display|grid|graphics|perfect)\\b',
+    // explicit device phrases: retro/feature/smart phones, handhelds, watches, brands
+    '\\b(?:retro\\s+(?:phone|device|console|handheld|game|screen|computer|lcd|pager)|handheld\\s+(?:device|console|game|screen|phone)|feature[\\s-]?phone|smart[\\s-]?phone|flip[\\s-]?phone|cell[\\s-]?phone|mobile[\\s-]?phone|dumb[\\s-]?phone|smartwatch|digital[\\s-]?(?:watch|display|screen)|game[\\s-]?boy|game\\s+console|arcade\\s+(?:cabinet|machine)|android\\s+(?:phone|device|handset)|pager\\s+device|nokia|iphone|ipad|ipod|tamagotchi|walkman|discman)\\b',
+    // Russian benchmark phrasing: pixel + screen near each other ("пиксельным экраном")
+    'пиксел\\p{L}*[^.!?\\n]{0,30}экран',
+    'экран\\p{L}*[^.!?\\n]{0,30}пиксел',
+  ].join('|'),
+  'iu',
+);
 
 function isSimulatedScreenTask(task: string | undefined): boolean {
   return typeof task === 'string' && SIMULATED_SCREEN_TASK_PATTERN.test(task);
