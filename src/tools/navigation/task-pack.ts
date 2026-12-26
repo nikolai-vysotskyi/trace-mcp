@@ -1998,6 +1998,11 @@ function buildStructuralOutlineParts(
 }
 
 interface SummaryTargetContext {
+  /**
+   * Set for edit packs: editable files keep their comments, because a patch
+   * `old` string copied from a stripped body never matches the file.
+   */
+  editMode?: boolean;
   queryPrefixes: ReadonlySet<string>;
   preferredSymbolsByFile: ReadonlyMap<string, readonly string[]>;
   preferredRouteLines: ReadonlySet<string>;
@@ -2079,7 +2084,8 @@ function buildTargetSymbolSnippets(
   fullEligible: boolean,
 ): string {
   if (!row || fullContent.length === 0) return '';
-  const language = row.language ?? null;
+  // 'markdown' is never compacted.
+  const language = targetCtx.editMode && fullEligible ? 'markdown' : (row.language ?? null);
   const lines = fullContent.split('\n');
   const symbols = store.getSymbolsByFile(row.id);
   if (symbols.length === 0) {
@@ -2247,10 +2253,10 @@ function buildStructuralSummary(
     targetCtx.preferredRouteLines,
   );
   const outline = parts.outline;
-  const compacted = compactCodeLines(full, row?.language ?? null);
+  const language = row?.language ?? null;
+  const compacted = compactCodeLines(full, language);
   const rawSnippet = includeContextSnippet ? state.snippetBase.trim() : '';
-  const snippet =
-    rawSnippet.length > 0 ? compactCodeLines(rawSnippet, row?.language ?? null).trim() : '';
+  const snippet = rawSnippet.length > 0 ? compactCodeLines(rawSnippet, language).trim() : '';
   const routeOutline =
     targetCtx.preferredRouteLines.size > 0 && row != null && isRouteDefinitionPath(row.path);
   if (compacted === full && snippet.length === 0 && full.length <= maxChars && !routeOutline) {
@@ -2803,6 +2809,7 @@ export async function getTaskPack(
     routeHints,
     extractedHints.identifiers.map((ident) => ident.text),
   );
+  summaryTargetCtx.editMode = mode === 'edit';
   for (const state of states) {
     if (state.status !== 'existing') continue;
     const row = store.getFile(state.path);

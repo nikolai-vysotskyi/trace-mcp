@@ -3373,6 +3373,31 @@ mod tests {
     }
 
     #[test]
+    fn task_pack_edit_targets_keep_comments_so_edits_can_match() {
+        let root = TempDir::new("task-pack-verbatim");
+        let source = format!(
+            "function gate(user) {{\n  const ok = user.paid;\n  // admins come later\n  return ok;\n}}\n{}",
+            "function filler() {\n  return 1;\n}\n".repeat(400)
+        );
+        let source = source.as_str();
+        trace_testkit::write_file(root.path(), "gate.js", source);
+        let ctx = ToolContext::new(root.path(), pack_test_store(&[("gate.js", source)]));
+        let data = TempDir::new("task-pack-verbatim-data");
+        let pack = compute_task_pack_with(
+            &ctx,
+            "fix gate.js so admins pass",
+            3000,
+            None,
+            &HashMap::new(),
+            &PackVerifyConfig::default(),
+            data.path(),
+        )
+        .unwrap();
+        let content = pack["files"][0]["content"].as_str().unwrap();
+        assert!(content.contains("// admins come later"), "mode={} {content}", pack["mode"]);
+    }
+
+    #[test]
     fn task_pack_includes_a_named_git_tracked_file_the_index_missed() {
         let root = TempDir::new("task-pack-unindexed");
         trace_testkit::write_file(root.path(), "app.js", "console.log(1);\n");

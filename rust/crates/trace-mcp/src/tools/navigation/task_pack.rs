@@ -2072,6 +2072,9 @@ fn build_structural_outline_parts(
 }
 
 struct SummaryTargetContext {
+    /// Set for edit packs: editable files keep their comments, because a patch
+    /// `old` string copied from a stripped body never matches the file.
+    edit_mode: bool,
     query_prefixes: HashSet<String>,
     preferred_symbols_by_file: HashMap<String, Vec<String>>,
     preferred_route_lines: HashSet<String>,
@@ -2201,7 +2204,12 @@ fn build_target_symbol_snippets(
     if full_content.is_empty() {
         return String::new();
     }
-    let language = row.language.as_deref();
+    // "markdown" is never compacted.
+    let language = if target_ctx.edit_mode && full_eligible {
+        Some("markdown")
+    } else {
+        row.language.as_deref()
+    };
     let lines: Vec<&str> = full_content.split('\n').collect();
     let symbols: Vec<SymbolRow> = store.get_symbols_by_file(row.id).unwrap_or_default();
     if symbols.is_empty() {
@@ -4015,6 +4023,7 @@ fn build_summary_target_context(
         .flat_map(|term| lexical_prefix_variants(term))
         .collect();
     SummaryTargetContext {
+        edit_mode: false,
         query_prefixes,
         preferred_symbols_by_file,
         preferred_route_lines,
@@ -4173,7 +4182,7 @@ pub(super) fn compute_task_pack_with(
     let summary_max_chars = (token_budget.saturating_mul(PACK_SUMMARY_CHARS_PER_TOKEN))
         .max(PACK_SUMMARY_MAX_CHARS_FLOOR as i64) as usize;
     let all_routes = ctx.store.get_all_routes().unwrap_or_default();
-    let summary_target_ctx = build_summary_target_context(
+    let mut summary_target_ctx = build_summary_target_context(
         &ctx.store,
         task,
         pack_context_result.as_ref(),
@@ -4181,6 +4190,7 @@ pub(super) fn compute_task_pack_with(
         &route_hints,
         &identifier_hints,
     );
+    summary_target_ctx.edit_mode = mode == "edit";
     for state in states.iter_mut() {
         if state.status != "existing" {
             continue;
