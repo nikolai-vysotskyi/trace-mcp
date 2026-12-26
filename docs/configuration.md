@@ -1532,7 +1532,7 @@ Flags:
 | `--max-attempts <n>` | Max verify attempts (default: `pack.maxAttempts`) |
 | `--model <id>` | Model id (default: `TRACE_MCP_ONESHOT_MODEL` or `deepseek-v4.1-flash`) |
 | `--base-url <url>` | OpenAI-compatible base URL (default: `TRACE_MCP_ONESHOT_BASE_URL` or `https://opencode.ai/inference/go/openai/v1`) |
-| `--effort <low\|high\|max>` | `reasoning_effort` sent to the model (default: `low`) |
+| `--effort <low\|medium\|high\|max>` | `reasoning_effort` sent to the model (default: `high` for create+HTML packs, `low` otherwise) |
 | `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
 | `--no-consent-persist` | Auto-approve a remote endpoint for this run without writing the consent grant |
 | `--no-auto-key` | Disable read-only OpenCode credential discovery for `opencode.ai` base URLs |

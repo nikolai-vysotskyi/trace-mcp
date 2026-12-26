@@ -131,6 +131,8 @@ describe('trace-mcp oneshot CLI', () => {
     }
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]?.headers.authorization).toBe('Bearer cli-test-key');
+    // Greenfield create+HTML default effort is high.
+    expect(server.requests[0]?.body.reasoning_effort).toBe('high');
   }, 30_000);
 
   it('exits non-zero when attempts are exhausted and leaves the project unchanged', async () => {
@@ -206,6 +208,62 @@ describe('trace-mcp oneshot CLI', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('--no-consent-persist');
     expect(run.stdout).toContain('--no-auto-key');
+    expect(run.stdout).toContain('low | medium | high | max');
+    expect(run.stdout).toContain('create+HTML');
+  }, 30_000);
+
+  it('rejects an invalid --effort before any model call', async () => {
+    const run = await runCli(
+      ['oneshot', '--task', 'create a landing page', '--effort', 'turbo', '--json'],
+      cleanEnv({}),
+    );
+    expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    expect(parsed).toMatchObject({ ok: false, modelCalls: 0, attempts: 0 });
+    expect(String(parsed.error)).toContain('Invalid --effort "turbo"');
+    expect(String(parsed.error)).toContain('expected low, medium, high, or max');
+  }, 30_000);
+
+  it('accepts --effort medium and sends it as reasoning_effort', async () => {
+    const source = 'const answer = 41;\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await startMockChatServer(() => ({
+      content: JSON.stringify({
+        edits: [{ file: 'app.js', old: 'const answer = 41;', new: 'const answer = 42;' }],
+      }),
+      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+    }));
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--task',
+        'fix the bug in app.js',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--effort',
+        'medium',
+        '--no-apply',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({ ok: true });
+    expect(server.requests).toHaveLength(1);
+    expect(server.requests[0]?.body.reasoning_effort).toBe('medium');
   }, 30_000);
 
   it('--mode answer returns one plain-text answer from the pack with no verify or file writes', async () => {

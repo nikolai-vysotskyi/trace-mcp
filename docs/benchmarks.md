@@ -308,7 +308,7 @@ trace-mcp oneshot --task "How does Lead access control work?" \
 trace-mcp oneshot --task "..." --root ./repo --budget 8000 --max-attempts 3 --json
 ```
 
-Credentials are read from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--api-key-env <NAME>` selects another variable. Options include `--mode patch|answer`, `--files <csv>`, `--budget <n>`, `--max-attempts <n>` (default: pack max attempts), `--model <id>`, `--base-url <url>`, `--effort low|high|max`, `--no-apply` and `--json`.
+Credentials are read from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--api-key-env <NAME>` selects another variable. Options include `--mode patch|answer`, `--files <csv>`, `--budget <n>`, `--max-attempts <n>` (default: pack max attempts), `--model <id>`, `--base-url <url>`, `--effort low|medium|high|max` (default: `high` for create+HTML asks, `low` otherwise), `--no-apply` and `--json`.
 
 ### Run isolation and recorded run identifiers
 
