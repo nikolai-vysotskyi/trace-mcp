@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GUARD_HOOK_VERSION } from '../../src/init/types.js';
@@ -42,6 +43,8 @@ const mockOs = vi.mocked(os);
 // We need to dynamically import after mocking
 let installGuardHook: typeof import('../../src/init/hooks.js').installGuardHook;
 let uninstallGuardHook: typeof import('../../src/init/hooks.js').uninstallGuardHook;
+let installPackLatchHook: typeof import('../../src/init/hooks.js').installPackLatchHook;
+let uninstallPackLatchHook: typeof import('../../src/init/hooks.js').uninstallPackLatchHook;
 let installReindexHook: typeof import('../../src/init/hooks.js').installReindexHook;
 let isHookOutdated: typeof import('../../src/init/hooks.js').isHookOutdated;
 let installLifecycleHooks: typeof import('../../src/init/hooks.js').installLifecycleHooks;
@@ -68,6 +71,8 @@ beforeEach(async () => {
   const mod = await import('../../src/init/hooks.js');
   installGuardHook = mod.installGuardHook;
   uninstallGuardHook = mod.uninstallGuardHook;
+  installPackLatchHook = mod.installPackLatchHook;
+  uninstallPackLatchHook = mod.uninstallPackLatchHook;
   installReindexHook = mod.installReindexHook;
   isHookOutdated = mod.isHookOutdated;
   installLifecycleHooks = mod.installLifecycleHooks;
@@ -114,7 +119,277 @@ describe('installGuardHook', () => {
     expect(writeCall).toBeDefined();
     const settings = JSON.parse(String(writeCall![1]).trim());
     expect(settings.hooks.PreToolUse).toHaveLength(1);
-    expect(settings.hooks.PreToolUse[0].matcher).toBe('Read|Grep|Glob|Bash|Agent');
+    const matcher = settings.hooks.PreToolUse[0].matcher as string;
+    expect(matcher).toContain('Read|Grep|Glob|Bash|Agent');
+    expect(matcher).toContain('Write');
+    expect(matcher).toContain('mcp__trace__');
+  });
+
+  it('merges the permissions.deny backstop only on an explicit strict install', () => {
+    const existingSettings = JSON.stringify({
+      permissions: { allow: ['Bash(npm test:*)'], deny: ['Read(**/secrets/**)'] },
+    });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(existingSettings);
+
+    // Default (advisory) install must NOT add static host denies: they ignore
+    // GUARD_MODE=coach/off and TRACE_MCP_ENFORCE=advisory/off.
+    installGuardHook({ global: true });
+    const plainWrite = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const plainSettings = JSON.parse(String(plainWrite![1]).trim());
+    expect(plainSettings.permissions.deny).toEqual(['Read(**/secrets/**)']);
+
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockReturnValue(existingSettings);
+    installGuardHook({ global: true, enforce: 'strict' });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.allow).toEqual(['Bash(npm test:*)']);
+    const deny = settings.permissions.deny as string[];
+    // Existing rule kept, path-aware backstop rules added.
+    expect(deny).toContain('Read(**/secrets/**)');
+    for (const rule of [
+      'Read(**/*.ts)',
+      'Read(**/src/**)',
+      'Edit(**/.trace-mcp/**)',
+      'Write(**/.trace-mcp/**)',
+    ]) {
+      expect(deny).toContain(rule);
+    }
+    // No path-unaware Bash denies: they would block cat package.json,
+    // grep docs/, find . -name "*.md" which the guard explicitly allows.
+    expect(deny.some((r) => r.startsWith('Bash('))).toBe(false);
+    // Docs/config reads are deliberately left readable.
+    expect(deny).not.toContain('Read(**/*.md)');
+    expect(deny).not.toContain('Read(**/*.json)');
+    expect(deny).not.toContain('Read(**/docs/**)');
+    expect(deny).not.toContain('Read(**/config/**)');
+
+    // Ownership record: only rules actually added are recorded.
+    const recordWrite = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('trace-mcp-guard.permissions.json'),
+    );
+    expect(recordWrite).toBeDefined();
+    const record = JSON.parse(String(recordWrite![1]).trim()) as Record<string, string[]>;
+    const owned = Object.values(record).flat();
+    expect(owned).toContain('Read(**/*.ts)');
+    expect(owned).not.toContain('Read(**/secrets/**)');
+  });
+
+  it('does not duplicate backstop rules on re-install and preserves ownership', () => {
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+
+    installGuardHook({ global: true, enforce: 'strict' });
+    const first = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const firstSettings = JSON.parse(String(first![1]).trim());
+    const count = firstSettings.permissions.deny.length;
+    const firstRecord = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('trace-mcp-guard.permissions.json'),
+    )!;
+
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p).includes('trace-mcp-guard.permissions.json')
+        ? String(firstRecord[1])
+        : JSON.stringify(firstSettings),
+    );
+    installGuardHook({ global: true, enforce: 'strict' });
+    const second = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const secondSettings = JSON.parse(String(second![1]).trim());
+    expect(secondSettings.permissions.deny).toHaveLength(count);
+  });
+
+  it('withdraws owned strict rules when re-installing a non-strict tier', () => {
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const recordPath = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-guard.permissions.json',
+    );
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: {
+        deny: ['Read(**/secrets/**)', 'Read(**/*.ts)', 'Read(**/src/**)'],
+      },
+    });
+    const record = JSON.stringify({
+      [settingsPath]: ['Read(**/*.ts)', 'Read(**/src/**)'],
+    });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      return false;
+    });
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p) === recordPath ? record : existingSettings,
+    );
+
+    installGuardHook({ global: true, enforce: 'advisory' }); // explicit non-strict tier
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)']);
+  });
+
+  it.each(['downgrade', 'uninstall'])(
+    'retains deny ownership until a %s saves settings',
+    (action) => {
+      const settingsPath = path.resolve('.claude', 'settings.local.json');
+      const recordPath = path.join(
+        '/home/user',
+        '.claude',
+        'hooks',
+        'trace-mcp-guard.permissions.json',
+      );
+      const owned = 'Read(**/*.ts)';
+      const userRule = 'Read(**/secrets/**)';
+      const otherScope = path.join('/home/user', '.claude', 'settings.json');
+      const initialOwnership = { [settingsPath]: [owned], [otherScope]: [owned] };
+      const files = new Map([
+        [settingsPath, JSON.stringify({ permissions: { deny: [owned, userRule] } })],
+        [recordPath, JSON.stringify(initialOwnership)],
+      ]);
+      mockFs.existsSync.mockImplementation((p) => {
+        const file = String(p);
+        return files.has(file) || (!file.includes('.claude') && file.includes('trace-mcp-guard'));
+      });
+      mockFs.readFileSync.mockImplementation((p) => files.get(String(p)) ?? '{}');
+      let rejectSettingsWrite = true;
+      mockFs.writeFileSync.mockImplementation((p, data) => {
+        const file = String(p);
+        if (file === settingsPath && rejectSettingsWrite) throw new Error('settings are read-only');
+        files.set(file, String(data));
+      });
+      const withdraw = () =>
+        action === 'downgrade' ? installGuardHook({ enforce: 'advisory' }) : uninstallGuardHook({});
+
+      expect(withdraw).toThrow('settings are read-only');
+      expect(JSON.parse(files.get(recordPath)!)).toEqual(initialOwnership);
+      expect(JSON.parse(files.get(settingsPath)!).permissions.deny).toEqual([owned, userRule]);
+
+      rejectSettingsWrite = false;
+      withdraw();
+      expect(JSON.parse(files.get(settingsPath)!).permissions.deny).toEqual([userRule]);
+      expect(JSON.parse(files.get(recordPath)!)).toEqual({ [otherScope]: [owned] });
+    },
+  );
+
+  it('preserves owned strict rules on an automatic refresh (enforce undefined)', () => {
+    // init/upgrade/updater call installGuardHook without enforce: a refresh
+    // must not withdraw a backstop the user opted into with --strict.
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const recordPath = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-guard.permissions.json',
+    );
+    const ours = ['Read(**/*.ts)', 'Read(**/src/**)'];
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: { deny: ['Read(**/secrets/**)', ...ours] },
+    });
+    const record = JSON.stringify({ [settingsPath]: ours });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      return false;
+    });
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p) === recordPath ? record : existingSettings,
+    );
+
+    installGuardHook({ global: true }); // refresh: enforce undefined
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)', ...ours]);
+    // Ownership record untouched (no delete/unlink of the record file).
+    const unlinked = mockFs.unlinkSync.mock.calls.some((c) => String(c[0]) === recordPath);
+    expect(unlinked).toBe(false);
+  });
+
+  it('preserves the installed hook env on automatic refresh; explicit tier replaces it', () => {
+    const makeSettings = (env: Record<string, string>) =>
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: 'Read|Bash',
+              hooks: [{ type: 'command', command: 'trace-mcp-guard /path', env }],
+            },
+          ],
+        },
+      });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(makeSettings({ TRACE_MCP_ENFORCE: 'off' }));
+
+    // Automatic refresh (enforce undefined) keeps the installed tier.
+    installGuardHook({ global: true });
+    let writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    let settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toEqual({ TRACE_MCP_ENFORCE: 'off' });
+
+    // Explicit advisory clears the env block.
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockReturnValue(JSON.stringify(settings));
+    installGuardHook({ global: true, enforce: 'advisory' });
+    writeCall = mockFs.writeFileSync.mock.calls.find((c) => String(c[0]).includes('settings.json'));
+    settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toBeUndefined();
+
+    // Explicit strict writes TRACE_MCP_ENFORCE=strict.
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockReturnValue(JSON.stringify(settings));
+    installGuardHook({ global: true, enforce: 'strict' });
+    writeCall = mockFs.writeFileSync.mock.calls.find((c) => String(c[0]).includes('settings.json'));
+    settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toEqual({
+      TRACE_MCP_ENFORCE: 'strict',
+    });
   });
 
   it('reports updated when hook already exists at dest', () => {
@@ -247,6 +522,163 @@ describe('installGuardHook', () => {
   });
 });
 
+describe('installPackLatchHook', () => {
+  it('returns skipped on dry run', () => {
+    const result = installPackLatchHook({ dryRun: true });
+    expect(result.action).toBe('skipped');
+    expect(result.detail).toContain('Would install');
+  });
+
+  it.each([true, false])(
+    'installs the latch and prompt reset at the same scope (global=%s)',
+    (global) => {
+      const settingsPath = global
+        ? path.join('/home/user', '.claude', 'settings.json')
+        : path.resolve('.claude', 'settings.local.json');
+      mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+        const s = String(p).replace(/\\/g, '/');
+        return (
+          /\/hooks\/trace-mcp-(pack-latch|user-prompt-submit)\./.test(s) && !s.includes('.claude')
+        );
+      });
+      if (!global) {
+        mockFs.readFileSync.mockReturnValue(
+          JSON.stringify({
+            hooks: {
+              UserPromptSubmit: [
+                {
+                  hooks: [
+                    { command: 'other-prompt-hook' },
+                    { command: '/old/hooks/trace-mcp-user-prompt-submit.sh', env: { CUSTOM: '1' } },
+                  ],
+                },
+              ],
+            },
+          }),
+        );
+      }
+
+      const result = installPackLatchHook({ global });
+      expect(result.action).toBe('created');
+
+      const settingsWrites = mockFs.writeFileSync.mock.calls.filter(([file]) =>
+        String(file).endsWith(global ? 'settings.json' : 'settings.local.json'),
+      );
+      expect(settingsWrites).toHaveLength(1);
+      expect(settingsWrites[0][0]).toBe(settingsPath);
+      const settings = JSON.parse(String(settingsWrites[0][1]));
+      const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
+        h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
+      );
+      expect(entry).toBeDefined();
+      expect(entry.matcher).toBe(
+        'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+      );
+      expect(entry.hooks[0].type).toBe('command');
+      expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+      const promptHandlers = settings.hooks.UserPromptSubmit[0].hooks;
+      const promptHook = promptHandlers[global ? 0 : 1];
+      expect(promptHook.command).toContain(
+        global ? 'trace-mcp-pack-reset' : 'trace-mcp-user-prompt-submit',
+      );
+      expect(promptHook.command).not.toContain('/old/hooks/');
+      expect(mockFs.copyFileSync).toHaveBeenCalledWith(
+        expect.stringContaining('trace-mcp-user-prompt-submit'),
+        expect.stringContaining('.claude'),
+      );
+      if (!global) {
+        expect(promptHandlers[0].command).toBe('other-prompt-hook');
+        expect(promptHook.env).toEqual({ CUSTOM: '1' });
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'removes only the latch-owned prompt on uninstall (lifecycle adopted=%s)',
+    (adoptLifecycle) => {
+      const settingsPath = path.resolve('.claude', 'settings.local.json');
+      let stored = '{}';
+      mockFs.existsSync.mockImplementation((p) => {
+        const file = String(p);
+        return file === settingsPath || (!file.includes('.claude') && file.includes('trace-mcp-'));
+      });
+      mockFs.readFileSync.mockImplementation((p) => (String(p) === settingsPath ? stored : '{}'));
+      mockFs.writeFileSync.mockImplementation((p, data) => {
+        if (String(p) === settingsPath) stored = String(data);
+      });
+
+      installPackLatchHook({});
+      installPackLatchHook({});
+      const installed = JSON.parse(stored);
+      const prompt = installed.hooks.UserPromptSubmit[0].hooks;
+      expect(prompt).toHaveLength(1);
+      expect(prompt[0].command).toContain('trace-mcp-pack-reset');
+      const unrelated = { type: 'command', command: 'other-prompt-hook' };
+      prompt.push(unrelated);
+      stored = JSON.stringify(installed);
+
+      if (adoptLifecycle) {
+        installLifecycleHooks({});
+        const lifecycle = JSON.parse(stored).hooks.UserPromptSubmit.flatMap(
+          (entry: { hooks: unknown[] }) => entry.hooks,
+        );
+        expect(lifecycle).toHaveLength(2);
+        expect(JSON.stringify(lifecycle)).not.toContain('trace-mcp-pack-reset');
+      }
+
+      uninstallPackLatchHook({});
+      const remaining = JSON.parse(stored);
+      expect(remaining.hooks.PostToolUse).toBeUndefined();
+      const handlers = remaining.hooks.UserPromptSubmit.flatMap(
+        (entry: { hooks: unknown[] }) => entry.hooks,
+      );
+      if (adoptLifecycle) {
+        expect(handlers).toEqual([
+          unrelated,
+          expect.objectContaining({
+            command: expect.stringContaining('trace-mcp-user-prompt-submit'),
+          }),
+        ]);
+      } else {
+        expect(handlers).toEqual([unrelated]);
+      }
+    },
+  );
+
+  it('uninstalls the PostToolUse latch entry and removes the script', () => {
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PostToolUse: [
+          {
+            matcher: 'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+            hooks: [{ type: 'command', command: 'trace-mcp-pack-latch /path' }],
+          },
+          {
+            matcher: 'Edit|Write|MultiEdit',
+            hooks: [{ type: 'command', command: 'trace-mcp-reindex /path' }],
+          },
+        ],
+      },
+    });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('settings') || s.includes('trace-mcp-pack-latch')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(existingSettings);
+
+    uninstallPackLatchHook({ global: true });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PostToolUse).toHaveLength(1);
+    expect(settings.hooks.PostToolUse[0].hooks[0].command).toContain('trace-mcp-reindex');
+  });
+});
+
 describe('uninstallGuardHook', () => {
   it('removes hook entry from settings and deletes script', () => {
     const existingSettings = JSON.stringify({
@@ -306,6 +738,122 @@ describe('uninstallGuardHook', () => {
     );
     const settings = JSON.parse(String(writeCall![1]).trim());
     expect(settings.hooks).toBeUndefined();
+  });
+
+  it('removes only the deny rules recorded as owned, keeping user rules and permissions', () => {
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const recordPath = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-guard.permissions.json',
+    );
+    const ours = [
+      'Read(**/*.ts)',
+      'Read(**/src/**)',
+      'Edit(**/.trace-mcp/**)',
+      'Write(**/.trace-mcp/**)',
+    ];
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: {
+        allow: ['Bash(npm test:*)'],
+        // A user rule identical to one of ours must survive uninstall: only
+        // rules recorded in the ownership file are removed.
+        deny: ['Read(**/secrets/**)', ...ours],
+      },
+    });
+    const record = JSON.stringify({ [settingsPath]: ours });
+
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('settings')) return true;
+      if (s.includes('trace-mcp-guard/') || s.endsWith('trace-mcp-guard.sh')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p) === recordPath ? record : existingSettings,
+    );
+
+    uninstallGuardHook({ global: true });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.deny).toEqual(['Read(**/secrets/**)']);
+    expect(settings.permissions.allow).toEqual(['Bash(npm test:*)']);
+    expect(settings.hooks).toBeUndefined();
+  });
+
+  it('leaves permissions untouched when no ownership record exists', () => {
+    // Pre-existing user rules that happen to match ours (or a guard installed
+    // before ownership tracking) must not be deleted by uninstall.
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: { deny: ['Read(**/*.ts)', 'Read(**/src/**)'] },
+    });
+
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('settings')) return true;
+      if (s.includes('trace-mcp-guard/') || s.endsWith('trace-mcp-guard.sh')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(existingSettings);
+
+    uninstallGuardHook({ global: true });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions.deny).toEqual(['Read(**/*.ts)', 'Read(**/src/**)']);
+    expect(settings.hooks).toBeUndefined();
+  });
+
+  it('drops permissions when the owned rules were the only ones', () => {
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const recordPath = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-guard.permissions.json',
+    );
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PreToolUse: [{ hooks: [{ command: 'trace-mcp-guard /path' }] }],
+      },
+      permissions: { deny: ['Edit(**/.trace-mcp/**)', 'Write(**/.trace-mcp/**)'] },
+    });
+    const record = JSON.stringify({
+      [settingsPath]: ['Edit(**/.trace-mcp/**)', 'Write(**/.trace-mcp/**)'],
+    });
+
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('settings')) return true;
+      if (s.includes('trace-mcp-guard/') || s.endsWith('trace-mcp-guard.sh')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockImplementation((p: fs.PathLike) =>
+      String(p) === recordPath ? record : existingSettings,
+    );
+
+    uninstallGuardHook({ global: true });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.permissions).toBeUndefined();
   });
 });
 
@@ -524,6 +1072,56 @@ describe('Windows hidden-hook command form (issue #230)', () => {
       }
     },
   );
+
+  it('installs the pack-latch hook from its native .cmd on win32', async () => {
+    // Regression: the descriptor ships .sh only before this fix, so on Windows
+    // findHookSource threw `Could not find hooks/trace-mcp-pack-latch.cmd`
+    // after init/setup-hooks had already installed the guard, aborting init and
+    // failing the whole post-update hook refresh.
+    const { mod, restore } = await importOnPlatform('win32');
+    try {
+      mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+        const s = String(p).replace(/\\/g, '/');
+        if (
+          /\/hooks\/trace-mcp-(pack-latch|user-prompt-submit)\.cmd$/.test(s) &&
+          !s.includes('.claude')
+        )
+          return true;
+        if (s.includes('hooks') && s.includes('trace-mcp-hidden-run.ps1') && !s.includes('.claude'))
+          return true;
+        if (s.includes('.claw')) return false;
+        return false;
+      });
+
+      const result = mod.installPackLatchHook({ global: true });
+      expect(result.action).toBe('created');
+
+      const copied = mockFs.copyFileSync.mock.calls.map((c) => String(c[0]));
+      expect(copied.some((src) => src.endsWith('trace-mcp-pack-latch.cmd'))).toBe(true);
+
+      const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+        String(c[0]).includes('settings.json'),
+      );
+      const settings = JSON.parse(String(writeCall![1]).trim());
+      const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
+        h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
+      );
+      expect(entry).toBeDefined();
+      expect(entry.matcher).toBe(
+        'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+      );
+      const command = entry.hooks[0].command as string;
+      expect(command).toContain('powershell.exe');
+      expect(command).toContain('trace-mcp-hidden-run.ps1');
+      expect(command).toContain('trace-mcp-pack-latch.cmd');
+      expect(command).not.toContain('cmd /c');
+      expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain(
+        'trace-mcp-pack-reset.cmd',
+      );
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe('installLifecycleHooks', () => {
@@ -626,6 +1224,40 @@ describe('installLifecycleHooks', () => {
 });
 
 describe('uninstallLifecycleHooks', () => {
+  it('retains a reset-only prompt hook while the pack latch is installed', () => {
+    const settingsPath = path.join('/home/user', '.claude', 'settings.json');
+    const promptScript = path.join(
+      '/home/user',
+      '.claude',
+      'hooks',
+      'trace-mcp-user-prompt-submit',
+    );
+    let stored = JSON.stringify({
+      hooks: {
+        UserPromptSubmit: [{ hooks: [{ command: promptScript }] }],
+        PostToolUse: [{ hooks: [{ command: 'trace-mcp-pack-latch' }] }],
+      },
+    });
+    mockFs.existsSync.mockImplementation((p) => {
+      const file = String(p);
+      return (
+        file === settingsPath ||
+        (!file.includes('.claude') && file.includes('trace-mcp-user-prompt-submit'))
+      );
+    });
+    mockFs.readFileSync.mockImplementation((p) => (String(p) === settingsPath ? stored : '{}'));
+    mockFs.writeFileSync.mockImplementation((p, data) => {
+      if (String(p) === settingsPath) stored = String(data);
+    });
+
+    uninstallLifecycleHooks({ global: true });
+
+    const settings = JSON.parse(stored);
+    expect(settings.hooks.UserPromptSubmit).toHaveLength(1);
+    expect(settings.hooks.UserPromptSubmit[0].hooks[0].command).toContain('trace-mcp-pack-reset');
+    expect(settings.hooks.PostToolUse[0].hooks[0].command).toBe('trace-mcp-pack-latch');
+  });
+
   it('removes the matching lifecycle hook entry per uninstall and preserves PreToolUse', () => {
     // Each uninstall reads the SAME mocked initial settings, removes one
     // lifecycle key, and writes the result. We assert per-write that the

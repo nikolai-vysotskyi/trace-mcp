@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.4.0
+# trace-mcp-user-prompt-submit v0.7.0
 # trace-mcp UserPromptSubmit hook
 #
-# Two jobs, in this order:
+# Three jobs, in this order:
+#
+#   0. One-shot pack flow state. A new prompt resets the previous task's
+#      pack/verify_patch latches, classifies edit intent (EN + RU edit verbs,
+#      overridden by an explicit "don't change anything"), and writes the pack
+#      token budget (4000 for a small edit, 8000 for comprehension or
+#      test/feature edits) that the PreToolUse guard applies to
+#      get_task_context(mode:"pack").
 #
 #   1. Guard v2 routing signal (TRA-711). Each new user prompt starts a new
 #      navigation streak, so the counter the PreToolUse guard keeps is reset
@@ -32,24 +39,25 @@ set -uo pipefail
 
 INPUT=$(cat 2>/dev/null || true)
 
-# Per-user opt-out without uninstalling.
+command -v jq >/dev/null 2>&1 || exit 0
+
+# ─── Guard v2 routing signal (TRA-711) ─────────────────────────────
+# Shares the guard's per-session state directory verbatim; keep the path
+# construction in sync with hooks/trace-mcp-guard.sh.
+UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -er '.session_id // "default"' 2>/dev/null) || exit 0
+UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
+UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
+rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
+  "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
+
 if [[ "${TRACE_MCP_USER_PROMPT_OFF:-0}" == "1" ]]; then
   exit 0
 fi
-
-command -v jq >/dev/null 2>&1 || exit 0
 
 PROMPT=$(printf '%s' "$INPUT" | jq -r '.prompt // .user_prompt // .input // empty' 2>/dev/null || true)
 if [[ -z "$PROMPT" ]]; then
   exit 0
 fi
-
-# ─── Guard v2 routing signal (TRA-711) ─────────────────────────────
-# Shares the guard's per-session state directory verbatim; keep the path
-# construction in sync with hooks/trace-mcp-guard.sh.
-UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // "default"' 2>/dev/null || true)
-UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
-UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
 mkdir -p "$UPS_READS_DIR" 2>/dev/null || true
 
 # A new prompt is a new question: the previous navigation streak should not
@@ -70,6 +78,45 @@ if printf '%s' "$PROMPT" | grep -qiE "$UPS_NAV_FORCE_RE" \
 else
   rm -f "$UPS_READS_DIR/.nav-force" 2>/dev/null || true
 fi
+
+# ─── One-shot pack flow: edit intent + soft pack budget ───
+# Edit intent is ONLY a soft pack-budget hint (never a gate — the post-pack
+# guard uses one unified note and always allows verify_patch). Conservative
+# rule, no object/noun whitelist:
+#   editIntent = 1 iff no NO_CHANGE instruction AND the prompt either
+#     (a) starts (after an optional please/polite prefix, anchored ^) with an
+#         imperative edit verb, or
+#     (b) is a short (<=140 chars) non-question prompt (no "?", no leading
+#         question/explain cue) containing an edit verb at word boundaries.
+# Everything else defaults to editIntent = 0 / budget 8000.
+UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
+UPS_EDIT_WORD_EN='(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|implemented|create|creates|created|modify|modifies|modified|change|changes|changed|refactor|refactors|refactored|rename|renames|renamed|remove|removes|removed|delete|deletes|deleted|patch|patches|patched|introduce|introduces|introduced|wire|wires|wired|extend|extends|extended|support|supports|supported|replace|replaces|replaced|make|makes|made|set|sets|ensure|ensures|ensured|move|moves|moved|return|returns|returned|allow|allows|allowed|enable|enables|enabled|disable|disables|disabled|extract|extracts|extracted|handle|handles|handled|drop|drops|dropped|register|registers|registered)'
+UPS_EDIT_WORD_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|сдела|установ|зада|обеспеч|перемест|верн|разреш|включ|отключ|извлеч|выдел|обработ|убер|зарегистр)'
+UPS_EDIT_START_RE="^[[:space:]]*((please|pls|kindly|can you|could you|would you|will you)[[:space:]]+)?${UPS_EDIT_WORD_EN}([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?${UPS_EDIT_WORD_RU}"
+UPS_EDIT_VERB_RE="(^|[^[:alnum:]_])${UPS_EDIT_WORD_EN}([^[:alnum:]_]|$)|${UPS_EDIT_WORD_RU}"
+UPS_QUESTION_LEAD_RE='^[[:space:]]*((please[[:space:]]+)?(explain|explains|describe|summari[sz]e|tell me|show me)|what|how|why|where|which|who|when|is|are|was|were|does|do|did|can|could|would|should|will)([^[:alnum:]_]|$)|^[[:space:]]*(пожалуйста[[:space:]]+)?(объясн|расскаж|опиши|поясни)|^[[:space:]]*(что|как|почему|где|какой|какие|кто|когда)([[:space:]]|$)'
+
+UPS_EDIT_INTENT=0
+if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
+  if printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_START_RE"; then
+    UPS_EDIT_INTENT=1
+  elif (( ${#PROMPT} <= 140 )) \
+       && ! printf '%s' "$PROMPT" | grep -qF '?' \
+       && ! printf '%s' "$PROMPT" | grep -qiE "$UPS_QUESTION_LEAD_RE" \
+       && printf '%s' "$PROMPT" | grep -qiE "$UPS_EDIT_VERB_RE"; then
+    UPS_EDIT_INTENT=1
+  fi
+fi
+printf '%s\n' "$UPS_EDIT_INTENT" > "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
+
+UPS_PACK_BUDGET=8000
+if [[ "$UPS_EDIT_INTENT" == "1" ]]; then
+  UPS_PACK_BUDGET=4000
+fi
+printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true
+
+# The latch-only registration needs guard signals, but no decision lookup.
+[[ "${0##*/}" == "trace-mcp-pack-reset.sh" ]] && exit 0
 
 # Truncate the prompt to a sane FTS5 query size (the search column accepts up
 # to 500 chars). Strip newlines to keep FTS5 happy — pure bash, no tr/cut forks.

@@ -155,12 +155,6 @@ function readInstallDate(projectRoot: string): number | undefined {
   }
 }
 
-function writeInstallDate(projectRoot: string, epochSec: number): void {
-  const dir = path.dirname(installDateFile(projectRoot));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(installDateFile(projectRoot), `${epochSec}\n`);
-}
-
 function clearInstallDate(projectRoot: string): void {
   try {
     fs.unlinkSync(installDateFile(projectRoot));
@@ -171,8 +165,10 @@ function clearInstallDate(projectRoot: string): void {
 
 /**
  * Initialize guard state for a project on first encounter.
- * Idempotent: only writes files if neither mode-file nor install-date exists.
- * Default mode for new projects = coach (the onboarding contract).
+ * Idempotent: only writes if neither mode-file nor legacy install-date exists.
+ * A fresh project is pinned to strict (enforcing from the first call) with no
+ * install-date / coach grace window — the CLI registration path pins the same
+ * mode. `coach`/`off` stay available only as explicit choices.
  */
 export function initializeGuard(projectRoot: string): {
   initialized: boolean;
@@ -183,10 +179,8 @@ export function initializeGuard(projectRoot: string): {
   if (hasMode || hasInstallDate) {
     return { initialized: false, mode: getGuardMode(projectRoot) };
   }
-  const now = Math.floor(Date.now() / 1000);
-  setGuardMode(projectRoot, 'coach');
-  writeInstallDate(projectRoot, now);
-  return { initialized: true, mode: 'coach' };
+  setGuardMode(projectRoot, 'strict');
+  return { initialized: true, mode: 'strict' };
 }
 
 /** Read the per-project guard mode file. Falls back to "strict". */

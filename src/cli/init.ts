@@ -15,6 +15,7 @@ import {
   installGuardHook,
   installMirrorHook,
   isMirrorHookInstalled,
+  installPackLatchHook,
   installReindexHook,
   installPrecompactHook,
   installWorktreeHook,
@@ -716,6 +717,7 @@ async function executeSteps(
     // before installing the current ones.
     steps.push(...cleanupLegacyHooks({ global: true, dryRun: opts.dryRun }));
     steps.push(installGuardHook({ global: true, dryRun: opts.dryRun }));
+    steps.push(installPackLatchHook({ global: true, dryRun: opts.dryRun }));
     steps.push(installReindexHook({ global: true, dryRun: opts.dryRun }));
     steps.push(installPrecompactHook({ global: true, dryRun: opts.dryRun }));
     steps.push(...installWorktreeHook({ global: true, dryRun: opts.dryRun }));

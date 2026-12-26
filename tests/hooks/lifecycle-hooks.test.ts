@@ -141,9 +141,13 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       expect(status).toBe(0);
       const envelope = JSON.parse(stdout.trim());
       expect(envelope.hookSpecificOutput.hookEventName).toBe('SessionStart');
-      expect(envelope.hookSpecificOutput.additionalContext).toContain('[trace-mcp wake-up]');
+      expect(envelope.hookSpecificOutput.additionalContext).toContain('[trace-mcp]');
+      expect(envelope.hookSpecificOutput.additionalContext).toContain('demo');
       expect(envelope.hookSpecificOutput.additionalContext).toContain('Use Pinia for state');
       expect(envelope.hookSpecificOutput.additionalContext).toContain('Postgres over MySQL');
+      // Slim block: no memory counters, no tip line.
+      expect(envelope.hookSpecificOutput.additionalContext).not.toContain('Tip: call');
+      expect(envelope.hookSpecificOutput.additionalContext).not.toContain('sessions mined');
     });
 
     it('exits silently when the trace-mcp CLI is missing entirely', () => {
@@ -227,11 +231,11 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       );
     });
 
-    it('omits the startup-watch line when the CLI reports no growth', () => {
+    it('emits nothing when there are no decisions (the ~735-char empty block is gone)', () => {
       const wakeUpJson = JSON.stringify({
         project: { name: 'demo', root: projectDir },
         decisions: { total_active: 0, recent: [] },
-        memory: { total_decisions: 0, sessions_mined: 0, sessions_indexed: 0, by_type: {} },
+        memory: { total_decisions: 0, sessions_mined: 5, sessions_indexed: 1, by_type: {} },
         estimated_tokens: 40,
         startupWatch: null,
       });
@@ -239,11 +243,9 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
 
       const { stdout, status } = runHook(SESSION_START, '{}', { stubDir, cwd: projectDir });
       expect(status).toBe(0);
-      const envelope = JSON.parse(stdout.trim());
-      expect(envelope.hookSpecificOutput.additionalContext).not.toContain('startup block grew');
-      expect(envelope.hookSpecificOutput.additionalContext.trim().endsWith('richer context.')).toBe(
-        true,
-      );
+      // The old block printed project, 0 decisions, "No recent decisions yet…",
+      // Memory counters and a tip — 733+ chars on every fresh session.
+      expect(stdout.trim()).toBe('');
     });
   });
 
@@ -359,6 +361,141 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         submit('now do something else entirely', sessionId);
         expect(fs.existsSync(path.join(readsDir(sessionId), '.nav-streak'))).toBe(false);
       });
+    });
+
+    describe('one-shot pack flow: edit intent, pack budget, latch reset', () => {
+      const readsDir = (sessionId: string) =>
+        path.join(process.env.TMPDIR ?? '/tmp', `trace-mcp-reads-${sessionId}`);
+
+      function submit(prompt: string, sessionId: string) {
+        makeStub(stubDir, '[]', 0);
+        const r = runHook(USER_PROMPT_SUBMIT, JSON.stringify({ prompt, session_id: sessionId }), {
+          stubDir,
+          cwd: projectDir,
+        });
+        expect(r.status).toBe(0);
+      }
+
+      let sessionId: string;
+      beforeEach(() => {
+        sessionId = `one-shot-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      });
+      afterEach(() => {
+        fs.rmSync(readsDir(sessionId), { recursive: true, force: true });
+      });
+
+      const read = (name: string) =>
+        fs.readFileSync(path.join(readsDir(sessionId), name), 'utf8').trim();
+
+      it('gives an edit-intent prompt the 4000 budget (leading verb or short edit)', () => {
+        for (const prompt of [
+          'fix the crash',
+          'add tests for X',
+          'update the config',
+          'fix the clamp bug in DiscountHelper',
+          'fix the bug where the parser crashes',
+          'please fix the typo',
+          'can you add tests for the parser',
+          'I need you to update the config',
+          'исправь баг в парсере',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('1');
+          expect(read('.pack-budget'), prompt).toBe('4000');
+        }
+      });
+
+      it('defaults explanation, question and non-edit prompts to 8000', () => {
+        for (const prompt of [
+          'explain how add and delete files work',
+          'explain the create and update methods',
+          'explain the flow, fix the crash',
+          'what does add() do',
+          'explain how the lead access gate works',
+          'explain how add and delete work',
+          'explain the create and update flows',
+          'what do create, update, and delete do',
+          'explain the root cause and fix the bug',
+          'explain the bug; add a regression test',
+          'can you explain how add works',
+          'объясни, как исправить баг',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('0');
+          expect(read('.pack-budget'), prompt).toBe('8000');
+        }
+        // Short edit window is capped at 140 chars; longer non-leading text
+        // containing an edit verb stays at the default 8000.
+        const longPrompt = `${'context '.repeat(20)}fix the bug`;
+        expect(longPrompt.length).toBeGreaterThan(140);
+        submit(longPrompt, sessionId);
+        expect(read('.edit-intent')).toBe('0');
+        expect(read('.pack-budget')).toBe('8000');
+      });
+
+      it('lets an explicit no-change instruction override an edit verb (EN + RU)', () => {
+        submit('add a note, do not change code', sessionId);
+        expect(read('.edit-intent')).toBe('0');
+        expect(read('.pack-budget')).toBe('8000');
+        submit('ничего не меняй, только объясни, как исправить', sessionId);
+        expect(read('.edit-intent')).toBe('0');
+        expect(read('.pack-budget')).toBe('8000');
+      });
+
+      it('keeps word boundaries: substrings are not edit verbs', () => {
+        for (const prompt of [
+          'explain the dispatch table',
+          'what does the address field store',
+          'explain the fixture setup',
+          'where is the parser defined',
+          'which file defines the guard',
+          'why does the guard deny this call',
+          'who calls resolvePreset',
+        ]) {
+          submit(prompt, sessionId);
+          expect(read('.edit-intent'), prompt).toBe('0');
+          expect(read('.pack-budget'), prompt).toBe('8000');
+        }
+      });
+
+      it('resets the previous pack/verify latches on every new prompt', () => {
+        const dir = readsDir(sessionId);
+        fs.mkdirSync(dir, { recursive: true });
+        for (const f of ['.pack-done', '.verify-applied']) {
+          fs.writeFileSync(path.join(dir, f), 'x\n');
+        }
+        submit('where is the parser defined', sessionId);
+        for (const f of ['.pack-done', '.verify-applied']) {
+          expect(fs.existsSync(path.join(dir, f)), f).toBe(false);
+        }
+      });
+
+      it.each([false, true])(
+        'resets the latch without lifecycle context (reset hook=%s)',
+        (resetOnly) => {
+          const dir = path.join(tmpRoot, `trace-mcp-reads-${sessionId}`);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, '.pack-done'), '0123456789abcdef\n');
+          const resetHook = path.join(tmpRoot, 'trace-mcp-pack-reset.sh');
+          if (resetOnly) fs.copyFileSync(USER_PROMPT_SUBMIT, resetHook);
+          makeStub(
+            stubDir,
+            JSON.stringify([{ title: 'Do not inject', content: 'Decision fixture' }]),
+          );
+          const result = runHook(
+            resetOnly ? resetHook : USER_PROMPT_SUBMIT,
+            JSON.stringify({ prompt: 'Next task', session_id: sessionId }),
+            {
+              stubDir,
+              cwd: projectDir,
+              env: { TMPDIR: tmpRoot, TRACE_MCP_USER_PROMPT_OFF: resetOnly ? '0' : '1' },
+            },
+          );
+          expect(result).toEqual({ status: 0, stdout: '' });
+          expect(fs.existsSync(path.join(dir, '.pack-done'))).toBe(false);
+          expect(fs.existsSync(path.join(dir, '.pack-budget'))).toBe(resetOnly);
+        },
+      );
     });
   });
 

@@ -385,9 +385,9 @@ export function registerProject(
 
   reg.projects[absRoot] = entry;
   saveRegistry(reg);
-  // TRA-341: registration is where a project becomes real, so it is where the
-  // guard's coach grace period is armed. Only on this path — an already
-  // registered project returns above and is past its onboarding window.
+  // Registration is where a project becomes real, so it is where the guard is
+  // pinned to `strict` (no coach onboarding grace). Only on this path — an
+  // already registered project returns above and keeps its existing mode.
   initializeGuard(absRoot);
   return entry;
 }

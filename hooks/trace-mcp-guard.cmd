@@ -1,14 +1,20 @@
 @echo off
-REM trace-mcp-guard v0.17.0
+REM trace-mcp-guard v0.18.0
 REM trace-mcp PreToolUse guard (Windows)
 REM Blocks Read/Grep/Glob/Bash on source code files + Agent(Explore) subagents - redirects to trace-mcp tools.
 REM Allows: non-code files, Read before Edit, safe Bash commands (git, npm, build, test).
 REM
+REM Mode selection (mirrors trace-mcp-guard.sh):
+REM   1. <cwd>\.trace-mcp\guard-mode file (strict|coach|off)
+REM   2. TRACE_MCP_GUARD_MODE env var
+REM   3. strict (fresh projects are pinned strict at registration)
+REM Coach is a 7-day grace period when an install-date file is present.
+REM
 REM Enforcement tier (TRACE_MCP_ENFORCE):
-REM   advisory (default): warn but allow native tool calls.
-REM   strict:             hard-deny calls that trace-mcp can already serve.
-REM   off:                silent, always allow.
-REM   unknown/typo:       falls back to advisory.
+REM   advisory: allow with hint (overrides GUARD_MODE=strict)
+REM   strict:   hard-deny (overrides GUARD_MODE=coach)
+REM   off:      silent, always allow
+REM   unset/unknown: GUARD_MODE governs
 REM
 REM Consultation markers: trace-mcp server writes markers when tools access files.
 REM If a marker exists, Read is allowed immediately.
@@ -22,15 +28,30 @@ REM See README.md for setup instructions.
 
 setlocal enabledelayedexpansion
 
-REM --- Enforcement tier ---------------------------------------------------
-REM Read TRACE_MCP_ENFORCE; default advisory; unknown value -> advisory.
-set "ENFORCE_TIER=advisory"
+REM --- Mode selection ------------------------------------------------------
+set "GUARD_MODE="
+set "PROJECT_MODE_FILE=%CD%\.trace-mcp\guard-mode"
+if exist "%PROJECT_MODE_FILE%" (
+    for /f "usebackq tokens=1" %%i in ("%PROJECT_MODE_FILE%") do if not defined GUARD_MODE set "GUARD_MODE=%%i"
+)
+if not defined GUARD_MODE if defined TRACE_MCP_GUARD_MODE set "GUARD_MODE=%TRACE_MCP_GUARD_MODE%"
+if not defined GUARD_MODE set "GUARD_MODE=strict"
+if /i not "%GUARD_MODE%"=="strict" if /i not "%GUARD_MODE%"=="coach" if /i not "%GUARD_MODE%"=="off" set "GUARD_MODE=strict"
+
+REM Coach expires after 7 days when an install-date file exists.
+set "INSTALL_DATE_FILE=%CD%\.trace-mcp\install-date"
+if /i "%GUARD_MODE%"=="coach" if exist "%INSTALL_DATE_FILE%" call :coach_expire
+if /i "%GUARD_MODE%"=="off" exit /b 0
+
+REM --- Enforcement tier ----------------------------------------------------
+REM Read TRACE_MCP_ENFORCE; unset/unknown -> GUARD_MODE governs.
+set "ENFORCE_TIER="
 if defined TRACE_MCP_ENFORCE (
-    if /i "%TRACE_MCP_ENFORCE%"=="strict"   set "ENFORCE_TIER=strict"
     if /i "%TRACE_MCP_ENFORCE%"=="advisory" set "ENFORCE_TIER=advisory"
+    if /i "%TRACE_MCP_ENFORCE%"=="strict"   set "ENFORCE_TIER=strict"
     if /i "%TRACE_MCP_ENFORCE%"=="off"      set "ENFORCE_TIER=off"
 )
-if /i "%ENFORCE_TIER%"=="off" goto :allow
+if /i "%ENFORCE_TIER%"=="off" exit /b 0
 
 REM Read JSON from stdin into a temp file
 set "TMPINPUT=%TEMP%\trace-mcp-guard-input-%RANDOM%.json"
@@ -48,6 +69,34 @@ if "%TOOL_NAME%"=="" goto :allow
 REM Extract session id once - needed by .md doc-tour helper and the code-file branch.
 set "SESSION_ID=default"
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).session_id } catch { 'default' }"`) do set "SESSION_ID=%%i"
+if not defined SESSION_ID set "SESSION_ID=default"
+
+REM Per-session state dir shared with pack-latch.cmd and user-prompt-submit.cmd.
+set "READS_DIR=%TEMP%\trace-mcp-reads-%SESSION_ID%"
+set "PACK_DONE_FILE=%READS_DIR%\.pack-done"
+set "VERIFY_APPLIED_FILE=%READS_DIR%\.verify-applied"
+set "PACK_BUDGET_FILE=%READS_DIR%\.pack-budget"
+set "EDIT_INTENT_FILE=%READS_DIR%\.edit-intent"
+set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls."
+set "TRACE_DONE_HINT=[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools."
+
+REM Trace MCP tool names: one-shot latches + pack budget rewrite.
+set "IS_TRACE_TOOL=0"
+if /i "!TOOL_NAME:~0,12!"=="mcp__trace__" set "IS_TRACE_TOOL=1"
+if /i "!TOOL_NAME:~0,16!"=="mcp__trace-mcp__" set "IS_TRACE_TOOL=1"
+if /i "!TOOL_NAME:~0,29!"=="mcp__plugin_trace-mcp_trace__" set "IS_TRACE_TOOL=1"
+if "!IS_TRACE_TOOL!"=="1" goto :trace_tool
+
+REM One-shot latches for native tools: after a delivered pack or an applied
+REM verify_patch stop native exploration/editing too.
+if not exist "%VERIFY_APPLIED_FILE%" goto :latch_check_pack
+call :deny "!TRACE_DONE_HINT!" ""
+goto :cleanup
+:latch_check_pack
+if not exist "%PACK_DONE_FILE%" goto :latch_check_done
+call :deny "!TRACE_PACK_HINT!" ""
+goto :cleanup
+:latch_check_done
 
 REM StateEngine discovery hint (TRA-763) - parity with trace-mcp-guard.sh.
 REM TRA-724 put the break-even for the trace_state_* loop at turns 25-28; from
@@ -71,6 +120,12 @@ for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v=(Get
 if defined READ_OFFSET goto :allow
 if defined READ_LIMIT  goto :allow
 
+REM Extension of the target file, compared directly below. The quoted
+REM `echo "%FILE_PATH%" | findstr "\.ts$"` never matched: the closing quote
+REM defeated the $ anchor, so every code Read fell through to allow.
+set "FILE_EXT="
+for %%E in ("%FILE_PATH%") do set "FILE_EXT=%%~xE"
+
 REM Block .env files (example/template variants are exempt - placeholders only)
 call :is_env_example "%FILE_PATH%"
 if "%ENV_EXAMPLE%"=="0" (
@@ -83,15 +138,15 @@ if "%ENV_EXAMPLE%"=="0" (
 )
 
 REM Allow non-code, non-.md files (json, yaml, etc.) unconditionally.
-echo "%FILE_PATH%" | findstr /i /r "\.json$ \.jsonc$ \.yaml$ \.yml$ \.toml$ \.ini$ \.cfg$ \.txt$ \.html$ \.xml$ \.csv$ \.svg$ \.lock$ \.log$ \.sh$ \.bash$ \.zsh$ \.fish$ \.ps1$ \.bat$ \.cmd$" >nul 2>&1
-if %errorlevel%==0 goto :allow
+set "NON_CODE_EXT="
+for %%E in (.json .jsonc .yaml .yml .toml .ini .cfg .txt .html .xml .csv .svg .lock .log .sh .bash .zsh .fish .ps1 .bat .cmd) do if /i "!FILE_EXT!"=="%%E" set "NON_CODE_EXT=1"
+if defined NON_CODE_EXT goto :allow
 
 REM .md special-case: allow, but watch for "Second Brain" doc-tour patterns
 REM (per-feature .md docs co-located with code under src/, packages/, etc.).
 REM The helper either exits silently (clean allow) or writes a full
 REM PreToolUse JSON with additionalContext (hint, still allowed).
-echo "%FILE_PATH%" | findstr /i /r "\.md$" >nul 2>&1
-if %errorlevel%==0 (
+if /i "!FILE_EXT!"==".md" (
     set "TMG_FILE=%FILE_PATH%"
     set "TMG_SESSION=%SESSION_ID%"
     set "TMG_ROOT=%CD%"
@@ -106,8 +161,9 @@ echo "%FILE_PATH%" | findstr /i /r "node_modules\\ vendor\\ dist\\ build\\ \.git
 if %errorlevel%==0 goto :allow
 
 REM Block code file reads - redirect to trace-mcp
-echo "%FILE_PATH%" | findstr /i /r "\.ts$ \.tsx$ \.mts$ \.cts$ \.js$ \.jsx$ \.mjs$ \.cjs$ \.py$ \.pyi$ \.go$ \.rs$ \.java$ \.kt$ \.kts$ \.rb$ \.php$ \.cs$ \.cpp$ \.c$ \.h$ \.hpp$ \.swift$ \.scala$ \.vue$ \.svelte$ \.astro$" >nul 2>&1
-if not %errorlevel%==0 goto :allow
+set "CODE_EXT="
+for %%E in (.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .pyi .go .rs .java .kt .kts .rb .php .cs .cpp .c .h .hpp .swift .scala .vue .svelte .astro) do if /i "!FILE_EXT!"=="%%E" set "CODE_EXT=1"
+if not defined CODE_EXT goto :allow
 
 REM Delegate repeat-read dedup + consultation marker + deny-marker cycle to PowerShell helper.
 REM The helper lives next to this .cmd and is installed by trace-mcp init/upgrade.
@@ -251,11 +307,15 @@ call :deny "Use trace-mcp for code file discovery - it knows your project struct
 goto :cleanup
 
 :check_agent
-REM --- Agent ---
-REM Whitelist-based, parity with trace-mcp-guard.sh v0.21: Agent(Explore) is
-REM always denied; Agent(general-purpose) is allowed only when the description
-REM carries an explicit action verb. A subprocess costs ~50K tokens overhead.
-if /i not "%TOOL_NAME%"=="Agent" goto :check_bash
+REM --- Agent / Task ---
+REM Whitelist-based, parity with trace-mcp-guard.sh v0.21: Agent/Task(Explore)
+REM is always denied; Agent/Task(general-purpose) is allowed only when the
+REM description carries an explicit action verb. A subprocess costs ~50K
+REM tokens overhead.
+set "IS_AGENT_TOOL=0"
+if /i "%TOOL_NAME%"=="Agent" set "IS_AGENT_TOOL=1"
+if /i "%TOOL_NAME%"=="Task" set "IS_AGENT_TOOL=1"
+if "!IS_AGENT_TOOL!"=="0" goto :check_write
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $v = (Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.subagent_type; if ($v) { $v } else { 'general-purpose' } } catch { 'general-purpose' }"`) do set "SUBAGENT_TYPE=%%i"
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.description"`) do set "DESCRIPTION=%%i"
@@ -276,11 +336,37 @@ if "%AGENT_OK%"=="yes" goto :allow
 call :deny "Agent(general-purpose) without an explicit action verb is treated as exploration. Use trace-mcp tools instead - they cost ~4K tokens vs ~50K per agent." "get_task_context replaces exploration agents; get_feature_context finds relevant code; find_usages and get_change_impact analyze relationships; batch runs multiple lookups. For real coding work, rephrase with an action verb: add, fix, refactor, test, review, compare."
 goto :cleanup
 
+:check_write
+if /i "%TOOL_NAME%"=="Write" goto :handle_write
+if /i "%TOOL_NAME%"=="Edit" goto :handle_write
+if /i "%TOOL_NAME%"=="MultiEdit" goto :handle_write
+if /i "%TOOL_NAME%"=="NotebookEdit" goto :handle_write
+goto :check_bash
+
+:handle_write
+REM Guard state is off-limits to the agent; normal edits pass.
+set "GUARD_STATE="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $p = [string](Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.file_path; if ($p -match '(^|[\\/])\.trace-mcp([\\/]|$)') { 'yes' } } catch {}"`) do set "GUARD_STATE=%%i"
+if /i not "!GUARD_STATE!"=="yes" goto :allow
+call :deny "trace-mcp guard state (.trace-mcp/) is read-only for the agent." "Do not edit .trace-mcp/guard-mode or other guard state. Use TRACE_MCP_GUARD_MODE / TRACE_MCP_ENFORCE env or the trace-mcp app to change modes."
+goto :cleanup
+
 :check_bash
 REM --- Bash ---
 if /i not "%TOOL_NAME%"=="Bash" goto :allow
 
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Get-Content '%TMPINPUT%' -Raw | ConvertFrom-Json).tool_input.command"`) do set "COMMAND=%%i"
+
+REM Guard state is managed by trace-mcp, not by the agent running shell
+REM commands: `echo off > .trace-mcp/guard-mode` would silently disable the
+REM guard. Mirrors the POSIX GUARD_STATE_WRITE_RE and runs before the
+REM safe-command allowlist so an allowlisted prefix cannot smuggle a write.
+set "GUARD_STATE_BASH="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $c = [string]$env:COMMAND; if ($c -imatch '(\.trace-mcp[\\/](guard-mode|install-date))|((>|>>|tee|sed\s+-i|rm|mv|cp|touch|chmod)[^;&|]*\.trace-mcp([\\/]|[^A-Za-z0-9._-]|$))') { 'yes' } } catch {}"`) do set "GUARD_STATE_BASH=%%i"
+if /i not "!GUARD_STATE_BASH!"=="yes" goto :bash_env
+call :deny "trace-mcp guard state (.trace-mcp/guard-mode) is read-only for the agent." "Do not modify .trace-mcp/guard-mode or install-date. Set TRACE_MCP_GUARD_MODE / TRACE_MCP_ENFORCE in the environment or change the mode in the trace-mcp app."
+goto :cleanup
+:bash_env
 
 REM Allow safe commands
 echo "%COMMAND%" | findstr /i /r /c:"^git " /c:"^npm " /c:"^npx " /c:"^pnpm " /c:"^yarn " /c:"^bun " /c:"^node " /c:"^deno " /c:"^cargo " /c:"^go " /c:"^make " /c:"^mvn " /c:"^gradle " /c:"^docker " /c:"^kubectl " /c:"^helm " /c:"^terraform " /c:"^pip " /c:"^poetry " /c:"^uv " /c:"^pytest " /c:"^vitest " /c:"^jest " /c:"^phpunit " /c:"^composer " /c:"^artisan " /c:"^rails " /c:"^bundle " /c:"^mix " /c:"^dotnet " /c:"^cmake " >nul 2>&1
@@ -339,6 +425,61 @@ goto :allow
 
 REM --- Helpers ---
 
+REM Trace MCP tools: pack/verify latches + get_task_context pack budget rewrite.
+:trace_tool
+REM Bare tool name = part after the last "__" (mcp__trace__verify_patch -> verify_patch).
+set "TRACE_BARE=!TOOL_NAME!"
+:trace_strip
+set "TRACE_REST=!TRACE_BARE:*__=!"
+if not "!TRACE_REST!"=="!TRACE_BARE!" (
+    set "TRACE_BARE=!TRACE_REST!"
+    goto :trace_strip
+)
+REM After verify_patch applied (ok:true+applied:true): only a corrective
+REM verify_patch may run; everything else is the task being done.
+if not exist "%VERIFY_APPLIED_FILE%" goto :trace_pack
+if /i "!TRACE_BARE!"=="verify_patch" goto :allow
+call :deny "!TRACE_DONE_HINT!" ""
+goto :cleanup
+:trace_pack
+REM After a pack is delivered: only verify_patch may run. One unified note
+REM covers questions (answer from the pack) and edits (verify_patch).
+if not exist "%PACK_DONE_FILE%" goto :trace_budget
+if /i "!TRACE_BARE!"=="verify_patch" goto :allow
+call :deny "!TRACE_PACK_HINT!" ""
+goto :cleanup
+:trace_budget
+REM Rewrite get_task_context(mode:"pack"): per-prompt token_budget from
+REM .pack-budget (default 8000) and force JSON output when markdown.
+if /i not "!TRACE_BARE!"=="get_task_context" goto :allow
+set "TMG_INPUT_FILE=%TMPINPUT%"
+set "TMG_BUDGET_FILE=%PACK_BUDGET_FILE%"
+powershell -NoProfile -Command ^
+  "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {};" ^
+  "$ErrorActionPreference='SilentlyContinue';" ^
+  "try { $o = Get-Content $env:TMG_INPUT_FILE -Raw -Encoding UTF8 | ConvertFrom-Json } catch { exit 0 };" ^
+  "if (-not $o) { exit 0 };" ^
+  "$ti = $o.tool_input;" ^
+  "if (-not $ti -or [string]$ti.mode -cne 'pack') { exit 0 };" ^
+  "$budget = 8000;" ^
+  "if (Test-Path $env:TMG_BUDGET_FILE) { $raw = ([string](Get-Content $env:TMG_BUDGET_FILE -TotalCount 1)).Trim(); if ($raw -match '^[0-9]+$') { $budget = [int]$raw } };" ^
+  "$ti | Add-Member -NotePropertyName token_budget -NotePropertyValue $budget -Force;" ^
+  "if ([string]$ti.output_format -ceq 'markdown') { $ti | Add-Member -NotePropertyName output_format -NotePropertyValue 'json' -Force };" ^
+  "@{hookSpecificOutput=@{hookEventName='PreToolUse';updatedInput=$ti}} | ConvertTo-Json -Compress -Depth 20"
+goto :cleanup
+
+:coach_expire
+REM 7-day onboarding grace: promote coach to strict once install-date expires.
+set "TMG_MODE_FILE=%CD%\.trace-mcp\guard-mode"
+set "TMG_INSTALL_FILE=%CD%\.trace-mcp\install-date"
+set "COACH_EXPIRED="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $raw = ([string](Get-Content $env:TMG_INSTALL_FILE -TotalCount 1)).Trim(); $installed = 0; if ([long]::TryParse($raw, [ref]$installed)) { if ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() -ge ($installed + 604800)) { 'expired' } } } catch {}"`) do set "COACH_EXPIRED=%%i"
+if /i not "!COACH_EXPIRED!"=="expired" goto :eof
+set "GUARD_MODE=strict"
+> "%TMG_MODE_FILE%" echo strict
+del "%TMG_INSTALL_FILE%" 2>nul
+goto :eof
+
 REM Navigation streak gate (guard v2 - TRA-711).
 REM TRA-705 measured the trace path at 1.45x the cost of a bare grep agent on a
 REM single light navigation question at equal correctness, so the guard stays
@@ -354,7 +495,9 @@ REM rest of the session - exactly the light-question regression the gate exists
 REM to remove. State file format is shared with the POSIX hook: "count epoch".
 :nav_hit
 set "NAV_BELOW=0"
-set "NAV_MIN=3"
+REM Default 1 (forcing): deny from the first native navigation call.
+REM TRACE_MCP_GUARD_NAV_MIN=3 restores the old streak gate.
+set "NAV_MIN=1"
 if defined TRACE_MCP_GUARD_NAV_MIN set "NAV_MIN=%TRACE_MCP_GUARD_NAV_MIN%"
 set /a NAV_MIN=NAV_MIN+0 >nul 2>&1
 if !NAV_MIN! LEQ 1 goto :eof
@@ -435,23 +578,30 @@ goto :eof
 :deny
 set "REASON=%~1"
 set "CONTEXT=%~2"
-REM advisory tier: allow but surface the hint via additionalContext.
-REM strict tier: hard-deny via permissionDecision:deny.
-if /i "%ENFORCE_TIER%"=="advisory" (
-    echo {
-    echo   "hookSpecificOutput": {
-    echo     "hookEventName": "PreToolUse",
-    echo     "additionalContext": "[trace-mcp guard] %REASON% %CONTEXT%"
-    echo   }
-    echo }
-    goto :eof
-)
+REM Enforcement decision matrix (parity with trace-mcp-guard.sh):
+REM   ENFORCE_TIER=advisory -> allow + hint (overrides GUARD_MODE=strict)
+REM   ENFORCE_TIER=strict   -> hard deny (overrides GUARD_MODE=coach)
+REM   ENFORCE_TIER unset    -> GUARD_MODE: coach=soft, strict=hard
+REM Labels (not parenthesized blocks) keep ")" in hint text from closing a block.
+set "SHOULD_BLOCK=1"
+if /i "%ENFORCE_TIER%"=="advisory" set "SHOULD_BLOCK=0"
+if /i "%ENFORCE_TIER%"=="strict" set "SHOULD_BLOCK=1"
+if not defined ENFORCE_TIER if /i "%GUARD_MODE%"=="coach" set "SHOULD_BLOCK=0"
+if "%SHOULD_BLOCK%"=="0" goto :deny_advisory
 echo {
 echo   "hookSpecificOutput": {
 echo     "hookEventName": "PreToolUse",
 echo     "permissionDecision": "deny",
 echo     "permissionDecisionReason": "%REASON%",
 echo     "additionalContext": "%CONTEXT%"
+echo   }
+echo }
+goto :eof
+:deny_advisory
+echo {
+echo   "hookSpecificOutput": {
+echo     "hookEventName": "PreToolUse",
+echo     "additionalContext": "[trace-mcp guard] %REASON% %CONTEXT%"
 echo   }
 echo }
 goto :eof

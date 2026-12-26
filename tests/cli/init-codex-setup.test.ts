@@ -61,6 +61,7 @@ vi.mock('../../src/init/hooks.js', () => ({
   isMirrorHookInstalled: vi.fn(() => false),
   installReindexHook: vi.fn(() => ({ target: 'reindex', action: 'skipped', detail: '' })),
   installPrecompactHook: vi.fn(() => ({ target: 'precompact', action: 'skipped', detail: '' })),
+  installPackLatchHook: vi.fn(() => ({ target: 'pack-latch', action: 'skipped', detail: '' })),
   installWorktreeHook: vi.fn(() => []),
   installLifecycleHooks: vi.fn(() => []),
   cleanupLegacyHooks: vi.fn(() => []),

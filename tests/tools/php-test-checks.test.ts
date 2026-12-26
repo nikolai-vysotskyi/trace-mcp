@@ -136,7 +136,11 @@ describe('detectPhpTestChecks', () => {
     };
     const resolved = resolveChecks(pack, { checks: [] }, ['app/Foo.php'], copyRoot);
     const phpunit = resolved.find((c) => c.name === 'php-phpunit');
-    expect(phpunit?.command).toEqual([path.resolve(copyRoot, 'bin', 'php'), 'vendor/bin/phpunit']);
+    // Windows cannot spawn a `#!/bin/sh` wrapper via CreateProcess, so the
+    // probe rejects the repo-local shim and resolution falls back to the PATH
+    // interpreter, exactly like a stale wrapper.
+    const expectedPhp = process.platform === 'win32' ? 'php' : path.resolve(copyRoot, 'bin', 'php');
+    expect(phpunit?.command).toEqual([expectedPhp, 'vendor/bin/phpunit']);
   });
 
   it('falls back to host php when a repo-local wrapper is stale or exits non-zero', () => {
