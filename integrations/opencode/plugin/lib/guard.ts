@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DONE_HINT } from './context.ts';
+import { DONE_HINT, PACK_STOP_MESSAGE } from './context.ts';
 import {
   bareTraceToolName,
   canonicalMarkerKey,
@@ -32,6 +32,7 @@ import {
   isExploratoryShell,
   isNonCodePath,
   isSensitiveEnvPath,
+  looksLikeEditTask,
   looksLikeRelationshipQuestion,
   matchTraceTool,
   mentionsSensitiveEnv,
@@ -54,6 +55,17 @@ export interface GuardOptions {
   repeatReadLimit: number;
   /** Emit the trace_state_* hint after this many native navigation calls. */
   stateHintTurns: number;
+  /**
+   * After get_task_context(mode:"pack") succeeds, stop every tool call except
+   * verify_patch (edit tasks) or every tool call (comprehension tasks).
+   */
+  stopAfterPack: boolean;
+  /** Allow native `read` with offset/limit on source code (legacy leak). */
+  allowTargetedReads: boolean;
+  /** Pack token budget for comprehension / multi-file edit tasks. */
+  packBudgetLarge: number;
+  /** Pack token budget for small single-file edits. */
+  packBudgetSmall: number;
   serverNames: string[];
 }
 
@@ -67,6 +79,10 @@ export const DEFAULT_GUARD_OPTIONS: GuardOptions = {
   autoDegradeDurationMs: 300_000,
   repeatReadLimit: 3,
   stateHintTurns: 30,
+  stopAfterPack: false,
+  allowTargetedReads: true,
+  packBudgetLarge: 8000,
+  packBudgetSmall: 4000,
   serverNames: ['trace-mcp', 'trace'],
 };
 
@@ -150,6 +166,16 @@ interface SessionState {
   consultedFiles: Set<string>;
   /** True after a get_task_context(mode:"pack") call: the pack covers its files. */
   packActive: boolean;
+  /** True once a pack call successfully returned a packId. */
+  packDone: boolean;
+  /** What the next response must be after the pack: a patch or the answer. */
+  packKind: 'none' | 'answer' | 'patch';
+  /** True when the user prompt asks for a source edit (pack -> verify_patch). */
+  editIntent: boolean;
+  /** Token budget the next pack call should use (small edits get a smaller pack). */
+  packBudget: number;
+  /** True between invoking a pack call and its result. */
+  pendingPack: boolean;
   /** True after verify_patch returned ok:true + applied:true: the task is done. */
   verifyApplied: boolean;
   deniedAt: number[];
@@ -168,6 +194,11 @@ function freshSession(): SessionState {
     consultedAt: null,
     consultedFiles: new Set(),
     packActive: false,
+    packDone: false,
+    packKind: 'none',
+    editIntent: false,
+    packBudget: 0,
+    pendingPack: false,
     verifyApplied: false,
     deniedAt: [],
     mutationDenies: [],
@@ -382,7 +413,7 @@ function isOutOfRepo(filePath: string, root: string): boolean {
 
 const EXCLUDED_PATH_RE = /(^|\/)(node_modules|vendor|dist|build|\.git|target|out|coverage)(\/|$)/;
 const SOURCE_DIR_RE =
-  /(^|\/)(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?)(\/|$)/i;
+  /(^|\/)(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|config|database|resources|templates|migrations|bootstrap|public|traits|entities|domain|infra)(\/|$)/i;
 
 export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptions> = {}) {
   const options: GuardOptions = { ...DEFAULT_GUARD_OPTIONS, ...optionOverrides };
@@ -546,7 +577,10 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
     s.deniedAt = [];
     // A trace tool call re-arms the guard after auto-degrade.
     s.autoDegradeUntil = 0;
-    if (isPackContextCall(tool, args)) s.packActive = true;
+    if (isPackContextCall(tool, args)) {
+      s.packActive = true;
+      s.pendingPack = true;
+    }
     for (const f of extractConsultedFiles(tool, args ?? {})) {
       s.consultedFiles.add(f);
     }
@@ -562,6 +596,15 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         typeof promptOrParts === 'string' ? promptOrParts : extractPromptText(promptOrParts);
       s.navAttempts = [];
       s.packActive = false;
+      s.packDone = false;
+      s.packKind = 'none';
+      s.pendingPack = false;
+      s.editIntent = looksLikeEditTask(text);
+      // Soft choice only: default to the large budget on unclear prompts, and
+      // use the small budget only for a clear single-file edit that does not
+      // mention tests/features.
+      const smallEdit = s.editIntent && !/(тест|test|feature|специф)/i.test(text);
+      s.packBudget = smallEdit ? options.packBudgetSmall : options.packBudgetLarge;
       s.verifyApplied = false;
       s.mutationDenies = [];
       s.forceRouting = looksLikeRelationshipQuestion(text);
@@ -585,6 +628,30 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       const norm = normalizeToolName(toolName);
 
       const doneDeny = (): GuardDecision => decide(s, 'post-apply', DONE_HINT, '', { force: true });
+
+      // Post-pack stop, independent of edit-intent classification: after a
+      // pack is delivered the only allowed tool call is verify_patch; any
+      // other call is blocked, and a final answer needs no tool call.
+      if (options.mode !== 'off' && options.stopAfterPack && (s.packDone || s.verifyApplied)) {
+        const code = argString(args && typeof args === 'object' ? args : {}, 'code') ?? '';
+        const traceMatch = matchTraceTool(norm, options.serverNames);
+        const isVerify =
+          traceMatch.bare === 'verify_patch' ||
+          (norm === 'execute' &&
+            (extractCodeModeTraceCalls(code, options.serverNames).some(
+              (c) => c.tool === 'verify_patch',
+            ) ||
+              /verify_patch\s*\(/.test(code)));
+        if (s.verifyApplied) {
+          if (!isVerify) return doneDeny();
+        } else if (!isVerify) {
+          // Classification does not gate follow-ups: for both comprehension
+          // and edit sessions only verify_patch is allowed (or the model
+          // answers with no tool call). Use decide() so advisory stays
+          // non-blocking and strict denials count toward auto-degrade.
+          return decide(s, 'post-apply', PACK_STOP_MESSAGE, '');
+        }
+      }
 
       const trace = matchTraceTool(norm, options.serverNames);
       if (trace.matched) {
@@ -655,7 +722,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
       toolName: string,
       args: Record<string, unknown> = {},
       resultText = '',
-    ): { resetReads: string[] } {
+    ): { resetReads: string[]; note?: string } {
       const s = get(sessionID);
       const norm = normalizeToolName(toolName);
       const resetReads: string[] = [];
@@ -685,6 +752,35 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
           resetReads.push(f);
         }
       }
+      let note: string | undefined;
+      const code = argString(args && typeof args === 'object' ? args : {}, 'code') ?? '';
+      const packCall =
+        s.pendingPack ||
+        isPackContextCall(norm, args ?? {}) ||
+        (norm === 'execute' &&
+          (extractCodeModeTraceCalls(code, options.serverNames).some(
+            (c) => c.tool === 'get_task_context' && isPackContextCall(c.tool, c.args),
+          ) ||
+            (/get_task_context\s*\(/.test(code) && /mode\s*:\s*["']pack["']/.test(code))));
+      if (packCall) {
+        s.pendingPack = false;
+        const ok = /["']?packId["']?\s*:\s*["'][0-9a-f]{8,}["']/.test(String(resultText ?? ''));
+        if (ok) {
+          const first = !s.packDone;
+          if (first) {
+            s.packDone = true;
+            s.packKind = s.editIntent ? 'patch' : 'answer';
+          }
+          // Return the unified stop note on BOTH the nested trace event and
+          // the outer execute event, so the model-visible tool result carries
+          // it. The note never depends on edit-intent classification and is
+          // not also queued as guidance: systemHints injects it once from the
+          // packDone snapshot.
+          if (options.mode !== 'off' && options.stopAfterPack) {
+            note = PACK_STOP_MESSAGE;
+          }
+        }
+      }
       if (
         options.mode !== 'off' &&
         !s.verifyApplied &&
@@ -694,7 +790,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         s.packActive = true;
         s.pendingGuidance.push(DONE_HINT);
       }
-      return { resetReads };
+      return note ? { resetReads, note } : { resetReads };
     },
 
     consumeGuidance(sessionID: string): string[] {
@@ -721,6 +817,10 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         consultedAt: s.consultedAt,
         consultedFiles: [...s.consultedFiles],
         packActive: s.packActive,
+        packDone: s.packDone,
+        packKind: s.packKind,
+        editIntent: s.editIntent,
+        packBudget: s.packBudget,
         verifyApplied: s.verifyApplied,
         autoDegradeUntil: s.autoDegradeUntil,
         guardedCalls: s.guardedCalls,
@@ -753,7 +853,7 @@ export function createGuard(deps: GuardDeps, optionOverrides: Partial<GuardOptio
         { force: true },
       );
     }
-    if (hasTargetedRead(args)) return { action: 'allow' };
+    if (options.allowTargetedReads !== false && hasTargetedRead(args)) return { action: 'allow' };
     if (isNonCodePath(filePath)) return { action: 'allow' };
     if (isOutOfRepo(filePath, root)) return { action: 'allow' };
     if (!isCodePath(filePath)) return { action: 'allow' };

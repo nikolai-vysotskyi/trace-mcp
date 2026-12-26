@@ -39,13 +39,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
+  buildTraceGuardPermissions,
   mergeInstructions,
   mergeMcpEntry,
   mergeMcpV2Entry,
+  mergePermissionsV2,
   mergePluginEntry,
   mergePluginsV2,
   mergeSkillsPath,
-  mergeSkillsV2,
 } from '../plugin/lib/config.ts';
 
 const INTEGRATION_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -352,8 +353,16 @@ export function install(opts) {
       mergeMcpV2Entry(config, { serverName: opts.serverName, bin: opts.bin, preset: opts.preset }),
     );
     apply(mergeInstructions(config, targets.instructionsPath));
-    apply(mergeSkillsV2(config, targets.skillsPath));
-    apply(mergePluginsV2(config, targets.pluginDir, { preset: opts.preset, bin: opts.bin }));
+    apply(mergePermissionsV2(config)); // host backstop: deny native read/edit on source code
+    // Skills are not listed in v2: the plugin hints carry the protocol, and the
+    // skill catalog costs prompt tokens on every request.
+    apply(
+      mergePluginsV2(config, targets.pluginDir, {
+        preset: opts.preset,
+        bin: opts.bin,
+        guardOptions: { stopAfterPack: true, allowTargetedReads: false },
+      }),
+    );
   } else {
     apply(
       mergeMcpEntry(config, { serverName: opts.serverName, bin: opts.bin, preset: opts.preset }),
@@ -464,7 +473,10 @@ export function verify(opts) {
   } else if (config.skills && Array.isArray(config.skills.paths)) {
     skillPath = config.skills.paths.find((p) => typeof p === 'string' && p.includes('trace-mcp'));
   }
-  add('skills.config', !!skillPath, skillPath ?? 'no trace-mcp entry in skills');
+  if (skillPath) add('skills.config', true, skillPath);
+  else if (format === 'v2')
+    add('skills.config', true, 'skipped in v2 (not listed to save prompt tokens)');
+  else add('skills.config', false, 'no trace-mcp entry in skills');
   const skillFile = skillPath
     ? path.join(skillPath, 'trace-mcp', 'SKILL.md')
     : path.join(targets.skillsPath, 'trace-mcp', 'SKILL.md');
@@ -473,6 +485,20 @@ export function verify(opts) {
     fs.existsSync(skillFile),
     fs.existsSync(skillFile) ? skillFile : `missing: ${skillFile}`,
   );
+  if (format === 'v2') {
+    const perms = Array.isArray(config.permissions) ? config.permissions : [];
+    const wanted = buildTraceGuardPermissions();
+    const key = (r) => `${r?.action}\u0000${r?.resource}\u0000${r?.effect}`;
+    const have = new Set(perms.map(key));
+    const missing = wanted.filter((r) => !have.has(key(r)));
+    add(
+      'permissions.code_ext',
+      missing.length === 0,
+      missing.length === 0
+        ? `${wanted.length} native read/edit deny rules present`
+        : `${missing.length}/${wanted.length} permission rules missing`,
+    );
+  }
 
   // plugin entry: v2 `plugins` (string dir or {package, options}) or v1 `plugin`
   let pluginEntry;
@@ -617,6 +643,19 @@ export function uninstall(opts) {
         if (Object.keys(config.mcp.servers).length === 0) delete config.mcp.servers;
       }
       if (Object.keys(config.mcp).length === 0) delete config.mcp;
+    }
+    if (Array.isArray(config.permissions)) {
+      const oursKeys = new Set(
+        buildTraceGuardPermissions().map((r) => `${r.action}\u0000${r.resource}\u0000${r.effect}`),
+      );
+      const next = config.permissions.filter(
+        (r) => !oursKeys.has(`${r?.action}\u0000${r?.resource}\u0000${r?.effect}`),
+      );
+      if (next.length !== config.permissions.length) {
+        if (next.length === 0) delete config.permissions;
+        else config.permissions = next;
+        report.changed.push('permissions');
+      }
     }
     if (Array.isArray(config.instructions)) {
       const next = config.instructions.filter(

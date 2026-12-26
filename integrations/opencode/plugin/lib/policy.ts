@@ -113,7 +113,7 @@ const CODE_EXT_ANYWHERE_RE =
 
 /** Source-tree directory heuristic used for pathless recursive commands. */
 const SOURCE_DIR_RE =
-  /(^|[ |;&'"/])(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?)($|[ |;&'"/])/i;
+  /(^|[ |;&'"/])(src|lib|app|apps|pkg|packages|server|client|internal|modules|services|pipelines|cmd|tests?|specs?|features?|routes|config|database|resources|templates|migrations|bootstrap|public|traits|entities|domain|infra)($|[ |;&'"/])/i;
 const EXCLUDE_DIR_RE = /(node_modules|vendor|dist|build|\.git|target|out|coverage)(\/|[ |;&'"]|$)/i;
 const SAFE_ROOT_RE = /(^|[ ])(\.|\.\/|\$PWD|\/tmp|\/var\/folders)([ ]|$)/i;
 
@@ -464,6 +464,53 @@ export function isExploratoryShell(command: string, root?: string): boolean {
 export function looksLikeRelationshipQuestion(prompt: string): boolean {
   const p = String(prompt ?? '');
   return RELATIONSHIP_RE.test(p) || RELATIONSHIP_RE_RU.test(p);
+}
+
+/** Explicit "don't touch the code" instruction (comprehension intent). */
+const NO_CHANGE_RE =
+  /(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don'?t (change|modify|edit|touch)|no (code )?changes)/i;
+
+/** Edit verbs (EN): imperative context below decides whether they apply. */
+const EN_EDIT_VERB_SOURCE =
+  '(?<![a-zA-Z])(?:add|fix|update|implement|create|modify|change|refactor|rename|remove|delete|patch|introduce|wire|extend|clamp|replace|make|set|ensure|move|return|allow|enable|disable|extract|handle|drop|register)(?![a-zA-Z])';
+
+/**
+ * Text that must precede an English edit verb: command start, sentence
+ * boundary, bullet/numbered item, `Target: verb ...` spec, or a politeness /
+ * request marker. Bare nouns in questions ("the patch verification") fail.
+ */
+const IMPERATIVE_CUE_RE =
+  /(?:^\s*|[.!?;]\s*|\n\s*|(?:^|\n)[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:(?:also|then|now|just)\b[,\s]+)?|(?:^|[.!?;]|\n)\s*(?:also|then|now|just)\b[,\s]+|(?:^|\n)\s*[\w$-]+(?:(?:::|[\\/.])[\w$-]+)*:\s+|\b(?:please|pls|kindly|let'?s|can you|could you|would you|will you|you should|we should|i need you to|i want you to|i'?d like you to|need to|needs to|want to|wants to|have to|has to|forget to|remember to|be sure to)(?:[,\s]+(?:also|then|now|just))?[,\s]+)$/i;
+
+/** Russian imperative edit verbs only (no nouns or how-to infinitives). */
+const EDIT_VERB_RE_RU =
+  /(?<![а-яёА-ЯЁ])(?:добавь|добавьте|поправь|поправьте|исправь|исправьте|расширь|расширьте|обнови|обновите|создай|создайте|реализуй|реализуйте|удали|удалите|переименуй|переименуйте|измени|измените|поменяй|поменяйте|замени|замените|внедри|внедрите|настрой|настройте|почини|почините|допиши|допишите|впиши|впишите|убери|уберите|сделай|сделайте|переделай|переделайте|вынеси|вынесите)(?![а-яёА-ЯЁ])/i;
+
+function hasEnglishEditVerb(prompt: string): boolean {
+  for (const m of prompt.matchAll(new RegExp(EN_EDIT_VERB_SOURCE, 'gi'))) {
+    const index = m.index ?? 0;
+    const before = prompt.slice(0, index);
+    const after = prompt.slice(index + m[0].length);
+    // Require an explicit object/continuation after the verb (not `create()`).
+    if (!/^[ \t]+\S/.test(after)) continue;
+    if (IMPERATIVE_CUE_RE.test(before)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when the user prompt asks for an edit (add/fix/update/...). A prompt
+ * that explicitly says "don't change anything" wins, so a comprehension
+ * question that happens to mention "change" stays a question. English verbs
+ * are letter-bounded and require imperative context; Russian matches only
+ * imperative forms, so nouns and how-to questions ("address", "prefix",
+ * "fixture", "the patch verification", "настройки", "как создать") stay
+ * comprehension.
+ */
+export function looksLikeEditTask(prompt: string): boolean {
+  const p = String(prompt ?? '');
+  if (NO_CHANGE_RE.test(p)) return false;
+  return hasEnglishEditVerb(p) || EDIT_VERB_RE_RU.test(p);
 }
 
 /** Strip trailing `/` without a regex (avoids quadratic backtracking). */

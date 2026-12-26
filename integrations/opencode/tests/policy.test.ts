@@ -12,6 +12,7 @@ import {
   isNonCodePath,
   isSensitiveEnvPath,
   isSensitiveEnvToken,
+  looksLikeEditTask,
   looksLikeRelationshipQuestion,
   matchTraceTool,
   mentionsSensitiveEnv,
@@ -544,5 +545,136 @@ describe('isExploratoryShell', () => {
     // A read chained after a safe runner is still exploration.
     assert.equal(isExploratoryShell('npm test && cat src/app.ts'), true);
     assert.equal(classifyBash('npm test && cat src/app.ts').violation, 'grep-cat');
+  });
+
+  it('recognises framework source directories outside src/app', () => {
+    for (const cmd of ['ls routes', 'ls database', 'ls templates', 'grep -rn foo config']) {
+      assert.equal(isExploratoryShell(cmd), true, `${cmd} (isExploratoryShell)`);
+    }
+    assert.equal(classifyBash('ls routes').violation, 'ls-find');
+    assert.equal(classifyBash('grep -rn foo templates').violation, 'grep-cat');
+    // Non-code paths and excluded trees stay allowed.
+    assert.equal(isExploratoryShell('cat config.json'), false);
+    assert.equal(isExploratoryShell('ls node_modules'), false);
+  });
+});
+
+describe('looksLikeEditTask', () => {
+  it('detects edit requests (EN + RU) and keeps comprehension questions as answers', () => {
+    for (const prompt of [
+      'add a helper to LeadController',
+      'fix the DiscountHelper clamp bug',
+      'update the lead access gate and add a test',
+      'исправь баг в DiscountHelper',
+      'добавь константу AVITO в EventLead',
+      'refactor the controller',
+      // Common edit verbs beyond the original list.
+      'Replace the timeout in Config with 30',
+      'Make the handler return 404',
+      'Set the timeout to 30',
+      'Ensure the response includes the status',
+      'Move the helper into src/utils.ts',
+      'Return 404 when the lead is missing',
+      'Allow admins to read contacts',
+      'Enable the clockwork flag',
+      'Disable the legacy route',
+      'Extract the validation into a helper',
+      'Handle the empty payload',
+      'Drop the unused column',
+      'Register the new source',
+      'убери лишнюю проверку',
+      'сделай обработчик возвращающим 404',
+      'переделай гейт доступа',
+      'вынеси логику в трейт',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), true, prompt);
+    }
+    for (const prompt of [
+      'explain how the lead access gate works',
+      'why does DiscountHelper clamp values?',
+      'ничего не меняй, объясни работу гейта',
+      'explain the gate, do not modify any files',
+      'only explain how access_reason is computed',
+      // Word boundaries: substrings inside ordinary nouns must not match.
+      'explain how the address validation works',
+      'what does the prefix flag do',
+      'where is the DiscountHelper fixture defined',
+      'which class extends the base model',
+      'how are created_at and updated_at set',
+      'which payment providers are supported',
+      'где настройки подключения',
+      'где реализация метода',
+      // Bare English verbs are not enough without imperative context.
+      'Which languages does trace-mcp support?',
+      'How does the patch verification work?',
+      'Where is the update pipeline defined?',
+      'What does create() do?',
+      'How does the app extend plugins?',
+      'Why does DiscountHelper clamp values?',
+      'Where does add get called?',
+      'Is add() called before update()?',
+      'How do I add a new source?',
+      'Note: how does the update pipeline work?',
+      'Why does it also update the cache?',
+      'Why did we just delete the row?',
+      'Where do we then fix the clamp?',
+      'How do they now change the gate?',
+      // Russian how-to infinitives are questions too.
+      'как настроить подключение?',
+      'как создать миграцию?',
+      'как добавить новую роль?',
+      'как расширить гейт?',
+      'как сделать миграцию?',
+      'как убрать лишнюю проверку?',
+      // Expanded verb list still needs imperative context.
+      'How does the handler return 404?',
+      'Why does it allow access?',
+      'What does make do?',
+      'Where is the set defined?',
+      'How do you ensure the token stays valid?',
+      'Why did we drop the table?',
+      'How does the system handle retries?',
+      'What does register do?',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), false, prompt);
+    }
+  });
+
+  it('still detects edit requests with imperative cues and task-spec prefixes', () => {
+    for (const prompt of [
+      'Please add a helper to LeadController',
+      'Can you update the lead access gate?',
+      'I need you to implement the admin branch',
+      'We should rename the constant',
+      'also add a feature test for the admin role',
+      '- fix the clamp in DiscountHelper',
+      '1. update the gate and add a test',
+      'DiscountHelper::calculateDiscountedPrice: clamp 0-100%, price >= 0',
+      'Target: extend the access gate with role=admin',
+      'How do I... update the gate to allow admins',
+      // Header plus multi-line bullet/numbered list.
+      'Task:\n- add a helper to LeadController\n- update the tests',
+      'Steps:\n1. add a route\n2. fix the handler',
+      'Task:\n  - also add a feature test\n  - then update the docs',
+      'Also add a helper to the gate',
+      'Then fix the handler in LeadController',
+      'Just update the clamp in DiscountHelper',
+      'Task:\nadd a helper to LeadController',
+      // Request marker followed by a connector.
+      'Please also add a helper to the gate',
+      'Can you also update the access gate?',
+      'Could you just fix the clamp?',
+      'We should also add a test',
+      'I need you to also update the docs',
+      'Please, also add a helper',
+    ]) {
+      assert.equal(looksLikeEditTask(prompt), true, prompt);
+    }
+  });
+
+  it('lets an explicit no-change instruction override edit verbs', () => {
+    assert.equal(looksLikeEditTask('add a note, do not change code'), false);
+    assert.equal(looksLikeEditTask('no code changes, just explain the fix'), false);
+    assert.equal(looksLikeEditTask('ничего не меняй, только объясни, как исправить'), false);
   });
 });
