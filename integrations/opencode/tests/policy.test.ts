@@ -597,6 +597,10 @@ describe('looksLikeEditTask', () => {
       'Is add() called before update()?',
       'How do I add a new source?',
       'Note: how does the update pipeline work?',
+      'Why does it also update the cache?',
+      'Why did we just delete the row?',
+      'Where do we then fix the clamp?',
+      'How do they now change the gate?',
       // Russian how-to infinitives are questions too.
       'как настроить подключение?',
       'как создать миграцию?',
@@ -619,6 +623,14 @@ describe('looksLikeEditTask', () => {
       'DiscountHelper::calculateDiscountedPrice: clamp 0-100%, price >= 0',
       'Target: extend the access gate with role=admin',
       'How do I... update the gate to allow admins',
+      // Header plus multi-line bullet/numbered list.
+      'Task:\n- add a helper to LeadController\n- update the tests',
+      'Steps:\n1. add a route\n2. fix the handler',
+      'Task:\n  - also add a feature test\n  - then update the docs',
+      'Also add a helper to the gate',
+      'Then fix the handler in LeadController',
+      'Just update the clamp in DiscountHelper',
+      'Task:\nadd a helper to LeadController',
     ]) {
       assert.equal(looksLikeEditTask(prompt), true, prompt);
     }
