@@ -18,6 +18,8 @@
  * naming the cheapest way to get the rest.
  */
 
+import { VERDICT_REASONS } from './result-verdict.js';
+
 export const OUTLINE_CAP_CHARS = 2_500;
 export const SYMBOL_CAP_CHARS = 4_000;
 export const SEARCH_DEFAULT_LIMIT = 5;
@@ -46,6 +48,26 @@ function withHint(payload: Record<string, unknown>, hint: string): string {
   return prior ? `${prior} ${hint}` : hint;
 }
 
+/**
+ * Add `results_truncated` to an existing `_meta` verdict when a cap trims a
+ * payload that predates the caller's own meta rebuild (zero-index/fallback
+ * outline paths). Mirrors result-verdict's rules: `found`/`absent` become
+ * `partial`; `degraded` stays `degraded` with the reason appended.
+ */
+function withTruncatedMeta(existing: unknown): Record<string, unknown> | undefined {
+  if (existing === null || typeof existing !== 'object' || Array.isArray(existing)) {
+    return undefined;
+  }
+  const meta = { ...(existing as Record<string, unknown>) };
+  const reasons = Array.isArray(meta.reasons) ? (meta.reasons as string[]) : [];
+  const merged = reasons.includes('results_truncated')
+    ? reasons
+    : [...reasons, 'results_truncated'];
+  meta.reasons = VERDICT_REASONS.filter((reason) => merged.includes(reason));
+  if (meta.verdict === 'found' || meta.verdict === 'absent') meta.verdict = 'partial';
+  return meta;
+}
+
 export function outlineCapHint(
   kept: number,
   total: number,
@@ -58,14 +80,6 @@ export function outlineCapHint(
 
 export function symbolCapHint(keptChars: number, totalChars: number, maxChars: number): string {
   return `Source truncated: showing ${keptChars}/${totalChars} chars (cap ${maxChars} chars). ${NARROW_REQUEST_HINT}: fetch remaining symbols by name with get_symbol(fqn=...), raise max_lines, or pass full: true to expand.`;
-}
-
-export function searchCapHint(shown: number, total: number): string {
-  return `Showing ${shown} of ${total} results (default limit ${SEARCH_DEFAULT_LIMIT}). ${NARROW_REQUEST_HINT}: narrow query/kind/file_pattern, or pass a higher limit.`;
-}
-
-export function searchTextCapHint(shown: number, total: number): string {
-  return `Showing ${shown} of ${total} matches (default max_results ${SEARCH_TEXT_DEFAULT_LIMIT}). ${NARROW_REQUEST_HINT}: narrow query/file_pattern/context_lines, or raise max_results (max 200).`;
 }
 
 export const COMPREHENSION_PACK_CAP_HINT = `Comprehension pack truncated at ${COMPREHENSION_PACK_CAP_CHARS}-char cap. ${NARROW_REQUEST_HINT}: name a file/route/symbol in the task, use focus: "minimal", or lower the scope (tests/types are trimmed first).`;
@@ -96,9 +110,12 @@ export function capOutlinePayload<T extends Record<string, unknown>>(
   const total = symbols.length;
   const build = (rows: unknown[], signatureTruncated = false): T => {
     const kept = rows.length;
+    const meta = opts.rebuildMeta
+      ? opts.rebuildMeta(kept, total)
+      : withTruncatedMeta(payload._meta);
     const next: Record<string, unknown> = {
       ...payload,
-      ...(opts.rebuildMeta ? { _meta: opts.rebuildMeta(kept, total) } : {}),
+      ...(meta ? { _meta: meta } : {}),
       symbols: rows,
       truncated: true,
       _truncated: {
@@ -175,9 +192,10 @@ export function capSymbolPayload<T extends Record<string, unknown>>(
   const marker =
     '\n// ... truncated by trace-mcp response cap (pass full: true or raise max_lines)';
   const build = (keptChars: number): T => {
+    const meta = opts.rebuildMeta ? opts.rebuildMeta() : withTruncatedMeta(payload._meta);
     const next: Record<string, unknown> = {
       ...payload,
-      ...(opts.rebuildMeta ? { _meta: opts.rebuildMeta() } : {}),
+      ...(meta ? { _meta: meta } : {}),
       source: keptChars >= total ? source : `${source.slice(0, keptChars)}${marker}`,
       truncated: true,
       _truncated: {

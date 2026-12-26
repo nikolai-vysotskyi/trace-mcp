@@ -147,6 +147,35 @@ describe('capOutlinePayload — unit', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(new Set(seen).size).toBeGreaterThan(0);
   });
+
+  it('adds results_truncated to existing _meta when no rebuildMeta is supplied', () => {
+    const symbols = Array.from({ length: 40 }, (_, i) => ({
+      symbolId: `src/fallback.ts::sym${i}#function`,
+      name: `sym${i}`,
+      lineStart: i,
+      lineEnd: i,
+    }));
+    const foundPayload = {
+      path: 'src/fallback.ts',
+      language: 'typescript',
+      symbols,
+      _meta: { verdict: 'found', reasons: [] },
+    };
+    const capped = capOutlinePayload(foundPayload) as Record<string, unknown>;
+    expect((capped._meta as Record<string, unknown>).verdict).toBe('partial');
+    expect((capped._meta as Record<string, unknown>).reasons).toEqual(['results_truncated']);
+
+    const degradedPayload = {
+      ...foundPayload,
+      _meta: { verdict: 'degraded', reasons: ['fallback_scan'] },
+    };
+    const cappedDegraded = capOutlinePayload(degradedPayload) as Record<string, unknown>;
+    expect((cappedDegraded._meta as Record<string, unknown>).verdict).toBe('degraded');
+    expect((cappedDegraded._meta as Record<string, unknown>).reasons).toEqual([
+      'fallback_scan',
+      'results_truncated',
+    ]);
+  });
 });
 
 describe('capSymbolPayload — unit', () => {
@@ -378,6 +407,7 @@ describe('dedup stub wording', () => {
     const dup = journal.checkDuplicate('get_symbol', params);
     expect(dup?.action).toBe('dedup');
     expect(dup?.message).toContain('unchanged since last call, see earlier result');
+    expect(dup?.message).toContain('may be capped');
     expect(dup?.message).toContain('Deduplicated');
     expect(dup?.compact_result?.name).toBe('Foo');
     expect(dup?.saved_tokens).toBe(900);
@@ -676,6 +706,77 @@ describe('result caps — MCP handler integration', () => {
     expect(text.length).toBeLessThanOrEqual(COMPREHENSION_PACK_CAP_CHARS);
     expect(String(payload._hint)).toContain('Comprehension pack truncated');
     expect(Object.prototype.hasOwnProperty.call(payload, '_truncated')).toBe(true);
+  });
+
+  it('get_task_context markdown carries the cap notice and metadata', async () => {
+    const task =
+      'explain how WidgetAlpha WidgetBeta WidgetGamma WidgetDelta WidgetEpsilon WidgetZeta WidgetEta WidgetTheta WidgetIota WidgetKappa WidgetLambda WidgetMu WidgetNu WidgetXi WidgetOmicron WidgetPi WidgetRho WidgetSigma WidgetTau WidgetUpsilon work together';
+    const res = await h.tools['get_task_context']!.handler({
+      task,
+      token_budget: 100000,
+      focus: 'deep',
+      output_format: 'markdown',
+    });
+    const payload = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+    expect(payload.format).toBe('markdown');
+    expect(payload.truncated).toBe(true);
+    expect((payload._truncated as Record<string, unknown>).kind).toBe('comprehension_pack');
+    expect(String(payload._hint)).toContain('Comprehension pack truncated');
+    const content = String(payload.content);
+    expect(content).toContain('Context capped at ~');
+    expect(content).toContain('output_format: \"json\"');
+  });
+
+  it('zero-index get_outline fallback reports results_truncated in _meta', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mcp-zero-index-'));
+    try {
+      fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+      const lines = Array.from(
+        { length: 50 },
+        (_, i) =>
+          `export function fallbackFn${String(i).padStart(2, '0')}(value: string): string { return value + "${i}"; }`,
+      );
+      fs.writeFileSync(path.join(root, 'src', 'fallback.ts'), `${lines.join('\n')}\n`);
+
+      const store = createTestStore();
+      const stripNulls = (_key: string, value: unknown) =>
+        value === null || value === undefined ? undefined : value;
+      const j = (v: unknown) => JSON.stringify(v, stripNulls);
+      const server = new McpServer({ name: 'zero-index-test', version: '0.0.0' });
+      registerNavigationTools(server, {
+        store,
+        projectRoot: root,
+        config: {},
+        registry: undefined,
+        embeddingService: null,
+        vectorStore: null,
+        reranker: null,
+        rankingLedger: null,
+        decisionStore: null,
+        topoStore: null,
+        has: () => false,
+        guardPath: () => null,
+        j,
+        jh: (_tool: string, v: unknown) => j(v),
+        markExplored: () => undefined,
+        markToolConsultation: () => undefined,
+        onPipelineEvent: () => undefined,
+        savings: { getSessionStats: () => ({ total_calls: 0, total_raw_tokens: 0 }) },
+      } as unknown as ServerContext);
+      const tools = (
+        server as unknown as { _registeredTools: Record<string, { handler: Handler }> }
+      )._registeredTools;
+      const res = await tools['get_outline']!.handler({ path: 'src/fallback.ts' });
+      const payload = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+      expect(payload.truncated).toBe(true);
+      expect((payload._truncated as Record<string, unknown>).kind).toBe('outline');
+      expect(payload._meta).toMatchObject({ verdict: 'degraded' });
+      const reasons = (payload._meta as Record<string, unknown>).reasons as string[];
+      expect(reasons).toContain('results_truncated');
+      expect(reasons).toContain('fallback_scan');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('batch compacts repeated headers, keeps every entry, and preserves cap notices', async () => {
