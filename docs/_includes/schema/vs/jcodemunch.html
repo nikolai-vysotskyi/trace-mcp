@@ -48,7 +48,7 @@
           "name": "How do their MCP tool surfaces compare?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "jCodeMunch defines roughly 90 tools and fronts them through a 3–6 meta-tool surface: the Counter (order, menu, route) on a fresh install, plus guide, announce_model and set_tool_tier in the current README, with a tool_surface counter mode collapsing to three. trace-mcp advertises 19 tools on its default minimal preset (~4.8K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
+            "text": "jCodeMunch defines roughly 90 tools and fronts them through a 3–6 meta-tool surface: the Counter (order, menu, route) on a fresh install, plus guide, announce_model and set_tool_tier in the current README, with a tool_surface counter mode collapsing to three. trace-mcp advertises 11 tools on its default minimal preset (~2.1K tokens), provides task-tailored presets (review, architecture, dev), and allows dynamic escalation via load_tools without meta-tool indirection."
           }
         },
         {
@@ -72,7 +72,7 @@
           "name": "Is trace-mcp a drop-in replacement for jCodeMunch?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (19 default-preset tools versus the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
+            "text": "No. Installation differs (npx trace-mcp versus uv tool install), the tool surface differs (11 default-preset tools versus the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like audit_agent_config and get_symbol_provenance have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index."
           }
         },
         {

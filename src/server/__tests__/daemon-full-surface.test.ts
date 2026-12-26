@@ -62,7 +62,10 @@ async function build(deps: Record<string, unknown>): Promise<ServerHandle> {
 
   const db = initializeDatabase(join(tmpHome, 'index.db'));
   closers.push(() => db.close());
-  const config = { tools: { preset: 'minimal' } } as TraceMcpConfig;
+  // Pinned to `full` so the preset's instruction lines are visible: the default
+  // verbosity is `minimal` (ablation A1), whose short block names no
+  // preset-specific tools and would make this assertion vacuous.
+  const config = { tools: { preset: 'minimal', instructions_verbosity: 'full' } } as TraceMcpConfig;
   const handle = createServer(
     new Store(db),
     PluginRegistry.createWithDefaults(),

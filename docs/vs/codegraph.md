@@ -2,7 +2,7 @@
 title: "CodeGraph MCP Alternative: trace-mcp vs codegraph for AI coding agents"
 description: "codegraph ships one orientation tool; trace-mcp ships a broad graph with refactoring, security and memory. Head-to-head on tools, coverage, benchmarks."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/codegraph
 ---
 
@@ -10,7 +10,7 @@ schema: vs/codegraph
 
 **TL;DR.** codegraph is the largest project in this field by stars, and it made one design decision that is worth understanding before you compare anything else: it defines eight MCP tools and **advertises exactly one of them**. Everything an agent can ask it goes through `codegraph_explore`. The reasoning, stated in its own source, is that the other seven are narrower slices of `explore` and that the mere presence of a tool steers agents into mis-picking it.
 
-trace-mcp bets the other way. It advertises 19 tools on its default preset — navigation, impact analysis, refactoring, security scanning, code-linked memory — because those are genuinely different operations, not slices of one.
+trace-mcp bets the other way. It advertises 11 tools on its default preset — navigation, impact analysis, refactoring, security scanning, code-linked memory — because those are genuinely different operations, not slices of one.
 
 Pick codegraph if the job is *orient an agent in a repository it has never seen*, and you want that to cost almost nothing in advertised schema. Pick trace-mcp if the job continues after orientation.
 
@@ -25,7 +25,7 @@ Pick codegraph if the job is *orient an agent in a repository it has never seen*
 | Framework edges beyond routing | ✓ controller → template, model → table, component → component | partial — route → handler, plus React Native `component`/`property` nodes |
 | Cross-language edges | ✓ | ✓ Swift ↔ ObjC, RN bridge / TurboModules / Expo / Fabric |
 | MCP tools defined | {{ site.data.counts.tools }} | 8 |
-| MCP tools advertised by default | 19 (~4.8K tok) | **1** (`codegraph_explore`) |
+| MCP tools advertised by default | 11 (~2.1K tok) | **1** (`codegraph_explore`) |
 | Rest of the surface reachable | ✓ `load_tools`, one call | ✓ `CODEGRAPH_MCP_TOOLS` env allowlist, restart |
 | Persistent graph across restarts | ✓ SQLite + FTS5 | ✓ SQLite |
 | Runs fully local, no API key | ✓ | ✓ |
@@ -46,7 +46,7 @@ Verified on August 29, 2026 against codegraph's source and README at commit `6a0
 ## When to pick codegraph
 
 - **Your agent's expensive problem is orientation, not editing.** codegraph's own benchmark shows its largest wins exactly where an agent would otherwise burn a big slice of budget on find/grep/read before touching the right file — 2 tool calls against 28 on VS Code, 2 against 43 on Excalidraw, zero file reads in both. If most of your sessions are "understand this unfamiliar codebase", that is the shape of win you are buying.
-- **You want the cheapest possible advertised surface.** One tool. Nothing else is listed to the model at all. Our 19-tool default is real money next to that, paid on every session by every client that does not defer tool loading.
+- **You want the cheapest possible advertised surface.** One tool. Nothing else is listed to the model at all. Our 11-tool default is ~2.1K tokens against that ~1.9K — a ~10% gap, but still real money paid on every session by every client that does not defer tool loading.
 - **You want a published benchmark you can argue with.** codegraph reports 88% fewer tool calls, 62% fewer tokens, 44% lower cost and 53% faster across seven repositories, and it discloses the model, the queries, four runs per arm, and a correction to an earlier version of its own harness that had let the control arm reach CodeGraph through the shell. It is self-run, not independently reproduced — but it is the most transparent self-benchmark in this field, and it is more than we publish.
 - **Indexing speed on very large trees matters.** A native Rust extraction kernel with per-language tree-sitter grammars, a WASM fallback for unbuilt platforms, and cgroup-aware resource scaling for small VPS boxes is a different engineering investment than a TypeScript-only parser, and their reported numbers on the Swift compiler and the Linux kernel reflect it.
 - **Popularity.** codegraph is roughly 670× larger by stars, with the community answers and integrations that follow from that.
@@ -63,7 +63,7 @@ Verified on August 29, 2026 against codegraph's source and README at commit `6a0
 
 Four honest points.
 
-**Their default surface is cheaper than ours and it is not close.** One advertised tool against our 19 and ~4.8K tokens. Our number is down from ~50K after the preset bypass on the daemon path was fixed and the default preset moved to `minimal`, and everything outside it is one call away — but "much better than we were" is not "as cheap as theirs."
+**Their default surface is still cheaper than ours, by about 10%.** One advertised tool at ~1,900 tokens against our 11 and ~2.1K tokens. Our number is down from ~50K (and from ~4.8K before the December 26 slim pass) after the preset bypass on the daemon path was fixed, the default preset moved to `minimal`, its eight on-demand meta-tools were deferred and descriptions stopped carrying long-form prose by default — and everything outside the 11 is one call away. Still, on the raw session-start number theirs is cheaper.
 
 **Their benchmark covers more of the job than ours does.** Both projects now publish an A/B across named repositories with a disclosed harness — theirs across seven repos and a broad slice of session work, ours the [PR review context benchmark](/pr-context-benchmark.html): a median {{ site.data.pr_context_bench.median_savings_pct }}% input-token reduction over {{ site.data.pr_context_bench.pr_count }} merged pull requests in {{ site.data.pr_context_bench.repo_count }} repositories nobody here maintains, with the losing cases and the re-run command shipped in the repo. Theirs covers the wider workload; ours publishes the revisions it ran on and the five cases where it lost. Both run on repositories their authors do not maintain — that is not a point of difference, and this page said otherwise until September 5, 2026. One task type measured well is not the same as a general claim. For everything else we now publish {{ site.data.response_tokens.reduction_pct }}%, measured on {{ site.data.response_tokens.calls_weighted }} real tool calls from one machine against a baseline that is still an estimate — it replaced an aggregate that turned out to be arithmetic on a constant, and [why it moved](/reduce-claude-code-token-usage.html#the-number-moved-on-5-september-2026-and-here-is-why) is published too.
 
@@ -76,10 +76,10 @@ If you maintain codegraph and something here is wrong, [open an issue](https://g
 ## FAQ
 
 **What is the core difference between codegraph and trace-mcp?**
-codegraph defines eight tools and advertises one, on the reasoning that the rest are narrower slices of `explore` and that presence itself steers mis-picks. trace-mcp advertises 19 and keeps ~159 more one `load_tools` call away, because refactoring, security scanning and memory are not slices of navigation.
+codegraph defines eight tools and advertises one, on the reasoning that the rest are narrower slices of `explore` and that presence itself steers mis-picks. trace-mcp advertises 11 and keeps ~153 more one `load_tools` call away, because refactoring, security scanning and memory are not slices of navigation.
 
 **Does codegraph have a smaller tool surface than trace-mcp?**
-Yes, substantially — one advertised tool against 19 and ~4.8K tokens. That is a cost we pay every session and they do not. What it buys is a much wider set of operations addressable without an env-var opt-in and a restart.
+Yes, on the wire — one advertised tool at ~1,900 tokens against our 11 and ~2.1K tokens, about a 10% gap now (it was several times wider before December 26, 2026). That remaining difference is a cost we pay every session and they do not. What it buys is a much wider set of operations addressable without an env-var opt-in and a restart.
 
 **Can codegraph do refactoring or security scanning?**
 No. Reading its source on August 29, 2026 found no rename/move/codemod, no taint analysis, no control-flow graph, no SARIF and no cross-session memory. It is a navigation and discovery tool, and scopes itself that way.

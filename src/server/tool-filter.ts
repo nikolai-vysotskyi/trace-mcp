@@ -39,6 +39,29 @@ export const UNGATED_META_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Session meta-tools every preset keeps on the wire (ablation A1).
+ *
+ * `load_tools` is the escalation hatch itself and `batch` is its dispatch door:
+ * a preset that deferred either would make its deferred half unreachable.
+ */
+export const ALWAYS_ADVERTISED_META_TOOLS: ReadonlySet<string> = new Set(['batch', 'load_tools']);
+
+/**
+ * Session meta-tools deferred from the default (`minimal`) surface (ablation A1).
+ *
+ * None of these was called once across the harness runs in the token audit
+ * (OpenCode 21, Codex 8, Claude 6), yet together they cost 3,330 chars on every
+ * Claude request. They stay registered and recorded; `load_tools` turns any of
+ * them on mid-session, and `batch` dispatches them by name without loading.
+ * Other presets keep advertising them — `full` advertises everything, role
+ * presets keep their existing surface, and an explicit preset member (e.g.
+ * `perf` lists the analytics four) is honoured through `activePreset.has()`.
+ */
+export const DEFERRED_META_TOOLS: ReadonlySet<string> = new Set(
+  [...UNGATED_META_TOOLS].filter((name) => !ALWAYS_ADVERTISED_META_TOOLS.has(name)),
+);
+
+/**
  * Preset name this session runs with: env beats config, default `minimal`.
  *
  * The default was `standard` (55 tools, ~64.6k serialized chars) until TRA-402
@@ -127,19 +150,31 @@ export function resolveActivePreset(config: TraceMcpConfig): Set<string> | 'all'
 /**
  * Build the per-session predicate. `activePreset` is injectable because the
  * server resolves it once and logs it; everyone else can let us resolve it.
+ *
+ * `presetName` is optional only for callers that already resolve the preset
+ * from `config`; the daemon path passes the *client's* requested name because
+ * the daemon's own config may say `minimal` while the session asked for
+ * `standard`. The only preset-specific rule is the default `minimal` surface's
+ * deferral of {@link DEFERRED_META_TOOLS}.
  */
 export function createToolFilter(
   config: TraceMcpConfig,
   activePreset: Set<string> | 'all' = resolveActivePreset(config),
+  presetName?: string,
 ): (name: string) => boolean {
   const includeSet = config.tools?.include ? new Set(config.tools.include) : null;
   const excludeSet = config.tools?.exclude ? new Set(config.tools.exclude) : null;
+  const resolvesToMinimal = (presetName ?? resolveSessionPreset(config).name) === DEFAULT_PRESET;
   return (name: string): boolean => {
     if (excludeSet?.has(name)) return false;
     if (includeSet?.has(name)) return true;
     if (activePreset === 'all') return true;
+    if (activePreset.has(name)) return true;
+    // The shipped default defers the eight on-demand meta-tools (ablation A1);
+    // every other preset keeps advertising the ungated meta-tools as before.
+    if (resolvesToMinimal) return ALWAYS_ADVERTISED_META_TOOLS.has(name);
     // Meta-tools are never registered through the gate, so this branch only
     // matters for the proxy filter — it keeps both surfaces identical.
-    return activePreset.has(name) || UNGATED_META_TOOLS.has(name);
+    return UNGATED_META_TOOLS.has(name);
   };
 }

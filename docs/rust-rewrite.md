@@ -181,8 +181,8 @@ fleet, starting with this scaffold.
 | `search` | `{items:[{symbol_id,name,kind,fqn,signature,summary,file,line,score}], total, search_mode:"single"}`; FTS5 bm25 (`symbols_fts`) with LIKE fallback; filters `kind`, `language`, `file_pattern` (glob `*`/`?`); `limit` (1–500, default 20), `offset` (0–50000); `mode` `single`/`flat`; `semantic: "off"|"auto"` (lexical); `detail_level: "minimal"` → `{name,kind,file,line}` | `mode` tiered/drill/get, `retriever`, `fuzzy*`, `fusion`, `semantic: on/only`, `implements`/`extends`/`decorator` → explicit `unsupported`; ranking is bm25 only (no signal fusion/rerank) |
 | Other 179 tools | Not registered yet | WP-F ports them family-by-family from `src/tools/register/{core,advanced,analysis,framework,git,knowledge,memory,navigation,projects,quality,refactoring,retrieval,session,state}.ts` |
 
-TS-only surface still to port: tool presets (`minimal` 19 tools, deferred tool
-loading `load_tools`), `batch`, `call_project_tool`, annotations, output
+TS-only surface still to port: tool presets (`minimal` 11 tools, deferred tool
+loading `load_tools`, the eight deferred on-demand meta-tools), `batch`, `call_project_tool`, annotations, output
 formats (`toon`), resources (10), prompts, client profiles / host-tool
 retargeting, instruction verbosity.
 

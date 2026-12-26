@@ -61,20 +61,39 @@ async function callPresetInfo(
   config: TraceMcpConfig,
   presetName: string | undefined,
   daemonTools = DAEMON_TOOLS,
+  loadFirst?: string[],
 ): Promise<{ reply: unknown; transport: FakeDaemonTransport }> {
   const transport = new FakeDaemonTransport(daemonTools);
   const toClient: JSONRPCMessage[] = [];
+  const loaded = new Set<string>();
+  const base = createToolFilter(config);
   const backend = new ProxyBackend({
     daemonUrl: 'http://127.0.0.1:0',
     projectRoot: '/nonexistent/fake-project',
     clientId: 'tra-951-test',
-    toolFilter: createToolFilter(config),
+    toolFilter: (name) => base(name) || loaded.has(name),
+    toolSurface: {
+      isExcluded: (name) => (config.tools?.exclude ?? []).includes(name),
+      load: (names) => {
+        for (const n of names) loaded.add(n);
+      },
+    },
     presetName,
     transportFactory: () => transport,
   });
   backend.onmessage = (m) => toClient.push(m);
   backends.push(backend);
   await backend.start();
+  if (loadFirst) {
+    // `get_preset_info` is one of the eight meta-tools deferred by the default
+    // `minimal` surface (ablation A1): load it first like a client would.
+    await backend.send({
+      jsonrpc: '2.0',
+      id: 41,
+      method: 'tools/call',
+      params: { name: 'load_tools', arguments: { tools: loadFirst } },
+    } as unknown as JSONRPCMessage);
+  }
   await backend.send({
     jsonrpc: '2.0',
     id: 42,
@@ -107,10 +126,21 @@ describe('get_preset_info over the daemon proxy (TRA-951)', () => {
     ).toBe(false);
   });
 
-  it('reports the deferred half for a narrow preset', async () => {
+  it('defers get_preset_info itself on the minimal surface until load_tools pulls it in', async () => {
     const { reply } = await callPresetInfo(
       { tools: { preset: 'minimal' } } as TraceMcpConfig,
       'minimal',
+    );
+    const r = reply as { error?: { message?: string } };
+    expect(r.error?.message).toContain('get_preset_info');
+  });
+
+  it('reports the deferred half for a narrow preset after get_preset_info is loaded', async () => {
+    const { reply } = await callPresetInfo(
+      { tools: { preset: 'minimal' } } as TraceMcpConfig,
+      'minimal',
+      DAEMON_TOOLS,
+      ['get_preset_info'],
     );
     const info = payload(reply);
     expect(info.active_preset).toBe('minimal');

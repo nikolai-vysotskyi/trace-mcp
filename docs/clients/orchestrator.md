@@ -137,15 +137,15 @@ Orchestrator trace-mcp health (trace)
 [ok]   launcher: ...
 [ok]   engine: effective=ts configured=ts source=default
 [ok]   ao-cli: ...
-[ok]   connector-list: key=trace enabled=true status=connected tools=19
+[ok]   connector-list: key=trace enabled=true status=connected tools=11
 [ok]   connector-enabled: enabled for new sessions
 [ok]   connector-shape: command=/Users/nikolai/.trace/bin/trace args=["serve"]
-[ok]   connector-test: connected — 19 tools listed by ao connector test
+[ok]   connector-test: connected — 11 tools listed by ao connector test
 [ok]   connector-status: connected
-[ok]   connector-tools: 19 tools
-[ok]   mcp-handshake: initialize + tools/list via /Users/nikolai/.trace/bin/trace: 19 tools (trace 3.48.1)
-[ok]   mcp-tools: 19 tools advertised
-[ok]   preset: active=minimal advertised=19
+[ok]   connector-tools: 11 tools
+[ok]   mcp-handshake: initialize + tools/list via /Users/nikolai/.trace/bin/trace: 11 tools (trace 3.48.1)
+[ok]   mcp-tools: 11 tools advertised
+[ok]   preset: active=minimal advertised=11
 [ok]   preset-tools: lookup tools present (search, get_symbol)
 [ok]   ao-skill: installed at ...
 
@@ -163,7 +163,7 @@ Every Orchestrator session pays for trace-mcp's advertised tool schemas. The def
 | Preset | `get_preset_info` toolCount | When to use in Orchestrator |
 |---|---|---|
 | `router` | 0 (+ ungated meta tools; 10 advertised) | Leanest surface. Agents call `load_tools` to discover names and `batch` to dispatch any deferred tool. Best for many parallel workers or very tight context budgets. |
-| `minimal` (default) | 10 (19 advertised including meta) | Recommended default. Core navigation, task context, change impact, `register_edit`, `batch`, and `load_tools` for anything deferred. |
+| `minimal` (default) | 10 (11 advertised including meta) | Recommended default. Core navigation, task context, change impact, `register_edit`, `batch`, and `load_tools` for anything deferred. The eight on-demand meta-tools are themselves deferred until `load_tools` pulls them in. |
 | `state` | 11 | Agent-state tracking workflows (`trace_state_*` suite); opt-in, not a code-navigation default. |
 | `review` | 24 | Code review workers. |
 | `dev` | 35 | General development workers that want a couple more tools always loaded. |

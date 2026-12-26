@@ -2,7 +2,7 @@
 title: "IDE Context Alternative: trace-mcp vs Cursor rules, Copilot setup"
 description: "Cursor rules and Copilot instructions steer one IDE session; trace-mcp is the persistent graph every agent queries. Session context vs stored edges."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/ide-context
 ---
 
@@ -23,7 +23,7 @@ This is a conceptual comparison — there is no single repository on the other s
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | ✗ |
 | Per-file scoping | n/a (queries scope themselves) | ✓ globs (`**/*.py`), path-specific instruction files |
 | Team enforcement | n/a | ✓ team rules, enforced or optional |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | n/a — rules are prompt text; MCP servers attach per host |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | n/a — rules are prompt text; MCP servers attach per host |
 | Persists across sessions | ✓ SQLite index + code-linked memory | ✓ files persist; agent re-reads them per session |
 | Works across agents | ✓ any MCP client | partial — AGENTS.md travels; `.mdc` and team rules do not |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✗ (the agent edits; rules only constrain it) |

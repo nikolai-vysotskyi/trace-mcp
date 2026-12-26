@@ -2,7 +2,7 @@
 title: "jCodeMunch Alternative: trace-mcp vs jCodeMunch for AI agents"
 description: "Looking for a jCodeMunch alternative you can use commercially? Honest trace-mcp vs jCodeMunch comparison: license, framework edges, refactoring."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/jcodemunch
 ---
 
@@ -30,7 +30,7 @@ Pick jCodeMunch for personal non-commercial projects where the small front door 
 | Framework integrations | **{{ site.data.counts.frameworks }}** semantic integrations | ~13 context profiles (regex route matching) |
 | Framework-aware edges | ✓ route → handler, middleware, template, ORM | ✗ (text regex matches, no graph edges) |
 | MCP tools defined | {{ site.data.counts.tools }} | ~90 tools |
-| Default advertised tools | 19 (~4.8K tok, task presets) | **3–6 meta-tools** (Counter `order`, `menu`, `route`; + guide/announce/tier) or ~90 full |
+| Default advertised tools | 11 (~2.1K tok, task presets) | **3–6 meta-tools** (Counter `order`, `menu`, `route`; + guide/announce/tier) or ~90 full |
 | Published benchmark | PR review context: median {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens, judged blind (see below) | 96.3% fewer tokens/lookup vs grep-top-3 (15 queries, tiktoken cl100k_base); excludes answer quality, latency, task completion |
 | Tool dispatch model | Direct MCP tool invocation with presets | Meta-dispatch verb (`order(action, args)`) |
 | Call graph resolution | 5-tier resolution (`compiler_verified` to `fuzzy`) with calibrated confidence | Multi-tier ladder (`dispatch` → `lsp` → `ast` → text heuristic fallback) |
@@ -80,7 +80,7 @@ jCodeMunch ships **"The Counter"** (`counter.py`) as three meta-tools, and the c
 While the front door reduces resident schema tokens, the dispatch path introduces friction into the agent loop. Running an action through `order` requires an extra turn of indirection and passes parameters inside generic unstructured objects, bypassing the client's native tool schema validation and increasing argument hallucination rates.
 
 trace-mcp addresses context cost through **Adaptive Task Presets**:
-- Shipped default preset `minimal` advertises 19 tools (~4.8K tokens), keeping the rest of the surface deferred.
+- Shipped default preset `minimal` advertises 11 tools (~2.1K tokens), keeping the rest of the surface deferred.
 - Task-specific presets curate tools for the active workflow: `review` (33 tools), `architecture` (42 tools), or `dev` (44 tools).
 - Any tool not in the current preset remains immediately accessible dynamically via `load_tools` without restarting the server or adding meta-dispatch indirection.
 
@@ -140,7 +140,7 @@ trace-mcp provides a complete suite of **AST-native refactoring write tools**:
 
 ### Is trace-mcp a drop-in replacement for jCodeMunch?
 
-No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (19 default-preset tools vs the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
+No — and it does not pretend to be. Installation differs (`npx -y trace-mcp` vs `uv tool install`), the tool surface differs (11 default-preset tools vs the 3–6 meta-tool front door / Counter dispatch), and jCodeMunch-only features like `audit_agent_config` and `get_symbol_provenance` have no one-to-one counterpart. What transfers directly is the codebase itself: point trace-mcp at the same repository and re-index.
 
 ### Can I use jCodeMunch for commercial work?
 

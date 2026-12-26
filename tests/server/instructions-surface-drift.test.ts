@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { TraceMcpConfig } from '../../src/config.js';
+import { createToolFilter } from '../../src/server/tool-filter.js';
 import { buildInstructions } from '../../src/server/instructions.js';
-import { UNGATED_META_TOOLS } from '../../src/server/tool-filter.js';
 import { TOOL_PRESETS, resolvePreset } from '../../src/tools/project/presets.js';
 import { allToolNames, frameworkGatedToolNames } from '../docs/tool-surface.js';
 
@@ -44,9 +45,9 @@ describe('instructions match the session surface', () => {
   for (const preset of Object.keys(TOOL_PRESETS)) {
     const resolved = resolvePreset(preset);
     if (!resolved) throw new Error(`unresolvable preset in TOOL_PRESETS: ${preset}`);
-    // Mirrors createToolFilter with no include/exclude configured.
-    const onSurface = (name: string): boolean =>
-      resolved === 'all' || resolved.has(name) || UNGATED_META_TOOLS.has(name);
+    // The real filter, so the surface these assertions mirror cannot drift from
+    // the one sessions pay for (including the A1 meta-tool deferral).
+    const onSurface = createToolFilter({ tools: { preset } } as unknown as TraceMcpConfig);
 
     for (const verbosity of ['full', 'minimal'] as const) {
       it(`names no tool outside the "${preset}" preset (verbosity=${verbosity})`, () => {

@@ -2,7 +2,7 @@
 title: "Continue Alternative: trace-mcp vs Continue for AI coding agents"
 description: "Continue is an open-source coding agent for VS Code, JetBrains and terminal. trace-mcp is the persistent code graph any agent queries. Compared."
 category: vs-comparisons
-updated: 2026-12-25
+updated: 2026-12-26
 schema: vs/continue
 ---
 
@@ -25,7 +25,7 @@ Read the maintenance notice first: Continue's README states the repository is no
 | Cross-file call graph | ✓ bidirectional, graph-based | not verified on reading date |
 | Impact analysis | ✓ reverse dependency traversal | not verified on reading date |
 | Framework-aware edges | ✓ {{ site.data.counts.frameworks }} integrations | not verified on reading date |
-| MCP tools advertised (default) | 19 (~4.8K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
+| MCP tools advertised (default) | 11 (~2.1K tok); {{ site.data.counts.tools }} on `full` | not verified on reading date |
 | Refactoring write path | ✓ AST rename, move, extract, codemod | ✓ agent edits via IDE/CLI |
 | Security scanning | ✓ OWASP Top-10 taint, SARIF 2.1.0 | ✗ (not its lane) |
 | Session memory | ✓ code-linked decisions, staleness-checked | configuration-dependent, not verified |
@@ -52,7 +52,7 @@ Verified on September 26, 2026 against the Continue README at `main` ({{ site.da
 
 The maintenance notice cuts both ways and we state it plainly: recommending "run both" against a read-only agent repository is a stranger recommendation than on our other pages. If you already run Continue 2.0.0 and it works, the graph composes with it. If you are choosing an agent today, choose a maintained one — and the graph still composes with that one instead.
 
-And the standing caveat on our side: **our default tool surface costs ~4.8K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
+And the standing caveat on our side: **our default tool surface costs ~2.1K tokens before the agent asks anything**, and our security scanning ceiling (line-based CFG, lexical taint, type-aware pruning — not a dataflow engine) is stated on the [comparisons page](/comparisons.html), not hidden here.
 
 ## FAQ
 
@@ -66,7 +66,7 @@ Its README states the repository is no longer actively maintained and is read-on
 That is the intended composition — any MCP-capable agent calling scoped graph tools. Continue's current MCP client configuration was not verified on the reading date; check its docs.
 
 **Which has the lower session cost?**
-Different budgets. The agent pays per file read; the graph charges ~4.8K tokens up front on the default path and small per-query costs after. Many structural questions in a big repo favour the graph; a couple of edits in a small one do not.
+Different budgets. The agent pays per file read; the graph charges ~2.1K tokens up front on the default path and small per-query costs after. Many structural questions in a big repo favour the graph; a couple of edits in a small one do not.
 
 ## Next steps
 

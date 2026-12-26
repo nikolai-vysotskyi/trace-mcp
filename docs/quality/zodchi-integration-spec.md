@@ -673,7 +673,8 @@ Legend: ● strong / ■ partial / ○ absent / — not applicable here.
    Cursor and other MCP clients; no Windows-first installer or PowerShell requirement; cross-
    platform CLI; guide output redaction tested against hostile filenames.
 7. **Tool-surface discipline.** Zodchi has no tool surface to speak of; trace-mcp already pays
-   ~4.8K tokens at session start for the minimal preset (19 tools) and ~38K for full 183.
+   ~2.1K tokens at session start for the minimal preset (11 tools) and ~18.4K for full 183
+   (both at the shipped minimal verbosity; `description_verbosity: "full"` roughly doubles the full surface).
    Add at most one or two verification tools, put the common path in CLI, and keep heavy
    execution behind explicit config; update `docs/_data/counts.yml` and claim tests if the
    count changes.
@@ -1324,7 +1325,7 @@ and counters; OS keychain/CLI login only, never secrets in logs.
 9. **Tool surface and docs integrity.** Prefer CLI commands over new MCP tools; if adding one,
    update `docs/_data/counts.yml`, `docs/tools-index.md`, `docs/tools-reference.md`, README
    claims, and skill docs; run `tests/docs/*claims*` and `tool-surface` tests. Keep the
-   session-start schema cost in mind (minimal preset ~4.8K tokens including instructions).
+   session-start schema cost in mind (minimal preset ~2.1K tokens including instructions).
 10. **Measurement honesty.** Use `src/savings-report.ts` measured-only principles for role
     usage: no dollars without dated basis, no partial sums, nulls for unknown usage, no
     subscription-savings claim. Publish benchmark losses and pin fixtures/build SHAs in Q-13.
@@ -1396,4 +1397,4 @@ trace-mcp `3.48.1` (`944b0019`):
 | Report price basis | `standard-api-2026-12-14`; long context >272,000 tokens: input/cache ×2, output ×1.5 |
 | trace-mcp PR benchmark | 60 PRs, 6 repos, 13,595 → 1,732 tokens/PR (−86.9%), $0.0408 → $0.0052 |
 | trace-mcp response benchmark | 67.4% (18,329 calls; 25 tools; 4 cost more, 2 overhead; 66.5% incl. overhead) |
-| trace-mcp surface | 183 tools, 10 resources, 81 languages, 91 framework integrations; minimal 19 tools ≈4.8K tokens |
+| trace-mcp surface | 183 tools, 10 resources, 81 languages, 91 framework integrations; minimal 11 tools ≈2.1K tokens |
