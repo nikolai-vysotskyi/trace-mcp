@@ -9,6 +9,7 @@ import { getTaskContext } from '../../navigation/task-context.js';
 import { getTaskPack, formatPackForModel } from '../../navigation/task-pack.js';
 import { sanitizeString, sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
+import { capComprehensionPack } from '../../_common/result-caps.js';
 
 /**
  * Registers `get_task_context` — the all-in-one dev-task context assembler
@@ -100,7 +101,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         },
         { vectorStore, embeddingService },
       );
-      const output: Record<string, unknown> =
+      let output: Record<string, unknown> =
         typeof result === 'object' && result !== null
           ? { ...(result as unknown as Record<string, unknown>) }
           : { data: result };
@@ -141,6 +142,11 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
             : {}),
         };
       }
+      // Comprehension (non-edit) packs have a hard ~15k-char envelope; edit
+      // intents keep their token-budgeted shape for verify_patch work.
+      output = capComprehensionPack(output, {
+        intent: typeof output.intent === 'string' ? output.intent : undefined,
+      });
       if (output_format === 'markdown') {
         // Render the assembled sections (not an empty header): markdown is the
         // format agents request for the benchmark prompt, so dropping the pack

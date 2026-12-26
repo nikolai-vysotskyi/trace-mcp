@@ -35,6 +35,7 @@ import { CHANGE_IMPACT_METHODOLOGY } from '../../shared/confidence.js';
 import { buildEmptyResultNote } from '../../shared/empty-note.js';
 import { compactOutlineSymbols, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
 import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
+import { capOutlinePayload, capSymbolPayload } from '../../_common/result-caps.js';
 import {
   baseSignals,
   lookupErrorSignals,
@@ -91,6 +92,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
         .max(10000)
         .optional()
         .describe('Truncate source to this many lines (omit for full source)'),
+      full: z.boolean().optional().describe('Return the full source without the 4k response cap'),
       verify_against_git: z
         .boolean()
         .optional()
@@ -98,7 +100,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
           'Compare the indexed source against the current git HEAD slice; mismatches set `git_mismatch: true` in the response (index may be stale). Read-only. Silently skipped when git is unavailable or the file is untracked.',
         ),
     },
-    async ({ symbol_id, fqn, max_lines, verify_against_git }) => {
+    async ({ symbol_id, fqn, max_lines, full, verify_against_git }) => {
       let result = getSymbol(store, projectRoot, {
         symbolId: symbol_id,
         fqn,
@@ -138,6 +140,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                       symbol_id: symbol_id ? relayedId : undefined,
                       fqn: fqn ? relayedId : undefined,
                       max_lines,
+                      full,
                       verify_against_git,
                     });
                     if (relayed && !relayed.isError) {
@@ -175,6 +178,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                       symbol_id: symbol_id ? relayedId : undefined,
                       fqn: fqn ? relayedId : undefined,
                       max_lines,
+                      full,
                       verify_against_git,
                     });
                     if (relayed && !relayed.isError) {
@@ -206,6 +210,7 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
                         symbol_id: symbol_id ? subInput : undefined,
                         fqn: fqn ? subInput : undefined,
                         max_lines,
+                        full,
                         verify_against_git,
                       });
                       if (relayed && !relayed.isError) {
@@ -310,31 +315,46 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       // Phase 4a: attribute this read to a recent ranked retrieval event when possible.
       ctx.rankingLedger?.recordAcceptance(projectRoot, symbol.symbol_id);
       const freshness = computeFileFreshness(projectRoot, file);
-      const successSignals = baseSignals(readStoreCoverage(store), {
-        matchCount: 1,
-        truncated: !!truncated,
-        stale: freshness !== 'fresh',
+      const buildSymbolPayload = (capped: boolean): Record<string, unknown> => {
+        const successSignals = baseSignals(readStoreCoverage(store), {
+          matchCount: 1,
+          truncated: !!truncated || capped,
+          stale: freshness !== 'fresh',
+        });
+        return {
+          symbol_id: symbol.symbol_id,
+          name: symbol.name,
+          kind: symbol.kind,
+          fqn: symbol.fqn,
+          signature: symbol.signature,
+          summary: symbol.summary,
+          file: file.path,
+          line_start: symbol.line_start,
+          line_end: symbol.line_end,
+          source,
+          ...(truncated ? { truncated: true } : {}),
+          ...(git_mismatch ? { git_mismatch: true } : {}),
+          _freshness: freshness,
+          _meta: mergeVerdictMeta(undefined, successSignals),
+        };
+      };
+      const symbolPayload = capSymbolPayload(buildSymbolPayload(false), {
+        full,
+        rebuildMeta: () =>
+          mergeVerdictMeta(
+            undefined,
+            baseSignals(readStoreCoverage(store), {
+              matchCount: 1,
+              truncated: true,
+              stale: freshness !== 'fresh',
+            }),
+          ),
       });
       return {
         content: [
           {
             type: 'text',
-            text: j({
-              symbol_id: symbol.symbol_id,
-              name: symbol.name,
-              kind: symbol.kind,
-              fqn: symbol.fqn,
-              signature: symbol.signature,
-              summary: symbol.summary,
-              file: file.path,
-              line_start: symbol.line_start,
-              line_end: symbol.line_end,
-              source,
-              ...(truncated ? { truncated: true } : {}),
-              ...(git_mismatch ? { git_mismatch: true } : {}),
-              _freshness: freshness,
-              _meta: mergeVerdictMeta(undefined, successSignals),
-            }),
+            text: j(symbolPayload),
           },
         ],
       };
@@ -367,8 +387,17 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
       ),
     },
     async ({ path: filePath, detail_level, nested, min_loc_for_nesting, output_format }) => {
-      const encode = (payload: unknown): string =>
-        encodeToolResponse(payload, output_format, () => jh('get_outline', payload));
+      // Cap every outline response (including zero-index fallbacks) unless the
+      // caller explicitly asked for the full shape.
+      const encode = (payload: unknown): string => {
+        const shaped =
+          payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+            ? capOutlinePayload(payload as Record<string, unknown>, {
+                full: detail_level === 'full',
+              })
+            : payload;
+        return encodeToolResponse(shaped, output_format, () => jh('get_outline', shaped));
+      };
       const withVerdict = <T extends Record<string, unknown>>(
         payload: T,
         signals: Parameters<typeof mergeVerdictMeta>[1],
@@ -725,7 +754,21 @@ export function registerLookupTools(server: McpServer, ctx: ServerContext): void
         },
         outlineSignals,
       );
-      return { content: [{ type: 'text', text: encode(outlineWithFreshness) }] };
+      const cappedOutline = capOutlinePayload(outlineWithFreshness, {
+        full: detail_level === 'full',
+        rebuildMeta: (kept) =>
+          mergeVerdictMeta(
+            undefined,
+            baseSignals(readStoreCoverage(store), {
+              matchCount: kept,
+              truncated: true,
+              stale: fileRow ? freshness !== 'fresh' : null,
+              unsupportedLanguage,
+            }),
+            { minimal: isMinimal(detail_level) },
+          ),
+      });
+      return { content: [{ type: 'text', text: encode(cappedOutline) }] };
     },
   );
 

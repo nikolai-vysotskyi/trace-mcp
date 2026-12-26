@@ -268,7 +268,7 @@ export class SessionJournal {
     if (SessionJournal.DEDUP_TOOLS.has(tool) && prev.compact_result) {
       return {
         action: 'dedup',
-        message: `Deduplicated: ${summary} was already returned this session (saved ~${prev.result_tokens ?? 0} tokens). Showing compact reference.`,
+        message: `Deduplicated: ${summary} unchanged since last call, see earlier result (saved ~${prev.result_tokens ?? 0} tokens). Showing compact reference.`,
         compact_result: prev.compact_result,
         saved_tokens: prev.result_tokens ?? 0,
       };

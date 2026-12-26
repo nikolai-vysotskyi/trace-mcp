@@ -371,7 +371,7 @@ async function handleDuplicate(
       _dedup: {
         message: dupInfo.message,
         saved_tokens: dupInfo.saved_tokens,
-        hint: 'Full result was already returned earlier this session. This is a compact reference with metadata only (no source bodies).',
+        hint: 'Unchanged since last call, see earlier result for the full payload. This is a compact reference with metadata only (no source bodies).',
       },
     };
     ctx.stripMetaFields(dedupResponse);

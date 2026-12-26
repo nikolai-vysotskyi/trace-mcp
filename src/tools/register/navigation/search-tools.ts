@@ -30,6 +30,7 @@ import {
   type SearchItemFull,
 } from '../../_common/detail-level.js';
 import { OutputFormatSchema, encodeToolResponse } from '../../_common/output-format.js';
+import { SEARCH_DEFAULT_LIMIT } from '../../_common/result-caps.js';
 import {
   baseSignals,
   coverageFromStats,
@@ -119,7 +120,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
         .describe(
           'Enable Signal Fusion — WRR ranking across lexical, structural, similarity, and identity channels. Weights come from `tune_weights`.',
         ),
-      limit: z.number().int().min(1).max(500).optional().describe('Max results (default 20)'),
+      limit: z.number().int().min(1).max(500).optional().describe('Max results (default 5)'),
       offset: z.number().int().min(0).max(50000).optional().describe('Offset for pagination'),
       mode: z
         .enum(RETRIEVAL_MODES)
@@ -171,7 +172,11 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
       // Named-retriever path: bypasses the mode-based shaping dispatcher below
       // entirely, delegating straight to the shared `runNamedSearchMode` helper.
       if (retriever) {
-        const result = await runNamedSearchMode(ctx, { query, mode: retriever, limit });
+        const result = await runNamedSearchMode(ctx, {
+          query,
+          mode: retriever,
+          limit: limit ?? SEARCH_DEFAULT_LIMIT,
+        });
         if (!result.ok) {
           return {
             content: [
@@ -218,7 +223,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
       if (stats.totalFiles === 0) {
         const fbResult = fallbackSearch(projectRoot, query, {
           filePattern: file_pattern,
-          maxResults: limit ?? 20,
+          maxResults: limit ?? SEARCH_DEFAULT_LIMIT,
         });
         const fallbackSignals = baseSignals(coverageFromStats(store, stats), {
           matchCount: fbResult.matches.length,
@@ -279,7 +284,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
           extends: ext,
           decorator,
         },
-        limit: effectiveLimit ?? 20,
+        limit: effectiveLimit ?? SEARCH_DEFAULT_LIMIT,
         offset: offset ?? 0,
         fuzzy,
         fuzzyThreshold: fuzzy_threshold,
@@ -399,7 +404,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
           query,
           filePattern: file_pattern,
           language,
-          maxResults: Math.min(limit ?? 20, 10),
+          maxResults: Math.min(limit ?? SEARCH_DEFAULT_LIMIT, 10),
           contextLines: 1,
         });
         if (textResult.isOk() && textResult.value.matches.length > 0) {
@@ -429,7 +434,7 @@ export function registerSearchTools(server: McpServer, ctx: ServerContext): void
             const subResult = manager.subprojectSearch(
               query,
               { kind, language, filePattern: file_pattern },
-              limit ?? 20,
+              limit ?? SEARCH_DEFAULT_LIMIT,
               projectRoot,
             );
             if (subResult.items.length > 0) {
