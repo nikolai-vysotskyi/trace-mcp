@@ -459,10 +459,17 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
       expect(decision.reason ?? '').toContain('no other tool calls');
     };
 
-    unified(decide('Read', { file_path: codeFile('packed.ts') }));
+    // Bash, globs and non-code reads never pass; two lookups on code do.
+    const code = codeFile('packed.ts');
     unified(decide('Bash', { command: 'npm test' }));
-    unified(decide('mcp__trace__search', { query: 'demo' }));
+    unified(decide('Glob', { pattern: '**/*' }));
+    unified(decide('Grep', { pattern: 'KEY', path: projectDir }));
+    unified(decide('Read', { file_path: path.join(projectDir, '.env') }));
     unified(decide('mcp__trace__get_task_context', { task: 'x', mode: 'pack' }));
+
+    expect(decide('Read', { file_path: code }).allowed).toBe(true);
+    expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    unified(decide('Read', { file_path: code }));
 
     // verify_patch stays open in both cases (question or edit).
     expect(
@@ -504,16 +511,15 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(readState('.edit-intent')).toBe('0');
     expect(readState('.pack-budget')).toBe('8000');
 
-    for (const text of [
-      'fix the crash',
-      'add tests for X',
-      'update the config',
-      'исправь баг в парсере',
-    ]) {
+    for (const text of ['fix the crash', 'update the config', 'исправь баг в парсере']) {
       prompt(text);
       expect(readState('.edit-intent'), text).toBe('1');
       expect(readState('.pack-budget'), text).toBe('4000');
     }
+
+    prompt('add tests for X');
+    expect(readState('.edit-intent')).toBe('1');
+    expect(readState('.pack-budget')).toBe('8000');
 
     for (const text of ['what does add() do', 'add a note, do not change code']) {
       prompt(text);

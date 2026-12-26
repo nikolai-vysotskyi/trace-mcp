@@ -110,7 +110,9 @@ fi
 printf '%s\n' "$UPS_EDIT_INTENT" > "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
 
 UPS_PACK_BUDGET=8000
-if [[ "$UPS_EDIT_INTENT" == "1" ]]; then
+# A long or test/feature prompt spans several files: 4000 tokens starves it.
+if [[ "$UPS_EDIT_INTENT" == "1" ]] && (( ${#PROMPT} <= 200 )) \
+   && ! printf '%s' "$PROMPT" | grep -qiE '(тест|test|feature|специф)'; then
   UPS_PACK_BUDGET=4000
 fi
 printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true
