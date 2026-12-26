@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ServerContext } from '../../server/types.js';
 import { verifyPatch } from '../verification/verify-patch.js';
+import { compactVerifyPatchResponse } from '../_common/result-caps.js';
 
 export function registerVerificationTools(server: McpServer, ctx: ServerContext): void {
   const { config, projectRoot, j } = ctx;
@@ -37,7 +38,10 @@ export function registerVerificationTools(server: McpServer, ctx: ServerContext)
         { packId: pack_id, patch, applyOnPass: apply_on_pass },
         { projectRoot, config },
       );
-      return { content: [{ type: 'text', text: j(result) }] };
+      // Failure responses carry only the failing anchor/diagnostic; passing
+      // checks and changed-file lists are dropped at the MCP boundary.
+      const shaped = compactVerifyPatchResponse(result as unknown as Record<string, unknown>);
+      return { content: [{ type: 'text', text: j(shaped) }] };
     },
   );
 }

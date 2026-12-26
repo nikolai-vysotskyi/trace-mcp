@@ -9,6 +9,7 @@ import { getTaskContext } from '../../navigation/task-context.js';
 import { getTaskPack, formatPackForModel } from '../../navigation/task-pack.js';
 import { sanitizeString, sanitizeValue } from '../../../utils/mcp-sanitize.js';
 import { compactContextItems, DetailLevelSchema, isMinimal } from '../../_common/detail-level.js';
+import { COMPREHENSION_PACK_CAP_CHARS, capComprehensionPack } from '../../_common/result-caps.js';
 
 /**
  * Registers `get_task_context` — the all-in-one dev-task context assembler
@@ -100,7 +101,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         },
         { vectorStore, embeddingService },
       );
-      const output: Record<string, unknown> =
+      let output: Record<string, unknown> =
         typeof result === 'object' && result !== null
           ? { ...(result as unknown as Record<string, unknown>) }
           : { data: result };
@@ -141,6 +142,11 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
             : {}),
         };
       }
+      // Comprehension (non-edit) packs have a hard ~15k-char envelope; edit
+      // intents keep their token-budgeted shape for verify_patch work.
+      output = capComprehensionPack(output, {
+        intent: typeof output.intent === 'string' ? output.intent : undefined,
+      });
       if (output_format === 'markdown') {
         // Render the assembled sections (not an empty header): markdown is the
         // format agents request for the benchmark prompt, so dropping the pack
@@ -161,23 +167,42 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
           source: i.source ?? i.content ?? null,
         });
         const sections = (output.sections as Record<string, SrcItem[]> | undefined) ?? {};
-        const md = renderSectionsMarkdown({
-          title: `Task context: ${task}`,
-          subtitle:
-            typeof output.intent === 'string'
-              ? `_Detected task type: ${output.intent}_`
-              : undefined,
-          groups: [
-            { title: 'Primary Symbols', items: (sections.primary ?? []).map(toMd) },
-            { title: 'Dependencies', items: (sections.dependencies ?? []).map(toMd) },
-            { title: 'Callers', items: (sections.callers ?? []).map(toMd) },
-            { title: 'Tests', items: (sections.tests ?? []).map(toMd) },
-            { title: 'Types', items: (sections.types ?? []).map(toMd) },
-          ],
-        });
+        const capTrimmed =
+          output.truncated === true &&
+          (output._truncated as { kind?: unknown } | undefined)?.kind === 'comprehension_pack';
+        const omitted = Number(
+          (output._truncated as { omitted?: unknown } | undefined)?.omitted ?? 0,
+        );
+        const capFooter = capTrimmed
+          ? `\n\n> Context capped at ~${COMPREHENSION_PACK_CAP_CHARS} chars: ${
+              omitted > 0 ? `${omitted} lowest-priority item(s) omitted. ` : ''
+            }Call with \`output_format: "json"\` to inspect \`_truncated\`/\`_hint\`, or narrow the task / use \`focus: "minimal"\`.\n`
+          : '';
+        const md =
+          renderSectionsMarkdown({
+            title: `Task context: ${task}`,
+            subtitle:
+              typeof output.intent === 'string'
+                ? `_Detected task type: ${output.intent}_`
+                : undefined,
+            groups: [
+              { title: 'Primary Symbols', items: (sections.primary ?? []).map(toMd) },
+              { title: 'Dependencies', items: (sections.dependencies ?? []).map(toMd) },
+              { title: 'Callers', items: (sections.callers ?? []).map(toMd) },
+              { title: 'Tests', items: (sections.tests ?? []).map(toMd) },
+              { title: 'Types', items: (sections.types ?? []).map(toMd) },
+            ],
+          }) + capFooter;
         const mdOutput = {
           content: md,
           format: 'markdown' as const,
+          ...(capTrimmed
+            ? {
+                truncated: true,
+                ...(output._truncated ? { _truncated: output._truncated } : {}),
+                ...(typeof output._hint === 'string' ? { _hint: output._hint } : {}),
+              }
+            : {}),
           ...(output._budget_adaptive ? { _budget_adaptive: output._budget_adaptive } : {}),
         };
         return { content: [{ type: 'text', text: jh('get_task_context', mdOutput) }] };

@@ -18,6 +18,7 @@ the Wave 5 token-economy changes on the TypeScript fallback MCP surface.
 | Brief projections | `src/tools/_common/detail-level.ts` | New identifier-preserving `toBrief*` helpers; existing `compact*` minimal shapes unchanged. |
 | Schema discovery | `src/server/tool-surface.ts` | `load_tools` names and buckets are sorted; `$schema` is stripped from inline schemas. Hints and deferred-tool discovery order unchanged. |
 | Compact knobs | `src/server/compact-params.ts` | Budget/limit/detail knobs stay declared under `compact_schemas`, so Zod does not strip them at runtime. |
+| Default result caps | `src/tools/_common/result-caps.ts` | `get_outline` 2,500 chars (`detail_level:"full"` opt-out), `get_symbol` 4,000-char source (`full:true` opt-out), `search`/`search_text` default limit 5, comprehension `get_task_context` 15,000 chars, `verify_patch` failures trimmed to failing checks/diagnostic; capped responses carry `truncated`, `_truncated`, `_hint`. |
 
 ## Token estimator accuracy
 
