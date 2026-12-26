@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Store } from '../../src/db/store.js';
+import { isTestFilePath } from '../../src/indexer/edge-resolvers/tests.js';
 import { getTestsFor } from '../../src/tools/framework/tests.js';
 import { createTestStore, createTmpFixture, removeTmpDir } from '../test-utils.js';
 
@@ -446,6 +447,152 @@ describe('get_tests_for', () => {
       expect(value.tests).toHaveLength(1);
       expect(value.tests[0].confidence).toBe('text_match');
       expect(value.tests[0].test_file).toBe('tests/store.test.ts');
+    });
+  });
+
+  describe('PHP test files and route-based coverage', () => {
+    let projectRoot: string | undefined;
+
+    afterEach(() => {
+      if (projectRoot) removeTmpDir(projectRoot);
+      projectRoot = undefined;
+    });
+
+    it('isTestFilePath recognises PHPUnit/Pest files (was JS/Python-only)', () => {
+      expect(isTestFilePath('tests/Feature/LeadContactGateTest.php')).toBe(true);
+      expect(isTestFilePath('LeadContactGateTest.php')).toBe(true);
+      expect(isTestFilePath('tests/Unit/LeadTest.php')).toBe(true);
+      expect(isTestFilePath('app/Http/Controllers/LeadController.php')).toBe(false);
+      // Existing languages keep matching.
+      expect(isTestFilePath('src/foo.test.ts')).toBe(true);
+      expect(isTestFilePath('tests/test_foo.py')).toBe(true);
+      expect(isTestFilePath('pkg/server_test.go')).toBe(true);
+      expect(isTestFilePath('src/app.ts')).toBe(false);
+    });
+
+    it('finds a Laravel feature test by the route URI its controller handles', () => {
+      const controller = 'app/Http/Controllers/Leads/LeadController.php';
+      const testFile = 'tests/Feature/LeadContactGateTest.php';
+      projectRoot = createTmpFixture({
+        [controller]:
+          '<?php\nnamespace App\\Http\\Controllers\\Leads;\nclass LeadController { public function index() {} }\n',
+        [testFile]: [
+          '<?php',
+          'class LeadContactGateTest extends TestCase {',
+          '  public function test_gate() {',
+          "    $this->get('/api/my/leads')->assertOk();",
+          '  }',
+          '}',
+        ].join('\n'),
+      });
+      store = createTestStore();
+      const ctrlFileId = store.insertFile(controller, 'php', 'h-ctrl', 100);
+      store.insertSymbol(ctrlFileId, {
+        symbolId: 'ctrl-index',
+        name: 'index',
+        kind: 'method',
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        byteStart: 0,
+        byteEnd: 50,
+      });
+      store.insertFile(testFile, 'php', 'h-test', 100);
+      store.insertRoute(
+        {
+          method: 'GET',
+          uri: '/my/leads/',
+          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        },
+        ctrlFileId,
+      );
+
+      const result = getTestsFor(store, {
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        projectRoot,
+      });
+      expect(result.isOk()).toBe(true);
+      const { tests } = result._unsafeUnwrap();
+      expect(tests).toHaveLength(1);
+      expect(tests[0].test_file).toBe(testFile);
+      expect(tests[0].edge_type).toBe('route_match');
+      expect(tests[0].confidence).toBe('import_and_call');
+      expect(tests[0].line).toBe(4);
+
+      // File-level mode resolves the controller's routes the same way.
+      const byFile = getTestsFor(store, { filePath: controller, projectRoot });
+      expect(byFile.isOk()).toBe(true);
+      expect(byFile._unsafeUnwrap().tests.map((t) => t.test_file)).toContain(testFile);
+    });
+
+    it('matches parameterised route URIs against concrete URLs in tests', () => {
+      const controller = 'app/Http/Controllers/Leads/LeadController.php';
+      const testFile = 'tests/Feature/LeadShowTest.php';
+      projectRoot = createTmpFixture({
+        [controller]: '<?php\nclass LeadController { public function show() {} }\n',
+        [testFile]:
+          "<?php\nclass LeadShowTest extends TestCase {\n  public function test_show() { $this->get('/api/leads/42'); }\n}\n",
+      });
+      store = createTestStore();
+      const ctrlFileId = store.insertFile(controller, 'php', 'h-ctrl', 100);
+      store.insertSymbol(ctrlFileId, {
+        symbolId: 'ctrl-show',
+        name: 'show',
+        kind: 'method',
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+        byteStart: 0,
+        byteEnd: 50,
+      });
+      store.insertFile(testFile, 'php', 'h-test', 100);
+      store.insertRoute(
+        {
+          method: 'GET',
+          uri: '/leads/{lead}',
+          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+        },
+        ctrlFileId,
+      );
+
+      const result = getTestsFor(store, {
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+        projectRoot,
+      });
+      expect(result.isOk()).toBe(true);
+      expect(result._unsafeUnwrap().tests.map((t) => t.test_file)).toEqual([testFile]);
+    });
+
+    it('does not attribute a test that never calls the route', () => {
+      const controller = 'app/Http/Controllers/Leads/LeadController.php';
+      const testFile = 'tests/Feature/UnrelatedGateTest.php';
+      projectRoot = createTmpFixture({
+        [controller]: '<?php\nclass LeadController { public function index() {} }\n',
+        [testFile]:
+          "<?php\nclass UnrelatedGateTest extends TestCase {\n  public function test_other() { $this->get('/api/orders'); }\n}\n",
+      });
+      store = createTestStore();
+      const ctrlFileId = store.insertFile(controller, 'php', 'h-ctrl', 100);
+      store.insertSymbol(ctrlFileId, {
+        symbolId: 'ctrl-index',
+        name: 'index',
+        kind: 'method',
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        byteStart: 0,
+        byteEnd: 50,
+      });
+      store.insertFile(testFile, 'php', 'h-test', 100);
+      store.insertRoute(
+        {
+          method: 'GET',
+          uri: '/my/leads/',
+          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        },
+        ctrlFileId,
+      );
+
+      const result = getTestsFor(store, {
+        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        projectRoot,
+      });
+      expect(result.isOk()).toBe(true);
+      expect(result._unsafeUnwrap().tests).toHaveLength(0);
     });
   });
 });

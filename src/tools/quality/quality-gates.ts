@@ -102,7 +102,11 @@ export const DEFAULT_QUALITY_GATES: NonNullable<QualityGatesConfig['rules']> = {
 };
 
 const NO_GATES_WARNING =
-  'No quality gates configured. Add `quality_gates.rules` to .trace-mcp.{json,yaml} or pass inline `config.rules` to define gates. See docs/quality-gates.md.';
+  'No quality gates configured. Either re-run with {use_default_gates: true} for the built-in defaults ' +
+  '(max_cyclomatic_complexity=30, max_circular_import_chains=0, max_coupling_instability=0.9), ' +
+  'or add the `quality_gates` table to .trace-mcp.json — e.g. ' +
+  '{"quality_gates":{"rules":{"max_cyclomatic_complexity":{"threshold":30,"severity":"error"}}}} ' +
+  '— or pass inline `config.rules`. See docs/quality-gates.md.';
 
 // ---------------------------------------------------------------------------
 // Grade comparison

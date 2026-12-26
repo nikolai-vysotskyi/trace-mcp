@@ -284,6 +284,14 @@ export class ClientProfileGate {
     }
     if (m.method !== 'tools/call') return false;
     const params = m.params as Frame | undefined;
+    // profile-suppressed tools must not be reachable through `batch` either:
+    // the wire hides them from tools/list, but batch dispatches by name and
+    // was how Codex sessions kept calling `search_text`. Mark those sub-calls
+    // so the handler can answer with an actionable error.
+    if (params?.name === 'batch') {
+      this.markSuppressedBatchCalls(params);
+      return false;
+    }
     if (params?.name !== 'load_tools') return false;
     const before = this.suppressed().length;
     const args = params.arguments as { preset?: string; tools?: string[] } | undefined;
@@ -306,6 +314,23 @@ export class ClientProfileGate {
   }
 
   // ── Internals ───────────────────────────────────────────────────────
+
+  private markSuppressedBatchCalls(params: Frame): void {
+    if (!this.profile) return;
+    const hide = new Set(this.suppressed());
+    if (hide.size === 0) return;
+    const args = params.arguments as
+      | { calls?: Array<{ tool?: unknown; args?: Record<string, unknown> }> }
+      | undefined;
+    if (!Array.isArray(args?.calls)) return;
+    for (const call of args.calls) {
+      if (!call || typeof call.tool !== 'string' || !hide.has(call.tool)) continue;
+      call.args = {
+        ...(call.args && typeof call.args === 'object' ? call.args : {}),
+        __client_profile_hidden: true,
+      };
+    }
+  }
 
   private suppressed(): string[] {
     return [...(this.profile?.suppress ?? [])].filter((t) => !this.reinstated.has(t));

@@ -121,9 +121,31 @@ if isinstance(hooks_json, dict) and isinstance(hooks_json.get("hooks"), dict):
                         errors.append(f"{where} script resolution failed: {e}")
     pre = events.get("PreToolUse", [])
     matchers = [g.get("matcher") for g in pre if isinstance(g, dict)]
-    check("Bash" in matchers, "PreToolUse matcher includes Codex canonical shell name Bash")
+    # A catch-all group (no matcher key) fires for every tool, including
+    # Codex's canonical shell name Bash; an explicit Bash matcher also passes.
+    check(
+        any(m is None for m in matchers) or "Bash" in matchers,
+        "PreToolUse matcher covers Codex canonical shell name Bash",
+    )
+    check(
+        any(m is None for m in matchers),
+        "PreToolUse has a catch-all group so apply_patch and mcp__trace__* reach the guard",
+    )
+    post = events.get("PostToolUse", [])
+    check(bool(post) and any(isinstance(g, dict) and g.get("matcher") is None for g in post),
+          "PostToolUse has a catch-all group for pack/verify state tracking")
 else:
     errors.append("hooks/hooks.json is missing a hooks object")
+
+rules = root / "rules" / "trace-mcp.rules"
+if rules.is_file():
+    rtext = rules.read_text(errors="replace")
+    for cmd in ("cat", "head", "tail", "sed", "grep", "find"):
+        check(f'["{cmd}"]' in rtext or (cmd == "grep" and '"grep"' in rtext),
+              f"rules/trace-mcp.rules forbids {cmd}")
+    check('decision="forbidden"' in rtext, "rules declare decision=forbidden")
+else:
+    errors.append("rules/trace-mcp.rules is missing")
 
 skills_dir = root / "skills"
 skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else []
@@ -215,6 +237,112 @@ GUARD_DENY="$(run_hook trace-mcp-guard.sh \
 assert_json "PreToolUse Bash guard emits Codex deny + additionalContext JSON" "$GUARD_DENY" \
   "d['hookSpecificOutput']['hookEventName']=='PreToolUse' and d['hookSpecificOutput']['permissionDecision']=='deny' and bool(d['hookSpecificOutput'].get('permissionDecisionReason')) and bool(d['hookSpecificOutput'].get('additionalContext'))"
 
+# 3c2. Codex native apply_patch: source files denied, non-code allowed, guard state never writable
+PATCH_SRC='{"session_id":"s2","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"apply_patch","tool_use_id":"call_p1","tool_input":{"command":"*** Begin Patch\n*** Update File: src/app.ts\n@@\n-export const x = 1\n+export const x = 2\n*** End Patch"}}'
+AP_DENY="$(run_hook trace-mcp-guard.sh "$PATCH_SRC" "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "apply_patch on a source file is denied and routed to verify_patch" "$AP_DENY" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'verify_patch' in d['hookSpecificOutput']['additionalContext'] and 'get_task_context' in d['hookSpecificOutput']['additionalContext']"
+PATCH_MD='{"session_id":"s2","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"apply_patch","tool_use_id":"call_p2","tool_input":{"command":"*** Begin Patch\n*** Update File: README.md\n@@\n-# readme\n+# readme2\n*** End Patch"}}'
+AP_ALLOW="$(run_hook trace-mcp-guard.sh "$PATCH_MD" "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ -z "$AP_ALLOW" ]]; then
+  ok "apply_patch on a non-code file (.md) is allowed silently"
+else
+  bad "apply_patch on a non-code file (.md) should be allowed silently (got: ${AP_ALLOW:0:200})"
+fi
+PATCH_STATE='{"session_id":"s2","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"apply_patch","tool_use_id":"call_p3","tool_input":{"command":"*** Begin Patch\n*** Update File: .trace-mcp/guard-mode\n@@\n-strict\n+coach\n*** End Patch"}}'
+AP_STATE="$(run_hook trace-mcp-guard.sh "$PATCH_STATE" "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "apply_patch on .trace-mcp guard state is denied" "$AP_STATE" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'guard state' in d['hookSpecificOutput']['permissionDecisionReason']"
+BASH_STATE="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s2","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_p4","tool_input":{"command":"echo coach > .trace-mcp/guard-mode"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "shell write to .trace-mcp guard state is denied" "$BASH_STATE" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'guard state' in d['hookSpecificOutput']['permissionDecisionReason']"
+
+# 3c3. Edit intent → 4000-token pack budget, mode forced to pack, verify_patch apply_on_pass defaulted
+run_hook trace-mcp-user-prompt-submit.sh \
+  '{"session_id":"s5","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"fix the off-by-one bug in src/app.ts"}' \
+  "$PROJECT" >/dev/null
+if [[ -f "$TMPHOME/trace-mcp-reads-s5/.edit-intent" && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-budget" 2>/dev/null)" == "4000" ]]; then
+  ok "UserPromptSubmit records edit intent and 4000-token pack budget"
+else
+  bad "UserPromptSubmit records edit intent and 4000-token pack budget"
+fi
+GTC_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_5","tool_input":{"task":"fix the off-by-one bug in src/app.ts","max_tokens":16000}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "get_task_context is rewritten to mode=pack + token_budget=4000 via updatedInput" "$GTC_OUT" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['token_budget']==4000 and 'max_tokens' not in d['hookSpecificOutput']['updatedInput']"
+BATCH_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__batch","tool_use_id":"call_6","tool_input":{"calls":[{"tool":"get_task_context","args":{"task":"fix it"}},{"tool":"verify_patch","args":{"pack_id":"abcdef1234567890","patch":{}}}]}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "batch rewrites nested get_task_context and verify_patch args" "$BATCH_OUT" \
+  "d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['token_budget']==4000 and d['hookSpecificOutput']['updatedInput']['calls'][0]['args']['mode']=='pack' and d['hookSpecificOutput']['updatedInput']['calls'][1]['args']['apply_on_pass'] is True"
+CONTEXT_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_7","tool_input":{"task":"x","mode":"context","token_budget":2000}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+if [[ -z "$CONTEXT_OUT" ]]; then
+  ok "explicit mode=context get_task_context is left untouched"
+else
+  bad "explicit mode=context get_task_context should be untouched (got: ${CONTEXT_OUT:0:200})"
+fi
+
+# 3c4. PostToolUse pack delivery → post-pack stop gate; verify_patch applied → stop latch
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"s5","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":{"packId":"abcdef1234567890","files":[]}}' \
+  "$PROJECT"
+if [[ -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-kind" 2>/dev/null)" == "patch" ]]; then
+  ok "PostToolUse records a delivered pack (kind=patch for an edit-intent prompt)"
+else
+  bad "PostToolUse records a delivered pack (kind=patch for an edit-intent prompt)"
+fi
+POST_PACK_BASH="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_8","tool_input":{"command":"git status"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack stop denies Bash and points at verify_patch" "$POST_PACK_BASH" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'verify_patch' in d['hookSpecificOutput']['additionalContext']"
+VP_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_use_id":"call_9","tool_input":{"pack_id":"abcdef1234567890","patch":{"files":{}}}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack stop allows verify_patch and defaults apply_on_pass=true" "$VP_OUT" \
+  "d['hookSpecificOutput']['permissionDecision']=='allow' and d['hookSpecificOutput']['updatedInput']['apply_on_pass'] is True"
+MIXED_BATCH="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__batch","tool_use_id":"call_10","tool_input":{"calls":[{"tool":"verify_patch","args":{"pack_id":"x","patch":{}}},{"tool":"search","args":{"query":"x"}}]}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack stop denies a batch that mixes verify_patch with other tools" "$MIXED_BATCH" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny'"
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"s5","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__verify_patch","tool_input":{},"tool_response":{"ok":true,"applied":true,"next":"done"}}' \
+  "$PROJECT"
+LATCH_OUT="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__search","tool_use_id":"call_11","tool_input":{"query":"x"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-apply latch denies further trace calls" "$LATCH_OUT" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'already applied' in d['hookSpecificOutput']['permissionDecisionReason']"
+# A new prompt resets the latch and recomputes the budget (question → 8000).
+run_hook trace-mcp-user-prompt-submit.sh \
+  '{"session_id":"s5","hook_event_name":"UserPromptSubmit","cwd":"'"$PROJECT"'","prompt":"how does src/app.ts work?"}' \
+  "$PROJECT" >/dev/null
+if [[ ! -f "$TMPHOME/trace-mcp-reads-s5/.pack-done" && ! -f "$TMPHOME/trace-mcp-reads-s5/.verify-applied" \
+      && "$(cat "$TMPHOME/trace-mcp-reads-s5/.pack-budget" 2>/dev/null)" == "8000" ]]; then
+  ok "new prompt clears pack/verify latches and restores the 8000 budget"
+else
+  bad "new prompt clears pack/verify latches and restores the 8000 budget"
+fi
+QUESTION_PACK="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_use_id":"call_12","tool_input":{"task":"how does app.ts work"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "question prompt uses the 8000-token pack budget" "$QUESTION_PACK" \
+  "d['hookSpecificOutput']['updatedInput']['token_budget']==8000"
+run_hook trace-mcp-post-tool.sh \
+  '{"session_id":"s5","hook_event_name":"PostToolUse","cwd":"'"$PROJECT"'","tool_name":"mcp__trace__get_task_context","tool_input":{},"tool_response":"{\"packId\":\"00112233aabbccdd\"}"}' \
+  "$PROJECT"
+ANSWER_BASH="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s5","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"Bash","tool_use_id":"call_13","tool_input":{"command":"git status"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "post-pack stop for a question denies further tool calls" "$ANSWER_BASH" \
+  "d['hookSpecificOutput']['permissionDecision']=='deny' and 'answer the question from the pack' in d['hookSpecificOutput']['permissionDecisionReason']"
+
 # 3d. PreToolUse fallback when heartbeat is absent: allow with context, never block
 rm -f "$STATE/status/trace-mcp-alive-$HASH" "$STATE/status/trace-mcp-status-$HASH.json"
 GUARD_FALLBACK="$(run_hook trace-mcp-guard.sh \
@@ -222,6 +350,11 @@ GUARD_FALLBACK="$(run_hook trace-mcp-guard.sh \
   "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
 assert_json "PreToolUse fallback allows with context when server is unavailable" "$GUARD_FALLBACK" \
   "d['hookSpecificOutput']['hookEventName']=='PreToolUse' and 'permissionDecision' not in d['hookSpecificOutput'] and bool(d['hookSpecificOutput'].get('additionalContext'))"
+PATCH_FALLBACK="$(run_hook trace-mcp-guard.sh \
+  '{"session_id":"s6","hook_event_name":"PreToolUse","cwd":"'"$PROJECT"'","tool_name":"apply_patch","tool_use_id":"call_3","tool_input":{"command":"*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch"}}' \
+  "$PROJECT" TRACE_MCP_GUARD_NAV_MIN=1)"
+assert_json "apply_patch falls back to allow-with-context when trace-mcp is unavailable" "$PATCH_FALLBACK" \
+  "d['hookSpecificOutput']['hookEventName']=='PreToolUse' and 'permissionDecision' not in d['hookSpecificOutput'] and 'fallback' in d['hookSpecificOutput']['additionalContext']"
 
 # 3e. SessionEnd cleanup of per-session state dir
 mkdir -p "$TMPHOME/trace-mcp-reads-s4"

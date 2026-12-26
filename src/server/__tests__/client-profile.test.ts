@@ -204,6 +204,53 @@ describe('resolved tool surface, per profile', () => {
   });
 });
 
+describe('batch filtering for profile-suppressed tools', () => {
+  it('marks suppressed sub-calls in a batch so the handler can reject them', () => {
+    process.env.TRACE_MCP_CLIENT_PROFILE = 'codex';
+    const gate = new ClientProfileGate(cfg());
+    gate.observeFromClient({ method: 'initialize', params: {} });
+    const call = {
+      method: 'tools/call',
+      params: {
+        name: 'batch',
+        arguments: {
+          calls: [
+            { tool: 'search_text', args: { query: 'needle' } },
+            { tool: 'search', args: { query: 'needle' } },
+          ],
+        },
+      },
+    };
+    expect(gate.observeFromClient(call)).toBe(false);
+    const calls = (call.params.arguments as { calls: Array<{ args: Record<string, unknown> }> })
+      .calls;
+    expect(calls[0].args.__client_profile_hidden).toBe(true);
+    expect(calls[0].args.query).toBe('needle');
+    expect(calls[1].args.__client_profile_hidden).toBeUndefined();
+  });
+
+  it('does not mark a suppressed tool the session reinstated through load_tools', () => {
+    process.env.TRACE_MCP_CLIENT_PROFILE = 'codex';
+    const gate = new ClientProfileGate(cfg());
+    gate.observeFromClient({ method: 'initialize', params: {} });
+    gate.observeFromClient({
+      method: 'tools/call',
+      params: { name: 'load_tools', arguments: { tools: ['search_text'] } },
+    });
+    const call = {
+      method: 'tools/call',
+      params: {
+        name: 'batch',
+        arguments: { calls: [{ tool: 'search_text', args: { query: 'x' } }] },
+      },
+    };
+    gate.observeFromClient(call);
+    const calls = (call.params.arguments as { calls: Array<{ args: Record<string, unknown> }> })
+      .calls;
+    expect(calls[0].args.__client_profile_hidden).toBeUndefined();
+  });
+});
+
 describe('overrides', () => {
   it('pins the profile from config for a host we guessed wrong about', () => {
     expect(resolveClientProfile('some-unknown-cli', cfg({ client_profile: 'codex' }))?.name).toBe(

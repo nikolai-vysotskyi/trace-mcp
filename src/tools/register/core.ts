@@ -15,7 +15,7 @@ import { IndexingPipeline } from '../../indexer/pipeline.js';
 import { buildProjectContext } from '../../indexer/project-context.js';
 import { shouldSkipRecentReindex } from '../../indexer/recent-reindex-cache.js';
 import { logger } from '../../logger.js';
-import type { ServerContext } from '../../server/types.js';
+import type { ServerContext, ToolResponse } from '../../server/types.js';
 import { LockError, withLock } from '../../utils/pid-lock.js';
 import { isHotChurnPath } from '../../utils/hot-churn.js';
 import { verifyDecision } from '../../memory/decision-verification.js';
@@ -25,6 +25,46 @@ import { takeUnreportedDuplicates } from '../analysis/duplication-memo.js';
 import { getMinimalContext } from '../project/minimal-context.js';
 import { getIndexHealth, getProjectMap } from '../project/project.js';
 import { summarizeWorktreeDelta } from '../../worktree-delta.js';
+
+/** Argument shape accepted by `register_edit` (documented schema + legacy aliases). */
+export interface RegisterEditArgs {
+  file_path?: string;
+  file?: string;
+  path?: string;
+  filePath?: string;
+  files?: string[];
+  edits?: Array<{ file?: string; path?: string; file_path?: string; filePath?: string } | string>;
+}
+
+/**
+ * Collect edited file paths from the shapes callers actually send.
+ *
+ * Legacy argument shapes seen in the wild (and in the Codex benchmark):
+ * `{file, path}`, `{file_path}`, `{files: [...]}` and `{edits: [{file|path}]}`.
+ * `batch` bypasses the tool's zod schema, so normalization happens here and the
+ * registered schema only documents the accepted shapes for direct callers.
+ */
+export function collectRegisterEditPaths(args: RegisterEditArgs): string[] {
+  const out: string[] = [];
+  const push = (p: unknown) => {
+    if (typeof p === 'string' && p.trim()) out.push(p.trim());
+  };
+  push(args.file_path);
+  push(args.file);
+  push(args.path);
+  push(args.filePath);
+  for (const f of args.files ?? []) push(f);
+  for (const e of args.edits ?? []) {
+    if (typeof e === 'string') push(e);
+    else if (e && typeof e === 'object') {
+      push(e.file);
+      push(e.path);
+      push(e.file_path);
+      push(e.filePath);
+    }
+  }
+  return [...new Set(out)];
+}
 
 export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
   const {
@@ -462,216 +502,72 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
     },
   );
 
-  server.tool(
-    'register_edit',
-    'Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Call after Edit/Write to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent.',
-    {
-      file_path: z.string().min(1).max(512).describe('Relative path to the edited file'),
-    },
-    async ({ file_path: filePath }) => {
-      const startedAt = performance.now();
-      const blocked = guardPath(filePath);
-      if (blocked) return blocked;
+  async function reindexEditFile(filePath: string): Promise<ToolResponse> {
+    const startedAt = performance.now();
+    const blocked = guardPath(filePath);
+    if (blocked) return blocked;
 
-      // Phase 1.3 dedup: skip when the PostToolUse hook (or another caller)
-      // already reindexed this file in the last 500 ms. Journaling still runs
-      // so observability is preserved.
-      // Key must match the HTTP handler's normalization (POSIX-relative)
-      // so the two paths collide on the same file regardless of input form.
-      const absForDedup = path.isAbsolute(filePath)
-        ? filePath
-        : path.resolve(projectRoot, filePath);
-      const relForDedup = path.relative(projectRoot, absForDedup);
-      const dedupKey = path.sep === '\\' ? relForDedup.split('\\').join('/') : relForDedup;
-      if (shouldSkipRecentReindex(projectRoot, dedupKey)) {
-        journal.record('register_edit', { file_path: filePath, skipped_recent: true }, 1);
-        const elapsedMs = Math.round(performance.now() - startedAt);
-        logger.info(
-          {
-            event: 'reindex-file',
-            project: projectRoot,
-            path: dedupKey,
-            pathSource: 'mcp',
-            skippedRecent: true,
-            skippedHash: false,
-            indexed: 0,
-            elapsedMs,
-          },
-          'reindex-file telemetry',
-        );
-        getReindexStats().record({
+    // Phase 1.3 dedup: skip when the PostToolUse hook (or another caller)
+    // already reindexed this file in the last 500 ms. Journaling still runs
+    // so observability is preserved.
+    // Key must match the HTTP handler's normalization (POSIX-relative)
+    // so the two paths collide on the same file regardless of input form.
+    const absForDedup = path.isAbsolute(filePath) ? filePath : path.resolve(projectRoot, filePath);
+    const relForDedup = path.relative(projectRoot, absForDedup);
+    const dedupKey = path.sep === '\\' ? relForDedup.split('\\').join('/') : relForDedup;
+    if (shouldSkipRecentReindex(projectRoot, dedupKey)) {
+      journal.record('register_edit', { file_path: filePath, skipped_recent: true }, 1);
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      logger.info(
+        {
+          event: 'reindex-file',
+          project: projectRoot,
+          path: dedupKey,
           pathSource: 'mcp',
           skippedRecent: true,
           skippedHash: false,
           indexed: 0,
           elapsedMs,
-        });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: j({
-                status: 'skipped_recent',
-                file: filePath,
-                skipped_recent: true,
-              }),
-            },
-          ],
-        };
-      }
-
-      // Pass `progress` so this run updates the same ProgressState that
-      // `get_index_health` reports. Without it, `progress.indexing` kept
-      // showing whatever the last watcher batch did — "completed 276/276"
-      // right after a 2069-file forced reindex (TRA-231).
-      //
-      // TRA-2021: hot-churn runtime state (`gateway.heartbeat`,
-      // `cron/ticker_*`, `cron/.tick.lock`, plus the TRA-2031 atomic tmp
-      // siblings) is rewritten every ~30 s with
-      // an unchanged content hash — running it through the reindex lock
-      // only ever yields `skippedHash=true, indexed=0` after queueing.
-      // Answer before `withLock` so explicit edits of these files never
-      // contend the lock either (the extractor/pipeline filters below stay
-      // as the safety net for anything that still arrives).
-      if (isHotChurnPath(dedupKey)) {
-        journal.record('register_edit', { file_path: filePath, skipped_churn: true }, 1);
-        const elapsedMs = Math.round(performance.now() - startedAt);
-        logger.info(
-          {
-            event: 'reindex-file',
-            project: projectRoot,
-            path: dedupKey,
-            pathSource: 'mcp',
-            skippedRecent: false,
-            skippedHash: false,
-            skippedChurn: true,
-            indexed: 0,
-            elapsedMs,
-          },
-          'reindex-file telemetry',
-        );
-        getReindexStats().record({
-          pathSource: 'mcp',
-          skippedRecent: false,
-          skippedHash: false,
-          skippedChurn: true,
-          indexed: 0,
-          elapsedMs,
-        });
-        return {
-          content: [
-            {
-              type: 'text',
-              text: j({
-                status: 'skipped_churn',
-                file: filePath,
-                skipped_churn: true,
-              }),
-            },
-          ],
-        };
-      }
-      //
-      // TRA-1553: same teardown race as the `reindex` tool above — the daemon
-      // never awaits this handler, so starting a pipeline run while the
-      // project is stopping ends in "The database connection is not open".
-      // This is the hottest of the three entry points (every agent calls it
-      // after every edit), so it is the most likely to collide with a respawn.
-      if (isProjectStopping(projectRoot)) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: j({
-                status: 'busy',
-                error: 'project_stopping',
-                message: 'daemon is stopping this project; retry after reconnect',
-              }),
-            },
-          ],
-          isError: true,
-        };
-      }
-      const pipeline = new IndexingPipeline(
-        store,
-        registry,
-        config,
-        projectRoot,
-        progress ?? undefined,
+        },
+        'reindex-file telemetry',
       );
-      let result: Awaited<ReturnType<typeof pipeline.indexFiles>>;
-      // TRA-1125: this path reindexes in-process on the daemon's own MCP
-      // server, so it has to show up in `projects_indexing` too — otherwise
-      // the vitals line still calls a busy daemon idle.
-      const endReindex = beginReindex(projectRoot);
-      try {
-        // Share the reindex lock so a single-file edit cannot race with a
-        // running full-project reindex. The two paths mutate the same SQLite
-        // database (and vector store), and concurrent writers were called out
-        // as a corruption risk in the original PID-guard rollout.
-        result = await withLock(
-          { lockDir: LOCKS_DIR, name: `${projectHash(projectRoot)}-reindex`, op: 'register_edit' },
-          () => pipeline.indexFiles([filePath]),
-        );
-      } catch (e) {
-        const elapsedMs = Math.round(performance.now() - startedAt);
-        // Phase 5+7 audit fix: telemetry must cover all exits — without this
-        // a failure becomes invisible to /api/stats and `daemon stats`.
-        logger.warn(
+      getReindexStats().record({
+        pathSource: 'mcp',
+        skippedRecent: true,
+        skippedHash: false,
+        indexed: 0,
+        elapsedMs,
+      });
+      return {
+        content: [
           {
-            event: 'reindex-file',
-            project: projectRoot,
-            path: dedupKey,
-            pathSource: 'mcp',
-            skippedRecent: false,
-            skippedHash: false,
-            indexed: 0,
-            elapsedMs,
-            err: e,
+            type: 'text',
+            text: j({
+              status: 'skipped_recent',
+              file: filePath,
+              skipped_recent: true,
+            }),
           },
-          'reindex-file telemetry (error)',
-        );
-        getReindexStats().record({
-          pathSource: 'mcp',
-          skippedRecent: false,
-          skippedHash: false,
-          indexed: 0,
-          elapsedMs,
-          error: true,
-        });
-        if (e instanceof LockError) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: j({
-                  status: 'busy',
-                  error: 'reindex_in_progress',
-                  message: e.message,
-                  holder: e.holder,
-                }),
-              },
-            ],
-            isError: true,
-          };
-        }
-        throw e;
-      } finally {
-        endReindex();
-      }
+        ],
+      };
+    }
 
-      // Record in journal so session knows this file was edited
-      journal.record('register_edit', { file_path: filePath }, 1);
-
-      const indexed = result.indexed ?? 0;
-      const skipped = result.skipped ?? 0;
-      const skippedHash = indexed === 0 && skipped > 0;
-      // TRA-935: split the reindex work from the time spent waiting for the
-      // reindex lock. Reported as one number, a fast edit queued behind a full
-      // project pass looked like a pathologically slow reindex.
-      const totalMs = Math.round(performance.now() - startedAt);
-      const elapsedMs = result.durationMs ?? totalMs;
-      const queuedMs = Math.max(0, totalMs - elapsedMs);
+    // Pass `progress` so this run updates the same ProgressState that
+    // `get_index_health` reports. Without it, `progress.indexing` kept
+    // showing whatever the last watcher batch did — "completed 276/276"
+    // right after a 2069-file forced reindex (TRA-231).
+    //
+    // TRA-2021: hot-churn runtime state (`gateway.heartbeat`,
+    // `cron/ticker_*`, `cron/.tick.lock`, plus the TRA-2031 atomic tmp
+    // siblings) is rewritten every ~30 s with
+    // an unchanged content hash — running it through the reindex lock
+    // only ever yields `skippedHash=true, indexed=0` after queueing.
+    // Answer before `withLock` so explicit edits of these files never
+    // contend the lock either (the extractor/pipeline filters below stay
+    // as the safety net for anything that still arrives).
+    if (isHotChurnPath(dedupKey)) {
+      journal.record('register_edit', { file_path: filePath, skipped_churn: true }, 1);
+      const elapsedMs = Math.round(performance.now() - startedAt);
       logger.info(
         {
           event: 'reindex-file',
@@ -679,93 +575,288 @@ export function registerCoreTools(server: McpServer, ctx: ServerContext): void {
           path: dedupKey,
           pathSource: 'mcp',
           skippedRecent: false,
-          // Hash gate: indexFiles reports a skipped row when the content hash
-          // matched a previous run — extract + edge resolution were bypassed.
-          skippedHash,
-          indexed,
+          skippedHash: false,
+          skippedChurn: true,
+          indexed: 0,
           elapsedMs,
-          queuedMs,
         },
         'reindex-file telemetry',
       );
       getReindexStats().record({
         pathSource: 'mcp',
         skippedRecent: false,
-        skippedHash,
-        indexed,
+        skippedHash: false,
+        skippedChurn: true,
+        indexed: 0,
         elapsedMs,
-        queuedMs,
       });
-
-      // Best-effort duplication check — never fails register_edit
-      let dupWarnings: {
-        message: string;
-        score: number;
-        duplicate_symbol_id: string;
-        duplicate_file: string;
-      }[] = [];
-      try {
-        // TRA-1098: the same similarities were re-reported on every edit to
-        // the file — 84-87% of this response, on the fourth busiest tool in
-        // the product. Report each one once per file per process; the memo
-        // explains why this is not done by diffing the store.
-        //
-        // `maxResults` caps the list before the memo sees it, so it is raised
-        // and cut back to 5 after — otherwise warnings the agent has already
-        // read would crowd out one it has not.
-        const dup = checkFileForDuplicates(store, store.db, filePath, {
-          threshold: 0.7,
-          maxResults: 25,
-        });
-        dupWarnings = takeUnreportedDuplicates(projectRoot, filePath, dup.warnings)
-          .slice(0, 5)
-          .map((w) => ({
-            message: `"${w.source_name}" is similar to "${w.duplicate_name}" in ${w.duplicate_file}:${w.duplicate_line ?? '?'}`,
-            score: w.score,
-            duplicate_symbol_id: w.duplicate_symbol_id,
-            duplicate_file: w.duplicate_file,
-          }));
-      } catch {
-        /* non-fatal */
-      }
-
-      // Task 3 — opportunistic decision staleness re-check. After the edited
-      // file is reindexed, re-verify any decisions linked to it so the agent
-      // learns immediately when a decision's anchored symbol was renamed/
-      // deleted or its source changed since capture. Best-effort: never fails
-      // register_edit, and only runs when a decision store is wired.
-      const staleDecisions: Array<{
-        id: number;
-        title: string;
-        verification: string;
-      }> = [];
-      try {
-        const ds = ctx.decisionStore;
-        if (ds) {
-          const relPath = relativizeUnderRoot(filePath, projectRoot) ?? dedupKey;
-          const linked = ds.getDecisionsForFile(relPath);
-          for (const d of linked) {
-            if (!d.symbol_id) continue;
-            const v = verifyDecision(d, store, projectRoot);
-            if (v.stale) {
-              staleDecisions.push({ id: d.id, title: d.title, verification: v.verification });
-            }
-          }
-        }
-      } catch {
-        /* non-fatal — verification is advisory only */
-      }
-
       return {
         content: [
           {
             type: 'text',
             text: j({
-              status: 'reindexed',
+              status: 'skipped_churn',
               file: filePath,
-              ...result,
-              ...(dupWarnings.length > 0 ? { _duplication_warnings: dupWarnings } : {}),
-              ...(staleDecisions.length > 0 ? { _stale_decisions: staleDecisions } : {}),
+              skipped_churn: true,
+            }),
+          },
+        ],
+      };
+    }
+    //
+    // TRA-1553: same teardown race as the `reindex` tool above — the daemon
+    // never awaits this handler, so starting a pipeline run while the
+    // project is stopping ends in "The database connection is not open".
+    // This is the hottest of the three entry points (every agent calls it
+    // after every edit), so it is the most likely to collide with a respawn.
+    if (isProjectStopping(projectRoot)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: j({
+              status: 'busy',
+              error: 'project_stopping',
+              message: 'daemon is stopping this project; retry after reconnect',
+            }),
+          },
+        ],
+        isError: true,
+      };
+    }
+    const pipeline = new IndexingPipeline(
+      store,
+      registry,
+      config,
+      projectRoot,
+      progress ?? undefined,
+    );
+    let result: Awaited<ReturnType<typeof pipeline.indexFiles>>;
+    // TRA-1125: this path reindexes in-process on the daemon's own MCP
+    // server, so it has to show up in `projects_indexing` too — otherwise
+    // the vitals line still calls a busy daemon idle.
+    const endReindex = beginReindex(projectRoot);
+    try {
+      // Share the reindex lock so a single-file edit cannot race with a
+      // running full-project reindex. The two paths mutate the same SQLite
+      // database (and vector store), and concurrent writers were called out
+      // as a corruption risk in the original PID-guard rollout.
+      result = await withLock(
+        { lockDir: LOCKS_DIR, name: `${projectHash(projectRoot)}-reindex`, op: 'register_edit' },
+        () => pipeline.indexFiles([filePath]),
+      );
+    } catch (e) {
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      // Phase 5+7 audit fix: telemetry must cover all exits — without this
+      // a failure becomes invisible to /api/stats and `daemon stats`.
+      logger.warn(
+        {
+          event: 'reindex-file',
+          project: projectRoot,
+          path: dedupKey,
+          pathSource: 'mcp',
+          skippedRecent: false,
+          skippedHash: false,
+          indexed: 0,
+          elapsedMs,
+          err: e,
+        },
+        'reindex-file telemetry (error)',
+      );
+      getReindexStats().record({
+        pathSource: 'mcp',
+        skippedRecent: false,
+        skippedHash: false,
+        indexed: 0,
+        elapsedMs,
+        error: true,
+      });
+      if (e instanceof LockError) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: j({
+                status: 'busy',
+                error: 'reindex_in_progress',
+                message: e.message,
+                holder: e.holder,
+              }),
+            },
+          ],
+          isError: true,
+        };
+      }
+      throw e;
+    } finally {
+      endReindex();
+    }
+
+    // Record in journal so session knows this file was edited
+    journal.record('register_edit', { file_path: filePath }, 1);
+
+    const indexed = result.indexed ?? 0;
+    const skipped = result.skipped ?? 0;
+    const skippedHash = indexed === 0 && skipped > 0;
+    // TRA-935: split the reindex work from the time spent waiting for the
+    // reindex lock. Reported as one number, a fast edit queued behind a full
+    // project pass looked like a pathologically slow reindex.
+    const totalMs = Math.round(performance.now() - startedAt);
+    const elapsedMs = result.durationMs ?? totalMs;
+    const queuedMs = Math.max(0, totalMs - elapsedMs);
+    logger.info(
+      {
+        event: 'reindex-file',
+        project: projectRoot,
+        path: dedupKey,
+        pathSource: 'mcp',
+        skippedRecent: false,
+        // Hash gate: indexFiles reports a skipped row when the content hash
+        // matched a previous run — extract + edge resolution were bypassed.
+        skippedHash,
+        indexed,
+        elapsedMs,
+        queuedMs,
+      },
+      'reindex-file telemetry',
+    );
+    getReindexStats().record({
+      pathSource: 'mcp',
+      skippedRecent: false,
+      skippedHash,
+      indexed,
+      elapsedMs,
+      queuedMs,
+    });
+
+    // Best-effort duplication check — never fails register_edit
+    let dupWarnings: {
+      message: string;
+      score: number;
+      duplicate_symbol_id: string;
+      duplicate_file: string;
+    }[] = [];
+    try {
+      // TRA-1098: the same similarities were re-reported on every edit to
+      // the file — 84-87% of this response, on the fourth busiest tool in
+      // the product. Report each one once per file per process; the memo
+      // explains why this is not done by diffing the store.
+      //
+      // `maxResults` caps the list before the memo sees it, so it is raised
+      // and cut back to 5 after — otherwise warnings the agent has already
+      // read would crowd out one it has not.
+      const dup = checkFileForDuplicates(store, store.db, filePath, {
+        threshold: 0.7,
+        maxResults: 25,
+      });
+      dupWarnings = takeUnreportedDuplicates(projectRoot, filePath, dup.warnings)
+        .slice(0, 5)
+        .map((w) => ({
+          message: `"${w.source_name}" is similar to "${w.duplicate_name}" in ${w.duplicate_file}:${w.duplicate_line ?? '?'}`,
+          score: w.score,
+          duplicate_symbol_id: w.duplicate_symbol_id,
+          duplicate_file: w.duplicate_file,
+        }));
+    } catch {
+      /* non-fatal */
+    }
+
+    // Task 3 — opportunistic decision staleness re-check. After the edited
+    // file is reindexed, re-verify any decisions linked to it so the agent
+    // learns immediately when a decision's anchored symbol was renamed/
+    // deleted or its source changed since capture. Best-effort: never fails
+    // register_edit, and only runs when a decision store is wired.
+    const staleDecisions: Array<{
+      id: number;
+      title: string;
+      verification: string;
+    }> = [];
+    try {
+      const ds = ctx.decisionStore;
+      if (ds) {
+        const relPath = relativizeUnderRoot(filePath, projectRoot) ?? dedupKey;
+        const linked = ds.getDecisionsForFile(relPath);
+        for (const d of linked) {
+          if (!d.symbol_id) continue;
+          const v = verifyDecision(d, store, projectRoot);
+          if (v.stale) {
+            staleDecisions.push({ id: d.id, title: d.title, verification: v.verification });
+          }
+        }
+      }
+    } catch {
+      /* non-fatal — verification is advisory only */
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: j({
+            status: 'reindexed',
+            file: filePath,
+            ...result,
+            ...(dupWarnings.length > 0 ? { _duplication_warnings: dupWarnings } : {}),
+            ...(staleDecisions.length > 0 ? { _stale_decisions: staleDecisions } : {}),
+          }),
+        },
+      ],
+    };
+  }
+
+  server.tool(
+    'register_edit',
+    'Notify trace-mcp that a file was edited: reindexes that file and invalidates search caches. Accepts `file_path` (or `file` / `files`; batch also accepts path/filePath/edits). Call after Edit/Write/apply_patch to keep the index fresh — much lighter than reindex. `_duplication_warnings` flags possible duplicate logic, reported once per file (check_duplication re-asks). Mutates the index; idempotent.',
+    {
+      // Keep the advertised schema lean (total serialized schema budget);
+      // `collectRegisterEditPaths` still accepts path/filePath/edits and
+      // `batch` (which bypasses zod) can pass them.
+      file_path: z.string().min(1).max(512).optional().describe('Relative path to the edited file'),
+      file: z.string().min(1).max(512).optional().describe('Alias for file_path'),
+      files: z.array(z.string().min(1).max(512)).optional().describe('Several edited files'),
+    },
+    async (args) => {
+      const filePaths = collectRegisterEditPaths(args as RegisterEditArgs);
+      if (filePaths.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: j({
+                error: 'register_edit needs a file path — pass file_path (or files/edits)',
+              }),
+            },
+          ],
+          isError: true,
+        };
+      }
+      if (filePaths.length === 1) {
+        return reindexEditFile(filePaths[0]);
+      }
+      const results: Array<{ file: string; result?: unknown; error?: string }> = [];
+      for (const fp of filePaths) {
+        const res = await reindexEditFile(fp);
+        const text = res?.content?.[0]?.text;
+        let parsed: unknown = text ?? res;
+        if (typeof text === 'string') {
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            /* keep raw text */
+          }
+        }
+        if (res && (res as { isError?: boolean }).isError)
+          results.push({ file: fp, error: String(parsed) });
+        else results.push({ file: fp, result: parsed });
+      }
+      return {
+        content: [
+          {
+            type: 'text',
+            text: j({
+              status: results.some((r) => r.error) ? 'partial' : 'reindexed',
+              files: filePaths,
+              results,
             }),
           },
         ],
