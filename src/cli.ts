@@ -5402,8 +5402,10 @@ program
       const {
         installGuardHook,
         installLifecycleHooks,
+        installPackLatchHook,
         uninstallGuardHook,
         uninstallLifecycleHooks,
+        uninstallPackLatchHook,
       } = await import('./cli/hooks-runtime.js');
       if (opts.lifecycle) {
         if (opts.uninstall) {
@@ -5420,6 +5422,7 @@ program
       }
       if (opts.uninstall) {
         uninstallGuardHook({ global: opts.global });
+        uninstallPackLatchHook({ global: opts.global });
         console.log('trace-mcp hook removed.');
         return;
       }
@@ -5438,6 +5441,9 @@ program
       const result = installGuardHook({ global: opts.global, enforce: tier });
       console.log(`Hook ${result.action}: ${result.target}`);
       if (result.detail) console.log(`  ${result.detail}`);
+      const latchResult = installPackLatchHook({ global: opts.global });
+      console.log(`Hook ${latchResult.action}: ${latchResult.target}`);
+      if (latchResult.detail) console.log(`  ${latchResult.detail}`);
       if (tier !== 'advisory') {
         console.log(`  Enforcement tier: ${tier} (TRACE_MCP_ENFORCE=${tier})`);
       }

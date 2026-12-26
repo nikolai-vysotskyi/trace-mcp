@@ -14,6 +14,7 @@ import type { InitStepResult } from './types.js';
 import {
   GUARD_HOOK_VERSION,
   MIRROR_HOOK_VERSION,
+  PACK_LATCH_HOOK_VERSION,
   PRECOMPACT_HOOK_VERSION,
   REINDEX_HOOK_VERSION,
   SESSION_END_HOOK_VERSION,
@@ -333,6 +334,21 @@ const REINDEX_HOOK: HookDescriptor = {
 };
 
 /**
+ * One-shot pack latch (PostToolUse on trace MCP tools). Written by init /
+ * setup-hooks next to the guard: the guard's post-pack / post-verify blocks
+ * rely on this hook recording .pack-done and .verify-applied. Matches the same
+ * trace tool names as the plugin's hooks.json.
+ */
+const PACK_LATCH_HOOK: HookDescriptor = {
+  scriptName: 'trace-mcp-pack-latch',
+  settingsKey: 'PostToolUse',
+  matcher: 'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+  version: PACK_LATCH_HOOK_VERSION,
+  dryRunLabel: 'Would install pack-latch hook',
+  plainCommand: true,
+};
+
+/**
  * Read/Bash output mirror (TRA-750). Unlike every other hook here it rewrites
  * what the model sees, so it is opt-in: `trace-mcp init --mirror` installs it,
  * a plain init never does.
@@ -517,6 +533,7 @@ function addHookEntry(
   desc: HookDescriptor,
   dest: string,
   hookEnv?: Record<string, string>,
+  preserveExistingEnv = false,
 ): void {
   const hooks = (settings.hooks as Record<string, unknown[]> | undefined) ?? {};
   settings.hooks = hooks;
@@ -542,6 +559,14 @@ function addHookEntry(
   );
   if (existing) {
     // Refresh command, env, and matcher in case the schema changed between versions.
+    // On an automatic refresh (no explicit tier) keep the installed env block:
+    // TRACE_MCP_ENFORCE=strict/off must survive init/upgrade/updater refreshes.
+    if (preserveExistingEnv) {
+      const prevEnv = existing.hooks?.[0]?.env;
+      if (prevEnv && Object.keys(prevEnv).length > 0) {
+        innerHook.env = { ...prevEnv };
+      }
+    }
     existing.hooks = [innerHook];
     if (desc.matcher) existing.matcher = desc.matcher;
     else existing.matcher = undefined;
@@ -577,6 +602,8 @@ function installHook(
     global?: boolean;
     dryRun?: boolean;
     hookEnv?: Record<string, string>;
+    /** Keep the existing hook entry's env block (automatic refresh, no tier). */
+    preserveHookEnv?: boolean;
     /**
      * Host permissions backstop action:
      *   true  — explicit strict install/upgrade: merge owned rules;
@@ -625,7 +652,7 @@ function installHook(
 
     const sPath = settingsPath(client, !!opts.global);
     const settings = readSettings(sPath);
-    addHookEntry(settings, desc, dest, opts.hookEnv);
+    addHookEntry(settings, desc, dest, opts.hookEnv, opts.preserveHookEnv);
     if (desc.permissionsDeny) {
       const record = readPermissionRecord(client);
       const ownedForPath = record[sPath] ?? [];
@@ -714,27 +741,38 @@ export function installGuardHook(opts: {
   /** Enforcement tier written into the hook's env block. Default: 'advisory'. */
   enforce?: GuardEnforceTier;
 }): InitStepResult {
+  const explicitTier = opts.enforce !== undefined;
   const tier = opts.enforce ?? 'advisory';
-  const hookEnv: Record<string, string> =
-    tier === 'advisory'
+  const hookEnv: Record<string, string> | undefined = explicitTier
+    ? tier === 'advisory'
       ? {} // advisory is the default — no env needed (omitting keeps settings.json clean)
-      : { TRACE_MCP_ENFORCE: tier };
-  // The host permissions backstop is opt-in strict ONLY: static denies cannot
-  // honour GUARD_MODE=coach/off or TRACE_MCP_ENFORCE=advisory/off, so an
-  // automatic refresh (init/update/updater, enforce undefined) must neither
-  // add denies nor withdraw a user's existing strict backstop. Only an
-  // explicit tier changes the host layer: strict merges, advisory/off (an
-  // explicit non-strict choice, e.g. `setup-hooks --enforce advisory`)
-  // withdraws rules we added.
+      : { TRACE_MCP_ENFORCE: tier }
+    : undefined;
+  // The host permissions backstop AND the hook env are changed only by an
+  // explicit tier. Automatic refresh paths (init/update/updater pass no
+  // enforce) preserve both the installed TRACE_MCP_ENFORCE env and the owned
+  // permissions.deny rules; otherwise an --off install would silently fall
+  // back to GUARD_MODE=strict on the next refresh, and --strict would drop to
+  // advisory while its host denies stayed active.
   return installHook(GUARD_HOOK, {
     ...opts,
     hookEnv,
-    installPermissions: opts.enforce === undefined ? undefined : tier === 'strict',
+    preserveHookEnv: !explicitTier,
+    installPermissions: explicitTier ? tier === 'strict' : undefined,
   });
 }
 
 export function uninstallGuardHook(opts: { global?: boolean }): InitStepResult {
   return uninstallHook(GUARD_HOOK, opts);
+}
+
+/** PostToolUse pack/verify_patch latch recorder (paired with the guard). */
+export function installPackLatchHook(opts: { global?: boolean; dryRun?: boolean }): InitStepResult {
+  return installHook(PACK_LATCH_HOOK, opts);
+}
+
+export function uninstallPackLatchHook(opts: { global?: boolean }): InitStepResult {
+  return uninstallHook(PACK_LATCH_HOOK, opts);
 }
 
 /**

@@ -43,6 +43,8 @@ const mockOs = vi.mocked(os);
 // We need to dynamically import after mocking
 let installGuardHook: typeof import('../../src/init/hooks.js').installGuardHook;
 let uninstallGuardHook: typeof import('../../src/init/hooks.js').uninstallGuardHook;
+let installPackLatchHook: typeof import('../../src/init/hooks.js').installPackLatchHook;
+let uninstallPackLatchHook: typeof import('../../src/init/hooks.js').uninstallPackLatchHook;
 let installReindexHook: typeof import('../../src/init/hooks.js').installReindexHook;
 let isHookOutdated: typeof import('../../src/init/hooks.js').isHookOutdated;
 let installLifecycleHooks: typeof import('../../src/init/hooks.js').installLifecycleHooks;
@@ -69,6 +71,8 @@ beforeEach(async () => {
   const mod = await import('../../src/init/hooks.js');
   installGuardHook = mod.installGuardHook;
   uninstallGuardHook = mod.uninstallGuardHook;
+  installPackLatchHook = mod.installPackLatchHook;
+  uninstallPackLatchHook = mod.uninstallPackLatchHook;
   installReindexHook = mod.installReindexHook;
   isHookOutdated = mod.isHookOutdated;
   installLifecycleHooks = mod.installLifecycleHooks;
@@ -297,6 +301,54 @@ describe('installGuardHook', () => {
     expect(unlinked).toBe(false);
   });
 
+  it('preserves the installed hook env on automatic refresh; explicit tier replaces it', () => {
+    const makeSettings = (env: Record<string, string>) =>
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: 'Read|Bash',
+              hooks: [{ type: 'command', command: 'trace-mcp-guard /path', env }],
+            },
+          ],
+        },
+      });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('trace-mcp-guard') && !s.includes('.claude'))
+        return true;
+      if (s.includes('settings.json')) return true;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(makeSettings({ TRACE_MCP_ENFORCE: 'off' }));
+
+    // Automatic refresh (enforce undefined) keeps the installed tier.
+    installGuardHook({ global: true });
+    let writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    let settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toEqual({ TRACE_MCP_ENFORCE: 'off' });
+
+    // Explicit advisory clears the env block.
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockReturnValue(JSON.stringify(settings));
+    installGuardHook({ global: true, enforce: 'advisory' });
+    writeCall = mockFs.writeFileSync.mock.calls.find((c) => String(c[0]).includes('settings.json'));
+    settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toBeUndefined();
+
+    // Explicit strict writes TRACE_MCP_ENFORCE=strict.
+    mockFs.writeFileSync.mockClear();
+    mockFs.readFileSync.mockReturnValue(JSON.stringify(settings));
+    installGuardHook({ global: true, enforce: 'strict' });
+    writeCall = mockFs.writeFileSync.mock.calls.find((c) => String(c[0]).includes('settings.json'));
+    settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PreToolUse[0].hooks[0].env).toEqual({
+      TRACE_MCP_ENFORCE: 'strict',
+    });
+  });
+
   it('reports updated when hook already exists at dest', () => {
     mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
       // Normalize path separators so `s.includes('hooks/...')` matchers work
@@ -424,6 +476,71 @@ describe('installGuardHook', () => {
       String(c[0]).includes('settings'),
     );
     expect(settingsWrites.length).toBe(2);
+  });
+});
+
+describe('installPackLatchHook', () => {
+  it('returns skipped on dry run', () => {
+    const result = installPackLatchHook({ dryRun: true });
+    expect(result.action).toBe('skipped');
+    expect(result.detail).toContain('Would install');
+  });
+
+  it('installs the PostToolUse trace-tool latch hook with the trace matcher', () => {
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('hooks') && s.includes('hooks/trace-mcp-pack-latch') && !s.includes('.claude'))
+        return true;
+      return false;
+    });
+
+    const result = installPackLatchHook({ global: true });
+    expect(result.action).toBe('created');
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings.json'),
+    );
+    expect(writeCall).toBeDefined();
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
+      h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
+    );
+    expect(entry).toBeDefined();
+    expect(entry.matcher).toBe('mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*');
+    expect(entry.hooks[0].type).toBe('command');
+  });
+
+  it('uninstalls the PostToolUse latch entry and removes the script', () => {
+    const existingSettings = JSON.stringify({
+      hooks: {
+        PostToolUse: [
+          {
+            matcher: 'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+            hooks: [{ type: 'command', command: 'trace-mcp-pack-latch /path' }],
+          },
+          {
+            matcher: 'Edit|Write|MultiEdit',
+            hooks: [{ type: 'command', command: 'trace-mcp-reindex /path' }],
+          },
+        ],
+      },
+    });
+    mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+      const s = String(p).replace(/\\/g, '/');
+      if (s.includes('settings') || s.includes('trace-mcp-pack-latch')) return true;
+      if (s.includes('.claw')) return false;
+      return false;
+    });
+    mockFs.readFileSync.mockReturnValue(existingSettings);
+
+    uninstallPackLatchHook({ global: true });
+
+    const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+      String(c[0]).includes('settings'),
+    );
+    const settings = JSON.parse(String(writeCall![1]).trim());
+    expect(settings.hooks.PostToolUse).toHaveLength(1);
+    expect(settings.hooks.PostToolUse[0].hooks[0].command).toContain('trace-mcp-reindex');
   });
 });
 

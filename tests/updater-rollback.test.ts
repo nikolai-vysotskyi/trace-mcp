@@ -22,6 +22,7 @@ vi.mock('../src/init/detector.js', () => ({
 }));
 vi.mock('../src/init/hooks.js', () => ({
   installGuardHook: vi.fn(),
+  installPackLatchHook: vi.fn(),
   installReindexHook: vi.fn(),
   installPrecompactHook: vi.fn(),
   installWorktreeHook: vi.fn(),
