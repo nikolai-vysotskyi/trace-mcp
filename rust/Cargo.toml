@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.48.1"
+version = "4.0.0"
 edition = "2021"
 repository = "https://github.com/nikolai-vysotskyi/trace-mcp"
 
