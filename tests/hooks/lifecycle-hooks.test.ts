@@ -12,7 +12,7 @@
  *   - silent exit (no stdout) when there is nothing to inject
  */
 
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -441,6 +441,18 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         submit(longPrompt, sessionId);
         expect(read('.edit-intent')).toBe('0');
         expect(read('.pack-budget')).toBe('8000');
+      });
+
+      it('delegates an edit request to one-shot only when opted in', () => {
+        const run = (prompt: string, delegate: string) =>
+          execFileSync('bash', ['hooks/trace-mcp-user-prompt-submit.sh'], {
+            input: JSON.stringify({ prompt, session_id: sessionId }),
+            env: { ...process.env, TRACE_MCP_DELEGATE: delegate, TMPDIR: os.tmpdir() },
+            encoding: 'utf8',
+          });
+        expect(run('fix the crash', '1')).toContain('trace-mcp oneshot --via claude');
+        expect(run('fix the crash', '')).not.toContain('oneshot');
+        expect(run('what does add() do', '1')).not.toContain('oneshot');
       });
 
       it('lets an explicit no-change instruction override an edit verb (EN + RU)', () => {

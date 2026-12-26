@@ -120,6 +120,17 @@ printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || 
 # The latch-only registration needs guard signals, but no decision lookup.
 [[ "${0##*/}" == "trace-mcp-pack-reset.sh" ]] && exit 0
 
+# ─── Opt-in delegation to one-shot ───
+# TRACE_MCP_DELEGATE=1: an edit request is handed to `trace-mcp oneshot` in one
+# command instead of being explored and edited by this agent.
+# shortcut: this prompt gets no decision-memory block, and only the POSIX hook
+# delegates; merge both and add the .cmd variant if it becomes the default.
+if [[ "${TRACE_MCP_DELEGATE:-}" == "1" && "$UPS_EDIT_INTENT" == "1" ]]; then
+  jq -n --arg ctx 'trace-mcp delegation is on. If this request is a self-contained code change, do not explore or edit yourself: run exactly one Bash command with a 600000 ms timeout from the project root: trace-mcp oneshot --via claude --json --root . --task "<the request, copied verbatim, plus any fact from this conversation it depends on>" . If it prints "ok": true the change is applied and verified: reply with a short summary of verify.changedFiles and stop. If not, do the task yourself.' \
+    '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$ctx}}' 2>/dev/null
+  exit 0
+fi
+
 # Truncate the prompt to a sane FTS5 query size (the search column accepts up
 # to 500 chars). Strip newlines to keep FTS5 happy — pure bash, no tr/cut forks.
 QUERY="${PROMPT//$'\n'/ }"
