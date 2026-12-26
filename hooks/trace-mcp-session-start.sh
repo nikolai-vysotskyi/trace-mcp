@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# trace-mcp-session-start v0.2.0
+# trace-mcp-session-start v0.3.0
 # trace-mcp SessionStart hook
 #
-# Injects a compact wake-up context (~300 tokens) at session start so the agent
-# starts each conversation oriented toward the project's decisions and memory
-# stats. Mirrors MemPalace's "memoir on wake" pattern, but code-aware.
+# Injects the project's active decisions at session start (at most 5, one line
+# each). When there are none the hook emits NOTHING: the previous block spent
+# ~735 chars per session on a fresh project saying "0 decisions" plus memory
+# counters and a tip, a per-call prefix tax for every session. A startup-watch
+# warning still rides along when the CLI reports growth.
 #
 # Output schema (Claude Code SessionStart):
 #   { "hookSpecificOutput": { "hookEventName": "SessionStart",
@@ -101,38 +103,27 @@ if [[ -z "$WAKE_JSON" ]]; then
   exit 0
 fi
 
-# Build a compact human-readable orientation block from the JSON, capped so a
-# large decision list cannot flood the session-start context.
-MAX_CHARS=2000
+# Build a compact orientation block from the JSON. Empty decision memory emits
+# nothing: the old block spent ~735 chars per session telling every fresh
+# project that it had 0 decisions. When decisions exist, list at most 5 (no
+# memory counters, no tip line). Capped so a huge list cannot flood context.
+MAX_CHARS=1200
 CONTEXT=$(printf '%s' "$WAKE_JSON" | jq -r --argjson max "$MAX_CHARS" '
   def truncate($n): if (. | length) > $n then .[0:($n - 3)] + "..." else . end;
   def safe(s): s // "(unknown)";
-  [
-    "[trace-mcp wake-up]",
-    "Project: " + safe(.project.name) + " (" + safe(.project.root) + ")",
-    "Decisions: " + ((.decisions.total_active // 0) | tostring) + " active",
-    (
-      if ((.decisions.recent // []) | length) > 0 then
-        "Recent decisions:"
-      elif (.memory.sessions_mined // 0) > 0 then
-        "No recent decisions yet — " + ((.memory.sessions_mined // 0) | tostring)
-          + " sessions already mined found none. Try `trace-mcp memory mine --force --min-confidence <lower>` to re-examine them."
-      else
-        "No recent decisions yet — run `trace-mcp memory mine` to extract from session logs."
-      end
-    ),
-    (
-      (.decisions.recent // [])[:5] | map(
-        "  - #" + (.id | tostring) + " [" + .type + "] " + (.title | truncate(80))
-        + ( if .symbol then " → " + .symbol else if .file then " → " + .file else "" end end )
-      )[]
-    ),
-    "Memory: " + ((.memory.sessions_mined // 0) | tostring) + " sessions mined, "
-      + ((.memory.sessions_indexed // 0) | tostring) + " indexed, "
-      + ((.memory.total_decisions // 0) | tostring) + " total decisions",
-    "Tip: call get_wake_up / query_decisions for richer context.",
-    (if (.startupWatch != null) then .startupWatch.message else empty end)
-  ] | join("\n") | if length > $max then .[0:($max - 3)] + "..." else . end
+  (.decisions.recent // []) as $recent
+  | (if ($recent | length) > 0 then
+      ([
+        "[trace-mcp] " + safe(.project.name) + ": "
+          + ((.decisions.total_active // ($recent | length)) | tostring) + " active decisions",
+        ($recent[:5][] | "  - #" + (.id | tostring) + " [" + (.type // "decision") + "] "
+          + ((.title // "") | truncate(80))
+          + (if .symbol then " → " + .symbol elif .file then " → " + .file else "" end))
+      ] | join("\n"))
+     else "" end) as $decisions
+  | (if (.startupWatch != null) then (.startupWatch.message // "") else "" end) as $watch
+  | ([$decisions, $watch] | map(select(length > 0)) | join("\n"))
+  | if length > $max then .[0:($max - 3)] + "..." else . end
 ' 2>/dev/null) || exit 0
 
 if [[ -z "$CONTEXT" ]]; then

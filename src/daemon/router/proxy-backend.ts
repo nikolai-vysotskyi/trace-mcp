@@ -228,6 +228,7 @@ export class ProxyBackend implements Backend {
   private rejectReinit: ((err: Error) => void) | null = null;
   /** Ids of in-flight `tools/list` requests, whose responses need filtering. */
   private readonly pendingToolsListIds = new Set<string | number>();
+  private readonly pendingPackReplies = new Set<string | number>();
   /**
    * The daemon's last *unfiltered* `tools/list` result — the only place the
    * proxy learns which tools exist beyond this session's preset, and the source
@@ -275,16 +276,17 @@ export class ProxyBackend implements Backend {
       logger.debug({ err: String(err) }, 'ProxyBackend: close error (ignored)');
     }
     this.httpTransport = null;
+    this.pendingPackReplies.clear();
     this.started = false;
     logger.info('ProxyBackend stopped');
   }
 
   async send(msg: JSONRPCMessage): Promise<void> {
     if (!this.httpTransport) throw new Error('ProxyBackend not started');
+    const id = messageId(msg);
     // Cache the handshake so we can replay it if the daemon session dies.
     if (isInitializeRequest(msg)) this.initializeFrame = msg;
     if (this.opts.toolFilter) {
-      const id = messageId(msg);
       const called = toolCallName(msg);
       if (called === 'load_tools' && this.opts.toolSurface && id !== undefined) {
         await this.handleLoadTools(msg, id);
@@ -330,6 +332,9 @@ export class ProxyBackend implements Backend {
       if ((msg as Record<string, unknown>).method === 'tools/list' && id !== undefined) {
         this.pendingToolsListIds.add(id);
       }
+      if (id !== undefined && (called === 'get_task_context' || called === 'batch')) {
+        this.pendingPackReplies.add(id);
+      }
     }
     try {
       // Transient network blips (daemon mid-restart, dropped connection) are
@@ -349,6 +354,7 @@ export class ProxyBackend implements Backend {
       // frame itself (a failing initialize is a real connection problem the
       // watcher should handle by swapping to local mode).
       if (!isSessionLostError(err) || !this.initializeFrame || isInitializeRequest(msg)) {
+        if (id !== undefined) this.pendingPackReplies.delete(id);
         throw err;
       }
       // Reinitialize and retry, bounded. If recovery itself fails with a
@@ -367,9 +373,13 @@ export class ProxyBackend implements Backend {
           return;
         } catch (retryErr) {
           lastErr = retryErr;
-          if (!isSessionLostError(retryErr)) throw retryErr;
+          if (!isSessionLostError(retryErr)) {
+            if (id !== undefined) this.pendingPackReplies.delete(id);
+            throw retryErr;
+          }
         }
       }
+      if (id !== undefined) this.pendingPackReplies.delete(id);
       throw lastErr;
     }
   }
@@ -673,12 +683,45 @@ export class ProxyBackend implements Backend {
         resolvePrime?.();
         return;
       }
-      this.onmessage?.(this.filterToolsListResponse(msg));
+      this.onmessage?.(this.filterPackResponse(this.filterToolsListResponse(msg)));
     };
     transport.onerror = (err) => {
       logger.warn({ err: String(err) }, 'ProxyBackend: HTTP transport error');
       this.onerror?.(err instanceof Error ? err : new Error(String(err)));
     };
+  }
+
+  private filterPackResponse(msg: JSONRPCMessage): JSONRPCMessage {
+    const id = messageId(msg);
+    if (id === undefined || !this.pendingPackReplies.delete(id)) return msg;
+    if (this.opts.toolFilter?.('verify_patch') !== false) return msg;
+    const result = (msg as { result?: { content?: Array<{ type: string; text?: string }> } })
+      .result;
+    if (!Array.isArray(result?.content)) return msg;
+
+    const withoutVerifier = (payload: unknown): boolean => {
+      if (!payload || typeof payload !== 'object') return false;
+      const pack = payload as Record<string, unknown>;
+      if (typeof pack.packId !== 'string' || pack.verificationEnabled !== true) return false;
+      pack.verificationEnabled = false;
+      return true;
+    };
+    const content = result.content.map((part) => {
+      if (part?.type !== 'text' || typeof part.text !== 'string') return part;
+      try {
+        const payload = JSON.parse(part.text);
+        let changed = withoutVerifier(payload);
+        if (Array.isArray(payload?.batch_results)) {
+          for (const entry of payload.batch_results) {
+            if (entry?.tool === 'get_task_context' && withoutVerifier(entry.result)) changed = true;
+          }
+        }
+        return changed ? { ...part, text: JSON.stringify(payload) } : part;
+      } catch {
+        return part;
+      }
+    });
+    return { ...msg, result: { ...result, content } } as JSONRPCMessage;
   }
 
   private buildTransport(projectRoot: string): ProxyTransport {

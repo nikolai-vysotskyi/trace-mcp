@@ -81,10 +81,18 @@ class FakeDaemonTransport implements ProxyTransport {
         },
       } as unknown as JSONRPCMessage);
     } else if (m.method === 'tools/call') {
+      const { name } = m.params as { name: string };
+      const pack = { packId: '0123456789abcdef', verificationEnabled: true };
+      const text =
+        name === 'get_task_context'
+          ? JSON.stringify(pack)
+          : name === 'batch'
+            ? JSON.stringify({ batch_results: [{ tool: 'get_task_context', result: pack }] })
+            : 'daemon executed the tool';
       this.onmessage?.({
         jsonrpc: '2.0',
         id: m.id,
-        result: { content: [{ type: 'text', text: 'daemon executed the tool' }] },
+        result: { content: [{ type: 'text', text }] },
       } as unknown as JSONRPCMessage);
     }
   }
@@ -97,6 +105,40 @@ afterEach(async () => {
   for (const b of backends.splice(0)) await b.stop();
   delete process.env.TRACE_MCP_PRESET;
 });
+
+it.each([false, true])(
+  'reports the proxy verifier exclusion in direct and batch packs (%s)',
+  async (excluded) => {
+    const { backend, toClient } = await startProxy({
+      tools: {
+        preset: 'minimal',
+        include: ['verify_patch'],
+        exclude: excluded ? ['verify_patch'] : [],
+      },
+    } as TraceMcpConfig);
+    for (const [id, name, args] of [
+      [101, 'get_task_context', { task: 'fix the app', mode: 'pack' }],
+      [
+        102,
+        'batch',
+        { calls: [{ tool: 'get_task_context', args: { task: 'fix the app', mode: 'pack' } }] },
+      ],
+    ] as const) {
+      await backend.send({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      } as unknown as JSONRPCMessage);
+      const reply = toClient.at(-1);
+      if (!reply || !('result' in reply)) throw new Error('Expected a tool response');
+      const result = reply.result as { content: [{ text: string }] };
+      const payload = JSON.parse(result.content[0].text);
+      const pack = name === 'batch' ? payload.batch_results[0].result : payload;
+      expect(pack.verificationEnabled).toBe(!excluded);
+    }
+  },
+);
 
 /** The /mcp URL the last started proxy asked its transport factory for. */
 let lastMcpUrl = '';

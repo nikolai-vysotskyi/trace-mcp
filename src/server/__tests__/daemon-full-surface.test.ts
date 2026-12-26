@@ -54,7 +54,10 @@ afterEach(() => {
 /** A tool that exists in `full` but not in `minimal` — the surface at stake. */
 const OUTSIDE_MINIMAL = 'get_tests_for';
 
-async function build(deps: Record<string, unknown>): Promise<ServerHandle> {
+async function build(
+  deps: Record<string, unknown>,
+  overrides: Partial<TraceMcpConfig> = {},
+): Promise<ServerHandle> {
   const { initializeDatabase } = await import('../../db/schema.js');
   const { Store } = await import('../../db/store.js');
   const { PluginRegistry } = await import('../../plugin-api/registry.js');
@@ -66,7 +69,10 @@ async function build(deps: Record<string, unknown>): Promise<ServerHandle> {
   // Pinned to `full` so the preset's instruction lines are visible: the default
   // verbosity is `minimal` (ablation A1), whose short block names no
   // preset-specific tools and would make this assertion vacuous.
-  const config = { tools: { preset: 'minimal', instructions_verbosity: 'full' } } as TraceMcpConfig;
+  const config = {
+    tools: { preset: 'minimal', instructions_verbosity: 'full' },
+    ...overrides,
+  } as TraceMcpConfig;
   const handle = createServer(
     new Store(db),
     PluginRegistry.createWithDefaults(),
@@ -78,6 +84,30 @@ async function build(deps: Record<string, unknown>): Promise<ServerHandle> {
   handles.push(handle);
   return handle;
 }
+
+it.each([
+  { enabled: true, excluded: false, expected: true },
+  { enabled: false, excluded: false, expected: false },
+  { enabled: true, excluded: true, expected: false },
+])('reports the registered verifier in pack JSON ($enabled, $excluded)', async (test) => {
+  const handle = await build(
+    {},
+    {
+      verify: { enabled: test.enabled } as TraceMcpConfig['verify'],
+      tools: {
+        preset: 'minimal',
+        include: ['verify_patch'],
+        exclude: test.excluded ? ['verify_patch'] : [],
+      } as TraceMcpConfig['tools'],
+    },
+  );
+  expect(handle.toolHandlers.has('verify_patch')).toBe(test.expected);
+  const response = await handle.toolHandlers.get('get_task_context')!({
+    task: 'create a landing page',
+    mode: 'pack',
+  });
+  expect(JSON.parse(response.content[0].text).verificationEnabled).toBe(test.expected);
+});
 
 describe('serveFullSurface (TRA-951)', () => {
   it('a narrow preset still defers tools on a session-owned server', async () => {

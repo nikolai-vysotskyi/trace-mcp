@@ -4,11 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * TRA-341: the guard's coach grace period used to be armed only by the desktop
- * app, so a project you never opened there landed straight in strict. It is now
- * armed at registration.
+ * Registration pins a fresh project to the enforcing guard. It used to seed a
+ * 7-day `coach` grace period (TRA-341), which left fresh plugin installs with
+ * zero `deny` decisions and no routing; coach/off stay available only as
+ * explicit choices.
  */
-describe('guard initialization at registration (TRA-341)', () => {
+describe('guard initialization at registration', () => {
   let tmpHome: string;
   let tmpProjects: string;
   let registry: typeof import('../registry.js');
@@ -38,16 +39,13 @@ describe('guard initialization at registration (TRA-341)', () => {
 
   const readMode = (root: string) => fs.readFileSync(guardInit.guardModeFile(root), 'utf8').trim();
 
-  it('arms coach for a freshly registered project', () => {
+  it('pins a freshly registered project to strict (never seeds coach)', () => {
     const root = makeProject('fresh');
     registry.registerProject(root);
 
-    expect(readMode(root)).toBe('coach');
-    const installedAt = Number(
-      fs.readFileSync(guardInit.guardInstallDateFile(root), 'utf8').trim(),
-    );
-    expect(installedAt).toBeGreaterThan(0);
-    expect(Math.abs(installedAt - Math.floor(Date.now() / 1000))).toBeLessThan(60);
+    expect(readMode(root)).toBe('strict');
+    // No 7-day grace window: the guard must enforce from the first call.
+    expect(fs.existsSync(guardInit.guardInstallDateFile(root))).toBe(false);
   });
 
   it('does not touch a project that already has a mode set', () => {
@@ -58,16 +56,25 @@ describe('guard initialization at registration (TRA-341)', () => {
     registry.registerProject(root);
 
     expect(readMode(root)).toBe('strict');
-    // No grace period is armed for a project that already made a choice.
+    expect(fs.existsSync(guardInit.guardInstallDateFile(root))).toBe(false);
+  });
+
+  it('preserves an explicit coach choice instead of overwriting it', () => {
+    const root = makeProject('explicit-coach');
+    fs.mkdirSync(path.dirname(guardInit.guardModeFile(root)), { recursive: true });
+    fs.writeFileSync(guardInit.guardModeFile(root), 'coach\n');
+
+    registry.registerProject(root);
+
+    expect(readMode(root)).toBe('coach');
+    // Registration never arms a grace window again.
     expect(fs.existsSync(guardInit.guardInstallDateFile(root))).toBe(false);
   });
 
   it('does not re-arm coach after the user switches to strict', () => {
     const root = makeProject('re-register');
     registry.registerProject(root);
-    // User (or the 7-day promotion) moves the project to strict.
     fs.writeFileSync(guardInit.guardModeFile(root), 'strict\n');
-    fs.rmSync(guardInit.guardInstallDateFile(root));
 
     registry.registerProject(root);
 

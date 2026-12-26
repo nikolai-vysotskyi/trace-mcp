@@ -704,7 +704,8 @@ impl Server {
             registered.call_tool(&self.ctx, args)
         };
         match call_result {
-            Ok(payload) => {
+            Ok(mut payload) => {
+                self.apply_pack_verification_surface(name, &mut payload);
                 if let Some(raw) = registered.text_payload(&payload) {
                     text_out.clear();
                     text_out.push_str(&raw);
@@ -747,6 +748,16 @@ impl Server {
                 }
                 Ok(true)
             }
+        }
+    }
+
+    fn apply_pack_verification_surface(&self, name: &str, payload: &mut Value) {
+        if name == "get_task_context"
+            && payload.get("verificationEnabled").and_then(Value::as_bool) == Some(true)
+            && !(self.registry.get_registered("verify_patch").is_some()
+                && self.is_tool_callable("verify_patch"))
+        {
+            payload["verificationEnabled"] = Value::Bool(false);
         }
     }
 
@@ -857,7 +868,8 @@ impl Server {
                 continue;
             }
             match registered.call_tool(&self.ctx, call_args) {
-                Ok(payload) => {
+                Ok(mut payload) => {
+                    self.apply_pack_verification_surface(tool, &mut payload);
                     // Match TS batch semantics: per-call advisory metadata is
                     // noise inside a batch, and navigation lookups use the
                     // compact edit-sufficient projection.
@@ -1664,6 +1676,22 @@ mod tests {
             include: Vec::new(),
             exclude: Vec::new(),
             detected_frameworks: "none".to_string(),
+        }
+    }
+
+    #[test]
+    fn pack_respects_the_session_verifier_exclusion() {
+        for excluded in [false, true] {
+            let mut options = options_for("minimal");
+            options.include.push("verify_patch".into());
+            if excluded {
+                options.exclude.push("verify_patch".into());
+            }
+            let server = make_server_with_options(options);
+            let mut pack = json!({ "packId": "fixture", "verificationEnabled": true });
+            server.apply_pack_verification_surface("get_task_context", &mut pack);
+            assert_eq!(pack["verificationEnabled"], json!(!excluded));
+            assert_eq!(server.is_tool_callable("verify_patch"), !excluded);
         }
     }
 

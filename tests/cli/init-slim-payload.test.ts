@@ -22,6 +22,7 @@ vi.mock('../../src/init/mcp-client.js', () => ({
 }));
 vi.mock('../../src/init/hooks.js', () => ({
   installGuardHook: vi.fn(() => ({ target: 'hook', action: 'skipped', detail: '' })),
+  installPackLatchHook: vi.fn(() => ({ target: 'pack-latch', action: 'skipped', detail: '' })),
   installMirrorHook: vi.fn(() => ({ target: 'mirror', action: 'skipped', detail: '' })),
   isMirrorHookInstalled: vi.fn(() => false),
   installReindexHook: vi.fn(() => ({ target: 'reindex', action: 'skipped', detail: '' })),
