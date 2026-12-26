@@ -937,6 +937,50 @@ describe('Windows hidden-hook command form (issue #230)', () => {
       }
     },
   );
+
+  it('installs the pack-latch hook from its native .cmd on win32', async () => {
+    // Regression: the descriptor ships .sh only before this fix, so on Windows
+    // findHookSource threw `Could not find hooks/trace-mcp-pack-latch.cmd`
+    // after init/setup-hooks had already installed the guard, aborting init and
+    // failing the whole post-update hook refresh.
+    const { mod, restore } = await importOnPlatform('win32');
+    try {
+      mockFs.existsSync.mockImplementation((p: fs.PathLike) => {
+        const s = String(p).replace(/\\/g, '/');
+        if (s.includes('hooks') && s.includes('trace-mcp-pack-latch.cmd') && !s.includes('.claude'))
+          return true;
+        if (s.includes('hooks') && s.includes('trace-mcp-hidden-run.ps1') && !s.includes('.claude'))
+          return true;
+        if (s.includes('.claw')) return false;
+        return false;
+      });
+
+      const result = mod.installPackLatchHook({ global: true });
+      expect(result.action).toBe('created');
+
+      const copied = mockFs.copyFileSync.mock.calls.map((c) => String(c[0]));
+      expect(copied.some((src) => src.endsWith('trace-mcp-pack-latch.cmd'))).toBe(true);
+
+      const writeCall = mockFs.writeFileSync.mock.calls.find((c) =>
+        String(c[0]).includes('settings.json'),
+      );
+      const settings = JSON.parse(String(writeCall![1]).trim());
+      const entry = settings.hooks.PostToolUse.find((h: { hooks?: { command?: string }[] }) =>
+        h.hooks?.some((hh) => hh.command?.includes('trace-mcp-pack-latch')),
+      );
+      expect(entry).toBeDefined();
+      expect(entry.matcher).toBe(
+        'mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*',
+      );
+      const command = entry.hooks[0].command as string;
+      expect(command).toContain('powershell.exe');
+      expect(command).toContain('trace-mcp-hidden-run.ps1');
+      expect(command).toContain('trace-mcp-pack-latch.cmd');
+      expect(command).not.toContain('cmd /c');
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe('installLifecycleHooks', () => {

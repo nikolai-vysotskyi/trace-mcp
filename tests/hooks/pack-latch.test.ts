@@ -191,6 +191,12 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     expect(res.stdout).toBe('');
   });
 
+  it('ships a native .cmd counterpart for Windows installs', () => {
+    // The CLI installs `${scriptName}.cmd` on win32 (HOOK_EXT); without this
+    // file findHookSource throws and init/setup-hooks/updater abort.
+    expect(fs.existsSync(path.resolve('hooks/trace-mcp-pack-latch.cmd'))).toBe(true);
+  });
+
   it('reads applied:true only from the top-level field', () => {
     const res = run({
       session_id: sessionId,
@@ -213,5 +219,146 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
     expect(res.status).toBe(0);
     expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
     expect(res.stdout).toContain('apply_on_pass:true');
+  });
+});
+
+// Windows port of the latch recorder. Runs only on win32 (cross-platform CI);
+// mirrors the POSIX cases against the native .cmd implementation.
+describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => {
+  const HOOK_CMD = path.resolve('hooks/trace-mcp-pack-latch.cmd');
+  const TMP_BASE = fs.realpathSync(os.tmpdir());
+  let sessionId: string;
+  let readsDir: string;
+
+  beforeEach(() => {
+    sessionId = `latchc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    readsDir = path.join(TMP_BASE, `trace-mcp-reads-${sessionId}`);
+  });
+
+  afterEach(() => {
+    fs.rmSync(readsDir, { recursive: true, force: true });
+  });
+
+  function run(
+    payload: Record<string, unknown>,
+    extraEnv: Record<string, string> = {},
+  ): { status: number; stdout: string; stderr: string } {
+    const res = spawnSync('cmd.exe', ['/d', '/c', HOOK_CMD], {
+      input: JSON.stringify(payload),
+      env: { ...process.env, TEMP: TMP_BASE, TMP: TMP_BASE, ...extraEnv },
+      encoding: 'utf-8',
+      timeout: 60_000,
+    });
+    return {
+      status: res.status ?? 1,
+      stdout: (res.stdout ?? '').trim(),
+      stderr: (res.stderr ?? '').trim(),
+    };
+  }
+
+  function packPayload() {
+    return {
+      session_id: sessionId,
+      tool_name: 'mcp__plugin_trace-mcp_trace__get_task_context',
+      tool_input: { task: 'x', mode: 'pack' },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ packId: '0123456789abcdef', files: [], checks: [] }),
+          },
+        ],
+      },
+    };
+  }
+
+  const WIN_RETRY = 2;
+
+  it('stays silent for non-trace tools', { retry: WIN_RETRY }, () => {
+    const res = run({ session_id: sessionId, tool_name: 'Bash', tool_input: {} });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toBe('');
+    expect(fs.existsSync(readsDir)).toBe(false);
+  });
+
+  it('records a delivered pack with the unified note', { retry: WIN_RETRY }, () => {
+    const res = run(packPayload());
+    expect(res.status, res.stderr).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(true);
+    expect(fs.existsSync(path.join(readsDir, '.pack-kind'))).toBe(false);
+    expect(res.stdout).toContain('If the task is a question, answer now from the pack');
+    expect(res.stdout).toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
+    expect(res.stdout).toContain('no other tool calls');
+  });
+
+  it('latches verify_patch only when ok:true and applied:true', { retry: WIN_RETRY }, () => {
+    const res = run({
+      session_id: sessionId,
+      tool_name: 'mcp__plugin_trace-mcp_trace__verify_patch',
+      tool_input: { pack_id: '0123456789abcdef', patch: {}, apply_on_pass: true },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              packId: '0123456789abcdef',
+              applied: true,
+            }),
+          },
+        ],
+      },
+    });
+    expect(res.status, res.stderr).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(true);
+    expect(res.stdout).toMatch(/STOP/);
+  });
+
+  it('does not latch when checks pass but nothing was applied', { retry: WIN_RETRY }, () => {
+    const res = run({
+      session_id: sessionId,
+      tool_name: 'mcp__trace__verify_patch',
+      tool_input: { pack_id: '0123456789abcdef', patch: {} },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ ok: true, packId: '0123456789abcdef', applied: false }),
+          },
+        ],
+      },
+    });
+    expect(res.status, res.stderr).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
+    expect(res.stdout).toContain('apply_on_pass:true');
+  });
+
+  it('does not latch a failed verify_patch even with nested ok:true', { retry: WIN_RETRY }, () => {
+    const res = run({
+      session_id: sessionId,
+      tool_name: 'mcp__trace__verify_patch',
+      tool_input: { pack_id: '0123456789abcdef', patch: {} },
+      tool_response: {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              ok: false,
+              packId: '0123456789abcdef',
+              applied: false,
+              checks: [
+                { name: 'typecheck', ok: true },
+                { name: 'test', ok: false, failure: 'expected "ok": true and "applied": true' },
+              ],
+            }),
+          },
+        ],
+      },
+    });
+    expect(res.status, res.stderr).toBe(0);
+    expect(fs.existsSync(path.join(readsDir, '.verify-applied'))).toBe(false);
+    expect(res.stdout).not.toContain('Checks passed');
+    expect(res.stdout).not.toContain('STOP');
+    expect(res.stdout).toBe('');
   });
 });

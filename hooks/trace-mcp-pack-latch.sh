@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-pack-latch v0.1.0
+# trace-mcp-pack-latch v0.2.0
 # trace-mcp PostToolUse hook for the trace MCP server.
 #
 # Job: remember the two one-shot moments of the pack workflow so the PreToolUse
