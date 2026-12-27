@@ -1,16 +1,38 @@
 ---
-title: "Token Benchmarks — One-Shot Runner and MCP Savings, Measured"
-description: "Measured token cost of trace-mcp oneshot on a Nokia 3310 task and an existing Laravel app, with demos, charts, baselines and caveats."
+title: "Token and Cost Benchmarks — trace-mcp oneshot"
+description: "Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare token usage, Claude Code costs and playable demos."
 category: benchmarks
-updated: 2026-12-26
+updated: 2026-12-27
 schema: benchmarks
 ---
 
-# Token Benchmarks — One-Shot Runner and MCP Savings
+# Token and Cost Benchmarks
 
-`trace-mcp oneshot` (4.0.0-rc.10) builds one task pack, makes **one** model call and verifies the patch. On the same model, against paired `WITHOUT trace-mcp` baselines, it cut total tokens by **96.77%** on Nokia 3310 from scratch and **89.07%** on an existing Laravel app (**90.12%** with the 8k pack). Every number on this page comes from [`benchmarks/oneshot/results-rc10.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/oneshot/results-rc10.json).
+`trace-mcp oneshot` 4.1.0 uses one task pack and one model call on a successful first attempt. It verifies the patch in an isolated copy before applying it. You can run it with an existing Claude Code or Codex CLI login. The new-page prompt guides layout, typography, color and responsive details. Play the paired demos to see the difference on the same Nokia 3310 brief.
 
-The **pack** is the repo context sent to the model in one call — 16k tokens by default, or 8k with the smaller pack.
+Across the six published model pairs, the one-shot arm used **80–95% fewer total tokens**. Claude Code reported **about 45–64% lower cost**. The sample is small: two runs per Claude arm and one per Codex arm. Claude used its default effort (medium), and Codex used medium. The 4.1.0 results used a local CLI bridge. The baseline was the stock Claude Code or Codex agent.
+
+## Generation, prefill and cost
+
+| Nokia 3310 metric and source | Without trace-mcp | With `trace-mcp oneshot` |
+| --- | ---: | ---: |
+| Generation tokens, including reasoning · DeepSeek rc.6 / rc.10 | 68,525 | 63,386 mean |
+| Input tokens (prefill), including cached input · DeepSeek rc.6 / rc.10 | 1,904,298 | 405 mean |
+| Reported cost · Claude Haiku 5.5 | $0.062 | $0.034 |
+| Reported cost · Claude Sonnet 5.6 | $0.43 | $0.20 |
+| Reported cost · Claude Opus 5.6 | $1.89 | $0.69 |
+
+The generation and input figures come from the [earlier DeepSeek records](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/oneshot/results-rc10.json) (fresh baseline n=1, one-shot n=3). Nearly all of that measured reduction came from prefill. The [4.1.0 paired records](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) publish totals. They do not break out generation and prefill. The Claude cost figures are means as reported by Claude Code. Cached input counts in the token total and generally costs less than fresh input or output, so cost fell by a smaller percentage than total tokens.
+
+## Paired demos on 4.1.0
+
+The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Haiku has keyboard-focus and SMS navigation defects. Luna is missing the number keypad and has ringtone visualizer defects. The demo notes below describe what happened in the browser.
+
+{% include bench-matrix.html %}
+
+## Earlier DeepSeek measurements
+
+The release-candidate study measured the same Nokia brief and an existing Laravel app on `opencode-go/deepseek-v4.1-flash#low`. The pack is the project context sent to the model. The Laravel study used 16k- and 8k-token pack budgets.
 
 <div class="stat-grid" markdown="1">
 
@@ -43,8 +65,6 @@ The **pack** is the repo context sent to the model in one call — 16k tokens by
 ## Head to head — see it yourself
 
 {% include bench-compare.html %}
-
-{% include bench-matrix.html %}
 
 ### Run detail — Nokia 3310
 

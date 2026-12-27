@@ -235,15 +235,16 @@ describe('head-to-head benchmark comparison', () => {
     }
   });
 
-  it('shows the same comparison in the README with working image paths', () => {
+  it('shows the published Sonnet pair in the README with working screenshots and demos', () => {
     const readme = read('README.md');
-    expect(readme).toContain('docs/images/bench-nokia-without.webp');
-    expect(readme).toContain('docs/images/bench-nokia-with.webp');
-    expect(readme).toContain('https://trace-mcp.com/demos/nokia/without-trace-mcp/');
-    expect(readme).toContain('https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/');
-    expect(readme).toContain('WITHOUT trace-mcp');
-    expect(readme).toContain('WITH trace-mcp');
-    expect(existsSync(join(ROOT, 'docs/images/bench-nokia-without.webp'))).toBe(true);
-    expect(existsSync(join(ROOT, 'docs/images/bench-nokia-with.webp'))).toBe(true);
+    const { sonnet } = JSON.parse(read('docs/_data/nokia_model_pairs.json'));
+    for (const arm of [sonnet.arms.without, sonnet.arms.with]) {
+      expect(readme).toContain(`docs${arm.image}`);
+      expect(readme).toContain(`https://trace-mcp.com${arm.href}`);
+      expect(readme).toContain(`${arm.tokens} total tokens`);
+      expect(readme).toContain(arm.cost);
+      expect(existsSync(join(DOCS, arm.image))).toBe(true);
+      expect(existsSync(join(DOCS, arm.href, 'index.html'))).toBe(true);
+    }
   });
 });

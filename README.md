@@ -1,3 +1,11 @@
+# trace-mcp
+
+**Build a page or make a focused edit with one model call and a verified patch.** In trace-mcp 4.1.0, `trace-mcp oneshot` packs the task and relevant project context, asks the model for a patch, and checks it in an isolated copy before applying it. You can use your existing Claude Code or Codex CLI login.
+
+The new-page prompt guides the model on layout, typography, color and responsive details. In the [Nokia 3310 demos](#benchmarks), the stronger runs turn loose feature panels into a cohesive handset interface. The Sonnet pair used **95% fewer total tokens**. Each of the six model pairs has only one or two runs per arm.
+
+Claude Code reported **about 45–64% lower cost** on the Nokia task.
+
 <!-- Header images are generated — `node scripts/gen-readme-banner.mjs` re-renders
      them from docs/_data/counts.yml and docs/_data/pr_context_bench.json. Never
      retouch a PNG by hand: the numbers in it would stop tracking the data.
@@ -40,16 +48,6 @@
   <sub><b>WORKS WITH</b> &nbsp;&middot;&nbsp; Claude Code &nbsp;&middot;&nbsp; Cursor &nbsp;&middot;&nbsp; Codex &nbsp;&middot;&nbsp; Windsurf &nbsp;&middot;&nbsp; Zed &nbsp;&middot;&nbsp; any MCP client</sub>
 </p>
 
-<!-- The banner carries this sentence as a picture; this line carries it as text,
-     so search and screen readers get the same claim. Keep the two in sync, and keep
-     both verbatim with the hero on trace-mcp.com and with docs/_config.yml —
-     The boundary line under it is not a footnote: it travels with the claim wherever the claim goes, including the one
-     declinable exception (TRA-979) — keep that clause verbatim with the hero too. -->
-<p align="center">
-  <strong>trace-mcp indexes what your agent keeps re-reading, and serves the answer instead.</strong><br />
-  <strong>86.9% fewer input tokens</strong> to review a pull request &mdash; median over 60 merged pull requests in open-source repos we don't own.
-</p>
-
 <p align="center">
   <sub>We change configuration you could change yourself. We do not patch your client's binary, intercept its traffic, or rewrite its files. One declinable exception: the Max tier's <a href="https://trace-mcp.com/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc pairing</a> runs a third-party patcher for you.</sub>
 </p>
@@ -82,56 +80,29 @@ Cheaper is not the same as better, so the same 60 pull requests were reviewed tw
 
 ---
 
-## Benchmarks — total tokens per task
+## Benchmarks
 
-Two tasks — Nokia 3310 from scratch and an existing Laravel app — with paired `WITHOUT trace-mcp` baselines, one model and one harness per arm. Figures are **total tokens** (input + cache + output + reasoning) as the provider reported them; the pack is the repo context sent to the model in one call — 16k tokens by default, or 8k with the smaller pack. The full method, demos, per-run tables, samples and caveats are on the [benchmarks page](https://trace-mcp.com/benchmarks.html).
+The same Nokia 3310 page brief was run with the stock Claude Code or Codex agent and with `trace-mcp oneshot` 4.1.0. The Claude runs used the default effort (medium), and Codex used medium. Here is the Sonnet pair.
 
-<table>
-  <tr>
-    <th align="center" width="50%">WITHOUT trace-mcp</th>
-    <th align="center" width="50%">WITH trace-mcp</th>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://trace-mcp.com/demos/nokia/without-trace-mcp/"><img src="docs/images/bench-nokia-without.webp" alt="Nokia 3310 demo built without trace-mcp — a phone with LCD screen and keypad beside a Russian guide panel" width="420" /></a></td>
-    <td align="center"><a href="https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/"><img src="docs/images/bench-nokia-with.webp" alt="Nokia 3310 demo built with trace-mcp oneshot — a clean phone with a 02:30 LCD clock, MENU and SMS soft keys and a numeric keypad" width="420" /></a></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>1,972,823</strong> total tokens &middot; 30 steps &middot; 1 file<br/><a href="https://trace-mcp.com/demos/nokia/without-trace-mcp/">Play the demo &rarr;</a></td>
-    <td align="center"><strong>63,790.67</strong> mean tokens (median 51,311) &middot; 1&ndash;2 model calls &middot; 3 files<br/><a href="https://trace-mcp.com/demos/nokia/with-trace-mcp-r2/">Play the median run &rarr;</a></td>
-  </tr>
-</table>
+| Without trace-mcp | With `trace-mcp oneshot` |
+| --- | --- |
+| [![Sonnet baseline with a blue handset and menu soft key](docs/images/bench-sonnet-without.webp)](https://trace-mcp.com/demos/nokia/sonnet-without-trace-mcp/) | [![Sonnet one-shot run with a Nokia-branded blue handset and green LCD](docs/images/bench-sonnet-with.webp)](https://trace-mcp.com/demos/nokia/sonnet-with-trace-mcp/) |
+| 422k total tokens · $0.43 | 21k total tokens · $0.20 |
 
-<sub><strong>Same model, same 198-byte task:</strong> <code>opencode-go/deepseek-v4.1-flash#low</code> for every arm. WITHOUT is the agentic rc.6 baseline (n=1); WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10 (n=3, mean 63,790.67, median 51,311) — <strong>96.77%</strong> fewer total tokens on the mean. <code>node --check</code> passes; static eval only, no browser run. Existing Laravel app (626 files, 16k pack): understand the code <strong>98,110 &rarr; 13,441.67</strong> (86.30% fewer) and edit + verify <strong>166,515 &rarr; 15,487.67</strong> (90.70% fewer). <a href="https://trace-mcp.com/benchmarks.html">More examples, per-run data and caveats</a>.</sub>
+Figures are means of two runs per arm. In the earlier DeepSeek Nokia runs, most of the token saving came from input (prefill). Cached input costs less than fresh input or output, which helps explain why reported Claude costs fell by less than total tokens. [Generation, prefill, and reported cost breakdown](https://trace-mcp.com/benchmarks.html#generation-prefill-and-cost).
 
-| Task | WITHOUT trace-mcp | Agentic rc.6 | `trace-mcp oneshot` rc.10 | Saved vs WITHOUT |
-|---|---:|---:|---:|---:|
-| Nokia 3310 from scratch (oneshot n=3; baseline n=1) | 1,972,823 | 4,805,813 mean (n=2) | **63,790.67 mean**, median 51,311 | **96.77%** fresh / **97.73%** archived |
-| Existing Laravel app (oneshot n=3 per task) | 132,312.5 mean | 164,954 mean | **14,464.67 mean** / **13,072.33** with the 8k pack | **89.07%** / **90.12%** |
-| Nokia 3310 — Zodchi-style prompt (n=2 planned; 0/2 succeeded) | 2,510,047 | 2,254,640 (0 trace calls) | not reported — 0/2 succeeded | not reported |
+The [other five demo pairs](https://trace-mcp.com/benchmarks.html#nokia-model-results) show where the design holds up and where it breaks. Haiku has keyboard-focus and SMS navigation defects. Luna has no number keypad, and its ringtone visualizer has visibility, audio and navigation defects.
 
-At the 16k pack, "Existing Laravel app — understand the code" cost **13,441.67** tokens (**86.30%** saved; 3/3 pass, mean 10.33/11) and "Existing Laravel app — edit + verify" **15,487.67** (**90.70%** saved; 3/3 pass, 11/11 ×3). The 8k pack gave **7,458.00** (92.40% saved) and **18,686.67** (88.78% saved; 2/3 runs used a second model call); all four task × pack combinations passed 3/3. On this sample the Nokia mean is **+65.23% above rc.8's 38,606.67** (one 98,858-token run used 2 calls; one run succeeded after a 300 s timeout retry), so the median and per-run savings are the stable figures. The Nokia 3310 — Zodchi-style prompt runs are **not reported — 0/2 succeeded** (both hit the upstream 300 s model timeout with 0 tokens); the prior rc.8 mean there was 44,367 (n=2).
+### Run one shot
 
-<p align="center">
-  <img src="docs/images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="820" />
-  <br/>
-  <sub>Figure 1 &mdash; Nokia 3310 from scratch, total tokens per run on a log scale. Sources: <code>benchmarks/oneshot/results-rc10.json</code> (rc.10) and the committed rc.6 baselines. Method and caveats: <a href="https://trace-mcp.com/benchmarks.html">benchmarks page</a>.</sub>
-</p>
-
-**How the runner did it.** `trace-mcp oneshot` (4.0.0-rc.10) builds the deterministic task pack, makes **one** OpenAI-compatible completion, parses the JSON patch, then runs the existing `verify_patch` (isolated copy, syntax check, stale check, apply only on pass) — no agent loop. rc.10's pack selection restores eval pass rates (all four Laravel app task × pack combinations 3/3). The agentic rc.6 arm had MCP connected but kept calling host tools after the pack: on the same Nokia task it spent 1.90M to 7.71M tokens (mean 4,805,813), **143.6% more** than the baseline; on the existing Laravel app it spent 149,846 to 180,062 (mean 164,954), **24.7% more** than its baseline. The runner saved **86.30%** on "understand the code" and **90.70%** on "edit + verify" at the 16k pack.
-
-**Not a like-for-like win over Zodchi.** Zodchi publishes a **-91.6%** site mean and **-85.3%** on its 6.3 Astra low result (74,986 to 11,013), on GPT-6.x and Codex CLI, against a 55-128k baseline and a three-stub starting repo. Our percentage is higher on our own paired baselines, but our absolute totals are higher too (Nokia from scratch 41.2-98.9k, existing Laravel app 7.1-22.8k against their 7,990-12,326 low figures). [Side-by-side and caveats](https://trace-mcp.com/benchmarks.html#comparison-with-zodchis-published-numbers).
-
-**Method and limits.** Model `opencode-go/deepseek-v4.1-flash#low` for every arm; runner `trace-mcp` 4.0.0-rc.10 (`2e11e9c1e`), agentic 4.0.0-rc.6 on OpenCode v2.6.7; measured 25 December 2026. Quality is static checks plus syntax (`node --check` / `php -l`), not functional tests. Nokia samples are small (from scratch n=3; Zodchi-style prompt n=2 planned, 0/2 upstream timeouts; agentic n=2 from scratch) and reasoning varies widely. [Full tables, per-run records and reproduction](https://trace-mcp.com/benchmarks.html).
-
-### One-shot runner
+From an indexed project, try either of these commands after signing in to the corresponding CLI.
 
 ```bash
-trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json
+trace-mcp oneshot --base-url cli:claude --task "Create a landing page for a neighborhood bakery"
+trace-mcp oneshot --base-url cli:codex --task "Create a landing page for a neighborhood bakery"
 ```
 
-One task pack, one model call, one `verify_patch`; one repair call if the returned patch JSON is invalid, and retries on verification failure with a compact error block (never the transcript). `--mode answer` does a single plain-text call and skips verification. Credentials come from `TRACE_MCP_ONESHOT_API_KEY`, falling back to `OPENCODE_API_KEY`; `--budget`, `--max-attempts`, `--model`, `--base-url`, `--effort` (`low|medium|high|max`; defaults to `high` for create+HTML asks and `low` otherwise), `--files`, `--no-apply` and `--json` are available. It reads the project's **existing index** and does not auto-index — run `trace add` or `trace index .` first.
-
-**It sends the task text and the packed code it selects to the configured model endpoint** (OpenCode Go by default) — a loopback endpoint stays local; for a remote endpoint, running `trace oneshot` is itself the request and it records a persisted consent grant for that provider/host automatically (`--no-consent-persist` skips the write, `TRACE_MCP_AI_CONSENT=1` applies to the current process only). Credentials can come from `--api-key-env` or `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY`; for `opencode.ai` it can read the locally active OpenCode credential read-only (`--no-auto-key` disables). See [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls) and the [runner reference](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot). [Runner details and reproduction](https://trace-mcp.com/benchmarks.html#reproduction).
+Run `trace add` first to index the project. A successful first attempt takes one model call. The runner can retry with a compact error if the patch is invalid or verification fails. For a read-only question, `--mode answer` returns plain text in a single call. The task and selected context go to the chosen provider, including when you use a CLI login. [Runner options and API endpoints](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot) · [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls).
 
 ---
 
