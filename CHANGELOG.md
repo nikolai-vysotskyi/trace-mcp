@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.2.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.2.0...v4.2.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **proxy:** release the daemon session when stdio serve is signalled ([#2235](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2235)) ([89148c1](https://github.com/nikolai-vysotskyi/trace-mcp/commit/89148c155ffcdac2c947e8cf6106d0f3a832817d))
+* **verification:** reject generated web apps with no page or unusable focused buttons ([#2236](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2236)) ([c80d8b3](https://github.com/nikolai-vysotskyi/trace-mcp/commit/c80d8b35b82ef21f689e85103bcc91bb76d93691))
+
+
+### Performance
+
+* **verify:** copy only edited files for PHP-lint-only verify_patch ([#2233](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2233)) ([23cb2c8](https://github.com/nikolai-vysotskyi/trace-mcp/commit/23cb2c88ed38392c823a063f0cd0f624ea614158))
+
+
+### Documentation
+
+* add the qwen4 xhigh pair to the effort comparison ([#2238](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2238)) ([c9f1c60](https://github.com/nikolai-vysotskyi/trace-mcp/commit/c9f1c600e22cc1eef9f230f06879a8e6ecf810fe))
+* publish the Nokia reasoning-effort run data and demos ([#2231](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2231)) ([71b83ce](https://github.com/nikolai-vysotskyi/trace-mcp/commit/71b83cef593617dcceafa7ce62dcd036c0b78d59))
+* **readme:** add effort comparison image and automatic routing ([#2230](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2230)) ([f15cea7](https://github.com/nikolai-vysotskyi/trace-mcp/commit/f15cea762d5a041c1644b945cd7ba072253edb14))
+* **site:** add an interactive effort comparison page ([#2234](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2234)) ([a43e6ff](https://github.com/nikolai-vysotskyi/trace-mcp/commit/a43e6ff8262d266a06aadb7e8b61486f8403db50))
+
 ## [4.2.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.1.0...v4.2.0) (2026-12-27)
 
 
