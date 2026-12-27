@@ -665,6 +665,16 @@ Full docs live at **[trace-mcp.com](https://trace-mcp.com/)** (same content as `
 
 ---
 
+## How to help
+
+Report a bug from your project, improve an example, or help extend framework
+support. Start with the [contributing guide](CONTRIBUTING.md).
+
+If trace-mcp helps you, please consider [donating on Ko-fi](https://ko-fi.com/vysotskyi)
+to support future development.
+
+---
+
 ## Supported by
 
 <a href="https://assetfeed.com/search">

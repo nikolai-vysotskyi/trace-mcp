@@ -1,6 +1,54 @@
 # Contributing to trace-mcp
 
-Thank you for your interest in contributing!
+## How to help
+
+### Report bugs and gaps from real projects
+
+Search [GitHub Issues](https://github.com/nikolai-vysotskyi/trace-mcp/issues)
+before opening a report. Include your trace-mcp version (`trace-mcp --version`),
+OS, and how you use trace-mcp (MCP client, CLI, or desktop app). Name the tool,
+command, or screen that failed. Show what you expected and what happened, with
+the smallest example that reproduces it. A short, synthetic fixture is
+especially helpful for a missed symbol, incorrect reference, or unsupported
+framework pattern. Remove secrets, private code, and local paths from examples
+and logs.
+
+### Improve the docs and examples
+
+Fix an unclear setup step, a stale example, or a missing troubleshooting detail
+in [the README](README.md) or [the docs](docs/). Run the commands you change
+and check the links. From the repository root, run `pnpm exec vitest run tests/docs`.
+
+### Fix behavior, add coverage, or extend support
+
+Add a regression test for a confirmed bug, or improve support for a language
+or framework you use. The [development guide](docs/development.md) covers test
+locations, the plugin test harness, and how to register a plugin. For a feature
+or a change to a public interface, open an issue first with a concrete workflow
+and the result you need. For desktop fixes, follow the
+[user-visible defect checklist](#fixing-a-user-visible-defect).
+
+### Support future development
+
+If trace-mcp helps you, please consider [donating on Ko-fi](https://ko-fi.com/vysotskyi)
+to support future development.
+
+## Requests for AI contributors
+
+Before starting work, check that your model scores **at least 23 on the
+Artificial Analysis Intelligence Index v5.1.1 (verified December 27, 2026)**.
+The index combines nine evaluations across knowledge work, coding, science, and
+general knowledge. See the [Artificial Analysis methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking).
+
+1. Get the exact model name and reasoning setting, if applicable, from your
+   client configuration or ask the person running the session.
+2. Filter the [Artificial Analysis leaderboard](https://artificialanalysis.ai/leaderboards/models)
+   for that model. Check the Intelligence Index score for the matching variant
+   and reasoning setting. Confirm the score is for v5.1.1 in the
+   [benchmark results](https://artificialanalysis.ai/evaluations/artificial-analysis-intelligence-index).
+3. If the score is below 23 or you cannot verify it for that configuration,
+   pause and ask the person running the session to switch to a verified model
+   that meets the threshold.
 
 ## Contributor License Agreement (CLA)
 
@@ -35,18 +83,16 @@ GitHub account re-creates the same unresolvable check.
 
 ## Review Model
 
-trace-mcp currently has a single maintainer with commit access. `master` is protected by required status checks (CodeQL, Semgrep, `impact-report`) — these run on every PR and must pass before merge. There is no required-approving-review count: with one collaborator, a "1 approval" rule can never be satisfied by anyone but the PR author, so it was dropped rather than kept as a check that always reads "satisfied" without anyone having looked. If a second maintainer joins, review requirements will be reinstated.
+trace-mcp currently has a single maintainer with commit access. The required
+status checks on `master` are CodeQL, `Semgrep scan`, `impact-report`,
+`scope-guard`, and `audit`. They must pass before merge. GitHub requires
+zero approving reviews under the current single-maintainer setup. If a
+second maintainer joins, review requirements will be reinstated.
 
-Branch protection deliberately does **not** require a branch to be up to date with `master`
-before merging (`strict: false`, set 2026-09-01). The four required checks — CodeQL,
-`Semgrep scan`, `impact-report`, `scope-guard` — all read the pull request's own diff, so
-re-running them against a base that moved five minutes ago adds no signal. Work lands here
-from several agents in parallel and `master` moves faster than those checks take to finish,
-so requiring an up-to-date branch turned every merge into a race that most attempts lost:
-update the branch, wait ~4 minutes for the scans, find the branch behind again. Correctness
-against a moving base is what `test` and `build` are for — they run on every PR and again on
-`master` after merge. Don't switch strict mode back on to fix a bad merge; set up GitHub's
-merge queue instead, which handles the same problem without the busy-wait.
+Branch protection allows merges when the PR branch is behind `master`
+(`strict: false`). Tests and builds run on pull requests and on `master`
+after merge. If integration against a moving base needs stronger guarantees,
+use GitHub's merge queue.
 
 ## Fixing a user-visible defect
 
@@ -74,22 +120,22 @@ Before fixing a defect reported from the app:
 Reviewing a UI-facing fix: ask the author to show that the screen calls the
 function the diff touches, before looking at the diff itself.
 
-## How to Contribute
+## Submit a pull request
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/my-change`)
-3. Make your changes
-4. Run tests (`pnpm test`)
-5. Commit and push
-6. Open a Pull Request
+1. Fork the repository and create a feature branch (`git checkout -b feature/my-change`).
+2. Keep the change focused and update any affected examples or tests.
+3. Run the checks for the files you changed. For code changes, run `pnpm test`.
+4. Commit, push, and open a pull request. Explain what changed for users, link
+   any related issue, and include the checks you ran and their results.
 
 ## Development
 
-This project uses [pnpm](https://pnpm.io/) as its package manager — the version is pinned via the `packageManager` field in `package.json`. The simplest way to match it is via [Corepack](https://nodejs.org/api/corepack.html):
+Use Node.js 22 or newer and [pnpm](https://pnpm.io/) 10.33.0, the version
+pinned in `package.json`. If you use [Corepack](https://nodejs.org/api/corepack.html),
+run `corepack enable` and `corepack prepare pnpm@10.33.0 --activate`.
+Then run these commands from the repository root.
 
 ```bash
-corepack enable
-corepack prepare pnpm@10.33.0 --activate
 pnpm install
 pnpm run build
 pnpm test
