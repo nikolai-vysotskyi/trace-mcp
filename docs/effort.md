@@ -1,6 +1,6 @@
 ---
 title: "Same Prompt at Low, Medium and High Effort — trace-mcp"
-description: "Seven models build the same Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare screenshots, tokens and cost, and play every demo."
+description: "Seven models build one Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare tokens and cost, and play each demo."
 category: benchmarks
 updated: 2026-12-27
 schema: effort
