@@ -1,0 +1,157 @@
+:root {
+  --ground: #d7a3b3;
+  --ink: #15302a;
+  --shell: #20554a;
+  --shell-hi: #2f6f61;
+  --shell-lo: #123a32;
+  --key: #dfe6d3;
+  --key-lo: #a9b69d;
+  --berry: #f39a2b;
+  --berry-lo: #b9620c;
+  --glow: 0;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--ground); color: var(--ink); }
+body {
+  min-height: 100dvh;
+  font: 16px/1.5 "Avenir Next", "Segoe UI", system-ui, sans-serif;
+}
+main {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: auto minmax(0, 21rem);
+  justify-content: center;
+  align-items: center;
+  gap: clamp(2rem, 7vw, 6rem);
+  padding: 0 1.5rem;
+}
+
+/* ---------- корпус: все размеры в em, масштаб задаёт font-size ---------- */
+.phone {
+  font-size: min(12px, calc((100dvh - 1.25rem) / 75), calc((100vw - 1rem) / 37));
+  width: 36em;
+  padding-top: 4em;
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.phone.buzz { animation: buzz .09s linear 9; }
+@keyframes buzz { 25% { transform: translateX(-.25em) } 75% { transform: translateX(.25em) } }
+
+.antenna {
+  position: absolute; top: .6em; right: 5.5em;
+  width: 3em; height: 8em;
+  background: linear-gradient(90deg, var(--shell-lo), var(--shell-hi) 45%, var(--shell-lo));
+  border-radius: 1.5em 1.5em 0 0;
+}
+.antenna i {
+  position: absolute; inset: .55em .75em auto; height: 1.5em; border-radius: 50%;
+  background: var(--berry-lo);
+}
+.antenna i::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: #ffc04f; box-shadow: 0 0 1.6em .5em #ffb02e;
+  opacity: var(--glow);
+}
+.shell {
+  position: relative;
+  height: 70em;
+  padding: 1.9em 2em 0;
+  border-radius: 8em 8em 11em 11em / 6em 6em 13em 13em;
+  background: linear-gradient(100deg, var(--shell-hi), var(--shell) 22%, var(--shell) 74%, var(--shell-lo));
+  box-shadow:
+    inset .25em .3em .3em #ffffff38,
+    inset -.4em -.7em .9em #0a241f99,
+    0 2.2em 2.6em -1.2em #5b2a3a99;
+}
+.speaker { display: flex; justify-content: center; gap: .7em; height: 2.6em; align-items: center; }
+.speaker i { width: .7em; height: 1.5em; border-radius: 1em; background: #0a241f; box-shadow: 0 .1em 0 #ffffff30; }
+.speaker i:nth-child(odd) { height: 1em; }
+
+.glass {
+  background: #0c1c19;
+  border-radius: 2.4em 2.4em 5em 5em / 2.4em 2.4em 3.4em 3.4em;
+  padding: 1.3em 1.4em 0;
+  height: 24.6em;
+  box-shadow: 0 .12em 0 #ffffff30, inset 0 .3em .6em #000;
+}
+#lcd { display: block; width: 29.2em; height: 19.467em; border-radius: .1em; box-shadow: 0 0 0 .55em var(--lcd, #b8cc5c); }
+.brand {
+  color: #e9b365; text-align: center;
+  font-size: 1.7em; line-height: 2; font-weight: 600; letter-spacing: .06em;
+}
+
+button {
+  font: inherit; border: 0; padding: 0; color: var(--ink);
+  cursor: pointer; touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible { outline: .3em solid #fff; outline-offset: .15em; }
+
+.nav { position: relative; height: 14.4em; margin-top: .9em; }
+.berry { position: absolute; left: 50%; top: 0; width: 13.6em; height: 13.6em; margin-left: -6.8em; }
+.berry button {
+  position: absolute; width: 5em; height: 5em; border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #ffc566, var(--berry) 48%, #dc7d14);
+  box-shadow: 0 .4em 0 var(--berry-lo), 0 .6em .5em #0a241f88;
+}
+.berry [data-k=up] { left: 4.3em; top: 0; }
+.berry [data-k=down] { left: 4.3em; top: 8.6em; }
+.berry [data-k=left] { left: 0; top: 4.3em; }
+.berry [data-k=right] { left: 8.6em; top: 4.3em; }
+.berry .ok { left: 4.55em; top: 4.55em; width: 4.5em; height: 4.5em; }
+.berry button:not(.ok)::after {
+  content: ""; position: absolute; left: 50%; top: 50%;
+  width: .9em; height: .9em; margin: -.35em 0 0 -.45em;
+  border: solid #6d3602; border-width: .24em 0 0 .24em; transform: rotate(45deg);
+}
+.berry [data-k=right]::after { transform: rotate(135deg) !important; }
+.berry [data-k=down]::after { transform: rotate(225deg) !important; }
+.berry [data-k=left]::after { transform: rotate(-45deg) !important; }
+
+.soft, .talk, .pad button {
+  background: linear-gradient(#eff3e6, var(--key) 55%, #cdd7bf);
+  box-shadow: 0 .4em 0 var(--key-lo), 0 .65em .5em #0a241f88;
+}
+.soft { position: absolute; top: .6em; width: 7.6em; height: 3.7em; }
+.soft::after { content: ""; position: absolute; left: 50%; top: 50%; width: 2.2em; height: .3em; margin: -.15em 0 0 -1.1em; border-radius: 1em; background: var(--ink); }
+.soft.l { left: .8em; border-radius: 1.6em 2.4em 2.4em 1.6em; transform: rotate(5deg); }
+.soft.r { right: .8em; border-radius: 2.4em 1.6em 1.6em 2.4em; transform: rotate(-5deg); }
+.talk { position: absolute; top: 7.2em; width: 6.6em; height: 4.2em; border-radius: 2.1em; }
+.talk svg { width: 2.2em; height: 2.2em; display: block; margin: auto; }
+.call { left: 1.2em; } .call svg { fill: #1d7a45; }
+.end { right: 1.2em; } .end svg { fill: #b3223c; }
+
+.pad {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 1em; padding: 0 1.9em; margin-top: .3em;
+}
+.pad button {
+  height: 4.5em; border-radius: 2.2em;
+  display: flex; align-items: center; justify-content: center; gap: .6em;
+}
+.pad button:nth-child(3n+2) { transform: translateY(.9em); }
+.pad button:nth-child(3n+1) { border-radius: 1.6em 2.4em 2.4em 2.4em; }
+.pad button:nth-child(3n) { border-radius: 2.4em 1.6em 2.4em 2.4em; }
+.pad b { font-size: 2.3em; line-height: 1; font-weight: 600; }
+.pad span { font-size: 1.12em; line-height: 1.1; text-align: left; font-weight: 600; }
+.pad span:empty { display: none; }
+.mic { position: absolute; left: 50%; bottom: 1.7em; width: 1.8em; height: .5em; margin-left: -.9em; border-radius: 1em; background: #0a241f; }
+
+button.down { filter: brightness(.9); translate: 0 .28em; }
+
+/* ---------- подсказки ---------- */
+h1 { font-size: 2.1rem; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; margin-bottom: 1.4rem; }
+dt { font-weight: 700; }
+dd { margin-bottom: 1rem; text-wrap: pretty; }
+kbd {
+  font: 600 .82em/1 inherit; font-family: inherit;
+  display: inline-block; padding: .3em .5em; border-radius: .35em;
+  background: #f3dbe1; white-space: nowrap;
+}
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 2rem; padding: .5rem .5rem 2.5rem; }
+  aside { padding: 0 1rem; max-width: 32rem; }
+}
+@media (prefers-reduced-motion: reduce) { .phone.buzz { animation: none; } }

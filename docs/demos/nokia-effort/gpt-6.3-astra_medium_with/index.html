@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#e9e8e2">
+<meta name="description" content="Интерактивная Nokia 3310 с пиксельным дисплеем, Змейкой, редактором SMS и визуализатором монофонической мелодии.">
+<title>Nokia 3310 — карманная классика</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<main>
+<header><h1>Nokia <strong>3310</strong></h1></header>
+<div class="device" aria-label="Телефон Nokia 3310">
+<svg class="shell" viewBox="0 0 300 660" aria-hidden="true">
+<defs>
+<linearGradient id="edge"><stop stop-color="#111a29"/><stop offset=".045" stop-color="#647388"/><stop offset=".105" stop-color="#27374d"/><stop offset=".85" stop-color="#1b293d"/><stop offset=".96" stop-color="#536379"/><stop offset="1" stop-color="#101824"/></linearGradient>
+<linearGradient id="face" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="#52647e"/><stop offset=".22" stop-color="#354963"/><stop offset=".58" stop-color="#243953"/><stop offset="1" stop-color="#17273e"/></linearGradient>
+<linearGradient id="silver" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#fffef5"/><stop offset=".2" stop-color="#d5d8d5"/><stop offset=".5" stop-color="#aeb6ba"/><stop offset=".76" stop-color="#d5d8d7"/><stop offset="1" stop-color="#818e99"/></linearGradient>
+<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#0a1423"/><stop offset=".65" stop-color="#34465b"/><stop offset="1" stop-color="#758497"/></linearGradient>
+<linearGradient id="glass" x2="0" y2="1"><stop stop-color="#526445"/><stop offset="1" stop-color="#b6c495"/></linearGradient>
+<filter id="texture"><feTurbulence type="fractalNoise" baseFrequency=".74" numOctaves="3" stitchTiles="stitch"/></filter>
+<path id="body" d="M150 8C83 8 44 13 28 35Q12 55 10 113L7 218Q7 267 17 319C25 362 24 393 21 437L15 548Q12 607 42 633C62 650 106 655 150 655S238 650 258 633Q288 607 285 548L279 437C276 393 275 362 283 319Q293 267 293 218L290 113Q288 55 272 35C256 13 217 8 150 8Z"/>
+<clipPath id="clip"><use href="#body"/></clipPath>
+</defs>
+<use href="#body" fill="url(#edge)" stroke="#172232" stroke-width="2"/>
+<path d="M150 13C83 13 47 19 32 41Q18 64 17 119L15 222Q15 269 25 321C33 364 32 392 29 438L23 548Q19 603 48 627C70 645 112 648 150 648S230 645 252 627Q281 603 277 548L271 438C268 392 267 364 275 321Q285 269 285 222L283 119Q282 64 268 41C253 19 217 13 150 13Z" fill="url(#face)" stroke="#728098" stroke-width="1.2"/>
+<path d="M29 329Q40 381 34 444L29 551Q27 596 47 617M271 329Q260 381 266 444L271 551Q273 596 253 617" fill="none" stroke="#101f32" stroke-width="2" opacity=".7"/>
+<path d="M150 20C86 20 51 28 39 52Q25 81 24 136L22 214Q21 264 35 296Q46 320 74 339L111 365Q150 388 189 365L226 339Q254 320 265 296Q279 264 278 214L276 136Q275 81 261 52C249 28 214 20 150 20Z" fill="url(#silver)" stroke="#142237" stroke-width="2.5"/>
+<path d="M150 25Q60 24 44 54Q31 80 30 133L28 214Q28 265 41 292Q53 317 85 336M215 336Q247 317 259 292Q272 265 272 214L270 133Q269 80 256 54Q240 24 150 25" fill="none" stroke="#fff" opacity=".54" stroke-width="2"/>
+<path d="M150 28C96 28 66 35 55 55Q42 79 40 114L37 224Q37 266 54 281Q70 295 104 300L150 306L196 300Q230 295 246 281Q263 266 263 224L260 114Q258 79 245 55C234 35 204 28 150 28Z" fill="url(#face)" stroke="#7c8891" stroke-width="1.5"/>
+<g fill="none" stroke-linecap="round">
+<path d="M112 46Q150 38 188 46M105 53Q150 45 195 53M101 60Q150 52 199 60M105 67Q150 59 195 67M115 74Q150 67 185 74" stroke="#738298" stroke-width="4.4"/>
+<path d="M112 45Q150 37 188 45M105 52Q150 44 195 52M101 59Q150 51 199 59M105 66Q150 58 195 66M115 73Q150 66 185 73" stroke="#101c2e" stroke-width="3.6"/>
+</g>
+<text x="150" y="101" text-anchor="middle" fill="#f1f3f4" font-family="Arial Black,Arial,sans-serif" font-size="23" font-weight="1000" letter-spacing="1.4" textLength="99" lengthAdjust="spacingAndGlyphs">NOKIA</text>
+<path d="M49 116Q49 109 59 109H241Q251 109 251 116L254 252Q254 265 241 267Q150 277 59 267Q46 265 46 252Z" fill="url(#rim)" stroke="#152236" stroke-width="2"/>
+<rect x="52" y="115" width="196" height="148" rx="7" fill="url(#glass)" stroke="#111b24" stroke-width="2"/>
+<path d="M56 259V122Q56 119 61 119H242" stroke="#35432e" stroke-width="3" fill="none" opacity=".7"/>
+<path d="M45 300Q78 318 105 318Q150 307 195 318Q222 318 255 300L248 344Q210 361 187 375Q150 393 113 375Q90 361 52 344Z" fill="#14253a" stroke="#78848b" stroke-width="1.5"/>
+<path d="M43 383Q150 365 257 383M40 445Q150 426 260 445M38 506Q150 487 262 506M38 567Q150 548 262 567" fill="none" stroke="#8392a6" stroke-opacity=".24"/>
+<path d="M126 630Q150 635 174 630" stroke="#09182a" stroke-width="4" stroke-linecap="round" fill="none"/>
+<path d="M126 633Q150 638 174 633" stroke="#607189" stroke-width="1" fill="none"/>
+<rect width="300" height="660" filter="url(#texture)" opacity=".055" clip-path="url(#clip)"/>
+</svg>
+<button class="power" data-key="power" aria-label="Включить или выключить телефон" title="Питание (P)"><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M10 1v6M6 3a5 5 0 1 0 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+<canvas width="184" height="136" id="lcd" role="img" aria-label="Экран телефона"></canvas>
+<div class="controls">
+<button class="clear" data-key="back" aria-label="Назад, удалить или остановить" title="Назад / удалить (Esc, Backspace)">C</button>
+<button class="navi" data-key="ok" aria-label="Меню или выбрать" title="Выбрать (Enter)"><span></span></button>
+<div class="rocker"><button data-key="up" aria-label="Вверх" title="Вверх (↑)"><i></i></button><button data-key="down" aria-label="Вниз" title="Вниз (↓)"><i></i></button></div>
+</div>
+<div class="keypad" aria-label="Клавиатура телефона" id="keys"></div>
+</div>
+<footer>↑ ↓ — листать · Enter — выбрать · Esc — назад</footer>
+<div id="status" class="sr" aria-live="polite"></div>
+</main>
+</body>
+</html>

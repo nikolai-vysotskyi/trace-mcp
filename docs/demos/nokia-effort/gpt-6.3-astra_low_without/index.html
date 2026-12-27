@@ -1,0 +1,57 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nokia 3310</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#202d44;background:radial-gradient(ellipse at 65% 36%,#fffef8,transparent 65%),#edece5;font-family:Arial,sans-serif}main{display:flex;align-items:center;justify-content:center;gap:clamp(60px,12vw,195px);min-height:100svh;padding:40px 20px}section{width:352px}small{font:bold 12px monospace;letter-spacing:2px;display:flex;align-items:center;gap:10px}small:before{content:'';background:#839759;width:9px;height:9px;box-shadow:3px 3px #c7d2ac}h1{font-size:68px;letter-spacing:-4px;margin:18px 0 38px;white-space:nowrap}button{font:inherit;color:inherit;cursor:pointer;border:0;touch-action:manipulation}nav button{display:flex;width:100%;align-items:center;gap:17px;background:transparent;border-top:1px solid #cbcfc9;padding:20px 14px;font-size:19px;font-weight:bold;text-align:left}nav button:last-child{border-bottom:1px solid #cbcfc9}nav button:hover{background:#ffffff85}nav button.active{background:#dce5ba;border-radius:10px;border-color:transparent}nav button.active+button{border-color:transparent}svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.5}nav button:after{margin-left:auto;content:'↗';font-size:20px;font-weight:400}nav button.active:after{content:'●';font-size:14px;color:#64773c}p{font-size:15px;line-height:1.55;color:#596170;height:70px;margin:25px 10px 0}
+article{position:relative;width:288px;height:660px;flex:none;border-radius:46% 46% 41% 41% / 10% 10% 12% 12%;background:linear-gradient(90deg,#101622,#35435d 4%,#748199 7%,#394968 12%,#273550 50%,#364662 89%,#606e86 94%,#151f32 99%);box-shadow:inset 0 5px 4px #a3adbd,inset 0 -9px 5px #111a29,5px 10px 10px #17223740,21px 34px 42px #27324740;user-select:none}
+article:before{content:'';position:absolute;inset:10px 15px 18px;border-radius:48% 48% 43% 43% / 9% 9% 11% 11%;background:linear-gradient(110deg,#50617f,#273651 45%,#1c2941);box-shadow:0 2px 3px #71809a,inset 0 2px 4px #152037}
+.speaker{position:absolute;top:22px;left:122px;width:44px;height:25px;background:repeating-linear-gradient(#101726 0 3px,#67738a 4px,#36435b 5px 7px);border-radius:50%}
+.frame{position:absolute;inset:55px 19px auto;height:265px;background:linear-gradient(105deg,#899099,#faf9ed 22%,#ced0cd 60%,#8e959d);border-radius:44% 44% 49% 49% / 20% 20% 28% 28%;box-shadow:0 2px 3px #080e19,inset 0 2px 2px white}
+.face{position:absolute;inset:5px 10px 28px;border-radius:42% 42% 47% 47% / 18% 18% 20% 20%;background:linear-gradient(145deg,#3e4e68,#172134 64%);text-align:center;padding-top:14px;box-shadow:0 2px 2px white}
+b{display:inline-block;color:white;font:1000 21px Arial;transform:scaleX(1.34);letter-spacing:1px}
+canvas{display:block;width:202px;height:132px;margin:13px auto;background:linear-gradient(#9fb170,#c2d58b 40%,#afc37c);border:5px solid #131d2d;border-radius:10px;box-shadow:inset 2px 4px 8px #26331888,0 2px #657287;image-rendering:pixelated}
+article button{background:linear-gradient(165deg,#fff,#d1d3d1 55%,#969fa6);box-shadow:0 0 0 3px #111b2b,0 4px 3px 2px #101627,inset 0 2px white,inset 0 -3px #818891;font-weight:bold}article button:active{translate:0 3px;filter:brightness(.88)}
+.ok,.clear,.rock{position:absolute}.ok{left:94px;top:259px;width:100px;height:49px;border-radius:45% 45% 50% 50% / 30% 30% 70% 70%}.ok:before{content:'';display:block;width:51px;height:8px;margin:auto;border-bottom:5px solid #25599a;border-radius:50%}.clear{left:35px;top:299px;width:63px;height:40px;transform:rotate(25deg);border-radius:60% 35% 60% 40%;font-size:20px}.rock{right:31px;top:296px;transform:rotate(-24deg);display:flex;border-radius:50%;overflow:hidden;box-shadow:0 0 0 3px #101a2a,0 5px 4px #101627}.rock button{width:39px;height:43px;font-size:14px;box-shadow:none;padding:0}
+.keys{position:absolute;top:356px;left:34px;width:220px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px 11px}.keys button{height:46px;border-radius:42% 42% 52% 52%;font-size:23px;padding:0}.keys button:nth-child(3n+1){transform:rotate(10deg)}.keys button:nth-child(3n){transform:rotate(-10deg)}.keys button:nth-child(3n+2){translate:0 8px}.keys span{font:bold 10px Arial;display:block;letter-spacing:1px}.mic{position:absolute;bottom:27px;left:139px;width:10px;height:5px;border-radius:50%;background:#0c1321;box-shadow:0 1px #718096}
+@media(max-width:760px){main{flex-direction:column;gap:12px;padding:18px 8px 42px}section{width:min(100%,380px)}small{display:none}h1{text-align:center;font-size:34px;letter-spacing:-2px;margin:0 0 10px}nav{display:flex}nav button{justify-content:center;font-size:14px;padding:10px 3px;gap:5px;border:none!important}nav button:after{display:none}svg{width:18px}p{font-size:13px;text-align:center;height:auto;margin:10px}}
+</style>
+<main><section><small>МОБИЛЬНЫЙ АРХИВ / 2000</small><h1>Nokia 3310</h1><nav>
+<button><svg viewBox="0 0 24 24"><path d="M2 19h15v-6H5V6h11"/><path stroke-width="6" d="M15 6h7"/></svg>Змейка</button>
+<button><svg viewBox="0 0 24 24"><path d="M2 5h20v15H2zM2 6l10 8L22 6"/></svg>SMS</button>
+<button><svg viewBox="0 0 24 24"><path d="M2 10v5m5-10v14m5-17v20m5-16v12m5-9v6"/></svg>Рингтон</button></nav><p></p></section>
+<article><div class="speaker"></div><div class="frame"><div class="face"><b>NOKIA</b><canvas width="108" height="68"></canvas></div></div>
+<button class="ok" aria-label="Выбор" onclick="press('Enter')"></button><button class="clear" onclick="press('C')">C</button><div class="rock"><button onclick="press('down')">▼</button><button onclick="press('up')">▲</button></div><div class="keys"></div><div class="mic"></div></article></main>
+<script>
+const $=s=>document.querySelector(s),ctx=$('canvas').getContext('2d'),tabs=[...document.querySelectorAll('nav button')],digits='123456789*0#',letters=['.,?!1','абвг2','дежзё3','ийкл4','мноп5','рсту6','фхцч7','шщъы8','ьэюя9','*',' 0','#']
+;['.,?!','abc','def','ghi','jkl','mno','pqrs','tuv','wxyz','+','␣','⇧'].forEach((s,i)=>{let b=document.createElement('button');b.innerHTML=digits[i]+'<span>'+s+'</span>';b.onclick=()=>press(digits[i]);$('.keys').append(b)})
+let mode,run=false,dead=false,snake,food,dir,next,msg='',last='',time=0,upper=false,saved=false,index=0,ac,osc,timer
+function reset(){snake=[87,86,85,84,64,44,43,42,41,61,81,101,121,122,123,124];food=74;dir=next=1;dead=false}
+function select(i){stop();mode=i;tabs.forEach((b,j)=>b.classList.toggle('active',i===j));$('p').textContent=['Синяя клавиша — старт и пауза. Управляйте стрелками или кнопками 2, 4, 6, 8. C — сброс.','Печатайте с клавиатуры или нажимайте цифры несколько раз. # — регистр, C — удалить, синяя клавиша — сохранить.','Синяя клавиша — воспроизведение и пауза. C — вернуться к началу.'][i];draw()}
+tabs.forEach((b,i)=>b.onclick=()=>select(i))
+function stop(){run=false;clearInterval(timer);if(osc){osc.stop();osc=null}}
+function tick(){dir=next;let h=snake[0],n=h+dir;if(n<0||n>=160||Math.abs(n%20-h%20)>1||snake.slice(0,-1).includes(n)){dead=true;stop()}else{snake.unshift(n);if(n===food){let free=Array.from({length:160},(_,i)=>i).filter(i=>!snake.includes(i));food=free[Math.floor(Math.random()*free.length)];if(!free.length){dead=true;stop()}}else snake.pop()}draw()}
+const notes=[76,79,83,81,0,79,74,76,72,0,72,76,79,86,83,0,81,77,74,79,76,0,0,0]
+function play(){let pitch=notes[index++%notes.length];if(pitch){osc=ac.createOscillator();let gain=ac.createGain(),t=ac.currentTime;osc.type='square';osc.frequency.value=440*2**((pitch-69)/12);gain.gain.setValueAtTime(.045,t);gain.gain.exponentialRampToValueAtTime(.001,t+.16);osc.connect(gain).connect(ac.destination);osc.start();osc.stop(t+.17)}draw()}
+function press(k,physical=false){
+if(mode===1){saved=false;let i=digits.indexOf(k),now=Date.now()
+if(k==='C')msg=msg.slice(0,-1)
+else if(k==='Enter'){try{memoryStore.setItem('draft3310',msg);saved=true}catch{}}
+else if(k==='#'&&!physical)upper=!upper
+else if(i>=0&&!physical){let set=letters[i],j=0;if(last===k&&now-time<800){j=(set.indexOf(msg.slice(-1).toLowerCase())+1)%set.length;msg=msg.slice(0,-1)}if(msg.length<160)msg+=upper?set[j].toUpperCase():set[j];time=now}
+else if(k.length===1&&msg.length<160)msg+=k
+last=physical?'':k
+}else if(k==='C'){stop();if(mode===0)reset();else index=0}
+else if(k==='Enter'){if(run)stop();else{run=true;if(mode===0){if(dead)reset();timer=setInterval(tick,225)}else{ac??=new AudioContext();ac.resume();play();timer=setInterval(play,175)}}}
+else if(mode===0){let d=({2:-20,4:-1,6:1,8:20,up:-20,down:20})[k];if(d&&d!==-dir)next=d}
+draw()}
+function draw(){ctx.clearRect(0,0,108,68);ctx.fillStyle='#233317';let rect=(...a)=>ctx.fillRect(...a),label=(s,x,y,size=9,align='left')=>{ctx.font='bold '+size+'px monospace';ctx.textAlign=align;ctx.fillText(s,x,y)}
+rect(3,12,102,1)
+if(mode===0){label('Змейка',4,10);label(String(snake.length-16).padStart(3,'0'),103,10,10,'right')
+snake.forEach((v,i)=>rect(4+v%20*5,15+Math.floor(v/20)*5,i?4:5,i?4:5))
+if(food!=null){let x=4+food%20*5,y=15+Math.floor(food/20)*5;rect(x,y,5,4);rect(x+1,y+4,3,1);rect(x+3,y-2,2,2)}
+label(dead?(snake.length===160?'Победа!':'Ещё раз'):run?'Пауза':'Играть',54,65,10,'center')
+}else if(mode===1){label('SMS '+(upper?'АБВ':'абв'),3,10);label(msg.length+'/160',104,10,9,'right');let lines=(msg+'▏').match(/.{1,18}/gu).slice(-4);lines.forEach((s,i)=>label(s,4,23+i*10));label(saved?'Сохранено':'Сохранить',54,65,9,'center')}
+else{label('Рингтон',4,10);label('♫ 01',102,10,9,'right');for(let i=0;i<20;i++){let h=Math.round(3+Math.abs(Math.sin(i*.74+index)*Math.cos(i*.21-index))*15);for(let j=-h;j<=h;j+=3)rect(5+i*5,34+j,3,2)}label(run?'Пауза':'Слушать',54,65,10,'center')}
+let pixels=ctx.getImageData(0,0,108,68);for(let i=3;i<pixels.data.length;i+=4)pixels.data[i]=pixels.data[i]>90?255:0;ctx.putImageData(pixels,0,0)}
+window.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;let k=e.key;if(k.startsWith('Arrow')){if(mode!==0)return;k={ArrowLeft:'4',ArrowRight:'6',ArrowUp:'2',ArrowDown:'8'}[k]}else if(k==='Backspace'||k==='Escape')k='C';else if(k===' '&&mode!==1)k='Enter';else if(k.length!==1&&k!=='Enter')return;else if(mode===1&&k==='C'){if(msg.length<160)msg+='C';saved=false;last='';draw();return}e.preventDefault();press(k,true)}
+try{msg=memoryStore.getItem('draft3310')||''}catch{}
+reset();select(0)
+</script></html>

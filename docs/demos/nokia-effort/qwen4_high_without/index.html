@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nokia 3310 — пиксельный симулятор</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="head">
+      <h1>NOKIA 3310</h1>
+      <p class="subtitle">Пиксельный экран 84×48 · Змейка · SMS · рингтон</p>
+    </header>
+
+    <div class="phone">
+      <div class="earpiece"><span class="grille"></span></div>
+      <div class="brand">NOKIA</div>
+
+      <div class="screen-bezel">
+        <div class="screen-wrap">
+          <canvas id="screen" width="84" height="48"></canvas>
+          <div class="screen-glare"></div>
+        </div>
+      </div>
+
+      <div class="softrow">
+        <button class="softkey" data-key="softL" aria-label="Левая экранная клавиша"></button>
+        <button class="softkey" data-key="softR" aria-label="Правая экранная клавиша"></button>
+      </div>
+
+      <div class="dpad">
+        <button class="dpad-btn up" data-key="up" aria-label="Вверх">▲</button>
+        <button class="dpad-btn left" data-key="left" aria-label="Влево">◀</button>
+        <button class="dpad-btn ok" data-key="ok" aria-label="ОК">OK</button>
+        <button class="dpad-btn right" data-key="right" aria-label="Вправо">▶</button>
+        <button class="dpad-btn down" data-key="down" aria-label="Вниз">▼</button>
+      </div>
+
+      <div class="numkeys">
+        <button data-key="1">1<span class="sub">.,?!</span></button>
+        <button data-key="2">2<span class="sub">ABC</span></button>
+        <button data-key="3">3<span class="sub">DEF</span></button>
+        <button data-key="4">4<span class="sub">GHI</span></button>
+        <button data-key="5">5<span class="sub">JKL</span></button>
+        <button data-key="6">6<span class="sub">MNO</span></button>
+        <button data-key="7">7<span class="sub">PQRS</span></button>
+        <button data-key="8">8<span class="sub">TUV</span></button>
+        <button data-key="9">9<span class="sub">WXYZ</span></button>
+        <button data-key="*">✱<span class="sub">abc</span></button>
+        <button data-key="0">0<span class="sub">␣</span></button>
+        <button data-key="#">#<span class="sub">⌫</span></button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="soundToggle" class="sound-toggle">🔊 Звук: вкл</button>
+    </div>
+
+    <div class="help">
+      <h2>Управление</h2>
+      <ul>
+        <li><b>Стрелки</b> / D-pad — навигация и управление змейкой.</li>
+        <li><b>Enter</b> — ОК / выбрать / старт. <b>Backspace</b> — назад.</li>
+        <li><b>Меню:</b> Snake II · Messages · Ring tone.</li>
+        <li><b>SMS (мультитап):</b> жмите цифру несколько раз — перебор букв
+          (2=ABC, 3=DEF…). <b>✱</b> — режим abc/ABC/123, <b>#</b> — стереть,
+          <b>0</b> — пробел. Буквы с клавиатуры вводятся сразу.</li>
+        <li><b>Ring tone:</b> ОК — запустить мелодию Nokia, столбцы-визуализатор
+          повторяют её ноты.</li>
+        <li>Экранные кнопки тоже кликабельны.</li>
+      </ul>
+    </div>
+
+    <footer class="foot">Сделано в духе культового Nokia 3310 (2000).</footer>
+  </div>
+
+  <script src="js/font.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/snake.js"></script>
+  <script src="js/sms.js"></script>
+  <script src="js/ringtone.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

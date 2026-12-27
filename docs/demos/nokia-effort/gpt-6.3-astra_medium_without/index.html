@@ -1,0 +1,38 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script><meta name="viewport" content="width=device-width, initial-scale=1"><title>RetroLab — Nokia 3310</title>
+<link rel="stylesheet" href="style.css">
+<header><strong><svg width="32" height="23" viewBox="0 0 32 23"><path d="M0 22V9h4V5h4V1h9v5h-5v4H8v12zm12 0V12h4V8h9v5h-5v9zm12 0v-6h7v6z"/></svg>RetroLab</strong><button id="sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="waves" d="M16 9l6 6m0-6-6 6"/></svg><span>Звук выкл.</span></button></header>
+<main>
+<section class="intro"><div class="year">2000 <i></i> GSM</div><h1>Nokia <br>3310</h1>
+<nav>
+<button><svg viewBox="0 0 24 24"><path d="M1 18h13v-3H5V6h10V4h6v6h-6V9H8v3h9v9H1zM18 6v2h1V6z" fill-rule="evenodd"/></svg>Змейка</button>
+<button><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 4h22v16H1zm3 3v1h3v2h3v2h4v-2h3V8h3V7zm0 4v6h16v-6h-3v2h-3v2h-4v-2H7v-2z"/></svg>SMS</button>
+<button><svg viewBox="0 0 24 24"><path d="M7 5h6V3h8v15h-2v2h-5v-2h-1v-3h2v-1h3V8h-5v2h-3v10H8v2H3v-2H2v-3h2v-1h3z"/></svg>Рингтон</button>
+</nav></section>
+<div class="device">
+<svg id="phone" viewBox="0 0 330 710" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="case"><stop stop-color="#10111b"/><stop offset=".035" stop-color="var(--dark)"/><stop offset=".08" stop-color="var(--light)"/><stop offset=".18" stop-color="var(--mid)"/><stop offset=".54" stop-color="var(--mid)"/><stop offset=".9" stop-color="var(--dark)"/><stop offset=".96" stop-color="var(--mid)"/><stop offset="1" stop-color="#0c0c14"/></linearGradient>
+<linearGradient id="shine" x2=".16" y2="1"><stop stop-color="white" stop-opacity=".46"/><stop offset=".044" stop-color="white" stop-opacity=".04"/><stop offset=".6" stop-opacity=".08"/><stop offset=".93" stop-opacity="0"/><stop offset="1" stop-opacity=".62"/></linearGradient>
+<linearGradient id="silver" x2=".4" y2="1"><stop stop-color="#fbfaf2"/><stop offset=".35" stop-color="#bcbcc0"/><stop offset=".63" stop-color="#e8e7e3"/><stop offset="1" stop-color="#96969a"/></linearGradient>
+<linearGradient id="key" x2=".15" y2="1"><stop stop-color="#fff"/><stop offset=".16" stop-color="#e8e8e6"/><stop offset=".7" stop-color="#c6c7cd"/><stop offset=".94" stop-color="#a3a4af"/><stop offset="1" stop-color="#737683"/></linearGradient>
+<linearGradient id="glass" x2="0" y2="1"><stop stop-color="#0e101d"/><stop offset=".5" stop-color="#202335"/><stop offset="1" stop-color="#080b14"/></linearGradient>
+<path id="shell" d="M165 6C49 6 20 22 13 78Q3 177 14 340C22 461 1 578 24 650Q40 704 165 705Q290 704 306 650C329 578 308 461 316 340Q327 177 317 78C310 22 281 6 165 6Z"/>
+<filter id="grain"><feTurbulence baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+<clipPath id="outline"><use href="#shell"/></clipPath>
+</defs>
+<rect x="132" y="2" width="66" height="15" rx="7" fill="#171924"/>
+<use href="#shell" fill="url(#case)" stroke="#141623" stroke-width="2"/><use href="#shell" fill="url(#shine)"/>
+<g fill="#090b15" stroke="#ffffff38" stroke-width="1.4"><rect x="160" y="26" width="10" height="39" rx="5"/><rect x="141" y="30" width="10" height="31" rx="5"/><rect x="179" y="30" width="10" height="31" rx="5"/><rect x="122" y="35" width="10" height="21" rx="5"/><rect x="198" y="35" width="10" height="21" rx="5"/></g>
+<path fill="url(#silver)" stroke="#161826" stroke-width="2" d="M165 80Q294 80 297 136L295 296Q292 350 207 391Q165 411 123 391Q38 350 35 296L33 136Q36 80 165 80"/>
+<path fill="url(#glass)" stroke="#74757b" stroke-width="2" d="M165 83Q286 83 287 136L284 272Q283 313 165 317Q47 313 46 272L43 136Q44 83 165 83"/>
+<text x="165" y="120" text-anchor="middle" fill="#fafafa" font-family="Arial Black,Arial" font-weight="1000" font-size="26" textLength="120" lengthAdjust="spacingAndGlyphs">NOKIA</text>
+<rect x="54" y="133" width="222" height="156" rx="11" fill="#060810" stroke="#424456"/>
+<foreignObject x="58" y="137" width="214" height="148"><canvas id="lcd" width="108" height="74" role="img" aria-label="Экран телефона"></canvas></foreignObject>
+<g id="keys"></g>
+<rect width="330" height="710" clip-path="url(#outline)" filter="url(#grain)" opacity=".078" pointer-events="none"/>
+<ellipse cx="165" cy="679" rx="4" ry="3" fill="#090b14"/>
+</svg></div>
+<aside><div class="label">Управление</div><div id="tips"></div>
+<div class="label">Цвет корпуса</div><div id="colors"><button aria-label="Синий"></button><button aria-label="Серый"></button><button aria-label="Бордовый"></button></div></aside>
+</main>
+<script src="app.js"></script></html>

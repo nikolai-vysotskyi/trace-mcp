@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nokia 3310</title>
+<style>
+:root{--page:#c5cf86;--ink:#1d2614;--a:#3d5580;--b:#1f2f52;--c:#0f1830}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--page);color:var(--ink);font:16px/1.5 "Avenir Next","Segoe UI",Roboto,sans-serif}
+main{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:clamp(24px,5vw,80px);align-items:center;padding:16px clamp(20px,4vw,64px)}
+.left{justify-self:end;max-width:300px}.right{max-width:300px}
+#title{display:block;margin-bottom:20px;max-width:100%}
+h2{font-size:16px;font-weight:700;margin:24px 0 6px}
+p{margin:0 0 10px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}
+dt{font-weight:700;white-space:nowrap}dd{margin:0}
+.sw{display:flex;gap:10px}
+.sw button{width:44px;height:44px;border-radius:50%;border:3px solid var(--page);cursor:pointer;outline:2px solid transparent}
+.sw button[aria-pressed=true]{outline-color:var(--ink)}
+.sw button:focus-visible{outline:3px dashed var(--ink)}
+#phone{position:relative;height:min(calc(100vh - 32px),920px);aspect-ratio:480/1120;user-select:none;-webkit-user-select:none;filter:drop-shadow(0 24px 22px rgba(35,45,10,.42))}
+#phone>svg{width:100%;height:100%;display:block;overflow:visible}
+#lcdbox{position:absolute;left:23.33%;top:17.14%;width:53.34%;height:16.34%;display:grid;place-items:center;pointer-events:none}
+.key{cursor:pointer;touch-action:none;outline:none}
+.key text{pointer-events:none;font-family:"Avenir Next","Segoe UI",Roboto,Arial,sans-serif;fill:#18233d;font-weight:600}
+.key .cap{transition:transform .05s}
+.key.on .cap{transform:translateY(3px)}
+.key.on .face{filter:brightness(.8)}
+.key:focus-visible .face{stroke:#fff;stroke-width:4}
+#phone.ring{animation:buzz .16s linear infinite}
+@keyframes buzz{25%{transform:translate(1px,0) rotate(.25deg)}75%{transform:translate(-1px,0) rotate(-.25deg)}}
+@media(prefers-reduced-motion:reduce){#phone.ring{animation:none}.key .cap{transition:none}}
+@media(max-width:940px){
+ main{grid-template-columns:1fr;justify-items:center;gap:20px}
+ #phone{order:-1}.left,.right{justify-self:center;width:100%;max-width:420px}
+}
+</style>
+</head>
+<body>
+<main>
+<section class="left">
+ <h1 style="margin:0"><canvas id="title" role="img" aria-label="Nokia 3310"></canvas></h1>
+ <p>Нажимайте кнопки телефона или пользуйтесь клавиатурой. Экран настоящий: 84 × 48 точек.</p>
+ <h2>Панель</h2>
+ <div class="sw" id="sw"></div>
+</section>
+
+<div id="phone">
+<svg viewBox="0 0 480 1120" aria-label="Телефон" role="group">
+ <defs>
+  <linearGradient id="body" x1="0" x2="1"><stop offset="0" stop-color="var(--c)"/><stop offset=".1" stop-color="var(--b)"/><stop offset=".28" stop-color="var(--a)"/><stop offset=".6" stop-color="var(--b)"/><stop offset="1" stop-color="var(--c)"/></linearGradient>
+  <linearGradient id="shade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".12" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".4"/></linearGradient>
+  <linearGradient id="silver" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#f2f4f5"/><stop offset=".45" stop-color="#a9b0b6"/><stop offset=".7" stop-color="#d5dadd"/><stop offset="1" stop-color="#7c848b"/></linearGradient>
+  <linearGradient id="lens" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#39404a"/><stop offset="1" stop-color="#161a20"/></linearGradient>
+  <linearGradient id="kf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f4f6f6"/><stop offset=".5" stop-color="#cdd3d6"/><stop offset="1" stop-color="#9aa3a9"/></linearGradient>
+ </defs>
+ <path d="M240 10C348 10 430 40 444 130C456 230 442 380 438 520C434 700 456 850 444 960C430 1074 342 1110 240 1110C138 1110 50 1074 36 960C24 850 46 700 42 520C38 380 24 230 36 130C50 40 132 10 240 10Z" fill="var(--c)"/>
+ <path d="M240 16C344 16 422 44 436 132C447 230 434 380 430 520C426 700 447 850 436 956C422 1066 338 1102 240 1102C142 1102 58 1066 44 956C33 850 54 700 50 520C46 380 33 230 44 132C58 44 136 16 240 16Z" fill="url(#body)"/>
+ <path d="M240 16C344 16 422 44 436 132C447 230 434 380 430 520C426 700 447 850 436 956C422 1066 338 1102 240 1102C142 1102 58 1066 44 956C33 850 54 700 50 520C46 380 33 230 44 132C58 44 136 16 240 16Z" fill="url(#shade)"/>
+ <g fill="#070b14"><rect x="196" y="58" width="88" height="7" rx="3.5"/><rect x="208" y="72" width="64" height="7" rx="3.5"/></g>
+ <path d="M240 100C344 100 400 122 404 190L396 388C391 432 324 448 240 448C156 448 89 432 84 388L76 190C80 122 136 100 240 100Z" fill="url(#silver)"/>
+ <path d="M240 109C338 109 391 128 395 191L387 386C383 424 320 439 240 439C160 439 97 424 93 386L85 191C89 128 142 109 240 109Z" fill="url(#lens)"/>
+ <text x="240" y="163" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700" font-size="27" letter-spacing="3" fill="#e9edf0">NOKIA</text>
+ <rect id="glass" x="105" y="185" width="270" height="197" rx="9" fill="#a9bf3c"/>
+ <text x="240" y="416" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-size="15" letter-spacing="2" fill="#aab2ba">3310</text>
+ <g id="keys"></g>
+ <g fill="#070b14"><circle cx="228" cy="1035" r="3.5"/><circle cx="240" cy="1038" r="3.5"/><circle cx="252" cy="1035" r="3.5"/></g>
+</svg>
+<div id="lcdbox"><canvas id="lcd" role="img" aria-label="Экран телефона"></canvas></div>
+</div>
+
+<section class="right">
+ <h2 style="margin-top:0">С клавиатуры</h2>
+ <dl>
+  <dt>Enter</dt><dd>синяя кнопка: меню, выбор, пауза</dd>
+  <dt>Esc</dt><dd>кнопка C: назад</dd>
+  <dt>↑ ↓</dt><dd>листать меню и вид рингтона</dd>
+  <dt>← ↑ ↓ →</dt><dd>управлять полозом (на телефоне 2, 4, 6, 8)</dd>
+  <dt>Буквы</dt><dd>печатать SMS напрямую</dd>
+ </dl>
+ <h2>Набор SMS на телефоне</h2>
+ <p>Жмите цифру несколько раз, чтобы выбрать букву. Удержание вводит саму цифру, # меняет регистр и язык, * даёт знаки.</p>
+ <p>SMS никуда не отправляются, ответы придумывает сам телефон.</p>
+</section>
+</main>
+
+<script>
+'use strict';
+/* ───────── Шрифт: каждая строка глифа — 5 бит в одном символе base32 ───────── */
+const F={};
+const def=s=>s.trim().split(/\s+/).forEach(p=>{const ch=p[0],r=[...p.slice(1)].map(c=>parseInt(c,32));
+ let all=r.reduce((a,b)=>a|b,0),l=0;while(!(all&(16>>l)))l++;let w=5;while(!(all&(16>>(w-1))))w--;
+ F[ch]={w:w-l,r:r.map(v=>(v<<l)&31)}});
+def(`Aehhvhhh Buhhuhhu Cehggghe Duhhhhhu Evgguggv Fvgguggg Gehgnhhf Hhhhvhhh Is88888s J72222ic Khikokih Lggggggv Mhrllhhh Nhhpljhh Oehhhhhe
+Puhhuggg Qehhhlid Ruhhukih Sfgge11u Tv444444 Uhhhhhhe Vhhhhha4 Whhhllla Xhha4ahh Yhhha444 Zv1248gv
+Бvgguhhu Гvgggggg Д6aaaavh Ёa0vgugv Жlllelll Зeh161he Иhhjlphh Йlhhjlph Л799999h Пvhhhhhh Уhhhf11e Ф4ellle4 Цiiiiiv1 Чhhhf111
+Шllllllv Щlllllv1 Ъo88e99e Ыhhhpllp Ьggguhhu Эeh171he Юilltlli Яfhhf59h
+a00e1fhf bgguhhhu c00eggge d11fhhhf e00ehvge f68s8888 g00fhhf1e hgguhhhh ig0ggggg j2022222c kggikoki lggggggo m00qllll n00uhhhh o00ehhhe
+p00uhhugg q00fhhf11 r00mpggg s00fge1u t88s8886 u00hhhhf v00hhha4 w00hhlla x00ha4ah y00hhhf1e z00v248v
+б3cguhhe в00uhuhu г00vgggg д006aavh ёa0ehvge ж00llell з00u161u и00hjlph й40hjlph к00ikoki л007999h м00hrlhh н00hhvhh п00vhhhh т00v4444
+ф04elle4 ц00iiiv1 ч00hhf11 ш00llllv щ00lllv1 ъ00o8e9e ы00hhplp ь00gguhu э00u171u ю00iltli я00fhf9h
+0ehjlphe 14c4444e 2eh1248v 3v2421he 426aiv22 5vgu11he 668guhhe 7v124888 8ehhehhe 9ehhf12c
+.000000g ,000000gg !ggggg0g ?eh12404 :00g000g ;00g000gg -000s +0044v44 =000v0v /1224488 (8ggggg8 )g88888g 'gg "kk @ehnnnge #aavavaa *0level _000000v %op248j3 <248g842 >g84248g`);
+F[' ']={w:2,r:[]};
+for(const[a,b]of ['АA','ВB','ЕE','КK','МM','НH','ОO','РP','СC','ТT','ХX','аa','еe','оo','рp','сc','уy','хx'])F[a]=F[b];
+const G=c=>F[c]||F['?'];
+const tw=(s,b)=>[...s].reduce((n,c)=>n+G(c).w+1+(b?1:0),0)-1;
+
+/* ───────── ЖК-экран 84×48 ───────── */
+const W=84,H=48,buf=new Uint8Array(W*H),glow=new Float32Array(W*H);
+const px=(x,y,v=1)=>{x|=0;y|=0;if(x>=0&&x<W&&y>=0&&y<H)buf[y*W+x]=v};
+const rect=(x,y,w,h,v=1)=>{for(let j=0;j<h;j++)for(let i=0;i<w;i++)px(x+i,y+j,v)};
+const frame=(x,y,w,h)=>{rect(x,y,w,1);rect(x,y+h-1,w,1);rect(x,y,1,h);rect(x+w-1,y,1,h)};
+const line=(x0,y0,x1,y1)=>{const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0),1);for(let i=0;i<=n;i++)px(Math.round(x0+(x1-x0)*i/n),Math.round(y0+(y1-y0)*i/n))};
+const inv=(x,y,w,h)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(i>=0&&i<W&&j>=0&&j<H)buf[j*W+i]^=1};
+function text(s,x,y,o={}){const b=o.b?1:0,k=o.k||1,max=o.max||W;
+ for(const c of s){const g=G(c);if(x+g.w*k>max)break;
+  g.r.forEach((r,j)=>{for(let i=0;i<5;i++)if(r&(16>>i))rect(x+i*k,y+j*k,k+b,k)});x+=(g.w+1+b)*k}
+ return x}
+const center=(s,y,b)=>text(s,Math.round((W-tw(s,b))/2),y,{b});
+const right=(s,y,x=W)=>text(s,x-tw(s),y);
+const soft=s=>center(s,40,true);
+function wrap(s,w){const out=[];let st=0,sp=-1,cw=0;
+ for(let i=0;i<s.length;i++){if(s[i]===' ')sp=i;cw+=G(s[i]).w+1;
+  if(cw-1>w&&s[i]!==' '){const cut=sp>=st?sp+1:i;out.push([st,s.slice(st,cut)]);st=cut;sp=-1;cw=0;for(let k=st;k<=i;k++)cw+=G(s[k]).w+1}}
+ out.push([st,s.slice(st)]);return out}
+
+const lcd=document.getElementById('lcd'),cx=lcd.getContext('2d'),box=document.getElementById('lcdbox'),glass=document.getElementById('glass');
+let cw=4,ch=5,dirty=true;
+function fit(){const d=devicePixelRatio||1,r=box.getBoundingClientRect();
+ cw=Math.max(2,Math.floor(box.clientWidth*d/W));ch=Math.max(2,Math.floor(box.clientHeight*d/H));
+ lcd.width=cw*W;lcd.height=ch*H;lcd.style.width=lcd.width/d+'px';lcd.style.height=lcd.height/d+'px';dirty=true}
+addEventListener('resize',fit);
+let lit=1,wake=performance.now();
+function present(){
+ const target=set.light&&(performance.now()-wake<20000||(scr().busy&&scr().busy()))?1:0;
+ if(Math.abs(lit-target)>.01){lit+=(target-lit)*.15;dirty=true}else lit=target;
+ for(let i=0;i<buf.length;i++){const d=buf[i]-glow[i];if(d){glow[i]=Math.abs(d)<.04?buf[i]:glow[i]+d*.6;dirty=true}}
+ if(!dirty)return;dirty=false;
+ const m=(a,b)=>Math.round(a+(b-a)*lit),bg=`rgb(${m(139,178)},${m(150,201)},${m(116,62)})`;
+ glass.setAttribute('fill',bg);cx.fillStyle=bg;cx.fillRect(0,0,lcd.width,lcd.height);
+ const gap=cw>3?1:0;
+ cx.fillStyle='#1a2410';
+ for(let i=0;i<buf.length;i++){cx.globalAlpha=.035+glow[i]*.87;cx.fillRect((i%W)*cw,((i/W)|0)*ch,cw-gap,ch-gap)}
+ cx.globalAlpha=1}
+
+/* ───────── Память ───────── */
+const KEY='nokia3310';
+const set=Object.assign({light:true,beep:true,cover:0,best:0,speed:4,field:0,draft:'',sent:[],
+ inbox:[{n:'3310',t:'Добро пожаловать! Попробуйте написать ответ.',u:true}]},(()=>{try{return JSON.parse(memoryStore.getItem(KEY))||{}}catch{return{}}})());
+const save=()=>{try{memoryStore.setItem(KEY,JSON.stringify(set))}catch{}};
+
+/* ───────── Звук ───────── */
+let ac,an,out;
+function audio(){try{if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();out=ac.createGain();out.gain.value=.07;an=ac.createAnalyser();an.fftSize=1024;out.connect(an);an.connect(ac.destination)}
+ if(ac.state!=='running')ac.resume()}catch{ac=null}}
+function tone(f,at,d){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+at;o.type='square';o.frequency.value=f;
+ g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(1,t+.004);g.gain.setValueAtTime(1,t+Math.max(.005,d-.008));g.gain.linearRampToValueAtTime(0,t+d);
+ o.connect(g);g.connect(out);o.start(t);o.stop(t+d+.01);return o}
+const fx=(...n)=>{let t=0;for(const[f,d]of n){if(f)tone(f,t,d);t+=d}};
+const smsTone=()=>{let t=0;for(const c of '... -- ...'){if(c===' ')t+=.1;else{const d=c==='.'?.07:.2;tone(1400,t,d);t+=d+.06}}};
+
+const NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+/* нота:длительность в четвертях; все пьесы — общественное достояние, «Полоз» написан для этого телефона */
+function tune(name,bpm,src){let t=0;const n=[];for(const p of src.trim().split(/\s+/)){const[a,d]=p.split(':');
+  if(a!=='-'){const m=a.match(/([A-G]#?)(\d)/);n.push({t,d:+d,p:NN.indexOf(m[1])+12*(+m[2]+1),s:a})}t+=+d}
+ return{name,bpm,n,len:t,lo:Math.min(...n.map(x=>x.p)),hi:Math.max(...n.map(x=>x.p))}}
+const TUNES=[
+ tune('Гран-вальс',190,'E6:.5 D6:.5 F#5:1 G#5:1 C#6:.5 B5:.5 D5:1 E5:1 B5:.5 A5:.5 C#5:1 E5:1 A5:2 -:1'),
+ tune('К Элизе',150,'E6:.5 D#6:.5 E6:.5 D#6:.5 E6:.5 B5:.5 D6:.5 C6:.5 A5:1 -:.5 C5:.5 E5:.5 A5:.5 B5:1 -:.5 E5:.5 G#5:.5 B5:.5 C6:1 -:.5 E5:.5 E6:.5 D#6:.5 E6:.5 D#6:.5 E6:.5 B5:.5 D6:.5 C6:.5 A5:1 -:.5 C5:.5 E5:.5 A5:.5 B5:1 -:.5 E5:.5 C6:.5 B5:.5 A5:2 -:1'),
+ tune('Ода радости',170,'E5:1 E5:1 F5:1 G5:1 G5:1 F5:1 E5:1 D5:1 C5:1 C5:1 D5:1 E5:1 E5:1.5 D5:.5 D5:2 E5:1 E5:1 F5:1 G5:1 G5:1 F5:1 E5:1 D5:1 C5:1 C5:1 D5:1 E5:1 D5:1.5 C5:.5 C5:2 -:1'),
+ tune('Полоз',200,'A4:.5 C5:.5 D5:1 A4:.5 C5:.5 E5:1 G5:.5 E5:.5 D5:.5 C5:.5 D5:1 A4:1 A4:.5 C5:.5 D5:1 F5:.5 E5:.5 C5:1 D5:.5 B4:.5 G4:.5 B4:.5 A4:2')];
+
+/* ───────── Экраны ───────── */
+const phone=document.getElementById('phone');
+let stack=[],now=0;const scr=()=>stack[stack.length-1];
+const push=s=>{stack.push(s);s.enter&&s.enter()};
+const pop=(n=1)=>{while(n--&&stack.length>1){const s=stack.pop();s.exit&&s.exit()}};
+const home=()=>pop(stack.length-1);
+const scroll=(i,n)=>{rect(82,0,1,38);const y=n<2?0:Math.round(i*31/(n-1));rect(80,y,4,7);rect(81,y+1,2,5,0)};
+
+const boot=()=>{const t0=now;return{busy:()=>1,draw(){const t=now-t0;
+  text('3310',14,14,{k:2});const x=Math.min(W,(t/14)|0);rect(x,10,W-x,20,0);if(x<W)rect(x,10,2,20);
+  if(t>1300)center('Привет!',36);if(t>2300)stack=[idle]},key(){stack=[idle]}}};
+
+const idle={num:'',draw(){
+  if(this.num){const s=this.num;wrap(s,80).slice(-2).forEach(([,l],i)=>text(l,2,8+i*10,{b:1}));soft('Вызов');return}
+  for(let i=0;i<4;i++){rect(0,31-i*8,2+i,6);rect(79+3-i,31-i*8,2+i,6)}
+  const d=new Date(),p=v=>String(v).padStart(2,'0');
+  const hm=p(d.getHours())+(d.getSeconds()%2?':':' ')+p(d.getMinutes());
+  const u=set.inbox.filter(m=>m.u).length;
+  // часы рисуются по фиксированным позициям, чтобы двоеточие не сдвигало цифры
+  let x=22;for(const c of hm){if(c===' '||c===':'){if(c===':'){px(x+1,5);px(x+1,8)}x+=5}else{text(c,x,3,{b:1});x+=8}}
+  if(u){rect(27,15,17,11);rect(28,16,15,9,0);line(28,16,35,21);line(35,21,42,16);text(String(u),48,17,{b:1});center('Новое SMS',29);soft('Читать')}
+  else{center('3310',17,true);center(p(d.getDate())+'.'+p(d.getMonth()+1)+'.'+d.getFullYear(),27);soft('Меню')}
+ },key(k){
+  if(/^[\d*#]$/.test(k)){if(this.num.length<20)this.num+=k}
+  else if(k==='c')this.num=this.num.slice(0,-1);
+  else if(k==='ok'){if(this.num){const n=this.num;this.num='';push(call(n))}
+   else if(set.inbox.some(m=>m.u))push(box_('inbox','Входящие'));else push(menu())}
+  else if(k==='down'||k==='up')push(menu())},hold(k){if(k==='c')this.num=''}};
+
+const call=n=>{const t0=now;let rung=0;return{busy:()=>1,draw(){const t=now-t0;center('Вызов',3,true);center(n.slice(-12),15);
+  if(t<3600){const k=(t/300|0)%4;for(let i=0;i<4;i++)rect(30+i*7,28,k===i?4:2,k===i?4:2);if(!rung){rung=1;tone(425,.3,.9)}}
+  else{center('Нет ответа',27);if(rung<2){rung=2;fx([425,.2],[0,.2],[425,.2],[0,.2],[425,.2])}}
+  soft('Конец')},key(k){if(k==='ok'||k==='c')pop()}}};
+
+/* иконки главного меню */
+const ICON=[
+ ()=>{const y=5+Math.round(Math.sin(now/300));frame(26,y,30,20);line(27,y+1,41,y+11);line(41,y+11,54,y+1);line(27,y+18,36,y+9);line(54,y+18,46,y+9)},
+ ()=>{const f=now/160|0;for(let i=0;i<9;i++){const x=22+i*4,y=14+Math.round(4*Math.sin((i+f)*.8));rect(x,y,4,4);if(i%2)px(x+1,y+2,0)}
+   const y=13+Math.round(4*Math.sin((9+f)*.8));rect(58,y,6,6);px(61,y+1,0);if(f%4<2){px(64,y+4);px(65,y+3);px(65,y+5)}},
+ ()=>{const f=now/250|0;rect(34,5+f%2,2,16);rect(47,3+f%2,2,16);rect(34,4+f%2,15,3);rect(29,19+f%2,7,5);rect(42,17+f%2,7,5);if(f%2){line(54,8,57,5);line(55,12,59,12)}else{line(22,8,25,11);line(21,15,24,15)}},
+ ()=>{for(let i=0;i<3;i++){const y=6+i*8;rect(24,y+1,34,2);const x=[30,46,36][i]+Math.round(3*Math.sin(now/500+i*2));rect(x,y-2,6,8);rect(x+1,y-1,4,6,0)}}];
+const menu=()=>({i:0,draw(){ICON[this.i]();center(['Сообщения','Игра','Рингтоны','Настройки'][this.i],29);soft('Выбор');scroll(this.i,4);text(String(this.i+1),0,0)},
+ key(k){if(k==='down')this.i=(this.i+1)%4;else if(k==='up')this.i=(this.i+3)%4;else if(k==='c')pop();
+  else if(/^[1-4]$/.test(k)){this.i=k-1;this.key('ok')}
+  else if(k==='ok')push([msgs,games,tunes,prefs][this.i]())}});
+
+const list=(title,items,pick,o={})=>({i:o.i||0,draw(){const it=items();this.i=Math.max(0,Math.min(this.i,it.length-1));text(title,0,0,{b:1,max:78});
+  if(!it.length){center('Пусто',18);soft('Назад');return}
+  const s=Math.max(0,Math.min(this.i-1,it.length-3));
+  it.slice(s,s+3).forEach((t,j)=>{const y=9+j*10;text(t,2,y+1,{max:78});if(s+j===this.i)inv(0,y,79,10)});
+  scroll(this.i,it.length);soft('Выбор')},
+ key(k){const n=items().length;if(k==='c'||(!n&&k==='ok'))return pop();if(!n)return;
+  if(k==='down')this.i=(this.i+1)%n;else if(k==='up')this.i=(this.i+n-1)%n;else if(k==='ok')pick(this.i,this)}});
+
+const note=(a,b,ms=1500,then=()=>pop())=>{const t0=now;let done=0;const end=()=>{if(!done){done=1;then()}};
+ return{draw(){center(a,12,true);b&&center(b,25);if(now-t0>ms)end()},key:end}};
+
+/* ───────── SMS ───────── */
+const msgs=()=>list('Сообщения',()=>['Написать',`Входящие ${set.inbox.length}`,`Исходящие ${set.sent.length}`],i=>
+ push(i===0?editor():i===1?box_('inbox','Входящие'):box_('sent','Исходящие')));
+const box_=(k,t)=>list(t,()=>set[k].map(m=>(m.u?'*':'')+m.t),i=>push(viewer(k,set[k][i])));
+const viewer=(k,m)=>{m.u=false;save();const L=wrap(m.t,78);return{y:0,draw(){text((k==='inbox'?'От ':'На ')+m.n,0,0,{max:79});rect(0,8,79,1);
+  L.slice(this.y,this.y+3).forEach(([,l],j)=>text(l,0,11+j*9));scroll(this.y,Math.max(1,L.length-2));soft('Опции')},
+ key(c){if(c==='down')this.y=Math.max(0,Math.min(L.length-3,this.y+1));else if(c==='up')this.y=Math.max(0,this.y-1);else if(c==='c')pop();
+  else if(c==='ok')push(list('Опции',()=>['Ответить','Удалить'],i=>{if(i){set[k]=set[k].filter(x=>x!==m);save();pop(2);push(note('Удалено'))}else{pop();push(editor(m.n))}}))}}};
+
+const RU={1:'.,?!-:1',2:'абвг2',3:'деёжз3',4:'ийкл4',5:'мноп5',6:'рсту6',7:'фхцч7',8:'шщъы8',9:'ьэюя9',0:' 0','*':'+=/()@#%*\'"_;'};
+const EN={...RU,2:'abc2',3:'def3',4:'ghi4',5:'jkl5',6:'mno6',7:'pqrs7',8:'tuv8',9:'wxyz9'};
+const MODES=['Абв','абв','АБВ','Abc','abc','ABC','123'];
+const editor=to=>({s:set.draft,p:set.draft.length,m:0,lk:null,lt:0,li:0,
+ lim:s=>/[^\x00-\x7f]/.test(s)?70:160,
+ put(c,rep){const a=this.s.slice(0,rep?this.p-1:this.p)+c+this.s.slice(this.p);if(a.length>this.lim(a)){fx([220,.12]);return false}
+  this.s=a;if(!rep)this.p++;set.draft=a;save();return true},
+ cased(c,at){const m=this.m%3;return m===2||(m===0&&/(^|[.!?]\s*)$/.test(this.s.slice(0,at)))?c.toUpperCase():c},
+ draw(){const n=this.lim(this.s)-this.s.length;text(MODES[this.m],0,0);right(String(n),0,79);rect(0,8,84,1);
+  const L=wrap(this.s,80);let r=L.length-1;while(r>0&&L[r][0]>this.p)r--;
+  const s=Math.max(0,r-2);L.slice(s,s+3).forEach(([,l],j)=>text(l,1,11+j*9));
+  const before=this.s.slice(L[r][0],this.p),x=before?Math.min(83,tw(before)+2):0;
+  if(this.lk&&now-this.lt<1000)rect(Math.max(0,x-2-G(this.s[this.p-1]).w),19+(r-s)*9,G(this.s[this.p-1]).w,1);
+  else if((now/400|0)%2)rect(x,10+(r-s)*9,1,9);
+  soft('Опции')},
+ key(k){
+  if(k==='up'||k==='down'){this.lk=null;const n=this.s.length+1;this.p=(this.p+(k==='up'?n-1:1))%n}
+  else if(k==='c'){this.lk=null;if(!this.s)return pop();if(this.p){this.s=this.s.slice(0,this.p-1)+this.s.slice(this.p);this.p--;set.draft=this.s;save()}}
+  else if(k==='#'){this.m=(this.m+1)%7;this.lk=null}
+  else if(k==='ok'){this.lk=null;push(list('Опции',()=>['Отправить','Очистить','Выйти'],i=>{
+    if(i===0){if(!this.s.trim())return push(note('Нет текста'));pop();push(number(this,to))}
+    else if(i===1){this.s=set.draft='';this.p=0;save();pop()}else pop(2)}))}
+  else if(this.m===6&&/\d/.test(k)){this.put(k)}
+  else{const map=(this.m<3||this.m===6?RU:EN)[k];if(!map)return;
+   if(this.lk===k&&now-this.lt<1000){const i=(this.li+1)%map.length;if(this.put(this.cased(map[i],this.p-1),true))this.li=i}
+   else if(this.put(this.cased(map[0],this.p))){this.li=0;this.lk=k}
+   this.lt=now}},
+ hold(k){if(k==='c'){this.s=set.draft='';this.p=0;save()}else if(/\d/.test(k)&&this.lk===k){this.put(k,true);this.lk=null}},
+ type(c){this.lk=null;this.put(F[c]?c:'?')}});
+
+const number=(ed,to='')=>({n:/^\d+$/.test(to)?to:'',draw(){text('Номер:',0,0,{b:1});frame(0,12,84,14);text(this.n,3,16);if((now/400|0)%2)rect((this.n?tw(this.n):0)+5,14,1,10);soft(this.n?'Отправить':'Назад')},
+ key(k){if(/^\d$/.test(k)||(k==='*'&&!this.n)){if(this.n.length<12)this.n+=k==='*'?'+':k}
+  else if(k==='c'){if(this.n)this.n=this.n.slice(0,-1);else pop()}
+  else if(k==='ok'){if(!/\d/.test(this.n))return pop();push(sending(this.n,ed.s))}},
+ type(c){if(/[\d+]/.test(c))this.key(c==='+'?'*':c)},hold(k){if(k==='c')this.n=''}});
+const REPLY=['Принято! Перезвоню вечером.','Ха-ха, отличная новость!','Ок. Какой у тебя рекорд в Полозе?','Не могу говорить, батарея почти... хотя нет, полная.','Буду через 10 минут. Жди у входа.'];
+const sending=(n,t)=>{const t0=now;return{busy:()=>1,draw(){const f=(now-t0)/2200;center('Отправка...',2);
+  rect(2,30,1,8);rect(5,24,1,14);rect(1,37,6,1);for(let i=0;i<3;i++)if((now/200|0)%4>i)line(9+i*3,22-i*2,9+i*3,28+i*2);
+  const x=20+Math.round(f*68),y=24-Math.round(Math.sin(f*3)*6);frame(x,y,15,10);line(x+1,y+1,x+7,y+5);line(x+7,y+5,x+13,y+1);
+  for(let i=0;i<3;i++)rect(x-4-i*3,y+3+i%2*3,2,1);
+  if(f>1){set.sent.unshift({n,t});set.sent.length=Math.min(set.sent.length,20);set.draft='';save();fx([1200,.06],[1600,.1]);
+   home();push(note('Сообщение','отправлено',1800));
+   setTimeout(()=>{set.inbox.unshift({n,t:REPLY[Math.random()*REPLY.length|0],u:true});set.inbox.length=Math.min(set.inbox.length,20);save();if(!scr().busy||!scr().busy())smsTone(),wake=performance.now()},7000)}},key(){}}};
+
+/* ───────── Игра «Полоз» ───────── */
+const FIELDS=['Степь','Забор','Камни'];
+const games=()=>list('Полоз',()=>['Новая игра',`Скорость ${set.speed}`,`Поле ${FIELDS[set.field]}`,`Рекорд ${set.best}`,'Правила'],i=>{
+ if(i===0)push(snake());else if(i===1){set.speed=set.speed%9+1;save()}else if(i===2){set.field=(set.field+1)%3;save()}
+ else if(i===4)push(help('Ешь ягоды. Жук даёт бонус, но быстро уползает. Каждые 8 ягод полоз линяет: хвост отпадает и на время становится преградой. Степь и Камни без стен по краям.'))});
+const help=s=>{const L=wrap(s,78);return{y:0,draw(){L.slice(this.y,this.y+4).forEach(([,l],j)=>text(l,0,j*9+1));scroll(this.y,L.length-3);soft('Назад')},
+ key(k){if(k==='down')this.y=Math.min(L.length-4,this.y+1);else if(k==='up')this.y=Math.max(0,this.y-1);else pop()}}};
+const DIR={2:[0,-1],8:[0,1],4:[-1,0],6:[1,0],up:[0,-1],down:[0,1]};
+const snake=()=>{const GW=20,GH=9,at=(a,x,y)=>a.some(c=>c.x===x&&c.y===y);
+ const rocks=set.field===2?[[4,2],[5,2],[4,3],[14,2],[15,2],[15,3],[4,6],[5,6],[4,5],[14,6],[15,6],[15,5]].map(([x,y])=>({x,y})):[];
+ let body=[7,6,5,4].map(x=>({x,y:4})),d=[1,0],q=[],skin=[],score=0,eaten=0,bug=null,last=now,dead=0,pause=false,berry;
+ const free=()=>{const f=[];for(let y=0;y<GH;y++)for(let x=0;x<GW;x++)if(![body,skin,rocks,bug?[bug]:[],berry?[berry]:[]].some(a=>at(a,x,y)))f.push({x,y});return f[Math.random()*f.length|0]};
+ berry=free();
+ const step=()=>{if(q.length)d=q.shift();let x=body[0].x+d[0],y=body[0].y+d[1];
+  if(set.field===1){if(x<0||y<0||x>=GW||y>=GH)return die()}else{x=(x+GW)%GW;y=(y+GH)%GH}
+  const eat=berry.x===x&&berry.y===y;
+  if(at(eat?body:body.slice(0,-1),x,y)||at(skin,x,y)||at(rocks,x,y))return die();
+  body.unshift({x,y});
+  if(eat){score+=set.speed;eaten++;fx([900,.04],[1300,.05]);berry=null;berry=free();
+   if(eaten%8===0&&body.length>7){const t=body.splice(Math.ceil(body.length/2));t.forEach(c=>c.l=70);skin.push(...t);score+=10;fx([700,.05],[500,.05],[350,.08])}
+   if(eaten%5===0&&!bug){const b=free();if(b)bug={...b,l:45}}
+   berry=berry||free()}else body.pop();
+  if(bug){if(bug.x===x&&bug.y===y){score+=bug.l;bug=null;fx([1000,.05],[1300,.05],[1700,.09])}else if(--bug.l<=0)bug=null}
+  skin=skin.filter(c=>--c.l>0)};
+ const die=()=>{dead=now;fx([400,.12],[300,.12],[200,.25])};
+ const X=c=>2+c.x*4,Y=c=>10+c.y*4;
+ return{busy:()=>!pause,draw(){
+  if(!pause&&!dead){const iv=300-set.speed*25;if(now-last>iv*3)last=now-iv;while(now-last>=iv&&!dead){last+=iv;step()}}
+  if(dead&&now-dead>1300){const rec=score>set.best;if(rec){set.best=score;save()}pop();push(over(score,rec));return}
+  text(String(score),0,0);if(bug){const w=Math.ceil(bug.l*30/45);frame(52,1,32,5);rect(53,2,w,3)}else if(pause)right('Пауза',0);else right('*'+set.speed,0);
+  if(set.field===1)frame(0,8,84,40);else for(let i=0;i<84;i+=3){px(i,8);px(i,47)}
+  if(set.field!==1)for(let y=8;y<48;y+=3){px(0,y);px(83,y)}
+  rocks.forEach(c=>{rect(X(c),Y(c)+1,4,3);rect(X(c)+1,Y(c),2,1);px(X(c)+1,Y(c)+1,0)});
+  skin.forEach(c=>{if(c.l<15&&c.l%2)return;const x=X(c),y=Y(c);px(x,y);px(x+2,y);px(x+1,y+1);px(x,y+2);px(x+2,y+2)});
+  if(berry){const x=X(berry),y=Y(berry);px(x+2,y-0);rect(x,y+1,3,2);px(x+1,y+3)}
+  if(bug){const x=X(bug),y=Y(bug),f=(now/150|0)%2;rect(x+1,y,2,4);px(x,y+f);px(x+3,y+1-f);px(x,y+2+f);px(x+3,y+3-f)}
+  if(!dead||(now/130|0)%2)body.forEach((c,i)=>{const x=X(c),y=Y(c);rect(x,y,3,3);if(i%3===2)px(x+1,y+1,0);
+   const n=body[i+1];if(n){const dx=n.x-c.x,dy=n.y-c.y;if(dx===1||dx<-1)rect(x+3,y,1,3);if(dx===-1||dx>1)rect(x-1,y,1,3);if(dy===1||dy<-1)rect(x,y+3,3,1);if(dy===-1||dy>1)rect(x,y-1,3,1)}
+   if(!i){px(x+1,y+1,0);if((now/300|0)%3===0){px(x+1+d[0]*2,y+1+d[1]*2)}}});
+ },key(k){if(k==='c')return pop();if(dead)return;if(k==='ok'||k==='5'){pause=!pause;last=now;return}
+  const n=DIR[k==='left'?4:k==='right'?6:k];if(!n)return;if(pause){pause=false;last=now}
+  const l=q.length?q[q.length-1]:d;if(q.length<3&&(n[0]!==l[0]||n[1]!==l[1])&&(n[0]!==-l[0]||n[1]!==-l[1]))q.push(n)}}};
+const over=(s,rec)=>({draw(){center(rec?'Новый рекорд!':'Игра окончена',2);const t=String(s);text(t,Math.round((W-tw(t)*2)/2),13,{k:2});if(!rec)center('Рекорд '+set.best,30);soft('Ещё раз')},
+ key(k){if(k==='ok'){pop();push(snake())}else if(k==='c')pop()}});
+
+/* ───────── Визуализатор рингтона ───────── */
+const tunes=()=>list('Рингтоны',()=>TUNES.map(t=>t.name),i=>push(player(TUNES[i])));
+let vis=0;
+const player=T=>{let on=false,t0=0,pos=0,osc=[];const bps=T.bpm/60,wave=new Uint8Array(1024);
+ const stop=()=>{osc.forEach(o=>{try{o.stop()}catch{}});osc=[];on=false;phone.classList.remove('ring')};
+ const start=()=>{on=true;t0=performance.now()+40-pos/bps*1000;phone.classList.add('ring');
+  for(const n of T.n)if(n.t>=pos-.01)osc.push(tone(440*2**((n.p-69)/12),.04+Math.max(0,n.t-pos)/bps,n.d/bps*.9));osc=osc.filter(Boolean)};
+ return{busy:()=>on,enter(){start()},exit(){stop()},
+ draw(){if(on){pos=Math.max(0,(performance.now()-t0)/1000*bps);if(pos>=T.len){stop();pos=0;start()}}
+  const cur=T.n.find(n=>pos>=n.t&&pos<n.t+n.d*.92);
+  text(T.name,0,0,{max:66});if(cur)right(cur.s,0);
+  if(vis===0){ // лента нот
+   const PX=22,S=15,Y=p=>33-Math.round((p-T.lo)*20/Math.max(1,T.hi-T.lo));
+   for(let y=9;y<39;y+=2)px(PX,y);
+   for(const k of[-1,0,1])for(const n of T.n){const x=Math.round(PX+(n.t+k*T.len-pos)*S),w=Math.max(3,Math.round(n.d*S)-2);if(x>W||x+w<0)continue;const y=Y(n.p),hit=on&&n===cur&&k===0;
+    if(hit){rect(x,y-1,w,6);const r=3+((pos-n.t)*8|0)%4;px(PX-r,y-r);px(PX+r,y-r);px(PX-r,y+3+r);px(PX+r,y+3+r)}
+    else if(x+w<=PX){for(let i=0;i<w;i++)px(x+i,y+(x+i&1)+1)}else rect(x,y,w,4)}}
+  else if(vis===1){ // осциллограмма
+   for(let x=0;x<W;x+=4)px(x,24);
+   if(an&&on){an.getByteTimeDomainData(wave);let s=0;while(s<480&&!(wave[s]<126&&wave[s+1]>=128))s++;
+    let py=null;for(let x=0;x<W;x++){const y=24-Math.max(-13,Math.min(13,Math.round((wave[Math.min(1023,s+x*3)]-128)*1.3)));if(py!==null)line(x-1,py,x,y);py=y}}else rect(0,24,W,1)}
+  else for(let c=0;c<12;c++){ // двенадцать полутонов
+   let v=0;for(const n of T.n)if(n.p%12===c&&pos>=n.t){const a=pos-n.t;v=Math.max(v,a<n.d?1-.25*a/n.d:.75*Math.exp(-(a-n.d)*1.6))}
+   const h=Math.round(v*27);for(let y=0;y<h;y++)if(y%3!==2)rect(c*7,37-y,6,1);rect(c*7,38,6,1)}
+  soft(on?'Пауза':'Играть');for(let i=0;i<3;i++){const y=41+i*2;if(i===vis)rect(80,y,4,1);else px(83,y)}
+ },key(k){if(k==='c')pop();else if(k==='ok')on?stop():start();else if(k==='down')vis=(vis+1)%3;else if(k==='up')vis=(vis+2)%3}}};
+
+/* ───────── Настройки и панели ───────── */
+const COVERS=[['Синяя','#3d5580','#1f2f52','#0f1830'],['Красная','#c8473f','#98241f','#4d0f0e'],['Серая','#8d9499','#596066','#2c3135'],['Жёлтая','#f0c044','#d29a18','#7d5607']];
+const sw=document.getElementById('sw');
+COVERS.forEach((c,i)=>{const b=document.createElement('button');b.style.background=c[1];b.title=c[0];b.setAttribute('aria-label',c[0]);b.onclick=()=>{set.cover=i;cover();save()};sw.append(b)});
+function cover(){const c=COVERS[set.cover]||COVERS[0];['a','b','c'].forEach((n,i)=>document.documentElement.style.setProperty('--'+n,c[i+1]));[...sw.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===set.cover))}
+const prefs=()=>list('Настройки',()=>[COVERS[set.cover][0],'Свет '+(set.light?'вкл':'выкл'),'Тон '+(set.beep?'вкл':'выкл')],i=>{
+ if(i===0){set.cover=(set.cover+1)%4;cover()}else if(i===1)set.light=!set.light;else set.beep=!set.beep;save()});
+
+/* ───────── Клавиши ───────── */
+const LAB={1:['. , ?',''],2:['abc','абвг'],3:['def','дежз'],4:['ghi','ийкл'],5:['jkl','мноп'],6:['mno','рсту'],7:['pqrs','фхцч'],8:['tuv','шщъы'],9:['wxyz','ьэюя'],0:['␣',''],'*':['+',''],'#':['Аа','']};
+const K={},keysEl=document.getElementById('keys');
+function addKey(k,x,y,w,h,rot,label,inner){const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+ g.setAttribute('class','key');g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label',label);g.setAttribute('transform',`translate(${x} ${y}) rotate(${rot})`);
+ g.innerHTML=`<rect x="${-w/2-4}" y="${-h/2-3}" width="${w+8}" height="${h+10}" rx="${h/2+4}" fill="#060a14" opacity=".75"/><g class="cap"><rect class="face" x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="${h/2}" fill="url(#kf)"/>${inner}</g>`;
+ let hold;const up=()=>{clearTimeout(hold);g.classList.remove('on')};
+ g.addEventListener('pointerdown',e=>{e.preventDefault();g.classList.add('on');press(k);hold=setTimeout(()=>{const s=scr();s.hold&&s.hold(k)},600);try{g.setPointerCapture(e.pointerId)}catch{}});
+ for(const n of['pointerup','pointercancel','lostpointercapture'])g.addEventListener(n,up);
+ g.addEventListener('contextmenu',e=>e.preventDefault());
+ keysEl.append(g);K[k]=g}
+addKey('ok',240,496,142,46,0,'Меню, выбор','<rect x="-42" y="-5" width="84" height="10" rx="5" fill="#2f5fb3"/>');
+addKey('c',112,520,72,42,14,'C, назад','<text y="9" text-anchor="middle" font-size="25">C</text>');
+addKey('up',350,494,66,36,-16,'Вверх','<path d="M-11 5L0-7L11 5Z" fill="#18233d"/>');
+addKey('down',374,548,66,36,-16,'Вниз','<path d="M-11-5L0 7L11-5Z" fill="#18233d"/>');
+[...'123456789*0#'].forEach((k,i)=>{const c=i%3,r=i/3|0,[a,b]=LAB[k];
+ addKey(k,[116,240,364][c],638+r*94+(c===1?14:0),108,60,[9,0,-9][c],k,
+ `<text x="-27" y="12" text-anchor="middle" font-size="34">${k}</text>`+(b?`<text x="16" y="-3" text-anchor="middle" font-size="17">${a}</text><text x="16" y="17" text-anchor="middle" font-size="17">${b}</text>`:`<text x="17" y="6" text-anchor="middle" font-size="17">${a}</text>`))});
+
+function press(k){now=performance.now();audio();wake=now;const s=scr();
+ if(set.beep&&!(s.busy&&s.busy()))tone(k==='ok'?1000:k==='c'?700:1250,0,.035);
+ s.key(k)}
+const flash=k=>{const g=K[k];if(g){g.classList.add('on');setTimeout(()=>g.classList.remove('on'),110)}};
+addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ const act=document.activeElement,s=scr();
+ if((e.key==='Enter'||e.key===' ')&&act&&act!==document.body){
+  const k=Object.keys(K).find(k=>K[k]===act);if(k){e.preventDefault();if(!e.repeat){press(k);flash(k)}return}
+  if(act.tagName==='BUTTON')return}
+ const map={Enter:'ok',Escape:'c',Backspace:'c',ArrowUp:'up',ArrowDown:'down',ArrowLeft:s.type?'up':'left',ArrowRight:s.type?'down':'right'};
+ let k=map[e.key];
+ if(k){e.preventDefault();if(e.repeat&&(k==='ok'||(k==='c'&&!s.type)))return;press(k);flash(k==='left'?'4':k==='right'?'6':k);return}
+ if(e.key.length!==1)return;
+ if(s.type){e.preventDefault();audio();now=wake=performance.now();s.type(e.key);return}
+ if(e.key===' '){e.preventDefault();if(!e.repeat)press('ok');return}
+ if(/^[\d*#]$/.test(e.key)&&!e.repeat){press(e.key);flash(e.key)}});
+
+/* ───────── Заголовок тем же пиксельным шрифтом ───────── */
+(()=>{const c=document.getElementById('title'),s=['Nokia','3310'],k=8,w=Math.max(...s.map(t=>tw(t,true)+1));c.width=w*k;c.height=16*k;c.style.width=w*6+'px';const x=c.getContext('2d');x.fillStyle='#1d2614';
+ s.forEach((t,l)=>{let X=0;for(const h of t){const g=G(h);g.r.forEach((r,j)=>{for(let i=0;i<5;i++)if(r&(16>>i)){x.fillRect((X+i)*k,(j+l*9)*k,k-1,k-1);x.fillRect((X+i+1)*k,(j+l*9)*k,k-1,k-1)}});X+=g.w+2}})})();
+
+cover();fit();now=performance.now();stack=[boot()];
+(function loop(){now=performance.now();buf.fill(0);const s=scr();s.draw();if(scr()!==s){buf.fill(0);scr().draw()}present();requestAnimationFrame(loop)})();
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 layout: default
 title: "Articles & Guides Catalogue — trace-mcp"
 description: "Browse all trace-mcp articles, framework guides, architecture concepts, benchmarks, tools reference, and code-intelligence MCP comparisons."
-updated: 2026-12-26
+updated: 2026-12-27
 schema: articles
 ---
 
@@ -16,7 +16,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <nav class="articles-nav" aria-label="Article categories">
   <span class="articles-nav-label">Sections:</span>
   <a href="#vs-comparisons">VS Comparisons (21)</a>
-  <a href="#benchmarks">Benchmarks (4)</a>
+  <a href="#benchmarks">Benchmarks (5)</a>
   <a href="#guides">Guides (5)</a>
   <a href="#frameworks">Frameworks (7)</a>
   <a href="#reference">Reference (4)</a>
@@ -240,6 +240,15 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
+<time class="article-card-date">2026-12-27</time>
+</div>
+<h3 class="article-card-title"><a href="/effort.html">Same Prompt at Low, Medium and High Effort — trace-mcp</a></h3>
+<p class="article-card-desc">Seven models build one Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare tokens and cost, and play each demo.</p>
+</div>
+
+<div class="article-card">
+<div class="article-card-meta">
+<span class="article-card-category">BENCHMARKS</span>
 <time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/toon-savings.html">TOON Output Format — Measured Token Savings on Real Tool Calls</a></h3>
@@ -280,7 +289,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-26</time>
+<time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>

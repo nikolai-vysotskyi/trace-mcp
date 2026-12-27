@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang='ru'>
+<head>
+<meta charset='UTF-8'><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Nokia 3310 — Змейка, SMS и рингтон</title>
+<meta name='description' content='Эмулятор Nokia 3310 в браузере: игра Змейка, составление SMS и визуализатор классического рингтона.'>
+<link rel='icon' href='data:,'>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<main class='page'>
+<header class='intro'>
+<h1>Nokia 3310</h1>
+<p class='hint'>Стрелки или 2 4 6 8 — движение · Enter / ОК — выбор · Q / E — софт-клавиши · Esc — меню · Backspace — стереть</p>
+</header>
+<section class='phone' aria-label='Корпус телефона Nokia 3310'>
+<div class='speaker' aria-hidden='true'></div>
+<div class='screen'><canvas id='lcd' role='img' aria-label='Монохромный экран телефона'></canvas></div>
+<div class='softrow'>
+<button type='button' class='soft' data-key='SoftLeft' aria-label='Левая софт-клавиша (Q)'></button>
+<button type='button' class='soft' data-key='SoftRight' aria-label='Правая софт-клавиша, назад в меню (E)'></button>
+</div>
+<div class='nav'>
+<button type='button' class='navbtn up' data-key='Up' aria-label='Вверх'>▲</button>
+<button type='button' class='navbtn left' data-key='Left' aria-label='Влево'>◀</button>
+<button type='button' class='navbtn ok' data-key='OK' aria-label='ОК, выбор (Enter)'>ОК</button>
+<button type='button' class='navbtn right' data-key='Right' aria-label='Вправо'>▶</button>
+<button type='button' class='navbtn down' data-key='Down' aria-label='Вниз'>▼</button>
+</div>
+<div class='callrow'>
+<button type='button' class='call' data-key='Call' aria-label='Вызов, то же что ОК (C)'>✆</button>
+<button type='button' class='end' data-key='End' aria-label='Завершить, назад в меню (Esc)'>✖</button>
+</div>
+<div class='keypad'>
+<button type='button' class='key' data-key='1' aria-label='Клавиша 1'>1</button>
+<button type='button' class='key' data-key='2' aria-label='Клавиша 2'>2</button>
+<button type='button' class='key' data-key='3' aria-label='Клавиша 3'>3</button>
+<button type='button' class='key' data-key='4' aria-label='Клавиша 4'>4</button>
+<button type='button' class='key' data-key='5' aria-label='Клавиша 5'>5</button>
+<button type='button' class='key' data-key='6' aria-label='Клавиша 6'>6</button>
+<button type='button' class='key' data-key='7' aria-label='Клавиша 7'>7</button>
+<button type='button' class='key' data-key='8' aria-label='Клавиша 8'>8</button>
+<button type='button' class='key' data-key='9' aria-label='Клавиша 9'>9</button>
+<button type='button' class='key' data-key='*' aria-label='Клавиша звёздочка, очистить текст SMS'>*</button>
+<button type='button' class='key' data-key='0' aria-label='Клавиша 0, пробел'>0</button>
+<button type='button' class='key' data-key='#' aria-label='Клавиша решётка, стереть символ'>#</button>
+</div>
+</section>
+<p id='live' class='sr-only' aria-live='polite'>Экран: Меню</p>
+</main>
+<script src='app.js' defer></script>
+</body>
+</html>

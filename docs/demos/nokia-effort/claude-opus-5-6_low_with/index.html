@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang='ru'>
+<head>
+<meta charset='utf-8'><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>
+<title>Nokia 3310 — Змейка, SMS и рингтон</title>
+<meta name='description' content='Интерактивная Nokia 3310 в браузере: пиксельный экран, игра Змейка, набор SMS и визуализатор классического рингтона.'>
+<meta name='theme-color' content='#e8e1d3'>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<header class='head'>
+  <h1>Nokia 3310</h1>
+  <p class='hint'><span class='wide'>Стрелки и Enter — навигация, Esc или Backspace — «C», цифры, * и # — клавиши.</span><span class='narrow'>Синяя клавиша — выбор, C — назад, 2 4 6 8 — змейка</span></p>
+</header>
+<main>
+  <div class='phone' id='phone' role='group' aria-label='Телефон Nokia 3310'>
+    <button class='power' data-k='power' aria-label='Питание: включить или выключить'></button>
+    <svg class='shell' viewBox='0 0 480 1130' aria-hidden='true' focusable='false'>
+      <defs>
+        <linearGradient id='body' x1='0' x2='1'>
+          <stop offset='0' stop-color='#0c1630'/><stop offset='.07' stop-color='#34497d'/><stop offset='.2' stop-color='#22345f'/><stop offset='.55' stop-color='#1d2d55'/><stop offset='.9' stop-color='#17244a'/><stop offset='.96' stop-color='#2b3d6c'/><stop offset='1' stop-color='#090f22'/>
+        </linearGradient>
+        <linearGradient id='fall' x1='0' y1='0' x2='0' y2='1'>
+          <stop offset='0' stop-color='#fff' stop-opacity='.24'/><stop offset='.12' stop-color='#fff' stop-opacity='.03'/><stop offset='.7' stop-color='#000' stop-opacity='0'/><stop offset='1' stop-color='#000' stop-opacity='.5'/>
+        </linearGradient>
+        <linearGradient id='ring' x1='0' y1='0' x2='1' y2='1'>
+          <stop offset='0' stop-color='#f1f4f8'/><stop offset='.35' stop-color='#b3bccb'/><stop offset='.6' stop-color='#d5dbe5'/><stop offset='1' stop-color='#7f8aa0'/>
+        </linearGradient>
+        <linearGradient id='glass' x1='0' y1='0' x2='0' y2='1'>
+          <stop offset='0' stop-color='#2a3350'/><stop offset='.3' stop-color='#141a2c'/><stop offset='1' stop-color='#0b0f1c'/>
+        </linearGradient>
+        <radialGradient id='shine' cx='.3' cy='.12' r='.55'>
+          <stop offset='0' stop-color='#a9bcf0' stop-opacity='.35'/><stop offset='1' stop-color='#a9bcf0' stop-opacity='0'/>
+        </radialGradient>
+        <filter id='soft' x='-20%' y='-20%' width='140%' height='140%'><feGaussianBlur stdDeviation='5'/></filter>
+      </defs>
+      <path id='sil' fill='url(#body)' d='M240 8C330 8 400 22 432 70C460 112 470 200 470 320C470 470 452 560 450 680C448 820 452 900 440 985C428 1070 370 1122 240 1122C110 1122 52 1070 40 985C28 900 32 820 30 680C28 560 10 470 10 320C10 200 20 112 48 70C80 22 150 8 240 8Z'/>
+      <use href='#sil' style='fill:url(#fall)'/>
+      <path fill='url(#fall)' d='M240 8C330 8 400 22 432 70C460 112 470 200 470 320C470 470 452 560 450 680C448 820 452 900 440 985C428 1070 370 1122 240 1122C110 1122 52 1070 40 985C28 900 32 820 30 680C28 560 10 470 10 320C10 200 20 112 48 70C80 22 150 8 240 8Z'/>
+      <path fill='url(#shine)' d='M240 8C330 8 400 22 432 70C460 112 470 200 470 320C470 470 452 560 450 680L30 680C28 560 10 470 10 320C10 200 20 112 48 70C80 22 150 8 240 8Z'/>
+      <path fill='none' stroke='#070c1c' stroke-width='3' opacity='.75' d='M240 26C326 26 388 38 416 82C442 124 452 204 452 320C452 470 434 560 432 680C430 820 434 896 422 976C410 1054 358 1102 240 1102C122 1102 70 1054 58 976C46 896 50 820 48 680C46 560 28 470 28 320C28 204 38 124 64 82C92 38 154 26 240 26Z'/>
+      <path fill='none' stroke='#8197cf' stroke-width='1.5' opacity='.45' d='M240 29C324 29 386 41 413 84C439 126 449 204 449 320M240 29C156 29 94 41 67 84C41 126 31 204 31 320C31 470 49 560 51 680'/>
+      <g stroke-linecap='round' stroke-width='9' fill='none'>
+        <g stroke='#6f83b8' opacity='.5' transform='translate(0 2)'><path d='M196 69v14M218 65v18M240 63v20M262 65v18M284 69v14'/></g>
+        <path stroke='#04070f' d='M196 69v14M218 65v18M240 63v20M262 65v18M284 69v14'/>
+      </g>
+      <path fill='#02050d' opacity='.7' filter='url(#soft)' transform='translate(0 7)' d='M240 112C350 112 416 126 430 176C446 250 446 350 432 430C420 500 350 540 336 585C326 618 290 626 240 626C190 626 154 618 144 585C130 540 60 500 48 430C34 350 34 250 50 176C64 126 130 112 240 112Z'/>
+      <path fill='url(#ring)' stroke='#f7f9fc' stroke-opacity='.65' stroke-width='2' d='M240 112C350 112 416 126 430 176C446 250 446 350 432 430C420 500 350 540 336 585C326 618 290 626 240 626C190 626 154 618 144 585C130 540 60 500 48 430C34 350 34 250 50 176C64 126 130 112 240 112Z'/>
+      <path fill='url(#glass)' stroke='#4b556d' stroke-width='3' d='M240 138C330 138 390 146 402 178C416 240 418 340 408 420C402 470 340 488 240 488C140 488 78 470 72 420C62 340 64 240 78 178C90 146 150 138 240 138Z'/>
+      <path fill='#fff' opacity='.07' d='M240 142C326 142 386 150 398 180L400 192C300 172 170 176 78 196L82 180C94 150 154 142 240 142Z'/>
+      <text x='243' y='187' text-anchor='middle' font-family='Arial, Helvetica, sans-serif' font-weight='900' font-size='32' letter-spacing='5' fill='#e4e9f3'>NOKIA</text>
+      <g fill='#04070f' stroke='#5c70a5' stroke-opacity='.5'><circle cx='240' cy='1062' r='5'/></g>
+    </svg>
+    <div class='lcd'><canvas id='screen' width='168' height='128' role='img' aria-label='Экран телефона'></canvas></div>
+    <button class='navi' data-k='navi' aria-label='Клавиша выбора'><i></i></button>
+    <button class='c' data-k='c' aria-label='C: удалить или назад, удерживать — очистить'>C</button>
+    <div class='rocker'>
+      <button data-k='up' aria-label='Вверх'><svg viewBox='0 0 20 12' aria-hidden='true'><path d='M3 10l7-7 7 7'/></svg></button>
+      <button data-k='down' aria-label='Вниз'><svg viewBox='0 0 20 12' aria-hidden='true'><path d='M3 2l7 7 7-7'/></svg></button>
+    </div>
+    <div id='keys'></div>
+  </div>
+</main>
+<div id='live' class='sr' aria-live='polite'></div>
+<noscript>Для работы телефона включите JavaScript.</noscript>
+<script src='app.js'></script>
+</body>
+</html>

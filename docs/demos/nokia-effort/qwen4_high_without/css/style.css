@@ -1,0 +1,210 @@
+/* style.css — внешний вид Nokia 3310 */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+
+body {
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(1100px 700px at 50% -10%, #2c3b54 0%, #161d29 55%, #0b0f16 100%);
+  color: #dfe7f0;
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 34px 16px 56px;
+}
+
+.page {
+  width: 100%;
+  max-width: 430px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ---------- заголовок ---------- */
+.head { text-align: center; margin-bottom: 24px; }
+.head h1 {
+  font-size: 27px;
+  letter-spacing: 9px;
+  font-weight: 800;
+  color: #eaf1f8;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+.subtitle {
+  margin-top: 7px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: #9db0c2;
+}
+
+/* ---------- корпус ---------- */
+.phone {
+  width: 388px;
+  background: linear-gradient(165deg, #4c5e74 0%, #354452 45%, #26323d 100%);
+  border-radius: 36px 36px 44px 44px;
+  padding: 18px 16px 28px;
+  position: relative;
+  user-select: none;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.28),
+    inset 0 -5px 10px rgba(0, 0, 0, 0.42),
+    0 20px 45px rgba(0, 0, 0, 0.55),
+    0 5px 12px rgba(0, 0, 0, 0.4);
+}
+
+.earpiece { display: flex; justify-content: center; margin: 2px 0 9px; }
+.earpiece .grille {
+  width: 66px; height: 9px; border-radius: 5px;
+  background:
+    repeating-linear-gradient(90deg, #11161c 0 3px, #232d36 3px 5px);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85), 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+.brand {
+  text-align: center;
+  color: #d3dde8;
+  font-weight: 700;
+  letter-spacing: 5px;
+  font-size: 15px;
+  margin-bottom: 9px;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.65);
+}
+
+/* ---------- экран ---------- */
+.screen-bezel {
+  background: linear-gradient(#1b232c, #0f151c);
+  border-radius: 12px;
+  padding: 10px;
+  margin-bottom: 14px;
+  box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.85), 0 1px 1px rgba(255, 255, 255, 0.1);
+}
+.screen-wrap { position: relative; width: 336px; height: 192px; }
+#screen {
+  width: 336px; height: 192px;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #9cb238;
+  border-radius: 3px;
+  box-shadow: 0 0 18px rgba(156, 178, 56, 0.30);
+}
+.screen-glare {
+  position: absolute; inset: 0; pointer-events: none; border-radius: 3px;
+  background: linear-gradient(115deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 28%,
+    transparent 46%);
+}
+
+/* ---------- кнопки ---------- */
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  font-family: inherit;
+}
+
+.softrow { display: flex; justify-content: space-between; margin: 0 8px 14px; }
+.softkey {
+  width: 160px; height: 27px; border: none; cursor: pointer;
+  border-radius: 14px 14px 18px 18px;
+  background: linear-gradient(#5c6f84, #3c4c5c);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 3px 5px rgba(0, 0, 0, 0.42);
+  transition: transform 0.05s, box-shadow 0.05s;
+}
+.softkey:active, .softkey.pressed {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 46px);
+  gap: 5px;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+.dpad-btn {
+  border: none; cursor: pointer; border-radius: 50%;
+  background: linear-gradient(#5c6f84, #3a4a59);
+  color: #e2eaf2; font-size: 13px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 3px 5px rgba(0, 0, 0, 0.42);
+  transition: transform 0.05s, box-shadow 0.05s;
+}
+.dpad .up { grid-column: 2; grid-row: 1; }
+.dpad .left { grid-column: 1; grid-row: 2; }
+.dpad .ok { grid-column: 2; grid-row: 2; border-radius: 42%; background: linear-gradient(#6d8095, #46576b); font-size: 12px; }
+.dpad .right { grid-column: 3; grid-row: 2; }
+.dpad .down { grid-column: 2; grid-row: 3; }
+.dpad-btn:active, .dpad-btn.pressed {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.58);
+}
+
+.numkeys {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 11px 13px;
+  padding: 0 3px;
+}
+.numkeys button {
+  border: none; cursor: pointer; border-radius: 13px;
+  background: linear-gradient(#5c6f84, #3a4a59);
+  color: #eaf1f8; font-size: 18px; font-weight: 700;
+  padding: 9px 0 7px;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  line-height: 1;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.32), 0 3px 5px rgba(0, 0, 0, 0.42);
+  transition: transform 0.05s, box-shadow 0.05s;
+}
+.numkeys .sub { font-size: 8px; font-weight: 600; letter-spacing: 1px; color: #b9c5d1; }
+.numkeys button:active, .numkeys button.pressed {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.58);
+}
+
+/* ---------- панель управления ---------- */
+.controls { margin-top: 22px; }
+.sound-toggle {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #dfe7f0; padding: 9px 18px; border-radius: 22px;
+  cursor: pointer; font-size: 14px;
+  transition: background 0.15s, opacity 0.15s;
+}
+.sound-toggle:hover { background: rgba(255, 255, 255, 0.14); }
+.sound-toggle.off { opacity: 0.55; }
+
+/* ---------- справка ---------- */
+.help {
+  margin-top: 26px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  padding: 18px 22px;
+}
+.help h2 { font-size: 15px; letter-spacing: 1px; margin-bottom: 10px; color: #eaf1f8; }
+.help ul { list-style: none; }
+.help li {
+  font-size: 13px; line-height: 1.55; margin-bottom: 7px;
+  color: #c2cdd9; padding-left: 16px; position: relative;
+}
+.help li:before { content: '▸'; position: absolute; left: 0; color: #8fa3b8; }
+.help b { color: #eaf1f8; }
+
+.foot { margin-top: 22px; font-size: 12px; color: #77848f; letter-spacing: 0.5px; }
+
+/* ---------- адаптивность ---------- */
+@media (max-width: 400px) {
+  body { padding: 20px 8px 40px; }
+  .phone { zoom: 0.85; }
+}
+@media (max-width: 350px) {
+  .phone { zoom: 0.75; }
+}

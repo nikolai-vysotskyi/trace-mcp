@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Интерактивная Nokia 3310: игра Змейка, набор SMS на кнопках и визуализатор монофонического звонка.">
+<meta name="theme-color" content="#eae5d9">
+<title>Nokia 3310 — Змейка, SMS и звонок</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+<header><h1>Nokia 3310</h1><p>↑ ↓ ← → · навигация &nbsp; Enter · выбор &nbsp; Esc · назад</p></header>
+<div class="handset" role="group" aria-label="Клавиатура Nokia 3310">
+<button class="power" data-key="power" aria-label="Включить или выключить телефон">⏻</button>
+<div class="ear" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="shell">
+<div class="brand" aria-hidden="true">NOKIA</div>
+<div class="screen-frame"><canvas id="lcd" width="192" height="126" aria-label="Пиксельный экран Nokia 3310" role="img"></canvas></div>
+<div class="controls">
+<button class="key clear" data-key="back" aria-label="Назад или удалить символ">C</button>
+<button class="key select" data-key="ok" aria-label="Выбрать или подтвердить"><span></span></button>
+<div class="rocker"><button data-key="up" aria-label="Вверх">▲</button><button data-key="down" aria-label="Вниз">▼</button></div>
+</div>
+<div class="pad">
+<button class="key" data-key="1" aria-label="1, знаки препинания">1<small>.,?!</small></button><button class="key" data-key="2" aria-label="2, А Б В Г или вверх">2<small>АБВГ</small></button><button class="key" data-key="3" aria-label="3, Д Е Ё Ж З">3<small>ДЕЁЖЗ</small></button>
+<button class="key" data-key="4" aria-label="4, И Й К Л или влево">4<small>ИЙКЛ</small></button><button class="key" data-key="5" aria-label="5, М Н О П или пауза">5<small>МНОП</small></button><button class="key" data-key="6" aria-label="6, Р С Т У или вправо">6<small>РСТУ</small></button>
+<button class="key" data-key="7" aria-label="7, Ф Х Ц Ч">7<small>ФХЦЧ</small></button><button class="key" data-key="8" aria-label="8, Ш Щ Ъ Ы или вниз">8<small>ШЩЪЫ</small></button><button class="key" data-key="9" aria-label="9, Ь Э Ю Я">9<small>ЬЭЮЯ</small></button>
+<button class="key" data-key="*" aria-label="Звёздочка, сменить регистр SMS">*<small>Аа</small></button><button class="key" data-key="0" aria-label="0, пробел">0<small>␣</small></button><button class="key" data-key="#" aria-label="Решётка, очистить SMS или начать игру заново">#<small>&nbsp;</small></button>
+</div>
+</div>
+<div class="mic" aria-hidden="true"></div>
+</div>
+<p id="status" class="sr" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>
