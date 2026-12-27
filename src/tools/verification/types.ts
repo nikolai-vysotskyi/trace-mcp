@@ -71,6 +71,8 @@ export interface CheckResult {
   exitCode: number | null;
   /** First <=240 chars of failing output (omitted when the check passed). */
   failure?: string;
+  /** Why a passing check could not judge the change (omitted when it could). */
+  note?: string;
 }
 
 export type NextAction = 'done' | 'fix' | 'apply' | 'exhausted';

@@ -19,6 +19,7 @@ export interface OneshotVerifySummary {
     ok: boolean;
     exitCode: number | null;
     failure?: string;
+    note?: string;
   }>;
   next: string;
   error?: string;

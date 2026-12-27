@@ -11,6 +11,7 @@ import {
   WEB_QUALITY_CHECK_NAME,
   detectWebQualityChecks,
 } from '../../src/tools/verification/web-checks.js';
+import { WEB_LOAD_CHECK_NAME } from '../../src/tools/verification/web-load-check.js';
 import { compactVerifyFeedback } from '../../src/oneshot/prompt.js';
 
 const dirs: string[] = [];
@@ -80,7 +81,7 @@ describe('greenfield web quality check detection', () => {
     expect(detectWebQualityChecks([], 30000)).toEqual([]);
     expect(detectWebQualityChecks(['style.css', 'app.js'], 30000)).toEqual([]);
     const checks = detectWebQualityChecks(['index.html', 'style.css', 'app.js'], 30000);
-    expect(checks.map((c) => c.name)).toEqual([WEB_QUALITY_CHECK_NAME]);
+    expect(checks.map((c) => c.name)).toEqual([WEB_QUALITY_CHECK_NAME, WEB_LOAD_CHECK_NAME]);
     expect(checks[0]!.timeoutMs).toBe(30000);
 
     const create = resolveChecks(basePack('create'), {}, ['index.html', 'style.css'], root);
@@ -104,7 +105,11 @@ describe('greenfield web quality check detection', () => {
       checks: [{ name: 'custom-check', command: 'true', timeoutMs: 5000 }],
     };
     const withConfigured = resolveChecks(pack, { checks: [] }, ['index.html'], root);
-    expect(withConfigured.map((c) => c.name)).toEqual(['custom-check', WEB_QUALITY_CHECK_NAME]);
+    expect(withConfigured.map((c) => c.name)).toEqual([
+      'custom-check',
+      WEB_QUALITY_CHECK_NAME,
+      WEB_LOAD_CHECK_NAME,
+    ]);
   });
 
   it('passes a complete accessible page and extracts inline script syntax', async () => {
@@ -359,7 +364,10 @@ describe('verify_patch — greenfield web quality gate', () => {
     expect(repaired.ok).toBe(true);
     expect(repaired.applied).toBe(true);
     expect(repaired.next).toBe('done');
-    expect(repaired.checks?.map((c) => c.name)).toEqual([WEB_QUALITY_CHECK_NAME]);
+    expect(repaired.checks?.map((c) => c.name)).toEqual([
+      WEB_QUALITY_CHECK_NAME,
+      WEB_LOAD_CHECK_NAME,
+    ]);
     expect(repaired.checks?.every((c) => c.ok)).toBe(true);
     expect(fs.readFileSync(path.join(root, 'index.html'), 'utf8')).toBe(GOOD_HTML);
   });

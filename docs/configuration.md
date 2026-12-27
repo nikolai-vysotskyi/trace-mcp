@@ -780,11 +780,13 @@ The `tools.*` section controls what the MCP server injects into every session �
 |---|---|---|
 | `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
 | `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
-| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager |
+| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks) and `web-load` (see below) |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
 
 **Trust boundary.** `verify.checks[].command` is executed through the system shell (`/bin/sh -c`, or `cmd.exe /c` on Windows) inside the throwaway copy with your user's permissions — treat it with the same trust as a script in your own `package.json`. The runner never installs dependencies and never makes network calls by itself; only configure commands you would run in your own shell. Per-project overrides work like every other section (`projects["/abs/root"]` in the global config, or a project-local `.trace-mcp.json`).
+
+**Page load check.** `web-load` runs the scripts of a newly created page and fails on an uncaught error at load. It needs no browser: the scripts run against a small built-in DOM in a separate Node process with no file access, no child processes, an empty environment and a 5-second limit per page. It proves only that the page starts, not that it looks or behaves right. When the page depends on a browser feature the built-in DOM lacks, the check passes with a `note` that starts with `not judged:`.
 
 Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
 

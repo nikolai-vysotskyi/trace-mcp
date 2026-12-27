@@ -29,6 +29,9 @@ const ALLOWED: Record<string, string> = {
     'require() calls live inside the eval() worker source string (TRA-1957): ' +
     'eval workers execute as CommonJS, so require is the correct form there, ' +
     'and the string never executes as ESM',
+  'src/tools/verification/web-load-check.ts':
+    'require() calls live inside the source strings of `node --input-type=commonjs -e` ' +
+    'child processes, which never execute as ESM',
 };
 
 describe('no bare require() in src/', () => {

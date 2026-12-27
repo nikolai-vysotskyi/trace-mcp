@@ -703,7 +703,11 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(full.next).toBe('done');
     expect(full.attempt).toBe(1);
     expect(full.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
-    expect(full.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'web-quality']);
+    expect(full.checks?.map((c) => c.name)).toEqual([
+      'node-check-app.js',
+      'web-quality',
+      'web-load',
+    ]);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
   });
