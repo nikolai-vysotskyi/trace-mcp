@@ -14,6 +14,7 @@ import path from 'node:path';
 import { normalizeRelPath } from './patch-plan.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
 import { detectWebQualityChecks } from './web-checks.js';
+import { NOT_JUDGED_PREFIX } from './web-load-check.js';
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 60_000;
 export const MAX_CHECK_TIMEOUT_MS = 180_000;
@@ -587,7 +588,7 @@ export function resolveChecks(
       }
       // Greenfield web quality gate: static/structural HTML checks (inline
       // script syntax, heading/title/text, labelled controls, no external
-      // assets/placeholders). Not a browser or behaviour test.
+      // assets/placeholders) plus a sandboxed page load. Not a behaviour test.
       if (String(pack.mode ?? '').toLowerCase() === 'create') {
         for (const detected of detectWebQualityChecks(
           changedFiles,
@@ -850,5 +851,8 @@ export function formatAttemptLog(
 export function toCompactCheck(r: ExecutedCheck): CheckResult {
   const out: CheckResult = { name: r.name, ok: r.ok, exitCode: r.exitCode };
   if (!r.ok && r.failure) out.failure = r.failure;
+  if (r.ok && r.stdout.startsWith(NOT_JUDGED_PREFIX)) {
+    out.note = r.stdout.trim().slice(0, MAX_FAILURE_CHARS);
+  }
   return out;
 }
