@@ -66,10 +66,10 @@ Go from a brief to a polished page in one model call on the first attempt. trace
 
 ```bash
 trace add
-trace-mcp oneshot --base-url cli:claude --task "Build a landing page for a neighborhood bakery"
+trace-mcp oneshot --via claude --task "Build a landing page for a neighborhood bakery"
 ```
 
-Use `cli:codex` to run through Codex. [Install and runner options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot).
+Use `--via codex` to run through Codex. [Install and runner options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot).
 
 On the same Nokia 3310 task, Sonnet went from **422k to 21k total tokens** and **$0.4288 to $0.2009**. [Play the stock agent result](https://trace-mcp.com/demos/nokia/sonnet-without-trace-mcp/) · [Play the one-shot result](https://trace-mcp.com/demos/nokia/sonnet-with-trace-mcp/).
 

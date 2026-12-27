@@ -2980,7 +2980,7 @@ updated: 2026-12-27
             <p class="bench-caveat"><strong>n=3 per task, static checks only, same model.</strong> Nokia mean is outlier-driven (median 51,311); Zodchi-style prompt 0/2, not reported; Zodchi&rsquo;s published numbers aren&rsquo;t like-for-like &rarr; <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">full caveats</a>.</p>
           </div>
           <div class="bench-run">
-            <code>trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json</code><br>
+            <code>trace-mcp oneshot --via claude --task "Add a discount-code field to checkout" --root . --json</code><br>
             <a href="/benchmarks.html">Full tables, demos, per-run data, caveats and reproduction &rarr;</a>
           </div>
         </div>
@@ -3659,7 +3659,7 @@ updated: 2026-12-27
         </div>
       </div>
 
-      <p class="tool-more">Headless runner: <code>trace-mcp oneshot --task "..." --root . --json</code> &mdash; one task pack, one model call, verified patch. <a href="/benchmarks.html">Benchmarks and runner details &rarr;</a></p>
+      <p class="tool-more">Headless runner: <code>trace-mcp oneshot --via codex --task "..." --root . --json</code> &mdash; one task pack, one model call, verified patch. <a href="/benchmarks.html">Benchmarks and runner details &rarr;</a></p>
       <p class="tool-more">Stdio vs HTTP, semantic search, <code>.traceignore</code> and every other option: <a href="/configuration.html">Configuration &rarr;</a></p>
     </div>
   </section>
