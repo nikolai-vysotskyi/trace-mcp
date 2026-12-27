@@ -346,6 +346,8 @@ export interface GetTaskPackOptions {
   /** Whether the session can call verify_patch directly. */
   verificationCallable?: boolean;
   ai?: { vectorStore: VectorStore | null; embeddingService: EmbeddingService | null } | null;
+  /** The caller will apply a patch: a bug report without an edit verb is still an edit. */
+  forPatch?: boolean;
 }
 
 /** Normalize a pack path to a forward-slash relative path, or null when unsafe. */
@@ -2739,7 +2741,8 @@ export async function getTaskPack(
   const task = opts.task;
   const root = path.resolve(rootPath);
   const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
-  const mode = packModeFor(task, indexed);
+  const detectedMode = packModeFor(task, indexed);
+  const mode = opts.forPatch && detectedMode === 'understand' ? 'edit' : detectedMode;
   // Existing-repo edit/understand packs need room for full file bodies; new
   // projects stay on the small greenfield default.
   const defaultBudget =

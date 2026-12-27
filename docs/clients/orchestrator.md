@@ -204,6 +204,22 @@ node scripts/orchestrator-verify.mjs --preset router --expect-preset router
 
 If only `batch`, `load_tools`, `get_preset_info` and meta tools are advertised, the session is on `router`; tell the agent to use `load_tools` and `batch` instead of assuming tools are missing.
 
+## Try one-shot before spawning a worker
+
+A bounded fix often needs no worker. An orchestrating agent that can run shell commands can try the fix first:
+
+```bash
+trace-mcp oneshot --auto --via claude --json --root <project> --task "<the brief>"
+```
+
+Exit code `0` means the fix is applied and verified in that directory. Any other code means nothing changed, so spawn the worker with the same brief. `--auto` declines unsuitable tasks without a model call. Use `--via codex` for a Codex login, and point `--root` at the checkout that should receive the change: this path creates no worktree, branch or pull request.
+
+To make it a habit, add the command to the orchestrator's own rules (this replaces the existing text, so include it):
+
+```bash
+ao orchestrator set-config <id> --orchestrator-rules "<your rules, plus: before spawning a worker for a bounded fix, run ... first>"
+```
+
 ## Agent skill and instructions
 
 Orchestrator supports two complementary ways to teach agents to use trace-mcp.
