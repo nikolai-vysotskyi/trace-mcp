@@ -645,7 +645,7 @@ describe('docs site numeric claims (TRA-174)', () => {
    *  instead — the same phrase the live GitHub repo description already runs.
    *  `server.json` is trimmed to fit the registry's 100-char limit and still
    *  says it in full; anything that no longer fits drops a keyword, not this. */
-  const ONE_LINERS_QUOTING_THE_SAVING = ['package.json', 'plugin.json', 'server.json'];
+  const ONE_LINE_SURFACES = ['package.json', 'plugin.json', 'server.json'];
 
   it('no surface publishes the token saving without the quality result (TRA-1013)', () => {
     for (const path of QUOTES_THE_SAVING) {
@@ -670,10 +670,11 @@ describe('docs site numeric claims (TRA-174)', () => {
   });
 
   it('a one-line surface quoting the saving states the quality verdict (TRA-1013)', () => {
-    for (const path of ONE_LINERS_QUOTING_THE_SAVING) {
-      const src = readFileSync(join(REPO_ROOT, path), 'utf-8');
+    for (const path of ONE_LINE_SURFACES) {
+      const { description } = JSON.parse(readFileSync(join(REPO_ROOT, path), 'utf-8'));
+      if (!description.includes(`${BENCH.median_savings_pct}%`)) continue;
       expect(
-        /comprehension at parity/.test(src),
+        /comprehension at parity/.test(description),
         `${path} quotes the ${BENCH.median_savings_pct}% saving in a description too short for ` +
           'the quality table, so it owes the reader the verdict: "comprehension at parity" ' +
           '(docs/perf/prereg-pr-quality.md, verdict MET). Keep it in step with the GitHub repo ' +

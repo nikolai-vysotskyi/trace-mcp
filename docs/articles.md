@@ -231,10 +231,10 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-26</time>
+<time class="article-card-date">2026-12-27</time>
 </div>
-<h3 class="article-card-title"><a href="/benchmarks.html">Token Benchmarks — One-Shot Runner and MCP Savings, Measured</a></h3>
-<p class="article-card-desc">Measured token cost of trace-mcp oneshot on a Nokia 3310 task and an existing Laravel app, with demos, charts, baselines and caveats.</p>
+<h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
+<p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare generation, prefill, costs and playable demos.</p>
 </div>
 
 <div class="article-card">
