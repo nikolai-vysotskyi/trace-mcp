@@ -490,6 +490,36 @@ function packFilePaths(pack: TaskPack): string[] {
 }
 
 /**
+ * True when `resolveChecks` can only yield the built-in `php -l` for this plan.
+ * `php -l` reads nothing but the linted file, so the caller may skip copying
+ * the rest of the project.
+ */
+export function isPhpLintOnlyPlan(
+  pack: TaskPack,
+  verifyConfig: PartialVerifyConfig,
+  files: string[],
+  root: string,
+): boolean {
+  if (!files.every((file) => file.toLowerCase().endsWith('.php'))) return false;
+  if (String(pack.mode ?? '').toLowerCase() === 'create') return false;
+  const cfg = verifyConfig ?? {};
+  const packChecks = Array.isArray(pack.checks) ? pack.checks : [];
+  if (packChecks.length > 0) {
+    return packChecks.every((check, i) => {
+      const resolved = normalizePackCheck(check, i, DEFAULT_CHECK_TIMEOUT_MS);
+      // `resolveChecks` rewrites every PHP auto check to `php -l <target>`.
+      return resolved === null || autoSyntaxInfo(resolved)?.kind === 'php';
+    });
+  }
+  if (Array.isArray(cfg.checks) && cfg.checks.length > 0) return false;
+  if (cfg.run_detected === false) return true;
+  return (
+    detectPackageScriptChecks(root, DEFAULT_CHECK_TIMEOUT_MS).length === 0 &&
+    detectPhpTestChecks(root, DEFAULT_CHECK_TIMEOUT_MS, undefined, { probe: false }).length === 0
+  );
+}
+
+/**
  * Resolve the checks to run for this patch:
  *  1. the pack's own checks when it carries any: configured/custom checks
  *     always run; auto-detected syntax checks are filtered to the files this

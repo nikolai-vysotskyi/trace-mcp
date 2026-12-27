@@ -16,8 +16,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteBuffer, atomicWriteString } from '../../utils/atomic-write.js';
-import { formatAttemptLog, resolveChecks, runChecks, toCompactCheck } from './checks.js';
-import { type IsolatedCopy, createIsolatedCopy } from './isolated-copy.js';
+import {
+  formatAttemptLog,
+  isPhpLintOnlyPlan,
+  resolveChecks,
+  runChecks,
+  toCompactCheck,
+} from './checks.js';
+import { type IsolatedCopy, createIsolatedCopy, createPhpLintCopy } from './isolated-copy.js';
 import { isValidPackId, packFilePath, readPack, writePack, writeVerifyLog } from './pack-store.js';
 import {
   allowedPathsFor,
@@ -322,12 +328,16 @@ export async function verifyPatch(
 
   let copy: IsolatedCopy | undefined;
   try {
-    copy = createIsolatedCopy(root);
+    const touched = touchedPaths(input.patch);
+    copy =
+      (isPhpLintOnlyPlan(pack, verifyConfig, touched, root)
+        ? createPhpLintCopy(root, touched)
+        : null) ?? createIsolatedCopy(root);
 
     // Read pre-images from the copy for every referenced path, then plan the
     // patch fully in memory (all edit matches validated before any write).
     const preImages = new Map<string, string | null>();
-    for (const rel of touchedPaths(input.patch)) {
+    for (const rel of touched) {
       const contained = resolveContainedPath(copy.dir, rel);
       preImages.set(rel, contained.ok ? readTextIfExists(contained.abs) : null);
     }
