@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffdc55">
+  <title>Nokia 3310</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="phone.js"></script>
+  <script defer src="display.js"></script>
+  <script defer src="sound.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="nokia" viewBox="0 0 194 32">
+    <path fill="currentColor" fill-rule="evenodd" d="M0 1H17L34 23V1H44V31H27L10 9V31H0Z M62 .5H81Q94 0 94 10V22Q94 32 81 31.5H62Q49 32 49 22V10Q49 0 62 .5M64 8Q60 8 60 12V20Q60 24 64 24H79Q83 24 83 20V12Q83 8 79 8Z M99 1H110V13L125 1H140L121 15L142 31H126L110 18V31H99Z M144 1H155V31H144Z M158 31L174 1H188L204 31H192L189 25H172L169 31ZM176 18H186L181 8Z" transform="scale(.95 1)"/>
+  </symbol>
+</svg>
+<header>
+  <h1><svg aria-label="Nokia" role="img" viewBox="0 0 194 32"><use href="#nokia"/></svg><span>3310</span></h1>
+  <div class="tools">
+    <button id="sound" aria-label="Выключить звук" title="Выключить звук" aria-pressed="true">
+      <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg>
+    </button>
+    <button id="help" aria-label="Как пользоваться" title="Как пользоваться"><svg viewBox="0 0 24 24"><path d="M8 8a4 3.7 0 1 1 6 3.25c-1.3.8-2 1.3-2 3M12 18.5v.2" stroke-width="2.6"/></svg></button>
+  </div>
+</header>
+<main>
+  <nav aria-label="Быстрый доступ">
+    <button data-mode="snake">
+      <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 7H3V5H14V3H21V5H23V12H14V9H5V13H17V15H19V20H17V22H3V20H1V18H15V17H3V15H1ZM18 5V7H20V5Z"/></svg>
+      <span>Змейка</span>
+    </button>
+    <button data-mode="sms">
+      <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 4H23V20H1ZM3 6V8H6V10H9V12H15V10H18V8H21V6ZM3 10V18H21V10H19V12H16V14H8V12H5V10Z"/></svg>
+      <span>SMS</span>
+    </button>
+    <button data-mode="music">
+      <svg viewBox="0 0 24 24"><path d="M7 5H11V4H15V3H19V2H22V17H20V19H15V17H13V14H15V13H19V7H16V8H12V9H10V20H8V22H3V20H1V17H3V16H7Z"/></svg>
+      <span>Рингтоны</span>
+    </button>
+  </nav>
+  <section id="device" aria-label="Телефон Nokia 3310"></section>
+  <aside id="tips">
+    <div id="hint">
+      <svg viewBox="0 0 185 99" aria-label="Нажимай на кнопки!" role="img" class="script">
+        <g transform="translate(8 2)">
+          <path d="M7 4Q5 19 1 32M1 20Q11 16 24 15M27 1Q22 18 20 31M40 19Q37 13 31 21C24 33 32 34 40 18Q36 36 45 28
+          M47 19L55 25L48 32M59 15L55 32M55 25L68 16M56 25Q60 26 64 32
+          M74 16C65 41 77 30 84 16Q78 37 88 29M91 32L98 16L99 30L109 15Q106 32 111 31
+          M128 19Q125 13 119 21C112 33 120 34 128 18Q124 36 133 28M140 16C131 41 143 30 150 16Q144 37 155 28M141 7Q144 13 151 6"/>
+        </g>
+        <g transform="translate(3 46)">
+          <path d="M5 12L1 29M3 21L15 19M17 12L13 29M33 16Q30 10 24 18C17 30 25 31 33 15Q29 33 38 25
+          M54 12L50 29M53 21L65 12M53 21Q59 21 63 29M72 12L68 29M70 21L82 19M84 12L80 29
+          M98 14C93 9 82 28 91 29C99 29 104 9 96 13Q101 19 107 14
+          M105 29L110 12L108 19C113 11 122 9 119 17Q114 33 122 27
+          M130 12L126 29M129 21L141 12M129 21Q135 21 139 29M148 12C139 37 151 26 158 12Q152 33 162 25M177 1L171 21M169 28L168 30"/>
+        </g>
+      </svg>
+      <svg viewBox="0 0 155 91" class="arrow"><path d="M148 4C145 46 87 60 74 37C65 17 103 18 96 45C89 74 40 82 5 68M20 57L4 68Q11 80 21 86"/></svg>
+    </div>
+    <div id="controls" hidden></div>
+  </aside>
+  <div class="colors" role="group" aria-label="Цвет корпуса">
+    <button aria-label="Синий" title="Синий" data-case="blue" aria-pressed="true"></button>
+    <button aria-label="Серебристый" title="Серебристый" data-case="silver"></button>
+    <button aria-label="Красный" title="Красный" data-case="red"></button>
+    <button aria-label="Зелёный" title="Зелёный" data-case="green"></button>
+  </div>
+</main>
+<dialog aria-labelledby="help-title">
+  <form method="dialog"><button aria-label="Закрыть" autofocus>×</button></form>
+  <h2 id="help-title">Управление</h2>
+  <p>Нажимайте клавиши телефона или используйте клавиатуру. Режим можно выбрать и по значку рядом с телефоном.</p>
+  <dl>
+    <dt>Синяя полоска · Enter</dt><dd>Меню, выбор или пауза. Стрелки листают пункты.</dd>
+    <dt>C · Esc</dt><dd>Назад. В SMS короткое нажатие C стирает символ, долгое закрывает редактор. Черновик сохраняется в браузере.</dd>
+    <dt>Змейка</dt><dd>Поворачивайте стрелками или клавишами 2, 4, 6, 8. Собирайте еду и избегайте стен и хвоста.</dd>
+    <dt>SMS</dt><dd>Нажимайте цифру несколько раз для выбора буквы или печатайте с клавиатуры. 0 даёт пробел, 1 — знаки, * меняет язык, # — регистр. Отправка имитируется на устройстве.</dd>
+    <dt>Рингтоны</dt><dd>Стрелки меняют мелодию. Синяя кнопка запускает воспроизведение или ставит его на паузу.</dd>
+  </dl>
+</dialog>
+</body>
+</html>

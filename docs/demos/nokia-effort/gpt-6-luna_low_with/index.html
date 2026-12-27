@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d7d9d0">
+  <meta name="description" content="Интерактивный Nokia 3310: пиксельная Змейка, составление SMS и визуализатор классического рингтона.">
+  <title>Nokia 3310 — карманная классика</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="page-head">
+    <p class="eyebrow">КАРМАННАЯ КЛАССИКА</p>
+    <h1>Nokia 3310</h1>
+    <p>Стрелки — навигация · Enter — выбор · Esc — назад</p>
+  </header>
+  <main>
+    <section class="phone" aria-label="Интерактивный телефон Nokia 3310">
+      <div class="earpiece" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="brand">NOKIA</div>
+      <div class="screen-frame">
+        <div class="screen" id="screen" aria-live="polite">
+          <div class="screen-top"><span id="signal">▮ ▮ ▮</span><span id="clock">12:00</span><span>▰</span></div>
+          <canvas id="pixelCanvas" width="160" height="120" aria-label="Пиксельный экран телефона"></canvas>
+          <div class="screen-footer" id="screenFooter">Выбрать</div>
+        </div>
+      </div>
+      <div class="nav-area">
+        <button class="nav-key" id="leftKey" aria-label="Левая софт-клавиша">◀</button>
+        <button class="select-key" id="selectKey" aria-label="Выбрать или подтвердить"><span></span></button>
+        <button class="nav-key" id="rightKey" aria-label="Правая софт-клавиша">▶</button>
+      </div>
+      <div class="keypad" aria-label="Клавиатура телефона">
+        <button data-key="1" aria-label="Клавиша 1, символы">1 <small>.,?!</small></button>
+        <button data-key="2" aria-label="Клавиша 2, ABC">2 <small>ABC</small></button>
+        <button data-key="3" aria-label="Клавиша 3, DEF">3 <small>DEF</small></button>
+        <button data-key="4" aria-label="Клавиша 4, GHI">4 <small>GHI</small></button>
+        <button data-key="5" aria-label="Клавиша 5, JKL">5 <small>JKL</small></button>
+        <button data-key="6" aria-label="Клавиша 6, MNO">6 <small>MNO</small></button>
+        <button data-key="7" aria-label="Клавиша 7, PQRS">7 <small>PQRS</small></button>
+        <button data-key="8" aria-label="Клавиша 8, TUV">8 <small>TUV</small></button>
+        <button data-key="9" aria-label="Клавиша 9, WXYZ">9 <small>WXYZ</small></button>
+        <button data-key="*" aria-label="Звёздочка">*</button>
+        <button data-key="0" aria-label="Пробел">0 <small>␠</small></button>
+        <button data-key="#" aria-label="Решётка, сменить регистр">#</button>
+      </div>
+      <div class="chin" aria-hidden="true"><span></span><span></span></div>
+    </section>
+    <p class="hint">Управление: стрелки, Enter, пробел и клавиши телефона · на экране SMS нажимайте цифры для ввода</p>
+  </main>
+</body>
+</html>

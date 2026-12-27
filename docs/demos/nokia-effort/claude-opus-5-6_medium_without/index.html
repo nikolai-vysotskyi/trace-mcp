@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Морошка М-1</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section class="phone" id="phone" aria-label="Телефон Морошка М-1">
+    <div class="antenna" aria-hidden="true"><i></i></div>
+    <div class="shell">
+      <div class="speaker" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="glass">
+        <canvas id="lcd" role="img" aria-label="Экран телефона"></canvas>
+        <p class="brand" aria-hidden="true">морошка</p>
+      </div>
+      <div class="nav">
+        <button class="soft l" data-k="L" aria-label="Левая функция"></button>
+        <button class="soft r" data-k="R" aria-label="Правая функция"></button>
+        <div class="berry">
+          <button data-k="up" aria-label="Вверх"></button>
+          <button data-k="left" aria-label="Влево"></button>
+          <button data-k="ok" class="ok" aria-label="Выбор"></button>
+          <button data-k="right" aria-label="Вправо"></button>
+          <button data-k="down" aria-label="Вниз"></button>
+        </div>
+        <button class="talk call" data-k="call" aria-label="Вызов"><svg viewBox="0 0 24 24"><path d="M5 3h4l2 5-2.5 1.8a13 13 0 0 0 5.7 5.7L16 13l5 2v4c0 1-1 2-2 2A16 16 0 0 1 3 5c0-1 1-2 2-2z"/></svg></button>
+        <button class="talk end" data-k="end" aria-label="Отбой"><svg viewBox="0 0 24 24"><path d="M2 14c0-8 20-8 20 0v2c0 1-1 1.600-2 1.400l-3.500-.7c-.8-.2-1.300-.8-1.300-1.600v-2a14 14 0 0 0-6.400 0v2c0 .8-.5 1.400-1.300 1.600L4 17.400c-1 .2-2-.4-2-1.400z"/></svg></button>
+      </div>
+      <div class="pad" id="pad"></div>
+      <span class="mic" aria-hidden="true"></span>
+    </div>
+  </section>
+
+  <aside>
+    <h1>Морошка М-1</h1>
+    <dl>
+      <dt>Навигация</dt>
+      <dd><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> и <kbd>Enter</kbd>, назад — <kbd>Esc</kbd></dd>
+      <dt>Набор SMS</dt>
+      <dd>Жмите клавишу несколько раз, чтобы сменить букву. Удержание ставит цифру. <kbd>#</kbd> меняет регистр, удержание <kbd>#</kbd> — язык. С компьютера можно просто печатать.</dd>
+      <dt>Ужик</dt>
+      <dd>Спелая ягода даёт 3 очка, зелёная — 1. Перезревшая превращается в лужу, в неё нельзя. Пауза — <kbd>Пробел</kbd>.</dd>
+      <dt>Рингтоны</dt>
+      <dd><kbd>←</kbd> <kbd>→</kbd> переключают ноты, спектр и волну, <kbd>↑</kbd> <kbd>↓</kbd> — мелодию.</dd>
+    </dl>
+  </aside>
+</main>
+<script src="font.js"></script>
+<script src="phone.js"></script>
+</body>
+</html>

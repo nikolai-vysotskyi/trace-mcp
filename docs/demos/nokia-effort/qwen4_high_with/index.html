@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Реплика Nokia 3310: пиксельный экран, игра Змейка, составление SMS и визуализатор рингтона Nokia Tune.">
+<title>Nokia 3310 — Змейка, SMS, рингтон</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="page-head">
+  <h1>NOKIA 3310</h1>
+  <p class="hint">Стрелки / WASD — навигация и змейка · Enter — «Меню» · Esc — «Отмена» · цифры — клавиши телефона · буквы печатаются в SMS · клавиши 2/4/6/8 управляют змейкой, 5 — пауза</p>
+</header>
+
+<main class="phone" aria-label="Телефон Nokia 3310">
+  <div class="phone-top">
+    <div class="earpiece" aria-hidden="true"></div>
+    <div class="brand" aria-hidden="true">NOKIA</div>
+    <div class="screen-bezel">
+      <canvas id="lcd" width="168" height="96" role="img" aria-label="Экран телефона"></canvas>
+    </div>
+  </div>
+
+  <div class="key-navi">
+    <button id="btn-menu" class="key soft" aria-label="Меню: выбрать, открыть, отправить">Меню</button>
+    <div class="rocker" role="group" aria-label="Кнопка навигации">
+      <button id="btn-up" class="key rocker-btn" aria-label="Навигация: вверх">▲</button>
+      <button id="btn-down" class="key rocker-btn" aria-label="Навигация: вниз">▼</button>
+    </div>
+    <button id="btn-end" class="key soft" aria-label="Отмена: назад, удалить">Отмена</button>
+  </div>
+
+  <div class="key-call">
+    <button id="btn-call" class="key call green" aria-label="Зелёная трубка: старт, пуск, отправить">Позвонить</button>
+    <button id="btn-hangup" class="key call red" aria-label="Красная трубка: сброс, выход">Сброс</button>
+  </div>
+
+  <div class="keypad" role="group" aria-label="Цифровая клавиша">
+    <button class="key pad" data-key="1" aria-label="Клавиша 1">1<span class="sub">.,?</span></button>
+    <button class="key pad" data-key="2" aria-label="Клавиша 2, буквы abc">2<span class="sub">abc</span></button>
+    <button class="key pad" data-key="3" aria-label="Клавиша 3, буквы def">3<span class="sub">def</span></button>
+    <button class="key pad" data-key="4" aria-label="Клавиша 4, буквы ghi">4<span class="sub">ghi</span></button>
+    <button class="key pad" data-key="5" aria-label="Клавиша 5, буквы jkl, пауза в змейке">5<span class="sub">jkl</span></button>
+    <button class="key pad" data-key="6" aria-label="Клавиша 6, буквы mno">6<span class="sub">mno</span></button>
+    <button class="key pad" data-key="7" aria-label="Клавиша 7, буквы pqrs">7<span class="sub">pqrs</span></button>
+    <button class="key pad" data-key="8" aria-label="Клавиша 8, буквы tuv">8<span class="sub">tuv</span></button>
+    <button class="key pad" data-key="9" aria-label="Клавиша 9, буквы wxyz">9<span class="sub">wxyz</span></button>
+    <button class="key pad" data-key="*" aria-label="Звёздочка: удалить символ">✱<span class="sub">удал.</span></button>
+    <button class="key pad" data-key="0" aria-label="Ноль: пробел">0<span class="sub">пробел</span></button>
+    <button class="key pad" data-key="#" aria-label="Решётка">#<span class="sub">shift</span></button>
+  </div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

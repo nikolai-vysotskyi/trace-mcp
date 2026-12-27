@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d8d3c8">
+  <meta name="description" content="Пиксельная Nokia 3310: игра Змейка, редактор SMS и визуализатор классического рингтона.">
+  <title>Nokia 3310 — карманная классика</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="experience">
+    <header class="page-heading">
+      <p class="eyebrow">КАРМАННАЯ КЛАССИКА</p>
+      <h1>Nokia <span>3310</span></h1>
+      <p>Выберите меню клавишами или нажмите на экран.</p>
+    </header>
+
+    <section class="phone" aria-label="Интерактивный телефон Nokia 3310">
+      <div class="antenna" aria-hidden="true"></div>
+      <div class="earpiece" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="brand">NOKIA</div>
+      <div class="bezel">
+        <div class="screen-frame">
+          <div class="screen-top"><span id="signal">▮▮▮</span><span id="screen-clock">12:00</span><span>▰</span></div>
+          <canvas id="pixel-screen" width="160" height="112" aria-label="Пиксельный экран телефона"></canvas>
+          <div class="softkeys"><span id="left-label">Меню</span><span id="right-label">Выход</span></div>
+        </div>
+      </div>
+      <div class="keypad" aria-label="Клавиатура телефона">
+        <div class="nav-row">
+          <button class="softkey" id="soft-left" aria-label="Левая функциональная клавиша">●</button>
+          <div class="rocker" aria-label="Навигационная клавиша">
+            <button id="nav-up" aria-label="Вверх">▲</button>
+            <button id="nav-left" aria-label="Влево">◀</button>
+            <button id="nav-ok" aria-label="Выбрать">●</button>
+            <button id="nav-right" aria-label="Вправо">▶</button>
+            <button id="nav-down" aria-label="Вниз">▼</button>
+          </div>
+          <button class="softkey end-key" id="soft-right" aria-label="Правая функциональная клавиша">●</button>
+        </div>
+        <div class="number-pad" aria-label="Цифровая клавиатура">
+          <button data-key="1" aria-label="1, голосовая почта"><b>1</b><small>•••</small></button>
+          <button data-key="2" aria-label="2, ABC"><b>2</b><small>ABC</small></button>
+          <button data-key="3" aria-label="3, DEF"><b>3</b><small>DEF</small></button>
+          <button data-key="4" aria-label="4, GHI"><b>4</b><small>GHI</small></button>
+          <button data-key="5" aria-label="5, JKL"><b>5</b><small>JKL</small></button>
+          <button data-key="6" aria-label="6, MNO"><b>6</b><small>MNO</small></button>
+          <button data-key="7" aria-label="7, PQRS"><b>7</b><small>PQRS</small></button>
+          <button data-key="8" aria-label="8, TUV"><b>8</b><small>TUV</small></button>
+          <button data-key="9" aria-label="9, WXYZ"><b>9</b><small>WXYZ</small></button>
+          <button data-key="*" aria-label="Звёздочка"><b>*</b><small>+</small></button>
+          <button data-key="0" aria-label="0, пробел"><b>0</b><small>ПРОБЕЛ</small></button>
+          <button data-key="#" aria-label="Решётка"><b>#</b><small>РЕЖИМ</small></button>
+        </div>
+      </div>
+      <div class="chin" aria-hidden="true"><span>NOKIA</span><span>CONNECTING PEOPLE</span></div>
+    </section>
+
+    <p class="hint">Стрелки — управление · Enter — выбрать · Esc — назад</p>
+    <div class="sr-only" id="live-status" aria-live="polite"></div>
+  </main>
+</body>
+</html>
