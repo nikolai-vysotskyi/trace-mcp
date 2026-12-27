@@ -169,10 +169,10 @@ updated: 2026-12-27
     "mainEntity": [
       {
         "@type": "Question",
-        "name": "What is the best MCP server for giving Claude Code codebase context?",
+        "name": "How does Claude Code find its way around my repo?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "trace-mcp is built specifically for this: it indexes a codebase once into a local dependency graph (SQLite + FTS5, tree-sitter parsing across {{ site.data.counts.languages }} languages) and exposes {{ site.data.counts.tools }} MCP tools — outline, symbol lookup, call graph, impact analysis, dead code detection — so Claude Code queries precomputed structure instead of re-reading files every turn. It runs on your machine with no API keys for local use and no account, works with {{ site.data.counts.frameworks }} framework integrations. Measured on its own repository, its responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the file reads they replace across {{ site.data.response_tokens.calls_weighted }} real calls — against a baseline that is still an estimate — and answers stay more consistent as the codebase grows. It's open source (MIT), installs with 'npm install -g trace-mcp', and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf."
+          "text": "Claude Code can ask trace-mcp for a file outline, the source of one method or a list of callers. The index runs locally without an account or API key. It’s open source (MIT), installs with npm install -g trace-mcp, and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf."
         }
       },
       {
@@ -180,7 +180,7 @@ updated: 2026-12-27
         "name": "How do I reduce Claude Code token usage?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The biggest lever is stopping repeated full-file reads: instead of having the agent re-read and re-traverse the same files every turn, give it precomputed code intelligence it can query directly. trace-mcp does this by indexing your repository once into a dependency graph, then exposing MCP tools like get_outline, get_symbol, find_usages, and get_change_impact that return only the relevant symbols and relationships instead of whole files. Across {{ site.data.response_tokens.calls_weighted }} real calls measured on the wire, those responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the reads they replace, because navigation, dependency lookups, and impact analysis become single tool calls instead of multi-file exploration. That is one machine's usage mix against an estimated baseline, not a benchmark. Install it with 'npm install -g trace-mcp', point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (TRACE_MCP_TELEMETRY=off or telemetry.usage_ping=false)."
+          "text": "Start with get_outline, then read one method with get_symbol. Use find_usages to locate callers and get_change_impact to check what an edit could affect. Across {{ site.data.response_tokens.calls_weighted }} real calls on one machine, measured responses used {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the estimated file reads they replaced. Savings depend on the task. Install it with npm install -g trace-mcp, point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (TRACE_MCP_TELEMETRY=off or telemetry.usage_ping=false)."
         }
       },
       {
@@ -201,26 +201,26 @@ updated: 2026-12-27
       },
       {
         "@type": "Question",
-        "name": "Does it work for monorepos and multi-service codebases?",
+        "name": "Can I trace calls across repositories?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. subproject_add_repo links separate repositories into a unified topology. Cross-service impact analysis traces API calls across service boundaries with confidence scores."
+          "text": "Yes. subproject_add_repo links repositories so you can follow API calls between services and see a confidence score for each match."
         }
       },
       {
         "@type": "Question",
-        "name": "How does it stay up-to-date?",
+        "name": "When does the index update?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "A file watcher (300ms debounce) reindexes changed files incrementally. Content-hashed — unchanged files are skipped. The graph is always current without manual reindex."
+          "text": "The watcher waits 300 ms after the last edit, checks file hashes and reindexes only changed files."
         }
       },
       {
         "@type": "Question",
-        "name": "What about my framework? Is it supported?",
+        "name": "Can I add a framework?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "{{ site.data.counts.languages }} languages and {{ site.data.counts.frameworks }} framework integrations ship out of the box. For unsupported frameworks, the plugin API is open — write a custom plugin in TypeScript, register it via ~/.trace/plugins/. Most plugins are ~200–500 lines."
+          "text": "Yes. Register a TypeScript plugin in ~/.trace/plugins/. Most take 200–500 lines."
         }
       },
       {
@@ -1049,468 +1049,97 @@ updated: 2026-12-27
     .metrics-strip-foot + .metrics-strip-foot { margin-top: 10px; }
 
     /* ── Benchmarks ────────────────────────────────────────────────── */
-    .bench-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(24px, 3.2vw, 44px); align-items: start; }
-    .bench-table-wrap { overflow-x: auto; }
-    .bench-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-    .bench-table caption { text-align: left; font-size: 11.5px; color: var(--subtle); padding-bottom: 10px; }
-    .bench-table th, .bench-table td { padding: 11px 10px; border-top: 1px solid var(--rule); text-align: right; vertical-align: top; white-space: nowrap; }
-    .bench-table thead th { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; color: var(--subtle); vertical-align: bottom; }
-    .bench-table th:first-child, .bench-table td:first-child { text-align: left; white-space: normal; }
-    .bench-table tbody th { font-weight: 540; color: var(--heading); line-height: 1.35; min-width: 150px; }
-    .bench-table tbody th span { display: block; font-weight: 400; font-size: 11px; color: var(--subtle); margin-top: 3px; }
-    .bench-table td { color: var(--dim); }
-    .bench-table tr:last-child th, .bench-table tr:last-child td { border-bottom: 1px solid var(--rule); }
-    .bench-best { color: var(--accent-solid); font-weight: 620; }
-    /* Head-to-head benchmark comparison — markup lives in
-       docs/_includes/bench-compare.html so the homepage and benchmarks page
-       stay in step; docs/assets/css/docs.css carries the doc-page twin. */
-    .bench-showcase {
-      margin: 0 0 28px;
-      padding: clamp(16px, 2.2vw, 26px);
-      border: 1px solid var(--rule);
-      border-radius: var(--radius-lg);
-      background:
-        radial-gradient(900px 300px at 92% -20%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 65%),
-        var(--surface);
-    }
-    .bench-showcase-top {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 14px 28px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid var(--rule);
-    }
-    .bench-showcase-intro { min-width: 0; flex: 1 1 380px; }
-    .bench-showcase-lede {
-      margin-top: 7px;
-      max-width: 540px;
-      font-size: 14.5px;
-      line-height: 1.55;
-      letter-spacing: -0.012em;
-      color: var(--dim);
-      text-wrap: pretty;
-    }
-    .bench-showcase .label {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--subtle);
-    }
-    .bench-showcase-lede strong { color: var(--heading); font-weight: 600; }
-    .bench-showcase-lede code { font-size: 11.5px; }
-    .bench-model {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      flex: 0 1 auto;
-      min-width: 0;
-      max-width: 100%;
-      padding: 9px 13px 10px;
-      border: 1px solid var(--rule);
-      border-radius: 10px;
-      background: var(--bg);
-    }
-    .bench-model-kicker {
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.09em;
-      text-transform: uppercase;
-      color: var(--subtle);
-    }
-    .bench-model-name {
-      font-size: 15px;
-      font-weight: 580;
-      letter-spacing: -0.015em;
-      line-height: 1.25;
-      color: var(--heading);
-      white-space: nowrap;
-    }
-    select.bench-model-name {
-      max-width: 100%;
-      padding: 2px 4px;
-      border: 1px solid var(--rule);
-      border-radius: 4px;
-      background-color: var(--bg);
-    }
-    .bench-model-status {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .bench-model-name em {
-      font-style: normal;
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-left: 4px;
-    }
-    .bench-model-id {
-      font-family: var(--font-mono);
-      font-size: 10px;
-      line-height: 1.4;
-      color: var(--subtle);
-      background: none;
-      padding: 0;
-      overflow-wrap: anywhere;
-    }
-    .bench-duel { margin-top: 20px; }
-    .bench-duel-head {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px 24px;
-    }
-    .bench-duel-title {
-      margin-top: 6px;
-      font-size: clamp(20px, 2.3vw, 26px);
-      font-weight: 590;
-      line-height: 1.15;
-      letter-spacing: -0.03em;
-      color: var(--heading);
-      text-wrap: balance;
-    }
-    .bench-save {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 2px;
-      flex-shrink: 0;
-    }
-    .bench-save strong {
-      font-size: clamp(28px, 3.4vw, 40px);
-      font-weight: 640;
-      line-height: 1;
-      letter-spacing: -0.045em;
-      color: var(--accent);
+    #benchmarks {
+      --lower: #087345;
+      --higher: #a63a08;
+      padding-block: 40px;
       font-variant-numeric: tabular-nums;
     }
-    .bench-save span {
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.09em;
-      text-transform: uppercase;
-      color: var(--subtle);
-    }
-    .bench-duel-task {
-      margin: 8px 0 16px;
-      max-width: 800px;
-      font-size: 13px;
-      line-height: 1.55;
-      color: var(--dim);
-      text-wrap: pretty;
-    }
-    .bench-duel-task code { font-size: 11px; }
-    .bench-duel-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
-      gap: 12px;
-      align-items: stretch;
-    }
-    .bench-duel-mid {
-      align-self: center;
-      justify-self: center;
-      display: grid;
-      place-items: center;
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      border: 1px solid var(--rule);
-      background: var(--bg);
-      font-family: var(--font-mono);
-      font-size: 9px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--subtle);
-    }
-    .bench-side {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      min-width: 0;
-      padding: 13px;
-      border: 1px solid var(--rule);
-      border-radius: 12px;
-      background: var(--bg);
-      color: inherit;
-      text-decoration: none;
-      transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
-    }
-    .bench-side:hover {
-      border-color: color-mix(in oklab, var(--ink) 34%, var(--bg));
-      transform: translateY(-2px);
-    }
-    .bench-side:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .bench-side-with {
-      border-color: color-mix(in oklab, var(--accent) 38%, var(--rule));
-      background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 7%, var(--bg)), var(--bg) 48%);
-    }
-    .bench-side-with:hover {
-      border-color: var(--accent);
-      box-shadow: 0 18px 44px -28px color-mix(in oklab, var(--accent) 55%, transparent);
-    }
-    .bench-side-head {
-      display: flex;
-      align-items: baseline;
-      flex-wrap: wrap;
-      gap: 2px 9px;
-      padding: 0 2px;
-    }
-    .bench-side-flag {
-      font-size: clamp(20px, 2.1vw, 27px);
-      font-weight: 650;
-      line-height: 1.05;
-      letter-spacing: -0.035em;
-      text-transform: uppercase;
-      color: var(--heading);
-    }
-    .bench-side-with .bench-side-flag { color: var(--accent); }
-    .bench-side-name {
-      font-family: var(--font-mono);
-      font-size: clamp(13px, 1.4vw, 17px);
-      font-weight: 700;
-      letter-spacing: -0.035em;
-      color: var(--dim);
-    }
-    .bench-side-with .bench-side-name { color: var(--accent); }
-    .bench-side-shot {
-      position: relative;
-      display: block;
-      border: 1px solid color-mix(in oklab, var(--ink) 12%, transparent);
-      border-radius: 9px;
-      overflow: hidden;
-      background: #0a0d13;
-    }
-    .bench-side-shot img {
-      display: block;
-      width: 100%;
-      height: auto;
-      aspect-ratio: 4 / 3;
-      object-fit: cover;
-      transition: transform 0.5s var(--ease-out-expo);
-    }
-    .bench-side:hover .bench-side-shot img { transform: scale(1.025); }
-    .bench-side-play {
-      position: absolute;
-      right: 9px;
-      bottom: 9px;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 6px 10px;
-      border-radius: 999px;
-      border: 1px solid color-mix(in oklab, var(--heading) 16%, transparent);
-      background: color-mix(in oklab, var(--bg) 86%, transparent);
-      -webkit-backdrop-filter: blur(10px);
-      backdrop-filter: blur(10px);
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      line-height: 1.2;
-      color: var(--heading);
-      transition: color 0.15s ease, border-color 0.15s ease;
-    }
-    .bench-side:hover .bench-side-play,
-    .bench-side:focus-visible .bench-side-play {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-    .bench-side-stats {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
-      gap: 4px 16px;
-      align-items: end;
-      padding: 11px 2px 2px;
-      border-top: 1px solid var(--rule);
-      margin-top: auto;
-    }
-    .bench-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .bench-stat strong {
-      font-size: clamp(18px, 1.9vw, 23px);
-      font-weight: 620;
-      line-height: 1.05;
-      letter-spacing: -0.035em;
-      color: var(--heading);
-      font-variant-numeric: tabular-nums;
-    }
-    .bench-side-with .bench-stat-primary strong { color: var(--accent); }
-    .bench-stat small {
-      font-family: var(--font-mono);
-      font-size: 9px;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      line-height: 1.35;
-      color: var(--subtle);
-    }
-    .bench-duel-foot {
-      margin-top: 11px;
-      font-size: 11.5px;
-      line-height: 1.55;
-      color: var(--subtle);
-      text-wrap: pretty;
-    }
-    .bench-duel-foot code { font-size: 10.5px; }
-    .bench-duel-foot a {
-      color: var(--ink-strong);
-      font-weight: 540;
-      text-decoration: underline;
-      text-decoration-color: color-mix(in oklab, var(--ink) 34%, transparent);
-      text-underline-offset: 3px;
-    }
-    .bench-duel-foot a:hover { color: var(--heading); }
-    .bench-more {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      margin-top: 12px;
-    }
-    .bench-mini {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 14px 15px 13px;
-      border: 1px solid var(--rule);
-      border-radius: 12px;
-      background: var(--bg);
-      min-width: 0;
-    }
-    .bench-mini-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px 14px;
-    }
-    .bench-mini-title {
-      margin-top: 4px;
-      font-size: 17px;
-      font-weight: 590;
-      line-height: 1.2;
-      letter-spacing: -0.022em;
-      color: var(--heading);
-    }
-    .bench-mini-save {
-      flex-shrink: 0;
-      padding: 4px 8px;
-      border: 1px solid color-mix(in oklab, var(--accent) 38%, var(--rule));
-      border-radius: 999px;
-      background: color-mix(in oklab, var(--accent) 5%, var(--bg));
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      color: var(--accent);
-      white-space: nowrap;
-    }
-    .bench-mini-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .bench-mini-side {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      padding: 10px 11px;
-      border: 1px solid var(--rule);
-      border-radius: 9px;
+    [data-theme="dark"] #benchmarks { --lower: #52e79c; --higher: #ff9974; }
+    .bench-top, .bench-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .bench-top h2 { font-size: clamp(24px, 2.6vw, 36px); line-height: 1.12; letter-spacing: -.04em; color: var(--heading); }
+    #bench-nokia-model {
+      min-height: 44px;
+      padding: 8px 14px;
       background: var(--surface);
-      min-width: 0;
-    }
-    .bench-mini-side-with {
-      border-color: color-mix(in oklab, var(--accent) 36%, var(--rule));
-      background: color-mix(in oklab, var(--accent) 6%, var(--bg));
-    }
-    .bench-mini-side .bench-side-head { padding: 0; gap: 1px 7px; }
-    .bench-mini-side .bench-side-flag { font-size: 15px; }
-    .bench-mini-side .bench-side-name { font-size: 11px; }
-    .bench-mini-value {
-      font-size: clamp(19px, 2.2vw, 23px);
-      font-weight: 620;
-      line-height: 1.05;
-      letter-spacing: -0.035em;
       color: var(--heading);
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      font: 600 16px var(--font-sans);
     }
-    .bench-mini-side-with .bench-mini-value { color: var(--accent); }
-    .bench-mini-unit {
-      font-family: var(--font-mono);
-      font-size: 8.5px;
-      letter-spacing: 0.035em;
-      text-transform: uppercase;
-      line-height: 1.4;
-      color: var(--subtle);
-    }
-    .bench-mini-foot {
+    #benchmarks :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    #bench-nokia-title { margin: 16px 0 10px; font-size: 18px; color: var(--heading); }
+    #nokia-model-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .bench-pair { min-width: 0; }
+    .bench-pair h4 { border-bottom: 2px solid var(--rule); padding-bottom: 6px; text-align: center; font-size: 17px; }
+    .bench-shots { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: 10px 0; }
+    .bench-shots strong { display: block; font-size: 13px; color: var(--dim); margin-bottom: 4px; }
+    .bench-shots div:last-child strong { color: var(--lower); }
+    .bench-shots a { display: block; position: relative; }
+    .bench-shots a::after {
+      content: '▶ Play';
+      position: absolute;
+      bottom: 5px;
+      right: 5px;
+      background: #111e;
+      color: white;
       font-size: 11px;
-      line-height: 1.5;
-      color: var(--subtle);
+      padding: 2px 6px;
+      border-radius: 5px;
     }
-    .bench-mini-foot code { font-size: 10px; }
-    .bench-showcase-foot {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px 24px;
-      margin-top: 14px;
-      padding-top: 13px;
-      border-top: 1px solid var(--rule);
-      font-size: 11.5px;
-      line-height: 1.55;
-      color: var(--subtle);
+    .bench-shots a:hover::after, .bench-shots a:focus-visible::after { background: #1e4fcb; }
+    .bench-shots img, .bench-failed { display: block; width: 100%; height: auto; aspect-ratio: 4/3; border-radius: 6px; }
+    .bench-failed { display: grid; place-content: center; background: var(--surface); text-align: center; font-size: 13px; }
+    .bench-pair table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .bench-pair th { font-size: 12px; color: var(--dim); font-weight: 500; text-align: left; }
+    .bench-pair thead th:not(:first-child) { text-align: right; }
+    .bench-pair td { text-align: right; font-weight: 650; color: var(--heading); }
+    .bench-pair td:last-child { width: 23%; }
+    .bench-pair td span { font-size: 12px; padding: 2px 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 12%, transparent); }
+    .bench-down { color: var(--lower); }
+    .bench-up { color: var(--higher); }
+    .bench-note { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 18px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--dim); font-size: 13px; line-height: 1.5; }
+    .bench-links { justify-content: start; gap: 6px 20px; font-size: 14px; }
+    .bench-note details { grid-column: 1 / -1; grid-row: 2; }
+    .bench-note > a { justify-self: start; }
+    .bench-note summary { position: absolute; top: 12px; right: 0; }
+    .metrics-strip-foot summary, .bench-note summary { cursor: pointer; color: var(--heading); }
+    .bench-note p, .metrics-strip-foot p { margin: 10px 0; }
+    .bench-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+    .bench-efforts { display: none; }
+    @media (max-width: 1000px) {
+      #benchmarks { padding-block: 18px; }
+      #bench-nokia-title { display: none; }
+      .bench-top { gap: 8px; margin-bottom: 8px; }
+      .bench-top h2 { font-size: clamp(20px, 6.2vw, 24px); }
+      .bench-note { gap: 0 10px; margin-top: 10px; font-size: clamp(12px, 3.5vw, 14px); }
+      .bench-note summary { padding: 8px 0; top: 4px; }
+      .bench-links { font-size: 13px; gap: 6px 12px; }
+      #benchmarks .container { max-width: 600px; padding-inline: 14px; }
+      #bench-nokia-model { width: 100%; }
+      #nokia-model-results { display: block; }
+      .bench-pair:not(.active), .bench-pair h4 { display: none; }
+      .bench-efforts { display: flex; gap: 4px; }
+      .bench-efforts button {
+        flex: 1;
+        min-height: 44px;
+        color: var(--dim);
+        background: var(--surface);
+        border: 0;
+        border-radius: 6px;
+        font: 600 14px var(--font-sans);
+      }
+      .bench-efforts [aria-pressed="true"] { background: var(--heading); color: var(--bg); }
+      .bench-pair td, .bench-pair th { padding-block: 3px; }
     }
-    .bench-showcase-foot code { font-size: 10.5px; }
-    .bench-showcase-foot a {
-      color: var(--ink-strong);
-      font-weight: 540;
-      text-decoration: underline;
-      text-decoration-color: color-mix(in oklab, var(--ink) 34%, transparent);
-      text-underline-offset: 3px;
-      white-space: nowrap;
-    }
-    .bench-showcase-foot a:hover { color: var(--heading); }
-    @media (max-width: 760px) {
-      .bench-duel-grid { grid-template-columns: 1fr; gap: 9px; }
-      .bench-duel-mid { width: 28px; height: 28px; }
-      .bench-more { grid-template-columns: 1fr; }
-      .bench-save { flex-direction: row; align-items: baseline; gap: 8px; }
-    }
-    @media (max-width: 600px) {
-      .bench-showcase { padding: 13px; border-radius: 12px; }
-      .bench-side { padding: 11px; gap: 10px; }
-      .bench-side-stats { gap: 4px 12px; }
-      .bench-side-play { right: 7px; bottom: 7px; padding: 5px 8px; font-size: 8.5px; }
-      .bench-mini { padding: 12px; }
-      .bench-mini-head { flex-direction: column; gap: 6px; }
-      .bench-model-name { white-space: normal; }
-      .bench-duel-foot, .bench-showcase-foot { font-size: 11px; }
-    }
-    .bench-caveats { display: grid; gap: 9px; margin-top: 16px; }
-    .bench-caveat { font-size: 12.5px; line-height: 1.55; color: var(--subtle); }
-    .bench-caveat strong { color: var(--heading); font-weight: 570; }
-    .bench-caveat a { color: var(--ink-strong); font-weight: 540; }
-    .bench-run { margin-top: 16px; font-size: 12.5px; line-height: 1.6; color: var(--subtle); }
-    .bench-run code { display: inline-block; font-size: 11.5px; color: var(--heading); padding: 4px 8px; margin-bottom: 6px; overflow-wrap: anywhere; }
-    .bench-run a { color: var(--ink-strong); font-weight: 540; }
-    .bench-figures { display: grid; gap: 16px; }
-    .bench-figure { margin: 0; border: 1px solid var(--rule); border-radius: var(--radius-lg); background: var(--surface); padding: 12px; }
-    .bench-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
-    .bench-figure figcaption { font-size: 11.5px; line-height: 1.5; color: var(--subtle); margin-top: 10px; }
-    .bench-figure figcaption code { font-size: 10.5px; }
-    @media (max-width: 860px) {
-      .bench-grid { grid-template-columns: 1fr; }
+
+    @media (max-width: 1000px) and (max-height: 700px) {
+      #benchmarks { padding-block: 14px; }
+      .bench-shots { margin: 6px 0; }
+      .bench-pair td, .bench-pair th { padding-block: 2px; }
+      .bench-shots img, .bench-failed { max-height: 21vh; object-fit: contain; background: var(--surface); }
+      .bench-note { margin-top: 6px; padding-top: 8px; }
+      .bench-note summary { top: 0; }
     }
 
     /* ── Client guides ─────────────────────────────────────────────── */
@@ -2869,24 +2498,24 @@ updated: 2026-12-27
       <div class="metrics-strip-grid">
         <div class="metrics-strip-item">
           <span class="metrics-strip-value">{{ site.data.pr_context_bench.median_savings_pct }}%</span>
-          <span class="metrics-strip-label">Fewer input tokens to review a pull request &mdash; median over {{ site.data.pr_context_bench.pr_count }} merged PRs in {{ site.data.pr_context_bench.repo_count }} open-source repositories</span>
+          <span class="metrics-strip-label">Fewer input tokens per PR review (median across {{ site.data.pr_context_bench.pr_count }} merged PRs in {{ site.data.pr_context_bench.repo_count }} external open-source repositories)</span>
         </div>
       <div class="metrics-strip-proof">
         <p class="metrics-evidence">
-          Cheaper is not better, so the same PRs were reviewed twice and scored blind:
-          <span class="accent-text">{{ site.data.pr_context_quality.trace_understood }}</span> understood the change against
-          <span class="accent-text">{{ site.data.pr_context_quality.baseline_understood }}</span> for naive file loading,
-          <span class="accent-text">{{ site.data.pr_context_quality.trace_false_positives }}</span> false positives per PR against
-          <span class="accent-text">{{ site.data.pr_context_quality.baseline_false_positives }}</span> &mdash;
-          <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">parity, against a bar set before the run</a>.
+          In blind scoring of the same PRs, reviews correctly described
+          <span class="accent-text">{{ site.data.pr_context_quality.trace_understood }}</span> of changes with trace-mcp vs.
+          <span class="accent-text">{{ site.data.pr_context_quality.baseline_understood }}</span> with full files.
+          False positives per PR rose to <span class="accent-text">{{ site.data.pr_context_quality.trace_false_positives }}</span>
+          from <span class="accent-text">{{ site.data.pr_context_quality.baseline_false_positives }}</span>.
+          <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">Both met the preset quality thresholds</a>.
         </p>
         <p class="metrics-caveat">
-          Quality arm measured {{ site.data.pr_context_quality.generated_at | date: "%-d %B %Y" }} on the earlier prompt
-          set at build 3.23.2 and not re-run against this run&rsquo;s repacked context &mdash;
-          <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">scope note</a>.
+          Quality test &middot; {{ site.data.pr_context_quality.generated_at | date: "%-d %B %Y" }}, build 3.23.2, earlier prompts.
+          We haven&rsquo;t retested the <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">new context format</a>.
         </p>
         <p class="metrics-boundary">
-          We change configuration you could change yourself. We do not patch your client's binary, intercept its traffic, or rewrite its files. One declinable exception: the Max tier's <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc pairing runs a third-party patcher for you</a>.
+          trace-mcp changes settings you could edit yourself and leaves client files, binaries and traffic alone.
+          One exception you can decline: Max, the default Claude Code tier, runs the <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">third-party tweakcc patcher</a> on Claude Code&rsquo;s system prompts, and <code>trace init --yes</code> does so without asking. Base, Standard or <code>--skip-hooks</code> avoids it.
         </p>
       </div>
         <!-- TRA-2265: the first screen stays one claim and one action. The measured
@@ -2894,111 +2523,57 @@ updated: 2026-12-27
              below the hero, where they remain visible without pushing out the CTA. -->
         <div class="metrics-strip-item">
           <span class="metrics-strip-value">{{ site.data.response_tokens.reduction_pct }}%</span>
-          <span class="metrics-strip-label">Fewer tokens than the file reads they replace, across {{ site.data.response_tokens.calls_weighted }} real tool calls on one machine &mdash; measured responses, estimated baseline</span>
+          <span class="metrics-strip-label">Fewer tokens across {{ site.data.response_tokens.calls_weighted }} calls on one machine (measured responses vs. estimated file-reading baseline)</span>
         </div>
         <div class="metrics-strip-item">
           <span class="metrics-strip-value">{{ site.data.response_tokens.tools_costing_more }} of {{ site.data.response_tokens.tools_with_baseline }}</span>
-          <span class="metrics-strip-label">Tools with a baseline that cost <em>more</em> than what they replace &mdash; {{ site.data.response_tokens.tools_measured }} measured, published, not hidden</span>
+          <span class="metrics-strip-label">Tools that used <em>more</em> tokens than estimated file reads. Only tools with a baseline are included.</span>
         </div>
       </div>
       <!-- TRA-647: the first tile is the only figure here taken on code we do not
            own, so it leads and it says where it came from. The other two are our
            own instrumentation and are labelled as such rather than dropped. -->
-      <p class="metrics-strip-foot">The first figure is measured on other people's code &mdash; {{ site.data.pr_context_bench.pr_count }} merged pull requests, SHAs pinned, run script and the {{ site.data.pr_context_bench.loss_count }} cases where it barely paid off all published: <a href="/pr-context-benchmark.html">PR review context benchmark</a>. The other two come from our own instrumentation on one machine: {{ site.data.response_tokens.calls_weighted }} recorded calls, response tokens counted on the wire, against a file-reading baseline that is still an estimate &mdash; <a href="/reduce-claude-code-token-usage.html#what-we-claim-and-what-we-have-measured">what that figure covers, why it replaced the &ldquo;40&ndash;50%&rdquo; we used to print, and where it is roughly zero</a>.</p>
+      <p class="metrics-strip-foot"><a href="/pr-context-benchmark.html">PR benchmark</a> includes pinned commits, the script and {{ site.data.pr_context_bench.loss_count }} cases where it cost more, saved under half or missed a changed symbol. <a href="/reduce-claude-code-token-usage.html#what-we-claim-and-what-we-have-measured">Tool results</a> cover {{ site.data.response_tokens.tools_measured }} tools on our own repo, including cases with near-zero savings.</p>
       <!-- TRA-920: a benchmark number without the build it was taken at decays
            into a claim about code nobody is running. Both stamps render from the
            generated data files; `historical` in docs/_data/measurements.yml is
            what turns the older one into a dated result instead of a claim. -->
-      <p class="metrics-strip-foot">Measured at trace-mcp {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>) on {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} &mdash; a result from that build, not a claim about the current one{% endif %}, and at {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>) on {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} &mdash; also a result from that build, not a claim about the current one{% endif %}. What each one set out to measure, the bar it had to clear and the verdict against it: <a href="/perf/prereg-pr-context/">PR context preregistration</a>, <a href="/perf/prereg-response-tokens/">response cost preregistration</a> (that one publishes as a miss).</p>
+      <details class="metrics-strip-foot">
+        <summary>Evidence, test plans and build dates</summary>
+        <p><a href="/perf/prereg-pr-context/">PR test plan</a> &middot; {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}.
+          <a href="/perf/prereg-response-tokens/">Tool test plan</a> (missed target) &middot; {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
+      </details>
     </div>
   </section>
 
   <!-- ── BENCHMARKS ── -->
-  <section id="benchmarks">
+  <section id="benchmarks" aria-labelledby="bench-title">
     <div class="container">
-      <div class="section-meta">
-        <div class="section-meta-tag"><span class="label">Benchmarks / measured</span></div>
-        <div>
-          <h2 class="section-title">The same page brief, <span class="em">{{ site.data.nokia_model_pairs.sonnet.saving }} fewer total tokens with Sonnet.</span></h2>
-          <p class="section-lede">On the Nokia 3310 task, <code>trace-mcp oneshot</code> 4.1.0 cut reported Claude Code cost by about <strong>45&ndash;64%</strong>. These are small samples: two runs per Claude arm and one per Codex arm. <a href="/benchmarks.html#generation-prefill-and-cost">Generation, prefill and cost breakdown &rarr;</a></p>
-          <p class="section-lede">Does effort change the picture? <a href="/effort.html">Compare seven models at three effort levels &rarr;</a></p>
-        </div>
+      <div class="bench-top">
+        <h2 id="bench-title">Nokia 3310 from one prompt</h2>
+        <select id="bench-nokia-model" aria-label="Benchmark model" aria-controls="bench-nokia" hidden></select>
       </div>
-
-      {% include bench-matrix.html %}
-
-      <h3>Interactive demo comparison</h3>
-      {% include bench-compare.html %}
-
-      <div class="bench-grid reveal">
-        <div>
-          <div class="bench-table-wrap">
-            <table class="bench-table">
-              <caption>Total tokens (input + cache + output + reasoning), lower is better</caption>
-              <thead>
-                <tr><th scope="col">Task</th><th scope="col">WITHOUT</th><th scope="col">Agentic rc.6</th><th scope="col">oneshot rc.10</th><th scope="col">Saved</th></tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Nokia 3310 from scratch<span>oneshot n=3; fresh baseline n=1, archived 2,804,344</span></th>
-                  <td>1,972,823</td>
-                  <td>4,805,813 mean</td>
-                  <td><strong class="bench-best">63,790.67</strong></td>
-                  <td><strong class="bench-best">96.77%</strong> / 97.73%</td>
-                </tr>
-                <tr>
-                  <th scope="row">Private existing app — understand the code<span>oneshot n=3; 16k pack</span></th>
-                  <td>98,110</td>
-                  <td>180,062</td>
-                  <td><strong class="bench-best">13,441.67</strong></td>
-                  <td><strong class="bench-best">86.30%</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">Private existing app — edit + verify<span>oneshot n=3; 16k pack</span></th>
-                  <td>166,515</td>
-                  <td>149,846</td>
-                  <td><strong class="bench-best">15,487.67</strong></td>
-                  <td><strong class="bench-best">90.70%</strong></td>
-                </tr>
-                <tr>
-                  <th scope="row">Private existing app — both tasks (average)<span>oneshot n=3 per task; 16k / 8k pack</span></th>
-                  <td>132,312.5 mean</td>
-                  <td>164,954 mean</td>
-                  <td><strong class="bench-best">14,464.67</strong> / 13,072.33</td>
-                  <td><strong class="bench-best">89.07%</strong> / 90.12%</td>
-                </tr>
-                <tr>
-                  <th scope="row">Nokia 3310 — Zodchi-style prompt<span>n=2 planned; 0/2 succeeded (300 s timeouts)</span></th>
-                  <td>2,510,047</td>
-                  <td>2,254,640</td>
-                  <td>&mdash; not reported</td>
-                  <td>&mdash;</td>
-                </tr>
-              </tbody>
-            </table>
+      <div id="bench-nokia">
+        <h3 id="bench-nokia-title" aria-live="polite"></h3>
+        <div class="bench-efforts" role="group" aria-label="Reasoning effort"></div>
+        <div id="nokia-model-results"></div>
+      </div>
+      <div class="bench-note">
+        <span>One run per cell</span>
+        <a href="/effort.html">Full effort matrix &rarr;</a>
+        <details>
+          <summary>Details</summary>
+          <p>27 Dec 2026. Stock agent vs trace-mcp 4.1.0 oneshot (adds design instructions). Generation includes reasoning, prefill includes cache. Costs are reported for Claude, estimated for Codex. Qwen4 runs locally.</p>
+          <div class="bench-links">
+            <a href="/benchmarks.html#generation-prefill-and-cost">Runs and costs</a>
+            <a href="/benchmarks.html#headline-results">DeepSeek and Laravel</a>
+            <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">Caveats</a>
           </div>
-          <div class="bench-caveats">
-            <p class="bench-caveat"><strong>n=3 per task, static checks only, same model.</strong> Nokia mean is outlier-driven (median 51,311); Zodchi-style prompt 0/2, not reported; Zodchi&rsquo;s published numbers aren&rsquo;t like-for-like &rarr; <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">full caveats</a>.</p>
-          </div>
-          <div class="bench-run">
-            <code>trace-mcp oneshot --via claude --task "Add a discount-code field to checkout" --root . --json</code><br>
-            <a href="/benchmarks.html">Full tables, demos, per-run data, caveats and reproduction &rarr;</a>
-          </div>
-        </div>
-        <div class="bench-figures">
-          <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-oneshot-tokens.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-oneshot-tokens-dark.svg" alt="Nokia 3310 from scratch, total tokens per run: WITHOUT trace-mcp 1,972,823; agentic rc.6 mean 4,805,813; trace-mcp oneshot mean 63,790.67; Zodchi published 6.3 Astra low 11,013" width="1160" height="500" loading="lazy">
-            <figcaption>Nokia 3310 from scratch, total tokens per run (log scale); oneshot rc.10 mean of 3 runs, median 51,311. Source: <code>benchmarks/oneshot/results-rc10.json</code>, 25 Dec 2026.</figcaption>
-          </figure>
-          <figure class="bench-figure">
-            <img class="theme-light-only" src="images/benchmark-savings.svg" alt="Savings against each arm's own baseline: oneshot 96.77% on Nokia 3310 from scratch, 89.07% on the private existing app; agentic rc.6 regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
-            <img class="theme-dark-only" src="images/benchmark-savings-dark.svg" alt="Savings against each arm's own baseline: oneshot 96.77% on Nokia 3310 from scratch, 89.07% on the private existing app; agentic rc.6 regresses; Zodchi published 91.6% and 85.3% on a different model and harness" width="1160" height="620" loading="lazy">
-            <figcaption>Savings against each arm&rsquo;s own same-task <code>WITHOUT</code> baseline; Zodchi&rsquo;s published bars quote its own numbers and baseline.</figcaption>
-          </figure>
-        </div>
+        </details>
       </div>
     </div>
+    <script type="application/json" id="bench-nokia-pairs">{{ site.data.nokia_effort_matrix.runs | jsonify }}</script>
+    <script src="/assets/js/home-effort.js" defer></script>
   </section>
 
   <!-- ── TWO DOORS ──
@@ -3011,18 +2586,18 @@ updated: 2026-12-27
        It sits below the metrics strip, after the app view and proof. -->
   <section class="doors" id="doors">
     <div class="container">
-      <p class="doors-lede">One product, two doors. Which one a thing comes through is decided by how it is installed &mdash; not by what it does.</p>
+      <p class="doors-lede">Your agent calls tools over MCP. Setup also changes files on your machine.</p>
       <div class="doors-grid">
         <a class="door" href="/tools-reference.html">
-          <span class="label">Door 01 / Tool surface</span>
+          <span class="label">01 / MCP tools</span>
           <h2>What your agent can call</h2>
-          <p>The code graph, decision memory, the state tools and the startup audit. Installed by adding an MCP server; a preset decides how much of it your client sees.</p>
+          <p>Your agent can explore the code graph, recall decisions, track task progress and run a startup audit. Your preset controls which tools it sees.</p>
           <span class="door-go">Tools reference &rarr;</span>
         </a>
         <a class="door" href="/what-trace-init-installs.html">
-          <span class="label">Door 02 / trace init</span>
-          <h2>What it installs on your machine</h2>
-          <p>Hooks your harness runs, a routing block in your instruction file, one MCP entry per detected client. None of it is reachable through <code>tools/list</code>.</p>
+          <span class="label">02 / trace init</span>
+          <h2>What changes on disk</h2>
+          <p>trace init adds hooks, routing instructions and an MCP entry for each detected client. These changes don&rsquo;t appear in <code>tools/list</code>.</p>
           <span class="door-go">What trace init installs &rarr;</span>
         </a>
       </div>
@@ -3116,31 +2691,31 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">001 / Problem</span></div>
         <div>
-          <h2 class="section-title">AI agents recompute work <span class="em">they've already done.</span></h2>
-          <p class="section-lede">Every turn, the agent re-reads the same files, re-traverses the same dependencies, and re-inflates the context window with structure it discovered five steps ago. That repeated work is most of what a long session costs in tokens and latency.</p>
+          <h2 class="section-title">Why does your agent <span class="em">keep opening the same files?</span></h2>
+          <p class="section-lede">Ask an agent to fix a missing field on a profile page. It follows the route to a controller, then opens the model and the view. Ask where else that field appears and it may start over.</p>
         </div>
       </div>
 
       <div class="pain-list reveal">
         <div class="pain-item">
           <span class="pain-num">01</span>
-          <span class="pain-text">The same files get read 5&ndash;15 times in a single task as the agent traverses dependencies blind.</span>
+          <span class="pain-text">Several controllers can share a method name like show.</span>
         </div>
         <div class="pain-item">
           <span class="pain-num">02</span>
-          <span class="pain-text">Context window is treated like a database &mdash; bloated with structure that's already been computed.</span>
+          <span class="pain-text">Each full file takes up space the agent could use for the fix.</span>
         </div>
         <div class="pain-item">
           <span class="pain-num">03</span>
-          <span class="pain-text">Framework edges are invisible: routes &harr; controllers &harr; models &harr; views are rediscovered each turn.</span>
+          <span class="pain-text">A search for the page URL can miss the component that displays the field.</span>
         </div>
         <div class="pain-item">
           <span class="pain-num">04</span>
-          <span class="pain-text">Cost, latency, and hallucinations all grow with project size instead of with task complexity.</span>
+          <span class="pain-text">Checking a second page can mean tracing the same route all over again.</span>
         </div>
       </div>
 
-      <p class="pain-punchline">Agents recompute <span class="muted">instead of</span> reusing.</p>
+      <p class="pain-punchline">One small fix. <span class="muted">Several trips</span> through the same files.</p>
     </div>
   </section>
 
@@ -3150,29 +2725,29 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">002 / Solution</span></div>
         <div>
-          <h2 class="section-title">Trace. Diagnose. Optimize. <span class="em">Control.</span></h2>
-          <p class="section-lede">Four layers that move AI systems from recomputation to reuse. We start at the noisiest place agents work today &mdash; the codebase &mdash; and turn what they keep re-reading into a structure they query once.</p>
+          <h2 class="section-title">Find the repeated reads. <span class="em">Cut them down.</span></h2>
+          <p class="section-lede">trace-mcp records what the agent reads and maps how files connect. Use that map to narrow the next lookup.</p>
         </div>
       </div>
 
       <div class="sol-block reveal">
-        <p class="sol-lede">Measure what the agent reads, explain why it reads it twice, remove the repeated work, <span class="em">and keep it from coming back.</span></p>
+        <p class="sol-lede">Start with one task <span class="em">and follow the reads.</span></p>
         <div class="sol-list">
           <div class="sol-item">
             <span class="sol-mark">01</span>
-            <span class="sol-text"><strong>Trace</strong> &mdash; surface what your agent actually reads, re-reads, and re-traverses. Repeated reads, fan-out, context growth, recomputation hotspots &mdash; visible per task.</span>
+            <span class="sol-text"><strong>Trace</strong> &mdash; see which files the agent opens more than once.</span>
           </div>
           <div class="sol-item">
             <span class="sol-mark">02</span>
-            <span class="sol-text"><strong>Diagnose</strong> &mdash; explain <em>why</em> work is being recomputed: blind dependency traversal, missing framework edges, context bloat after step N, recursion past depth K.</span>
+            <span class="sol-text"><strong>Diagnose</strong> &mdash; check <em>why</em> it keeps coming back. Is it looking for callers or tracing a route?</span>
           </div>
           <div class="sol-item">
             <span class="sol-mark">03</span>
-            <span class="sol-text"><strong>Optimize</strong> &mdash; replace recomputation with a precomputed, framework-aware graph served via MCP. One <code>get_change_impact</code> call instead of 80 Greps and 190 reads.</span>
+            <span class="sol-text"><strong>Optimize</strong> &mdash; ask <code>get_change_impact</code> which callers a change could affect.</span>
           </div>
           <div class="sol-item">
             <span class="sol-mark">04</span>
-            <span class="sol-text"><strong>Control</strong> &mdash; keep reuse the default: incremental reindex, repeated-read detection, agent-behavior rules, optimization policies that survive every session.</span>
+            <span class="sol-text"><strong>Control</strong> &mdash; set routing rules for future sessions and flag repeated reads.</span>
           </div>
         </div>
       </div>
@@ -3185,18 +2760,18 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">003 / Product View</span></div>
         <div>
-          <h2 class="section-title">A code graph of your repository <span class="em">that agents can use.</span></h2>
-          <p class="section-lede">An AI agent reading <code>UserController.php</code> sees a class. trace-mcp sees the route that hits it, the form request that validates input, the model it touches, the page it renders, the components rendered inside.</p>
+          <h2 class="section-title">Follow a request <span class="em">from route to screen.</span></h2>
+          <p class="section-lede">Start at <code>UserController.php</code>. See which route calls it, what validates the request and which Vue components display the result.</p>
         </div>
       </div>
 
       <div class="definition reveal">
         <div class="def-text">
-          <h3>What the agent queries <span class="em">instead of your files.</span></h3>
-          <p><strong>Computed once</strong> &mdash; every symbol, every edge, across {{ site.data.counts.languages }} languages in one directed graph. The agent queries it instead of rediscovering it each turn. See <a href="/code-graph-mcp.html">how a code graph MCP server works</a>.</p>
-          <p><strong>Framework-aware</strong> &mdash; routes to controllers, Inertia to Vue, Eloquent to migrations. {{ site.data.counts.frameworks }} integrations capture edges the agent would otherwise reconstruct from raw files.</p>
-          <p><strong>Compiler-grade where it matters</strong> &mdash; optional LSP enrichment with <code>tsserver</code>, <code>pyright</code>, <code>gopls</code> for call resolution that survives across calls.</p>
-          <p><strong>Reused, not rebuilt</strong> &mdash; 300ms file-watcher debounce and content-hashed incremental reindex keep the graph fresh without redoing finished work.</p>
+          <h3>What goes into <span class="em">the code graph?</span></h3>
+          <p><strong>Symbols</strong> &mdash; trace-mcp links definitions and references across {{ site.data.counts.languages }} languages. See <a href="/code-graph-mcp.html">how a code graph MCP server works</a>.</p>
+          <p><strong>Frameworks</strong> &mdash; {{ site.data.counts.frameworks }} integrations connect routes to controllers, Inertia pages to Vue components and Eloquent models to migrations.</p>
+          <p><strong>Language servers</strong> &mdash; optionally resolve calls with <code>tsserver</code>, <code>pyright</code> or <code>gopls</code>.</p>
+          <p><strong>File changes</strong> &mdash; the watcher waits 300 ms after edits and skips files whose content hash hasn&rsquo;t changed.</p>
         </div>
         <div class="def-diagram">
           <div class="head">/ Cross-Language Edge Trace</div>
@@ -3258,8 +2833,8 @@ updated: 2026-12-27
         </div>
         <div class="pipe-step">
           <div class="pipe-num">02</div>
-          <h3>Index into a graph</h3>
-          <p>Tree-sitter parses symbols, plugins resolve framework edges, optional LSP enriches with compiler-grade call data. Stored locally in SQLite + FTS5.</p>
+          <h3>Build the index</h3>
+          <p>Tree-sitter finds definitions. Plugins connect routes, models and views. SQLite stores the graph locally.</p>
           <div class="tags">
             <span class="tag">tree-sitter</span>
             <span class="tag">{{ site.data.counts.tools }} mcp tools</span>
@@ -3279,7 +2854,7 @@ updated: 2026-12-27
       </div>
 
       <p class="how-close">
-        Recomputation becomes <strong>reuse.</strong>
+        Edit a file. <strong>The index updates.</strong>
       </p>
       <p class="tool-more">How the indexer, graph and plugin system fit together: <a href="/architecture.html">Architecture &rarr;</a> &middot; every language and framework it understands: <a href="/supported-frameworks.html">Supported stack &rarr;</a></p>
     </div>
@@ -3292,35 +2867,35 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">005 / Core Capabilities</span></div>
         <div>
-          <h2 class="section-title">The five calls agents <span class="em">reach for first.</span></h2>
-          <p class="section-lede">Five tools from a surface of {{ site.data.counts.tools }} &mdash; the ones agents reach for first. Each one collapses what would otherwise be a chain of Reads, Greps, and Globs into a single graph query.</p>
+          <h2 class="section-title">Five tools for <span class="em">everyday changes.</span></h2>
+          <p class="section-lede">Find a definition, check its callers and preview a change.</p>
         </div>
       </div>
 
       <div class="tool-rows reveal">
         <div class="tool-row">
           <span class="tool-name">search</span>
-          <span class="tool-desc">Structure-aware search across your codebase &mdash; by symbol kind, FQN, interface, or intent. Ranks by Signal Fusion (BM25 + PageRank + embeddings + identity).</span>
+          <span class="tool-desc">Find a class by name or list the classes that implement an interface.</span>
           <span class="tool-tail">graph + fts5</span>
         </div>
         <div class="tool-row">
           <span class="tool-name">get_outline</span>
-          <span class="tool-desc">Understand file and module structure instantly. Signatures only &mdash; cheaper than reading the file.</span>
+          <span class="tool-desc">Scan a file&rsquo;s signatures before opening a method.</span>
           <span class="tool-tail">~{{ outline_row.measured_per_call }} tok avg (measured)</span>
         </div>
         <div class="tool-row">
           <span class="tool-name">find_usages</span>
-          <span class="tool-desc">Track where functions, classes, and variables are used. Semantic edges, not grep &mdash; imports, calls, renders, dispatches.</span>
+          <span class="tool-desc">See where code imports a class, calls a function or renders a component.</span>
           <span class="tool-tail">edge index</span>
         </div>
         <div class="tool-row">
           <span class="tool-name">get_call_graph</span>
-          <span class="tool-desc">Analyze execution paths across the system, bidirectional. LSP-enriched where available, with confidence tiers.</span>
+          <span class="tool-desc">Follow calls in both directions to see how a request reaches a database query.</span>
           <span class="tool-tail">bidirectional</span>
         </div>
         <div class="tool-row">
           <span class="tool-name">apply_codemod</span>
-          <span class="tool-desc">Safely modify code with awareness of dependencies. Dry-run preview, diff review, reversible.</span>
+          <span class="tool-desc">Preview a bulk edit, review the diff and undo the change if needed.</span>
           <span class="tool-tail">dry-run default</span>
         </div>
       </div>
@@ -3335,36 +2910,36 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">006 / Positioning</span></div>
         <div>
-          <h2 class="section-title">Traditional tools make agents <span class="em">recompute harder.</span></h2>
-          <p class="section-lede">Sourcegraph, Glean, Cursor's indexer &mdash; powerful, but optimized for humans reading code one screen at a time. Pointed at an agent loop, they return more text to re-process, not less work to do.</p>
+          <h2 class="section-title">Which pages <span class="em">use this component?</span></h2>
+          <p class="section-lede">Suppose you want to rename UserCard. Here&rsquo;s how an agent can check which pages need an update.</p>
         </div>
       </div>
 
       <div class="compare-grid reveal">
         <div class="compare-col human">
-          <span class="compare-sub">/ Human-first tools</span>
-          <h3>Search results for the agent to re-read</h3>
+          <span class="compare-sub">/ Text search</span>
+          <h3>Start with every mention of UserCard</h3>
           <ul>
-            <li>Returns files and snippets &mdash; the agent still has to traverse them</li>
-            <li>Same query, same output, every turn &mdash; no reuse across calls</li>
-            <li>No unified graph; framework edges are rediscovered from text</li>
-            <li>Bolted onto agent workflows, not designed for them</li>
+            <li>Search for the component name</li>
+            <li>Separate imports from comments and examples</li>
+            <li>Open each match to check what it renders</li>
+            <li>Repeat the search for any local aliases</li>
           </ul>
         </div>
         <div class="compare-col agent">
-          <span class="compare-sub">/ Agent-native trace-mcp</span>
-          <h3>A precomputed graph the agent reuses</h3>
+          <span class="compare-sub">/ trace-mcp</span>
+          <h3>Start with the component definition</h3>
           <ul>
-            <li>{{ site.data.counts.tools }} tools that return answers, not files to read</li>
-            <li>One incremental index, queried per task &mdash; not rebuilt per turn</li>
-            <li>Single graph across every symbol, edge, and framework</li>
-            <li>Native MCP protocol, zero adapter code</li>
+            <li>Look up UserCard by name</li>
+            <li>Ask for its usages</li>
+            <li>Follow render links to the pages that use it</li>
+            <li>Inspect the affected components before editing</li>
           </ul>
         </div>
       </div>
 
-      <p class="compare-coda">The difference shows up <span class="em">on the second question, not the first.</span></p>
-      <p class="tool-more">Side-by-side tables against every comparable tool: <a href="/comparisons.html">Comparisons &rarr;</a> &middot; <a href="/vs/jcodemunch.html">jCodeMunch alternative &rarr;</a></p>
+      <p class="compare-coda">Next, ask <span class="em">which routes serve those pages.</span></p>
+      <p class="tool-more">Compare tools &mdash; <a href="/comparisons.html">Comparisons &rarr;</a> &middot; <a href="/vs/jcodemunch.html">jCodeMunch alternative &rarr;</a></p>
     </div>
   </section>
 
@@ -3374,19 +2949,19 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">007 / Differentiation</span></div>
         <div>
-          <h2 class="section-title">Why a graph beats <span class="em">a better search index.</span></h2>
+          <h2 class="section-title">What carries over <span class="em">to the next task?</span></h2>
         </div>
       </div>
 
       <div class="diff-block reveal">
         <ul class="diff-list">
-          <li><span class="num">/ 01</span><span><strong>Computed once, queried many times</strong> &mdash; a graph, not a text index that gets re-ranked every turn.</span></li>
-          <li><span class="num">/ 02</span><span><strong>Framework-aware edges</strong> across {{ site.data.counts.frameworks }} integrations &mdash; routes, ORMs, views, DI captured up front, not rediscovered from raw files.</span></li>
-          <li><span class="num">/ 03</span><span><strong>Tools that return answers</strong>, not snippets to read &mdash; <code>get_change_impact</code>, <code>get_call_graph</code>, <code>find_usages</code> over a precomputed structure.</span></li>
-          <li><span class="num">/ 04</span><span><strong>Reuse survives the session</strong> &mdash; incremental reindex, decision memory, agent-behavior rules keep cost from rebounding.</span></li>
+          <li><span class="num">/ 01</span><span><strong>Definitions and references</strong> stay in a local index.</span></li>
+          <li><span class="num">/ 02</span><span><strong>Framework links</strong> connect routes, models and views across {{ site.data.counts.frameworks }} integrations.</span></li>
+          <li><span class="num">/ 03</span><span><strong>The same graph</strong> supports <code>get_change_impact</code>, <code>get_call_graph</code> and <code>find_usages</code>.</span></li>
+          <li><span class="num">/ 04</span><span><strong>Saved decisions</strong> explain why the team chose an approach.</span></li>
         </ul>
         <p class="diff-quote">
-          A text index is re-ranked on every query. A graph is <span class="pos">computed once and traversed</span> &mdash; so the second question about a repo costs a fraction of the first.
+          Save <span class="pos">why you kept the old API</span> so the next session can explain it.
         </p>
       </div>
     </div>
@@ -3398,8 +2973,8 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">008 / Desktop App</span></div>
         <div>
-          <h2 class="section-title">Or skip the CLI. <span class="em">See the graph directly.</span></h2>
-          <p class="section-lede">An optional desktop companion bundles the MCP server with a GPU-accelerated graph explorer. Inspect projects, watch incremental indexing in real time, browse the exact structure your AI agents see.</p>
+          <h2 class="section-title">Explore the graph <span class="em">on your desktop.</span></h2>
+          <p class="section-lede">The optional desktop app includes the MCP server. Watch indexing progress and browse the same graph your agent queries.</p>
         </div>
       </div>
 
@@ -3432,27 +3007,27 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">009 / Use Cases</span></div>
         <div>
-          <h2 class="section-title">Where trace-mcp <span class="em">belongs in your stack.</span></h2>
+          <h2 class="section-title">Three tasks <span class="em">to try.</span></h2>
         </div>
       </div>
 
       <div class="usecase-grid reveal">
         <div class="usecase">
           <span class="usecase-when">/ 01 · AI Coding Agents</span>
-          <span class="usecase-title">Navigate large repos. Make correct changes.</span>
-          <p>Graph traversal instead of file-by-file reading. Agents ship features with fewer broken changes and less context thrash.</p>
+          <span class="usecase-title">Fix a missing profile field.</span>
+          <p>Find the controller and view for the profile page. Check which other pages rely on the same model before editing it.</p>
           <div class="usecase-tools"><span>get_task_context</span> · <span>get_change_impact</span></div>
         </div>
         <div class="usecase">
           <span class="usecase-when">/ 02 · Developer Platforms</span>
-          <span class="usecase-title">Smarter copilots and assistants.</span>
-          <p>Plug trace-mcp into internal dev tools. Your copilot answers "what calls this?" in one call instead of ten.</p>
+          <span class="usecase-title">Add caller lookup to your copilot.</span>
+          <p>Let developers ask who calls a billing method and inspect the signatures in each matching file.</p>
           <div class="usecase-tools"><span>find_usages</span> · <span>get_outline</span></div>
         </div>
         <div class="usecase">
           <span class="usecase-when">/ 03 · Engineering Teams</span>
-          <span class="usecase-title">Reduce risk in automated changes.</span>
-          <p>Every codemod previewed, every rename graph-verified. PR bots comment with symbol-level diff and blast radius.</p>
+          <span class="usecase-title">Review a bulk rename.</span>
+          <p>Preview the edits, then compare branches to see which symbols changed before merging.</p>
           <div class="usecase-tools"><span>apply_codemod</span> · <span>compare_branches</span></div>
         </div>
       </div>
@@ -3465,7 +3040,7 @@ updated: 2026-12-27
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">010 / Security</span></div>
         <div>
-          <h2 class="section-title">Built for <span class="em">real-world environments.</span></h2>
+          <h2 class="section-title">What stays local <span class="em">and what leaves?</span></h2>
           <p class="section-lede">Runs on your machine. Code stays local unless you opt into a cloud provider or <code>trace oneshot</code>; one anonymous daily ping is the only default egress (<a href="/privacy.html">privacy</a>). Refactors are reversible. Destructive operations require explicit confirmation.</p>
         </div>
       </div>
@@ -3473,18 +3048,18 @@ updated: 2026-12-27
       <div class="security-grid reveal">
         <div class="sec-item">
           <span class="sec-tag">Local-first</span>
-          <h3>Repository-level access control</h3>
+          <h3>Separate project indexes</h3>
           <p>One SQLite database per project under <code>~/.trace/</code> (<code>~/.trace-mcp/</code> on an install that hasn't migrated). Nothing is written inside your repo unless you opt in.</p>
         </div>
         <div class="sec-item">
           <span class="sec-tag">Local by default</span>
-          <h3>Secure handling of code</h3>
+          <h3>Downloads and telemetry</h3>
           <p>No API keys needed for local use. Bundled ONNX embeddings (~23&nbsp;MB) download once on first use, then it runs offline. Two remote paths are opt-in and consent-gated: a cloud model you configure, and <code>trace oneshot</code>. The one anonymous daily usage ping is on by default and opt-out (<code>TRACE_MCP_TELEMETRY=off</code> or <code>telemetry.usage_ping: false</code>). <a href="/privacy.html">Privacy &rarr;</a></p>
         </div>
         <div class="sec-item">
           <span class="sec-tag">Audited writes</span>
-          <h3>Safe modification workflows</h3>
-          <p>Every refactor has a dry-run preview and diff review. Guard hook blocks destructive operations from agents.</p>
+          <h3>Preview and confirmation</h3>
+          <p>Review a dry run and diff before each refactor. The guard hook blocks destructive agent actions.</p>
         </div>
       </div>
     </div>
@@ -3497,7 +3072,7 @@ updated: 2026-12-27
         <div class="section-meta-tag"><span class="label">011 / Ecosystem</span></div>
         <div>
           <h2 class="section-title">{{ site.data.counts.frameworks }} integrations. <span class="em">{{ site.data.counts.languages }} languages.</span></h2>
-          <p class="section-lede">Each integration adds framework-specific edges &mdash; routes, components, migrations, queries &mdash; not just syntax parsing. The plugin API is open; most plugins are 200&ndash;500 lines of TypeScript.</p>
+          <p class="section-lede">Integrations link routes to handlers, components to pages and models to migrations. You can add your own in TypeScript.</p>
         </div>
       </div>
 
@@ -3553,7 +3128,7 @@ updated: 2026-12-27
         <div class="int-item">Playwright</div>
       </div>
 
-      <p class="tool-more">A sample of the {{ site.data.counts.frameworks }} integrations &mdash; the registry includes Angular, Gin, Echo, Tailwind CSS, Electron, MCP SDK and more, and each documented row names what it extracts: <a href="/supported-frameworks.html">Supported frameworks &rarr;</a></p>
+      <p class="tool-more">The full list shows what each integration detects. <a href="/supported-frameworks.html">Supported frameworks &rarr;</a></p>
 
     </div>
   </section>
@@ -3729,17 +3304,17 @@ updated: 2026-12-27
       <div class="faq-list">
         <details class="faq">
           <summary>
-            <h3>What is the best MCP server for giving Claude Code codebase context?</h3>
+            <h3>How does Claude Code find its way around my repo?</h3>
             <span class="toggle" aria-hidden="true">+</span>
           </summary>
-          <div class="answer">trace-mcp is built specifically for this: it indexes a codebase once into a local dependency graph (SQLite + FTS5, tree-sitter parsing across {{ site.data.counts.languages }} languages) and exposes {{ site.data.counts.tools }} MCP tools &mdash; outline, symbol lookup, call graph, impact analysis, dead code detection &mdash; so Claude Code queries precomputed structure instead of re-reading files every turn. It runs on your machine with no API keys for local use and no account, works with {{ site.data.counts.frameworks }} framework integrations. Measured on its own repository, its responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the file reads they replace across {{ site.data.response_tokens.calls_weighted }} real calls — against a baseline that is still an estimate — and answers stay more consistent as the codebase grows. It's open source (MIT), installs with <code>npm install -g trace-mcp</code>, and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf.</div>
+          <div class="answer">Claude Code can ask trace-mcp for a file outline, the source of one method or a list of callers. The index runs locally without an account or API key. It&rsquo;s open source (MIT), installs with <code>npm install -g trace-mcp</code>, and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf.</div>
         </details>
         <details class="faq">
           <summary>
             <h3>How do I reduce Claude Code token usage?</h3>
             <span class="toggle" aria-hidden="true">+</span>
           </summary>
-          <div class="answer">The biggest lever is stopping repeated full-file reads: instead of having the agent re-read and re-traverse the same files every turn, give it precomputed code intelligence it can query directly. trace-mcp does this by indexing your repository once into a dependency graph, then exposing MCP tools like <code>get_outline</code>, <code>get_symbol</code>, <code>find_usages</code>, and <code>get_change_impact</code> that return only the relevant symbols and relationships instead of whole files. Across {{ site.data.response_tokens.calls_weighted }} real calls measured on the wire, those responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the reads they replace, because navigation, dependency lookups, and impact analysis become single tool calls instead of multi-file exploration. That is one machine's usage mix against an estimated baseline, not a benchmark. Install it with <code>npm install -g trace-mcp</code>, point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (<code>TRACE_MCP_TELEMETRY=off</code> or <code>telemetry.usage_ping=false</code>).</div>
+          <div class="answer">Start with <code>get_outline</code>, then read one method with <code>get_symbol</code>. Use <code>find_usages</code> to locate callers and <code>get_change_impact</code> to check what an edit could affect. Across {{ site.data.response_tokens.calls_weighted }} real calls on one machine, measured responses used {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the estimated file reads they replaced. Savings depend on the task. Install it with <code>npm install -g trace-mcp</code>, point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (<code>TRACE_MCP_TELEMETRY=off</code> or <code>telemetry.usage_ping=false</code>).</div>
         </details>
         <details class="faq">
           <summary>
@@ -3757,24 +3332,24 @@ updated: 2026-12-27
         </details>
         <details class="faq">
           <summary>
-            <h3>Does it work for monorepos and multi-service codebases?</h3>
+            <h3>Can I trace calls across repositories?</h3>
             <span class="toggle" aria-hidden="true">+</span>
           </summary>
-          <div class="answer">Yes. <code>subproject_add_repo</code> links separate repositories into a unified topology. Cross-service impact analysis traces API calls across service boundaries with confidence scores.</div>
+          <div class="answer">Yes. <code>subproject_add_repo</code> links repositories so you can follow API calls between services and see a confidence score for each match.</div>
         </details>
         <details class="faq">
           <summary>
-            <h3>How does it stay up-to-date?</h3>
+            <h3>When does the index update?</h3>
             <span class="toggle" aria-hidden="true">+</span>
           </summary>
-          <div class="answer">A file watcher (300ms debounce) reindexes changed files incrementally. Content-hashed &mdash; unchanged files are skipped. The graph is always current without manual reindex.</div>
+          <div class="answer">The watcher waits 300 ms after the last edit, checks file hashes and reindexes only changed files.</div>
         </details>
         <details class="faq">
           <summary>
-            <h3>What about my framework? Is it supported?</h3>
+            <h3>Can I add a framework?</h3>
             <span class="toggle" aria-hidden="true">+</span>
           </summary>
-          <div class="answer">{{ site.data.counts.languages }} languages and {{ site.data.counts.frameworks }} framework integrations ship out of the box. For unsupported frameworks, the plugin API is open &mdash; write a custom plugin in TypeScript, register it via <code>~/.trace/plugins/</code>. Most plugins are ~200&ndash;500 lines.</div>
+          <div class="answer">Yes. Register a TypeScript plugin in <code>~/.trace/plugins/</code>. Most take 200&ndash;500 lines.</div>
         </details>
         <details class="faq">
           <summary>
@@ -3792,11 +3367,11 @@ updated: 2026-12-27
     <div class="container">
       <div class="category-tag"><span class="label">/ The Category</span></div>
       <h2 class="category-headline">
-        Recomputation &rarr; Reuse.<br>
-        <span class="em">Precomputed code intelligence for AI coding agents.</span>
+        A local code graph.<br>
+        <span class="em">Shared by your coding agents.</span>
       </h2>
       <p class="category-sub">
-        AI systems pay repeatedly for work they have already done: every turn re-derives structure the agent held a few steps earlier. trace-mcp precomputes that structure once and serves it over MCP. Code is where the repetition is most expensive today, which is where we started.
+        Ask one agent to trace a request and another to review the fix. Both can follow the same links between routes, handlers and views over MCP.
       </p>
     </div>
   </section>
