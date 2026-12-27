@@ -113,14 +113,19 @@ export async function resolveEsmImportEdges(
   // once per pass (best-effort — a vanished root falls back to the raw
   // string, i.e. today's behaviour) and accept whichever base keeps the
   // target in-root, so resolved and unresolved spellings both work.
-  let realRoot: string;
-  try {
-    realRoot = fs.realpathSync(state.rootPath);
-  } catch {
-    realRoot = state.rootPath;
+  // Both realpath flavours: only `.native` expands Windows 8.3 short names
+  // (RUNNER~1), which oxc-resolver >= 11.25 does in symlink targets.
+  const roots = new Set<string>();
+  for (const realpath of [fs.realpathSync.native, fs.realpathSync]) {
+    try {
+      roots.add(realpath(state.rootPath));
+    } catch {
+      // Vanished root: the raw spelling below still applies.
+    }
   }
+  roots.add(state.rootPath);
   const toInRootRel = (abs: string): string | null => {
-    for (const base of [realRoot, state.rootPath]) {
+    for (const base of roots) {
       const rel = path.relative(base, abs);
       if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
     }
