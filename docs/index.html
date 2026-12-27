@@ -169,10 +169,10 @@ updated: 2026-12-27
     "mainEntity": [
       {
         "@type": "Question",
-        "name": "What is the best MCP server for giving Claude Code codebase context?",
+        "name": "How does Claude Code find its way around my repo?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "trace-mcp is built specifically for this: it indexes a codebase once into a local dependency graph (SQLite + FTS5, tree-sitter parsing across {{ site.data.counts.languages }} languages) and exposes {{ site.data.counts.tools }} MCP tools — outline, symbol lookup, call graph, impact analysis, dead code detection — so Claude Code queries precomputed structure instead of re-reading files every turn. It runs on your machine with no API keys for local use and no account, works with {{ site.data.counts.frameworks }} framework integrations. Measured on its own repository, its responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the file reads they replace across {{ site.data.response_tokens.calls_weighted }} real calls — against a baseline that is still an estimate — and answers stay more consistent as the codebase grows. It's open source (MIT), installs with 'npm install -g trace-mcp', and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf."
+          "text": "Claude Code can ask trace-mcp for a file outline, the source of one method or a list of callers. The index runs locally without an account or API key. It’s open source (MIT), installs with npm install -g trace-mcp, and works over stdio or HTTP with any MCP-compatible client, including Claude Code, Cursor, and Windsurf."
         }
       },
       {
@@ -180,7 +180,7 @@ updated: 2026-12-27
         "name": "How do I reduce Claude Code token usage?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The biggest lever is stopping repeated full-file reads: instead of having the agent re-read and re-traverse the same files every turn, give it precomputed code intelligence it can query directly. trace-mcp does this by indexing your repository once into a dependency graph, then exposing MCP tools like get_outline, get_symbol, find_usages, and get_change_impact that return only the relevant symbols and relationships instead of whole files. Across {{ site.data.response_tokens.calls_weighted }} real calls measured on the wire, those responses cost {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the reads they replace, because navigation, dependency lookups, and impact analysis become single tool calls instead of multi-file exploration. That is one machine's usage mix against an estimated baseline, not a benchmark. Install it with 'npm install -g trace-mcp', point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (TRACE_MCP_TELEMETRY=off or telemetry.usage_ping=false)."
+          "text": "Start with get_outline, then read one method with get_symbol. Use find_usages to locate callers and get_change_impact to check what an edit could affect. Across {{ site.data.response_tokens.calls_weighted }} real calls on one machine, measured responses used {{ site.data.response_tokens.reduction_pct }}% fewer tokens than the estimated file reads they replaced. Savings depend on the task. Install it with npm install -g trace-mcp, point Claude Code at it over MCP, and it indexes locally with no cloud calls or API keys by default; only opt-in paths (such as trace oneshot or a cloud provider you configure) send your code off the machine, and the anonymous daily usage ping is on by default and opt-out (TRACE_MCP_TELEMETRY=off or telemetry.usage_ping=false)."
         }
       },
       {
@@ -201,26 +201,26 @@ updated: 2026-12-27
       },
       {
         "@type": "Question",
-        "name": "Does it work for monorepos and multi-service codebases?",
+        "name": "Can I trace calls across repositories?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. subproject_add_repo links separate repositories into a unified topology. Cross-service impact analysis traces API calls across service boundaries with confidence scores."
+          "text": "Yes. subproject_add_repo links repositories so you can follow API calls between services and see a confidence score for each match."
         }
       },
       {
         "@type": "Question",
-        "name": "How does it stay up-to-date?",
+        "name": "When does the index update?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "A file watcher (300ms debounce) reindexes changed files incrementally. Content-hashed — unchanged files are skipped. The graph is always current without manual reindex."
+          "text": "The watcher waits 300 ms after the last edit, checks file hashes and reindexes only changed files."
         }
       },
       {
         "@type": "Question",
-        "name": "What about my framework? Is it supported?",
+        "name": "Can I add a framework?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "{{ site.data.counts.languages }} languages and {{ site.data.counts.frameworks }} framework integrations ship out of the box. For unsupported frameworks, the plugin API is open — write a custom plugin in TypeScript, register it via ~/.trace/plugins/. Most plugins are ~200–500 lines."
+          "text": "Yes. Register a TypeScript plugin in ~/.trace/plugins/. Most take 200–500 lines."
         }
       },
       {
