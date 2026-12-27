@@ -1,0 +1,98 @@
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  overflow:hidden;
+  font-family:'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;
+  color:#26324a;
+  background:radial-gradient(ellipse at 50% 42%,#f5f6f2 0,#e4e7e1 45%,#c6ccc6 100%);
+}
+.stage{
+  --u:calc(min(90vh,214vw) / 700);
+  height:100vh;
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
+  align-items:center;
+  gap:clamp(20px,4vw,64px);
+  padding:0 24px;
+}
+h1{grid-column:1;grid-row:1;justify-self:end;margin:0;font-size:22px;font-weight:650;letter-spacing:-.01em}
+.hint{grid-column:3;grid-row:1;margin:0;max-width:24ch;font-size:15px;line-height:1.55;color:#46526a}
+.phone{
+  grid-column:2;grid-row:1;
+  position:relative;
+  width:calc(var(--u) * 300);
+  height:calc(var(--u) * 700);
+  touch-action:manipulation;
+  user-select:none;-webkit-user-select:none;
+}
+.phone::before{
+  content:'';position:absolute;left:6%;right:2%;top:5%;bottom:-1%;
+  border-radius:45% 45% 48% 48% / 16% 16% 20% 20%;
+  background:#1b2438;opacity:.42;filter:blur(22px);transform:translate(10px,10px);
+}
+.art{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.lcd{
+  position:absolute;
+  left:calc(var(--u) * 53);top:calc(var(--u) * 121);
+  width:calc(var(--u) * 194);height:calc(var(--u) * 145);
+  display:grid;place-items:center;
+  background:#b5ca8d;
+  border-radius:calc(var(--u) * 10) calc(var(--u) * 10) calc(var(--u) * 14) calc(var(--u) * 14);
+  box-shadow:0 0 0 1px #05080f,0 0 calc(var(--u) * 10) rgba(181,202,141,.28);
+}
+#screen{display:block;image-rendering:crisp-edges;image-rendering:pixelated}
+button{font:inherit;border:0;padding:0;margin:0;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.power{
+  position:absolute;left:calc(var(--u) * 125);top:calc(var(--u) * -1);
+  width:calc(var(--u) * 50);height:calc(var(--u) * 16);
+  border-radius:50% 50% 20% 20% / 80% 80% 20% 20%;
+  background:linear-gradient(#5b6477,#141b2a);
+}
+.power::after{content:'';position:absolute;inset:-10px -12px -8px}
+.k{
+  position:absolute;
+  left:calc(var(--u) * var(--x));top:calc(var(--u) * var(--y));
+  width:calc(var(--u) * var(--w,72));height:calc(var(--u) * var(--h,44));
+  transform:translate(-50%,-50%) rotate(var(--r));
+  display:flex;align-items:center;justify-content:center;
+  color:#1c2a47;
+  background:
+    radial-gradient(ellipse at 38% 14%,rgba(255,255,255,.95) 0,rgba(255,255,255,0) 52%),
+    linear-gradient(170deg,#eef1f4 0,#ccd3db 52%,#98a3b1 100%);
+  box-shadow:
+    0 0 0 calc(var(--u) * 2) #121b2f,
+    0 calc(var(--u) * 3.5) calc(var(--u) * 5) rgba(3,7,16,.7),
+    inset 0 calc(var(--u) * -3) calc(var(--u) * 4) rgba(40,54,82,.35),
+    inset 0 1px 1px #fff;
+  transition:transform .07s,filter .07s;
+}
+.num{border-radius:50% 50% 50% 50% / 46% 46% 54% 54%;gap:calc(var(--u) * 4)}
+.num b{font-size:calc(var(--u) * 21);line-height:1;font-weight:700}
+.num i{font-style:normal;font-weight:650;font-size:calc(var(--u) * 10.5);line-height:1}
+.menu{border-radius:46% 46% 50% 50% / 38% 38% 62% 62%}
+.bar{width:52%;height:calc(var(--u) * 5);border-radius:99px;background:linear-gradient(#24427f,#4d74bd);box-shadow:0 1px 0 #fff}
+.c{border-radius:60% 40% 45% 55% / 55% 45% 55% 45%;font-weight:750;font-size:calc(var(--u) * 18)}
+.up{border-radius:50% 50% 14% 14% / 80% 80% 14% 14%}
+.dn{border-radius:14% 14% 50% 50% / 14% 14% 80% 80%}
+.up svg,.dn svg{width:calc(var(--u) * 14);fill:#24427f}
+.k:hover{filter:brightness(1.05)}
+.k:active,.k.down{transform:translate(-50%,-46%) rotate(var(--r)) scale(.965);filter:brightness(.88)}
+.power:active{filter:brightness(1.4)}
+button:focus-visible{outline:3px solid #ffb52e;outline-offset:3px;z-index:2}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@supports (height:100dvh){
+  .stage{height:100dvh;--u:calc(min(90dvh,214vw) / 700)}
+}
+@media (max-width:760px){
+  .stage{
+    --u:calc(min(100vh - 104px,212vw) / 700);
+    grid-template-columns:1fr;grid-template-rows:auto auto 1fr;
+    gap:0;padding:10px 12px 12px;justify-items:center;text-align:center;
+  }
+  h1,.hint,.phone{grid-column:1;justify-self:center}
+  h1{grid-row:1;font-size:18px}
+  .hint{grid-row:2;max-width:none;font-size:12.5px;line-height:1.35;margin:2px 0 10px}
+  .phone{grid-row:3}
+  @supports (height:100dvh){.stage{--u:calc(min(100dvh - 104px,212vw) / 700)}}
+}
+@media (prefers-reduced-motion:reduce){.k{transition:none}}

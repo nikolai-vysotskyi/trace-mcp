@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="phone" aria-label="Nokia 3310">
+    <div class="speaker" aria-hidden="true"></div>
+    <div class="brand">NOKIA</div>
+
+    <div class="bezel">
+      <canvas id="lcd" width="84" height="48" aria-label="Экран телефона"></canvas>
+    </div>
+
+    <div class="softs">
+      <button class="btn" data-key="lsk" aria-label="Левая софт-клавиша"></button>
+      <button class="btn" data-key="rsk" aria-label="Правая софт-клавиша (C / назад)"></button>
+    </div>
+
+    <div class="nav-row">
+      <button class="btn call" data-key="call" aria-label="Вызов (OK)">&#x2706;</button>
+      <div class="dpad">
+        <button class="up" data-key="up" aria-label="Вверх">&#9650;</button>
+        <button class="left" data-key="left" aria-label="Влево">&#9664;</button>
+        <button class="ok" data-key="ok" aria-label="OK">OK</button>
+        <button class="right" data-key="right" aria-label="Вправо">&#9654;</button>
+        <button class="down" data-key="down" aria-label="Вниз">&#9660;</button>
+      </div>
+      <button class="btn end" data-key="end" aria-label="Отбой (домой)">&#x2716;</button>
+    </div>
+
+    <div class="keypad">
+      <button class="btn" data-key="1"><span class="d">1</span><span class="l">&nbsp;</span></button>
+      <button class="btn" data-key="2"><span class="d">2</span><span class="l">АБВГ</span></button>
+      <button class="btn" data-key="3"><span class="d">3</span><span class="l">ДЕЁЖ</span></button>
+      <button class="btn" data-key="4"><span class="d">4</span><span class="l">ЗИЙК</span></button>
+      <button class="btn" data-key="5"><span class="d">5</span><span class="l">ЛМНО</span></button>
+      <button class="btn" data-key="6"><span class="d">6</span><span class="l">ПРСТ</span></button>
+      <button class="btn" data-key="7"><span class="d">7</span><span class="l">УФХЦ</span></button>
+      <button class="btn" data-key="8"><span class="d">8</span><span class="l">ЧШЩЪ</span></button>
+      <button class="btn" data-key="9"><span class="d">9</span><span class="l">ЫЬЭЮЯ</span></button>
+      <button class="btn" data-key="*"><span class="d">*</span><span class="l">aA</span></button>
+      <button class="btn" data-key="0"><span class="d">0</span><span class="l">пробел</span></button>
+      <button class="btn" data-key="#"><span class="d">#</span><span class="l">ру/en</span></button>
+    </div>
+  </main>
+
+  <p class="hint">
+    Клавиатура: цифры — ввод; стрелки или <kbd>2</kbd><kbd>4</kbd><kbd>6</kbd><kbd>8</kbd> — навигация и змейка;
+    <kbd>Enter</kbd> — OK; <kbd>Q</kbd> / <kbd>E</kbd> — софт-клавиши; <kbd>Backspace</kbd> — стереть;
+    <kbd>G</kbd> — вызов (OK); <kbd>Esc</kbd> — отбой (домой).<br>
+    В тексте SMS: <kbd>*</kbd> — заглавные, <kbd>#</kbd> — язык RU/EN, повторное нажатие одной цифры — следующая буква.
+  </p>
+
+  <script src="app.js"></script>
+</body>
+</html>

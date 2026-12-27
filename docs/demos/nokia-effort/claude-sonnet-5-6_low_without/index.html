@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nokia 3310</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px;
+    background: radial-gradient(circle at 50% 30%, #3a3f4b, #14161b); font-family: Arial, sans-serif; color: #aab; }
+  .phone { width: 320px; padding: 26px 28px 40px; border-radius: 110px 110px 140px 140px / 80px 80px 170px 170px;
+    background: linear-gradient(150deg, #3d5378, #1f2b45 55%, #141c2e);
+    box-shadow: 0 30px 60px #0009, inset 0 3px 6px #ffffff40, inset 0 -8px 14px #0008; user-select: none; }
+  .speaker { width: 60px; height: 7px; margin: 0 auto 12px; border-radius: 4px; background: #0a0f1a; }
+  .face { background: linear-gradient(#c9ced6, #8e96a5); border-radius: 46px 46px 90px 90px / 36px 36px 60px 60px; padding: 18px 12px 26px; }
+  .brand { text-align: center; color: #1f2b45; font-weight: 900; letter-spacing: 4px; margin-bottom: 8px; }
+  .bezel { background: #10141c; padding: 10px; border-radius: 16px; }
+  canvas { display: block; width: 100%; aspect-ratio: 84 / 48; border-radius: 4px; }
+  button { border: 0; cursor: pointer; color: #1a2336; font-weight: 700; touch-action: none;
+    background: linear-gradient(#f4f6f9, #b9c0cc); box-shadow: 0 3px 0 #5b6375, 0 4px 6px #0007; }
+  button.down { transform: translateY(3px); box-shadow: 0 0 0 #5b6375; }
+  .controls { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 10px; margin: 18px 4px 16px; align-items: center; }
+  .controls button { height: 40px; border-radius: 20px; }
+  .navi { border-top: 5px solid #2e5fb8; }
+  .updown { display: grid; gap: 6px; }
+  .updown button { height: 24px; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px 14px; padding: 0 8px; }
+  .pad button { height: 40px; border-radius: 50%/48%; font-size: 17px; line-height: 1; }
+  .pad small { display: block; font-size: 8px; color: #48536b; margin-top: 2px; }
+  p { font-size: 12px; max-width: 360px; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="speaker"></div>
+  <div class="face">
+    <div class="brand">NOKIA</div>
+    <div class="bezel"><canvas id="lcd" width="672" height="384" aria-label="Экран телефона"></canvas></div>
+    <div class="controls">
+      <button data-k="c" title="Назад / стереть">C</button>
+      <button data-k="ok" class="navi" title="Выбрать">━</button>
+      <div class="updown"><button data-k="up">▲</button><button data-k="down">▼</button></div>
+    </div>
+    <div class="pad" id="pad"></div>
+  </div>
+</div>
+<p>Enter — выбрать · Esc / Backspace — назад, стереть · ↑↓←→ — меню и змейка<br>
+Цифры, * и # — кнопки телефона · в SMS буквы можно печатать с клавиатуры</p>
+
+<script>
+'use strict';
+// ---------- Пиксельный шрифт 5x7: каждая строка — одна цифра base32 ----------
+const FONT = {};
+`A EHHVHHH|B UHHUHHU|C EHGGGHE|D UHHHHHU|E VGGUGGV|F VGGUGGG|G EHGNHHF|H HHHVHHH|I E44444E|J 72222IC
+K HIKOKIH|L GGGGGGV|M HRLLHHH|N HHPLJHH|O EHHHHHE|P UHHUGGG|Q EHHHLID|R UHHUKIH|S FGGE11U|T V444444
+U HHHHHHE|V HHHHHA4|W HHHLLLA|X HHA4AHH|Y HHHA444|Z V1248GV
+Б VGGUHHU|Г VGGGGGG|Д 6AAAAVH|Ё A0VGUGV|Ж LLLELLL|З EH161HE|И HHJLPHH|Й A4HJLPH|Л 799999P|П VHHHHHH
+У HHHF11E|Ф 4ELLLE4|Ц IIIIIV1|Ч HHHF111|Ш LLLLLLV|Щ LLLLLV1|Ъ O88E99E|Ы HHHPLLP|Ь GGGUHHU|Э EH171HE
+Ю ILLTLLI|Я FHHF59H
+0 EHJLPHE|1 4C4444E|2 EH1248V|3 V2421HE|4 26AIV22|5 VGU11HE|6 68GUHHE|7 V124888|8 EHHEHHE|9 EHHF12C
+. 00000CC|, 0000C48|! 4444404|? EH12404|- 000V000|: 0CC0CC0|+ 044V440|/ 0124 8G0|( 2488842|) 8422248
+" AAA0000|' 4480000|@ EH1DLLE|_ 000000V|* 04LEL40|# AAVAVAA|= 00V0V00|> 8421248|< 248G842|; 0CC0C48
+% OP248J3`.split(/[|\n]/).forEach(s => {
+  const ch = s[0], rows = s.slice(2).replace(/ /g, '');
+  FONT[ch] = [...rows].map(c => parseInt(c, 32));
+});
+// Кириллица, совпадающая по начертанию с латиницей
+[...'АA ВB ЕE КK МM НH ОO РP СC ТT ХX'.split(' ')].forEach(([r, l]) => FONT[r] = FONT[l]);
+
+// ---------- Экран 84x48 ----------
+const W = 84, H = 48, S = 8, BG = '#9bbc7a', FG = '#1e2a16';
+const ctx = document.getElementById('lcd').getContext('2d');
+const buf = new Uint8Array(W * H);
+const px = (x, y, v = 1) => { if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = v; };
+const rect = (x, y, w, h, v = 1) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) px(x + i, y + j, v); };
+function text(str, x, y, v = 1) {
+  for (const ch of String(str).toUpperCase()) {
+    const g = FONT[ch];
+    if (g) g.forEach((row, j) => { for (let i = 0; i < 5; i++) if (row & (16 >> i)) px(x + i, y + j, v); });
+    x += 6;
+  }
+}
+const center = (s, y, v) => text(s, Math.floor((W - s.length * 6 + 1) / 2), y, v);
+const softkey = s => center(s, 41);
+function flush() {
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W * S, H * S);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    ctx.fillStyle = buf[y * W + x] ? FG : '#93b373';
+    ctx.fillRect(x * S, y * S, S - 1, S - 1);
+  }
+}
+function store(key, value) {
+  try {
+    if (value === undefined) return memoryStore.getItem(key);
+    memoryStore.setItem(key, value);
+  } catch { return null; }   // хранилище может быть запрещено
+}
+
+// ---------- Звук ----------
+let audio = null;
+function tone(freq, dur, when = 0, vol = 0.05, out) {
+  audio ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'suspended') audio.resume();
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + when;
+  o.type = 'square'; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.setValueAtTime(0, t + dur);
+  o.connect(g).connect(out || audio.destination);
+  o.start(t); o.stop(t + dur);
+  return o;
+}
+
+// ---------- Состояние ----------
+const MENU = ['ЗМЕЙКА', 'СООБЩЕНИЯ', 'РИНГТОН'];
+let screen = 'home', menu = 0;
+
+// ---------- Змейка: поле 20x9 клеток по 4 пикселя ----------
+const COLS = 20, ROWS = 9;
+let game, best = +store('n3310.best') || 0;
+function newGame() {
+  game = { body: [[5, 4], [4, 4], [3, 4]], dir: [1, 0], turns: [], score: 0, paused: false, over: false, acc: 0 };
+  placeFood();
+}
+function placeFood() {
+  const free = [];
+  for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++)
+    if (!game.body.some(p => p[0] === x && p[1] === y)) free.push([x, y]);
+  game.food = free.length ? free[Math.random() * free.length | 0] : null;
+}
+function turn(dx, dy) {
+  if (game.over || game.paused) return;
+  const last = game.turns.at(-1) || game.dir;
+  // нельзя развернуться в себя; повтор того же направления не копим
+  if (dx * last[0] + dy * last[1] === 0 && game.turns.length < 2) game.turns.push([dx, dy]);
+}
+function step() {
+  game.dir = game.turns.shift() || game.dir;
+  const head = [(game.body[0][0] + game.dir[0] + COLS) % COLS, (game.body[0][1] + game.dir[1] + ROWS) % ROWS];
+  const eats = game.food && head[0] === game.food[0] && head[1] === game.food[1];
+  const solid = eats ? game.body : game.body.slice(0, -1);  // хвост успевает уйти
+  if (solid.some(p => p[0] === head[0] && p[1] === head[1])) return endGame();
+  game.body.unshift(head);
+  if (!eats) return game.body.pop();
+  game.score += 9; tone(1320, 0.05);
+  placeFood();
+  if (!game.food) endGame();
+}
+function endGame() {
+  game.over = true;
+  if (game.score > best) { best = game.score; store('n3310.best', best); }
+  [440, 330, 220].forEach((f, i) => tone(f, 0.12, i * 0.14));
+}
+
+// ---------- SMS ----------
+const LAYOUTS = {
+  РУ: { 2: 'АБВГ', 3: 'ДЕЁЖЗ', 4: 'ИЙКЛ', 5: 'МНОП', 6: 'РСТУ', 7: 'ФХЦЧ', 8: 'ШЩЪЫ', 9: 'ЬЭЮЯ' },
+  EN: { 2: 'ABC', 3: 'DEF', 4: 'GHI', 5: 'JKL', 6: 'MNO', 7: 'PQRS', 8: 'TUV', 9: 'WXYZ' },
+  '123': {}
+};
+const PUNCT = '.,?!-:()"\'@/+=%';
+const MAX = 459;
+let msg = store('n3310.draft') || '', lang = 'РУ', tap = null, num = '', sendStart = 0;
+function saveDraft() { store('n3310.draft', msg); }
+function add(ch) { if (msg.length < MAX) { msg += ch; saveDraft(); return true; } return false; }
+function erase() { tap = null; msg = msg.slice(0, -1); saveDraft(); }
+function multiTap(k) {
+  if (lang === '123') return add(k);
+  const set = k === '0' ? ' 0' : k === '1' ? PUNCT + '1' : LAYOUTS[lang][k] + k;
+  const now = performance.now();
+  if (tap && tap.k === k && now - tap.t < 900) {
+    tap.i = (tap.i + 1) % set.length; tap.t = now;
+    msg = msg.slice(0, -1) + set[tap.i]; saveDraft();
+  } else tap = add(set[0]) ? { k, i: 0, t: now } : null;
+}
+function smsInfo() {
+  const uni = /[А-ЯЁ]/i.test(msg), one = uni ? 70 : 160, many = uni ? 67 : 153;
+  const parts = msg.length <= one ? 1 : Math.ceil(msg.length / many);
+  return `${(parts === 1 ? one : parts * many) - msg.length}/${parts}`;
+}
+function wrap(s, n = 14) {
+  const lines = [''];
+  for (const word of s.split(/(?<= )/)) {
+    let w = word;
+    if (lines.at(-1).length + w.trimEnd().length > n && lines.at(-1)) lines.push('');
+    while (w.length > n) { lines[lines.length - 1] = w.slice(0, n); w = w.slice(n); lines.push(''); }
+    lines[lines.length - 1] += w;
+  }
+  return lines;
+}
+
+// ---------- Рингтон: фраза из «Большого вальса» Ф. Тарреги ----------
+const F = { 'C#4': 277.18, D4: 293.66, E4: 329.63, 'F#4': 369.99, 'G#4': 415.30, A4: 440, B4: 493.88, 'C#5': 554.37, D5: 587.33, E5: 659.25 };
+const TUNE = 'E5:1 D5:1 F#4:2 G#4:2 C#5:1 B4:1 D4:2 E4:2 B4:1 A4:1 C#4:2 E4:2 A4:4'
+  .split(' ').map(s => { const [n, d] = s.split(':'); return { n, f: F[n], d: +d }; });
+const EIGHTH = 60 / 180 / 2;
+let ring = null;
+function play() {
+  stop();
+  tone(1, 0.001, 0, 0);               // создаёт AudioContext
+  const an = audio.createAnalyser(); an.fftSize = 1024; an.connect(audio.destination);
+  let at = 0.05;
+  const notes = TUNE.map(n => {
+    const start = at, len = n.d * EIGHTH;
+    const osc = tone(n.f, len * 0.9, start, 0.08, an);
+    at += len;
+    return { ...n, start, len, osc };
+  });
+  ring = { notes, an, t0: audio.currentTime, end: at + 0.6, wave: new Uint8Array(an.fftSize) };
+}
+function stop() {
+  if (!ring) return;
+  ring.notes.forEach(n => { try { n.osc.stop(); } catch {} });
+  ring.an.disconnect(); ring = null;
+}
+
+// ---------- Отрисовка ----------
+function draw(now) {
+  buf.fill(0);
+  const blink = Math.floor(now / 400) % 2;
+  if (screen === 'home') {
+    for (let i = 0; i < 4; i++) { rect(i * 3, 8 - i * 2, 2, 2 + i * 2); rect(82 - i * 3, 8 - i * 2, 2, 2 + i * 2); }
+    center('NOKIA', 12);
+    center(new Date().toTimeString().slice(0, 5), 24);
+    softkey('МЕНЮ');
+  } else if (screen === 'menu') {
+    text(String(menu + 1), 77, 0);
+    center('МЕНЮ', 0); rect(0, 8, W, 1);
+    MENU.forEach((m, i) => {
+      const y = 12 + i * 9;
+      if (i === menu) rect(0, y - 1, W, 9);
+      text(m, 3, y, i === menu ? 0 : 1);
+    });
+    softkey('ВЫБРАТЬ');
+  } else if (screen === 'snake') {
+    text(String(game.score).padStart(4, '0'), 0, 0);
+    text('R' + String(best).padStart(4, '0'), 55, 0);
+    rect(0, 8, W, 1); rect(0, 47, W, 1); rect(0, 8, 1, 40); rect(83, 8, 1, 40);
+    const cell = ([x, y], fn) => fn(2 + x * 4, 10 + y * 4);
+    game.body.forEach((p, i) => cell(p, (x, y) => { rect(x, y, 4, 4); if (i) px(x + 1 + i % 2, y + 1 + i % 2, 0); }));
+    if (game.food) cell(game.food, (x, y) => { px(x + 1, y); px(x, y + 1); px(x + 2, y + 1); px(x + 1, y + 2); });
+    if (game.over || game.paused) {
+      rect(6, 16, 72, 25, 0);
+      center(game.over ? 'КОНЕЦ ИГРЫ' : 'ПАУЗА', 19);
+      center(game.over ? 'СЧЕТ ' + game.score : '5 - ДАЛЬШЕ', 31);
+    }
+  } else if (screen === 'sms') {
+    text(lang, 0, 0);
+    const info = smsInfo(); text(info, W - info.length * 6 + 1, 0);
+    const lines = wrap(msg).slice(-4);
+    // курсор переносится на новую строку, если текущая заполнена
+    if (lines.at(-1).length >= 14) lines.push('');
+    lines.slice(-4).forEach((l, i) => text(l, 0, 8 + i * 8));
+    const shown = lines.slice(-4), row = shown.length - 1;
+    if (tap && now - tap.t < 900) rect((msg.length ? wrap(msg).at(-1).length - 1 : 0) * 6, 15 + (wrap(msg).slice(-4).length - 1) * 8, 5, 1);
+    else if (blink) rect(shown[row].length * 6, 8 + row * 8, 1, 7);
+    softkey(msg ? 'ОТПРАВИТЬ' : '# - ЯЗЫК');
+  } else if (screen === 'number') {
+    center('НОМЕР:', 2);
+    center(num.slice(-14) + (blink ? '_' : ' '), 16);
+    softkey('OK');
+  } else if (screen === 'sending') {
+    const t = now - sendStart, x = 36, y = 8;
+    const fly = t < 1800 ? Math.round(Math.sin(t / 150) * 3) : 0;
+    rect(x, y + fly, 13, 9); rect(x + 1, y + 1 + fly, 11, 7, 0);
+    for (let i = 0; i < 6; i++) { px(x + i + 1, y + 1 + i * .8 + fly | 0); px(x + 11 - i, y + 1 + i * .8 + fly | 0); }
+    if (t < 1800) { center('ОТПРАВКА', 24); rect(12, 36, t / 30, 3); }
+    else { center('ОТПРАВЛЕНО', 24); center('(ИМИТАЦИЯ)', 33); }
+    if (t > 3500) { msg = ''; num = ''; saveDraft(); screen = 'menu'; }
+  } else if (screen === 'ring') drawRing();
+  flush();
+}
+function drawRing() {
+  if (!ring) { center('РИНГТОН', 2); center('GRAN VALS', 17); softkey('ИГРАТЬ'); return; }
+  const t = audio.currentTime - ring.t0;
+  if (t > ring.end) { stop(); return drawRing(); }
+  const i = ring.notes.findIndex(n => t >= n.start && t < n.start + n.len);
+  const cur = ring.notes[i];
+  text(cur ? cur.n : '♪', 0, 0);
+  const count = `${cur ? i + 1 : '-'}/${TUNE.length}`; text(count, W - count.length * 6 + 1, 0);
+  // осциллограмма
+  ring.an.getByteTimeDomainData(ring.wave);
+  let prev = null;
+  for (let x = 0; x < W; x++) {
+    const y = Math.max(8, Math.min(22, Math.round(15 - (ring.wave[x * 4] - 128) * 0.7)));
+    const from = prev ?? y;
+    rect(x, Math.min(y, from), 1, Math.abs(y - from) + 1); prev = y;
+  }
+  // мелодия: высота столбика — нота, ширина — длительность
+  let x = 2;
+  ring.notes.forEach((n, k) => {
+    const w = n.d * 3, h = 2 + Math.round(Math.log2(n.f / F['C#4']) * 11);
+    if (k === i) rect(x, 39 - h, w, h);
+    else { rect(x, 39 - h, w - 1, 1); if (t >= n.start) rect(x, 39 - h, w - 1, h); }
+    x += w + 1;
+  });
+  softkey('СТОП');
+}
+
+// ---------- Кнопки ----------
+function press(k) {
+  if (!['up', 'down'].includes(k) && screen !== 'ring' && !(screen === 'snake')) tone(880, 0.025, 0, 0.025);
+  const digit = /^\d$/.test(k);
+  if (screen === 'home') { if (k === 'ok' || k === 'up' || k === 'down') screen = 'menu'; }
+  else if (screen === 'menu') {
+    if (k === 'up') menu = (menu + 2) % 3;
+    else if (k === 'down') menu = (menu + 1) % 3;
+    else if (k === 'c') screen = 'home';
+    else if (k === 'ok' || (digit && k >= '1' && k <= '3')) {
+      if (digit) menu = k - 1;
+      screen = ['snake', 'sms', 'ring'][menu];
+      tap = null;
+      if (screen === 'snake') newGame();
+    }
+  } else if (screen === 'snake') {
+    if (k === 'c') screen = 'menu';
+    else if (game.over) { if (k === 'ok' || k === '5') newGame(); }
+    else if (k === 'ok' || k === '5') game.paused = !game.paused;
+    else if (k === '2' || k === 'up') turn(0, -1);
+    else if (k === '8' || k === 'down') turn(0, 1);
+    else if (k === '4' || k === 'left') turn(-1, 0);
+    else if (k === '6' || k === 'right') turn(1, 0);
+  } else if (screen === 'sms') {
+    if (digit) multiTap(k);
+    else {
+      tap = null;
+      if (k === 'c') { if (msg) erase(); else screen = 'menu'; }
+      else if (k === '#') lang = { РУ: 'EN', EN: '123', '123': 'РУ' }[lang];
+      else if (k === '*') add('*');
+      else if (k === 'ok' && msg) screen = 'number';
+      else if (k === 'up') screen = 'menu';
+    }
+  } else if (screen === 'number') {
+    if (digit && num.length < 15) num += k;
+    else if (k === '*' && !num) num = '+';
+    else if (k === 'c') { if (num) num = num.slice(0, -1); else screen = 'sms'; }
+    else if (k === 'ok' && /\d/.test(num)) { screen = 'sending'; sendStart = performance.now(); }
+  } else if (screen === 'sending') {
+    if (k === 'c') screen = 'sms';
+  } else if (screen === 'ring') {
+    if (k === 'c') { stop(); screen = 'menu'; }
+    else if (k === 'ok' || k === '5') ring ? stop() : play();
+  }
+}
+
+const pad = document.getElementById('pad');
+['1|.,!','2|абвг','3|деёжз','4|ийкл','5|мноп','6|рсту','7|фхцч','8|шщъы','9|ьэюя','*|+','0|␣','#|язык'].forEach(s => {
+  const [k, label] = s.split('|'), b = document.createElement('button');
+  b.dataset.k = k; b.innerHTML = `${k}<small>${label}</small>`; pad.append(b);
+});
+
+// Удержание: цифра в SMS, «+» на 0 в номере, очистка по C
+let hold = null;
+const release = () => { clearTimeout(hold); document.querySelectorAll('.down').forEach(b => b.classList.remove('down')); };
+document.querySelectorAll('button').forEach(b => {
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); release(); b.classList.add('down');
+    const k = b.dataset.k, was = screen;
+    press(k);
+    hold = setTimeout(() => {
+      if (screen !== was) return;
+      if (screen === 'sms' && k === 'c') { msg = ''; tap = null; saveDraft(); }
+      else if (screen === 'sms' && /^\d$/.test(k) && lang !== '123') { if (tap) erase(); add(k); }
+      else if (screen === 'number' && k === '0') { num = '+'; }
+    }, 700);
+  });
+  // активация с клавиатуры (Tab + Enter/пробел) не даёт pointerdown
+  b.addEventListener('click', e => { if (e.detail === 0) press(b.dataset.k); });
+});
+addEventListener('pointerup', release);
+addEventListener('pointercancel', release);
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const map = { Enter: 'ok', Escape: 'c', Backspace: 'c', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  let k = map[e.key] || (/^[\d*#]$/.test(e.key) ? e.key : null);
+  if (screen === 'sms' && !k && e.key.length === 1 && (FONT[e.key.toUpperCase()] || e.key === ' ')) {
+    e.preventDefault(); tap = null; add(e.key.toUpperCase()); return;
+  }
+  if (screen === 'number' && e.key === '+' && !num) num = '+';
+  if (e.key === ' ') k = 'ok';
+  if (!k) return;
+  e.preventDefault();
+  if (screen === 'sms' && e.key === 'Escape') { tap = null; screen = 'menu'; return; }
+  if (screen === 'sms' && /^\d$/.test(k) && e.repeat) return;
+  press(k);
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && screen === 'snake' && !game.over) game.paused = true; });
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(now - last, 250); last = now;
+  if (screen === 'snake' && !game.over && !game.paused) {
+    game.acc += dt;
+    const speed = Math.max(90, 220 - game.score / 3);
+    if (game.acc >= speed) { game.acc = 0; step(); }
+  }
+  draw(now);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

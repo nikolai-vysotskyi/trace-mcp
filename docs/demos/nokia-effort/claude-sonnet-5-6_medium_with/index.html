@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nokia 3310 онлайн: Змейка, SMS и рингтон Nokia Tune</title>
+<meta name="description" content="Интерактивный Nokia 3310 в браузере: пиксельный экран, игра Змейка, набор SMS и визуализатор классического рингтона.">
+<meta name="theme-color" content="#e9dfcc">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="intro">
+  <h1>Nokia 3310</h1>
+  <p>Стрелки и 2 4 6 8 — движение, Enter — синяя клавиша, Backspace — C, Esc — назад; в SMS можно печатать с клавиатуры.</p>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <div class="phone" id="phone" role="group" aria-label="Телефон Nokia 3310">
+      <svg class="body" viewBox="0 0 300 692" aria-hidden="true">
+        <defs>
+          <linearGradient id="shell" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#111a2e"/><stop offset=".12" stop-color="#33456a"/><stop offset=".4" stop-color="#425781"/><stop offset=".75" stop-color="#2b3b5e"/><stop offset="1" stop-color="#0e1628"/>
+          </linearGradient>
+          <linearGradient id="silver" x1="0" x2=".6" y1="0" y2="1">
+            <stop offset="0" stop-color="#f4f5f3"/><stop offset=".45" stop-color="#b9bec3"/><stop offset=".75" stop-color="#d8dbdc"/><stop offset="1" stop-color="#8d949d"/>
+          </linearGradient>
+          <radialGradient id="gloss" cx=".35" cy=".1" r=".7">
+            <stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <path id="hull" d="M150 8C222 8 274 22 286 72C297 122 293 215 285 300C277 385 281 450 276 545C270 645 232 686 150 686C68 686 30 645 24 545C19 450 23 385 15 300C7 215 3 122 14 72C26 22 78 8 150 8Z" fill="url(#shell)" stroke="#0a101e" stroke-width="2"/>
+        <path d="M150 17C214 17 265 31 276 76C286 124 283 214 275 300C267 385 271 450 266 543C261 632 227 675 150 675C73 675 39 632 34 543C29 450 33 385 25 300C17 214 14 124 24 76C35 31 86 17 150 17Z" fill="url(#gloss)" stroke="#7f93bb" stroke-opacity=".35" stroke-width="1.5"/>
+        <path d="M150 34C226 34 270 54 270 116C270 200 262 270 232 304C205 331 182 312 150 312C118 312 95 331 68 304C38 270 30 200 30 116C30 54 74 34 150 34Z" fill="url(#silver)" stroke="#0c1322" stroke-width="3"/>
+        <g stroke="#1b2233" stroke-width="4" stroke-linecap="round"><path d="M133 49h34M127 58h46M133 67h34"/></g>
+        <text x="150" y="98" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="23" letter-spacing="3" fill="#17264d">NOKIA</text>
+        <path d="M52 108Q150 102 248 108Q262 110 262 124L259 240Q258 256 240 258Q150 268 60 258Q42 256 41 240L38 124Q38 110 52 108Z" fill="#151b27" stroke="#f8f8f8" stroke-opacity=".7" stroke-width="2"/>
+        <text x="150" y="290" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="13" letter-spacing="2" fill="#3b465a">3310</text>
+        <g fill="#080d18"><ellipse cx="150" cy="655" rx="10" ry="3.5"/><circle cx="128" cy="653" r="2"/><circle cx="172" cy="653" r="2"/></g>
+      </svg>
+      <button class="power" data-k="power" aria-label="Кнопка включения"></button>
+      <canvas id="lcd" width="168" height="96" role="img" aria-label="Экран телефона"></canvas>
+      <button class="navi" data-k="navi" aria-label="Синяя клавиша: выбрать"><i></i></button>
+      <button class="ckey" data-k="c" aria-label="C: стереть или назад">C</button>
+      <button class="up" data-k="up" aria-label="Вверх">▲</button>
+      <button class="down" data-k="down" aria-label="Вниз">▼</button>
+      <div id="keys"></div>
+    </div>
+  </div>
+</main>
+<p class="sr" id="live" aria-live="polite"></p>
+<script src="app.js"></script>
+</body>
+</html>

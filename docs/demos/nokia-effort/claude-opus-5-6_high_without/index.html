@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Кирпич К-84 — кнопочный телефон</title>
+<meta name="description" content="Кнопочный телефон с пиксельным экраном: змейка «Полоз», набор SMS и визуализатор рингтонов.">
+<meta name="theme-color" content="#aeb8b7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' width='10' height='16' rx='1.5' fill='%23a8452b'/%3E%3Crect x='4.5' y='2' width='7' height='5' fill='%2394e6cd'/%3E%3Cpath d='M4.5 9h3v2h-3zM8.5 9h3v2h-3zM4.5 12h2v2h-2zM7.5 12h4v2h-4z' fill='%23ece5d8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="phone" role="group" tabindex="-1" aria-label="Телефон Кирпич К-84">
+    <div class="slots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="glass">
+      <div class="screen"><canvas id="lcd" role="img" aria-label="Экран телефона"></canvas></div>
+      <div class="logo" data-pixels="КИРПИЧ" aria-hidden="true"></div>
+    </div>
+    <div class="nav">
+      <button class="k side" data-k="ok" type="button">Выбор</button>
+      <div class="pad">
+        <button class="k" data-k="up" type="button" aria-label="Вверх"></button>
+        <button class="k" data-k="left" type="button" aria-label="Влево"></button>
+        <button class="k" data-k="right" type="button" aria-label="Вправо"></button>
+        <button class="k" data-k="down" type="button" aria-label="Вниз"></button>
+      </div>
+      <button class="k side" data-k="back" type="button">Назад</button>
+    </div>
+    <div class="wall">
+      <div class="row">
+        <button class="k" data-k="1" type="button"><b>1</b><span>. , !<br>? -</span></button>
+        <button class="k" data-k="2" type="button"><b>2</b><span>абвг<br>abc</span></button>
+        <button class="k" data-k="3" type="button"><b>3</b><span>дежз<br>def</span></button>
+        <button class="k half" data-k="vol+" type="button" aria-label="Громче"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+      </div>
+      <div class="row">
+        <button class="k half" data-k="light" type="button" aria-label="Подсветка"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></button>
+        <button class="k" data-k="4" type="button"><b>4</b><span>ийкл<br>ghi</span></button>
+        <button class="k" data-k="5" type="button"><b>5</b><span>мноп<br>jkl</span></button>
+        <button class="k" data-k="6" type="button"><b>6</b><span>рсту<br>mno</span></button>
+      </div>
+      <div class="row">
+        <button class="k" data-k="7" type="button"><b>7</b><span>фхцч<br>pqrs</span></button>
+        <button class="k" data-k="8" type="button"><b>8</b><span>шщъы<br>tuv</span></button>
+        <button class="k" data-k="9" type="button"><b>9</b><span>ьэюя<br>wxyz</span></button>
+        <button class="k half" data-k="vol-" type="button" aria-label="Тише"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+      </div>
+      <div class="row">
+        <button class="k half" data-k="mute" type="button" aria-label="Без звука"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6v4h2.5l3.5 3V3L5 6zM11 6l3.5 4M14.5 6L11 10"/></svg></button>
+        <button class="k" data-k="*" type="button" aria-label="Звёздочка, смайлики"><b>*</b><span>:-)</span></button>
+        <button class="k" data-k="0" type="button"><b>0</b><span>пробел</span></button>
+        <button class="k" data-k="#" type="button" aria-label="Решётка, регистр"><b>#</b><span>Абв<br>123</span></button>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <h1 data-pixels="Кирпич К-84"><span class="sr">Кирпич К-84</span></h1>
+    <p class="lead">Кнопочный телефон, который переживёт всё. Нажимайте кнопки мышью, пальцем или с клавиатуры.</p>
+    <nav aria-label="Быстрый запуск">
+      <button type="button" data-go="game" data-icon="game">Змейка «Полоз»</button>
+      <button type="button" data-go="sms" data-icon="sms">Написать SMS</button>
+      <button type="button" data-go="tune" data-icon="tune">Рингтон</button>
+    </nav>
+    <section aria-labelledby="where">
+      <h2 id="where">Главный экран</h2>
+      <dl id="keys"></dl>
+      <p class="note">На клавиатуре: стрелки, цифры, Enter — «Выбор», Backspace — «Назад».</p>
+    </section>
+  </aside>
+  <div id="status" class="sr" role="status"></div>
+</main>
+<script src="js/font.js"></script>
+<script src="js/lcd.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/poloz.js"></script>
+<script src="js/sms.js"></script>
+<script src="js/phone.js"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101316">
+<title>Nokia 3310 — карманная классика</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top"><a class="identity" href="./"><span class="chip" aria-hidden="true">▦</span> КАРМАННАЯ КЛАССИКА</a><span class="edition">ИНТЕРАКТИВНЫЙ ЭКСПОНАТ <i></i> 2000</span></header>
+<main>
+<section class="intro">
+  <div class="eyebrow"><span></span> ЦИФРОВОЙ ЭКСПОНАТ / 01</div>
+  <h1>Nokia <strong>3310</strong><span>.</span></h1>
+  <p class="lede">Знакомые кнопки, зелёный экран и три повода снова взять в руки легенду нулевых.</p>
+  <div class="features" aria-label="Режимы телефона">
+    <button class="feature active" data-mode="snake" aria-pressed="true"><span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16h10v-5H6V6h12"/><path d="M16 4h4v4M4 19v-3"/></svg></span><span><b>Змейка</b><small>Собирайте точки и бейте рекорды</small></span><span class="arrow">↗</span></button>
+    <button class="feature" data-mode="sms" aria-pressed="false"><span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></svg></span><span><b>Написать SMS</b><small>Вспомните набор по буквам</small></span><span class="arrow">↗</span></button>
+    <button class="feature" data-mode="tone" aria-pressed="false"><span class="feature-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4m4-8v12m4-15v18m4-13v8m4-6v4"/></svg></span><span><b>Рингтон</b><small>Монофония на пиксельном экране</small></span><span class="arrow">↗</span></button>
+  </div>
+</section>
+<section class="stage" aria-label="Интерактивный телефон Nokia 3310">
+  <div class="orbit"></div>
+  <div class="stage-label"><span></span> 3310 <em>/</em> ВИД СПЕРЕДИ</div>
+  <div class="phone">
+    <div class="speaker" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="face">
+      <div class="brand">NOKIA</div>
+      <div class="bezel">
+        <div class="lcd">
+          <div class="lcd-top"><span class="signal" aria-label="Сигнал"><i></i><i></i><i></i><i></i></span><span id="lcd-title">ЗМЕЙКА</span><span class="battery" aria-label="Батарея"></span></div>
+          <canvas id="pixels" width="84" height="32" aria-label="Поле Змейки"></canvas>
+          <div id="sms-screen" hidden><div id="sms-text"></div><span id="sms-count">0/160</span></div>
+          <div class="lcd-bottom" id="lcd-action">СТАРТ</div>
+        </div>
+      </div>
+      <div class="navkeys">
+        <button class="clear" data-key="C" aria-label="C, очистить или назад">C</button>
+        <button class="select" data-key="OK" aria-label="Выбрать"><i></i></button>
+        <div class="rocker"><button data-key="UP" aria-label="Вверх">▲</button><button data-key="DOWN" aria-label="Вниз">▼</button></div>
+      </div>
+      <div class="keypad">
+        <button data-key="1"><b>1</b><small>.,?!</small></button><button data-key="2"><b>2</b><small>ABC</small></button><button data-key="3"><b>3</b><small>DEF</small></button>
+        <button data-key="4"><b>4</b><small>GHI</small></button><button data-key="5"><b>5</b><small>JKL</small></button><button data-key="6"><b>6</b><small>MNO</small></button>
+        <button data-key="7"><b>7</b><small>PQRS</small></button><button data-key="8"><b>8</b><small>TUV</small></button><button data-key="9"><b>9</b><small>WXYZ</small></button>
+        <button data-key="*"><b>∗</b><small>+</small></button><button data-key="0"><b>0</b><small>␣</small></button><button data-key="#"><b>#</b><small>⇧</small></button>
+      </div>
+    </div>
+  </div>
+  <div class="stage-bottom"><span>84 × 48 PX</span><span>LCD MONO</span></div>
+</section>
+</main>
+<footer><span class="hint-icon" aria-hidden="true">⌨</span><p id="hint">Стрелки или 2, 4, 6, 8 для движения · Enter для старта</p><span class="live"><i></i> ТЕЛЕФОН ВКЛЮЧЁН</span></footer>
+<div class="sr-only" id="announcement" aria-live="polite"></div>
+</body>
+</html>

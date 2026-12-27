@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="phone">
+    <div class="antenna"></div>
+    <div class="speaker"></div>
+
+    <div class="bezel">
+      <canvas id="lcd" width="84" height="48"></canvas>
+    </div>
+
+    <div class="softkeys">
+      <button class="sk" data-key="ok">ОК</button>
+      <button class="sk" data-key="back">НАЗАД</button>
+    </div>
+
+    <div class="dpad">
+      <span></span>
+      <button class="nav" data-key="up">▲</button>
+      <span></span>
+      <button class="nav" data-key="left">◀</button>
+      <button class="nav ok" data-key="ok">OK</button>
+      <button class="nav" data-key="right">▶</button>
+      <span></span>
+      <button class="nav" data-key="down">▼</button>
+      <span></span>
+    </div>
+
+    <div class="keypad">
+      <button data-key="1">1<small>.,?!</small></button>
+      <button data-key="2">2<small>ABC</small></button>
+      <button data-key="3">3<small>DEF</small></button>
+      <button data-key="4">4<small>GHI</small></button>
+      <button data-key="5">5<small>JKL</small></button>
+      <button data-key="6">6<small>MNO</small></button>
+      <button data-key="7">7<small>PQRS</small></button>
+      <button data-key="8">8<small>TUV</small></button>
+      <button data-key="9">9<small>WXYZ</small></button>
+      <button data-key="*">*<small>+-:</small></button>
+      <button data-key="0">0<small>␣</small></button>
+      <button data-key="#">#<small>пробел</small></button>
+    </div>
+  </div>
+
+  <p class="hint">
+    Клавиатура: стрелки — навигация, Enter — OK, Backspace — назад/удалить,
+    Esc — в меню, цифры/*/# — ввод (в SMS — мультитап как на настоящей Nokia).
+  </p>
+
+  <script src="app.js"></script>
+</body>
+</html>

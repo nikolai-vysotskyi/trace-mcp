@@ -1,0 +1,47 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: radial-gradient(circle at 50% 30%, #e9e6df, #b9b4aa);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  padding: 10px;
+}
+.phone {
+  width: 340px; padding: 18px 26px 34px;
+  background: linear-gradient(105deg, #1c2746, #3a4a78 35%, #2a3760 70%, #151d36);
+  border-radius: 110px 110px 150px 150px / 80px 80px 170px 170px;
+  box-shadow: 0 24px 50px #0006, inset 0 3px 8px #ffffff40, inset 0 -8px 16px #0008;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.speaker { width: 64px; height: 8px; margin: 0 auto 12px; border-radius: 4px; background: #0b0f1c; box-shadow: inset 0 2px 3px #000; }
+.face {
+  background: linear-gradient(#d5d8de, #a9aeb9);
+  border-radius: 40px 40px 90px 90px / 34px 34px 60px 60px;
+  padding: 10px 10px 24px;
+}
+.brand { text-align: center; font-weight: 800; letter-spacing: 3px; color: #1c2746; margin-bottom: 8px; }
+.bezel { width: 268px; margin: 0 auto; padding: 10px 8px; background: #10141f; border-radius: 16px; }
+#lcd { display: block; width: 252px; height: 152px; padding: 4px 0; background: #a6bd6a; border-radius: 3px; image-rendering: pixelated; box-shadow: inset 0 0 12px #0004; }
+button {
+  font: inherit; cursor: pointer; border: 0; color: #1c2746; touch-action: none;
+  background: linear-gradient(#f4f5f7, #b6bbc6);
+  box-shadow: 0 3px 0 #6d7280, 0 5px 8px #0007;
+}
+button.pressed, button:active { transform: translateY(2px); box-shadow: 0 1px 0 #6d7280; filter: brightness(.92); }
+button:focus-visible { outline: 2px solid #ffd54a; outline-offset: 2px; }
+.controls { display: flex; align-items: center; justify-content: space-between; margin: 14px 4px; }
+.c { width: 58px; height: 36px; border-radius: 18px 8px 18px 18px; font-weight: 700; }
+.navi { width: 96px; height: 34px; border-radius: 40% 40% 50% 50%; position: relative; }
+.navi::after { content: ""; position: absolute; left: 26px; right: 26px; top: 15px; height: 4px; border-radius: 2px; background: #2f6fd0; }
+.arrows { display: flex; gap: 2px; }
+.arrows button { width: 34px; height: 36px; font-size: 11px; }
+.arrows button:first-child { border-radius: 16px 4px 4px 16px; }
+.arrows button:last-child { border-radius: 4px 16px 16px 4px; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px 16px; padding: 0 6px; }
+.key { height: 44px; border-radius: 50% / 46%; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.key b { font-size: 19px; }
+.key span { font-size: 9px; text-transform: uppercase; text-align: left; line-height: 1.15; min-width: 34px; }
+.key i { display: block; font-style: normal; color: #55607e; }
+.keypad .key:nth-child(3n+1) { margin-top: -4px; margin-bottom: 4px; }
+.keypad .key:nth-child(3n) { margin-top: -4px; margin-bottom: 4px; }
+.help { font-size: 12px; color: #4a463e; text-align: center; }

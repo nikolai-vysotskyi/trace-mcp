@@ -1,0 +1,145 @@
+:root {
+  /* условный «миллиметр» корпуса: телефон 372×694 целиком влезает в окно */
+  --u: clamp(0.72px, min((100svh - 48px) / 694, (100vw - 28px) / 372), 1.5px);
+  --cement: #b4bdbb;
+  --ink: #1c2523;
+  --ink-2: #3c4845;
+  --brick: #a8452b;
+  --brick-hi: #c5613f;
+  --brick-lo: #6f2918;
+  --stone: #ebe4d7;
+  --stone-hi: #fbf7ef;
+  --stone-lo: #a79c8a;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.2 1.350'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--cement); color: var(--ink); -webkit-text-size-adjust: 100%; }
+body {
+  min-height: 100svh;
+  font: 500 16px/1.5 "Avenir Next", "Segoe UI", "Noto Sans", Roboto, sans-serif;
+  background:
+    radial-gradient(90vmax 70vmax at 30% 20%, #ccd4d1cc, transparent 70%),
+    radial-gradient(80vmax 60vmax at 90% 100%, #8c9896aa, transparent 70%),
+    var(--cement);
+}
+main {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: auto minmax(0, 340px);
+  justify-content: center;
+  align-items: start;
+  gap: clamp(40px, 8vw, 120px);
+  padding: 20px 24px 28px;
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- корпус ---------- */
+.phone {
+  position: relative;
+  width: calc(372 * var(--u));
+  height: calc(680 * var(--u));
+  padding: calc(18 * var(--u)) calc(20 * var(--u)) calc(22 * var(--u));
+  display: flex; flex-direction: column; gap: calc(13 * var(--u));
+  border-radius: calc(20 * var(--u)) calc(17 * var(--u)) calc(23 * var(--u)) calc(18 * var(--u));
+  background: linear-gradient(168deg, var(--brick-hi), var(--brick) 32%, #953a23 100%);
+  box-shadow:
+    inset 0 calc(2 * var(--u)) calc(1 * var(--u)) #ffb99955,
+    inset calc(2 * var(--u)) 0 calc(2 * var(--u)) #ffb99926,
+    inset 0 calc(-5 * var(--u)) calc(7 * var(--u)) #4a180c66,
+    0 calc(12 * var(--u)) 0 calc(-1 * var(--u)) var(--brick-lo),
+    0 calc(22 * var(--u)) calc(20 * var(--u)) #1f2b2966,
+    0 calc(46 * var(--u)) calc(70 * var(--u)) #1f2b2959;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.phone::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--grain); opacity: .3; pointer-events: none; }
+.phone > * { position: relative; }
+.phone:focus { outline: none; }
+
+/* щели, как у пустотелого кирпича, — здесь это динамик */
+.slots { display: flex; justify-content: center; gap: calc(9 * var(--u)); height: calc(10 * var(--u)); }
+.slots i { width: calc(44 * var(--u)); border-radius: calc(5 * var(--u)); background: #35110a; box-shadow: inset 0 calc(3 * var(--u)) calc(3 * var(--u)) #1507037a, 0 calc(1.5 * var(--u)) 0 #df8260aa; }
+
+.glass {
+  padding: calc(10 * var(--u)) calc(8 * var(--u)) calc(9 * var(--u));
+  border-radius: calc(11 * var(--u));
+  background: linear-gradient(160deg, #2b3735, #131b1a 45%, #1a2422);
+  box-shadow: inset 0 0 0 calc(1.5 * var(--u)) #0a0f0e, inset 0 calc(3 * var(--u)) calc(4 * var(--u)) #ffffff1c, 0 calc(1.5 * var(--u)) 0 #df826088;
+}
+.screen { position: relative; display: grid; place-items: center; aspect-ratio: 88 / 52; touch-action: none; }
+.screen canvas { display: block; border-radius: calc(3 * var(--u)); transition: box-shadow .3s; }
+.lit .screen canvas { box-shadow: 0 0 calc(20 * var(--u)) #7ff0cf4d; }
+.logo { height: calc(11 * var(--u)); margin-top: calc(9 * var(--u)); text-align: center; line-height: 0; }
+.logo svg { height: 100%; fill: #dfe8e3; }
+
+/* ---------- кнопки ---------- */
+.k {
+  --d: calc(4 * var(--u));
+  appearance: none; border: 0; padding: 0; min-width: 0; cursor: pointer;
+  color: #27211b; font: inherit; line-height: 1.15;
+  border-radius: calc(5 * var(--u));
+  background: linear-gradient(176deg, var(--stone-hi), var(--stone) 40%, #d9d0c0);
+  box-shadow: inset 0 calc(1 * var(--u)) 0 #fff, 0 var(--d) 0 var(--stone-lo), 0 calc(6 * var(--u)) calc(5 * var(--u)) #1b0a0599;
+  transition: transform .07s, box-shadow .07s;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.k.down, .k:active { transform: translateY(calc(3 * var(--u))); box-shadow: inset 0 calc(1 * var(--u)) 0 #fff8, 0 calc(1 * var(--u)) 0 var(--stone-lo), 0 calc(2 * var(--u)) calc(2 * var(--u)) #1b0a0599; }
+.k:focus-visible, aside button:focus-visible { outline: 3px solid #0d5f50; outline-offset: 2px; }
+.phone .k:focus-visible { outline-color: #a5f5de; z-index: 1; }
+.lit .wall .k b { color: #0b5a4a; }
+
+.nav { display: grid; grid-template-columns: 1fr calc(124 * var(--u)) 1fr; gap: calc(12 * var(--u)); height: calc(84 * var(--u)); }
+.side { font-size: calc(16 * var(--u)); font-weight: 700; align-self: center; height: calc(50 * var(--u)); }
+.pad { display: grid; grid-template: "l u r" 1fr "l d r" 1fr / 1fr 1.350fr 1fr; gap: calc(6 * var(--u)) calc(5 * var(--u)); }
+.pad .k { display: grid; place-items: center; }
+.pad .k::before { content: ""; width: calc(12 * var(--u)); height: calc(8 * var(--u)); background: #27211b; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+[data-k="up"] { grid-area: u; } [data-k="down"] { grid-area: d; } [data-k="left"] { grid-area: l; } [data-k="right"] { grid-area: r; }
+[data-k="down"]::before { transform: rotate(180deg); } [data-k="left"]::before { transform: rotate(-90deg); } [data-k="right"]::before { transform: rotate(90deg); }
+
+/* цифры уложены с перевязкой, половинки по краям — служебные */
+.wall {
+  flex: 1; display: flex; flex-direction: column; gap: calc(9 * var(--u));
+  padding: calc(9 * var(--u)) calc(9 * var(--u)) calc(13 * var(--u));
+  border-radius: calc(9 * var(--u));
+  background: #4d1c10;
+  box-shadow: inset 0 calc(4 * var(--u)) calc(7 * var(--u)) #1f090499, 0 calc(1.5 * var(--u)) 0 #df826077;
+}
+.row { flex: 1; display: flex; gap: calc(7 * var(--u)); }
+.row .k { flex: 2 1 0; display: flex; align-items: center; justify-content: center; gap: calc(8 * var(--u)); }
+.row .half { flex: .92 1 0; }
+.row b { font-size: calc(27 * var(--u)); font-weight: 700; line-height: 1; transition: color .3s; }
+.row span { font-size: calc(12 * var(--u)); font-weight: 600; text-align: left; color: #4c4338; min-width: calc(27 * var(--u)); }
+.row svg { width: calc(20 * var(--u)); fill: none; stroke: #27211b; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- памятка ---------- */
+@media (min-width: 761px) {
+  /* телефон стоит на месте, даже если подсказка рядом длиннее окна */
+  .phone { position: sticky; top: 20px; margin-top: max(0px, (100svh - 48px - 694 * var(--u)) / 2); }
+  aside { padding-top: clamp(12px, 7svh, 90px); }
+}
+aside h1 { line-height: 0; }
+aside h1 svg { width: min(100%, 300px); fill: var(--ink); }
+.lead { margin: 20px 0 22px; max-width: 34ch; font-size: 17px; }
+aside nav { display: grid; gap: 8px; }
+aside nav button {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 8px 16px;
+  border: 0; border-radius: 5px; cursor: pointer; text-align: left;
+  font: inherit; font-weight: 700; color: var(--stone-hi); background: #8d3821;
+  box-shadow: 0 3px 0 var(--brick-lo); transition: background .15s, transform .07s, box-shadow .07s;
+}
+aside nav button:hover { background: #9d4128; }
+aside nav button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--brick-lo); }
+aside nav svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
+aside section { margin-top: 30px; min-height: 330px; }
+aside h2 { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+dl > div { display: grid; grid-template-columns: 104px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid #1c252326; }
+dt { font-weight: 700; }
+dd { color: var(--ink-2); }
+.note { margin-top: 12px; font-size: 14px; color: var(--ink-2); }
+
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 44px; padding: 14px 14px 40px; align-items: start; }
+  aside { width: min(100%, 400px); }
+  aside section { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

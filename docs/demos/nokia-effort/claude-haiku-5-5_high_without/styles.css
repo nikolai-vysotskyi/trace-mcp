@@ -1,0 +1,251 @@
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px 12px;
+  background: radial-gradient(ellipse at 50% 20%, #26364d 0%, #0c1017 70%);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #c9d2de;
+}
+
+/* ---------- Корпус ---------- */
+
+.phone {
+  width: 320px;
+  padding: 22px 22px 26px;
+  border-radius: 36px 36px 48px 48px;
+  background: linear-gradient(175deg, #5b7fae 0%, #34527c 38%, #22375a 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -6px 12px rgba(0, 0, 0, 0.35),
+    0 30px 60px rgba(0, 0, 0, 0.65);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.speaker {
+  width: 64px;
+  height: 5px;
+  margin: 0 auto 10px;
+  border-radius: 3px;
+  background: #0e1828;
+  box-shadow: inset 0 1px 2px #000;
+}
+
+.brand {
+  margin-bottom: 10px;
+  text-align: center;
+  font: 700 12px Georgia, "Times New Roman", serif;
+  letter-spacing: 4px;
+  color: #eef4fb;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+
+/* ---------- Экран ---------- */
+
+.bezel {
+  width: 276px;
+  margin: 0 auto 18px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #0a0c0a;
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+#lcd {
+  display: block;
+  width: 252px;   /* ровно 3× от 84 px — целочисленный масштаб пикселей */
+  height: 144px;  /* ровно 3× от 48 px */
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* ---------- Кнопки ---------- */
+
+.btn {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  padding: 0;
+  height: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  font: inherit;
+  line-height: 1;
+  color: #161d2a;
+  cursor: pointer;
+  background: linear-gradient(180deg, #f7f8fa 0%, #d3d9e2 100%);
+  box-shadow: 0 4px 0 #5d6779, 0 7px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 0.06s ease, box-shadow 0.06s ease;
+}
+
+.btn:active,
+.btn.active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #5d6779, 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.btn:focus-visible {
+  outline: 2px solid #8fd0ff;
+  outline-offset: 2px;
+}
+
+.btn .d {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.btn .l {
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 0.6px;
+  color: #4b5669;
+}
+
+/* Софт-клавиши */
+.softs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.softs .btn {
+  height: 22px;
+  border-radius: 8px;
+}
+
+/* Вызов / джойстик / отбой */
+.nav-row {
+  display: grid;
+  grid-template-columns: 1fr 124px 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.call,
+.end {
+  height: 46px;
+  width: 100%;
+  font-size: 20px;
+  color: #fff;
+}
+
+.call {
+  background: linear-gradient(180deg, #6ddc8c, #1f9441);
+  box-shadow: 0 4px 0 #13622b, 0 7px 10px rgba(0, 0, 0, 0.35);
+}
+
+.call:active,
+.call.active {
+  box-shadow: 0 1px 0 #13622b, 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.end {
+  background: linear-gradient(180deg, #ff8374, #d12c1f);
+  box-shadow: 0 4px 0 #8e1b12, 0 7px 10px rgba(0, 0, 0, 0.35);
+}
+
+.end:active,
+.end.active {
+  box-shadow: 0 1px 0 #8e1b12, 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.dpad {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #eef2f7, #aeb7c4 80%);
+  box-shadow: 0 5px 0 #5d6779, 0 9px 14px rgba(0, 0, 0, 0.4);
+}
+
+.dpad button {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #161d2a;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dpad button.active,
+.dpad button:active {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.dpad .up    { width: 44px; height: 40px; left: 40px; top: 4px; }
+.dpad .down  { width: 44px; height: 40px; left: 40px; bottom: 4px; }
+.dpad .left  { width: 40px; height: 44px; left: 4px;  top: 40px; }
+.dpad .right { width: 40px; height: 44px; right: 4px; top: 40px; }
+
+.dpad .ok {
+  left: 36px;
+  top: 36px;
+  width: 52px;
+  height: 52px;
+  background: linear-gradient(180deg, #fbfcfd, #c9d0da);
+  box-shadow: 0 3px 0 #5d6779;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dpad .ok.active,
+.dpad .ok:active {
+  background: linear-gradient(180deg, #fbfcfd, #c9d0da);
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #5d6779;
+}
+
+/* Цифровая клавиатура */
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px 14px;
+}
+
+.keypad .btn {
+  height: 52px;
+}
+
+/* ---------- Подсказка ---------- */
+
+.hint {
+  max-width: 480px;
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #8a96a9;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid #2d3a4f;
+  border-radius: 5px;
+  background: #1b2331;
+  color: #d7dee9;
+  font: 600 12px ui-monospace, Menlo, Consolas, monospace;
+}

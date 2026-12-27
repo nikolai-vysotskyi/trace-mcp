@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nokia 3310</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="phone">
+    <div class="speaker"></div>
+    <div class="face">
+      <div class="brand">NOKIA</div>
+      <div class="bezel"><canvas id="lcd" role="img" aria-label="Экран телефона"></canvas></div>
+    </div>
+    <div class="controls">
+      <button class="c" data-key="c" aria-label="Отмена">C</button>
+      <button class="navi" data-key="navi" aria-label="Выбор"></button>
+      <div class="arrows">
+        <button data-key="up" aria-label="Вверх">▲</button>
+        <button data-key="down" aria-label="Вниз">▼</button>
+      </div>
+    </div>
+    <div class="keypad">
+      <button class="key" data-key="1"><b>1</b><span>.,?!<i></i></span></button>
+      <button class="key" data-key="2"><b>2</b><span>abc<i>абвг</i></span></button>
+      <button class="key" data-key="3"><b>3</b><span>def<i>деёжз</i></span></button>
+      <button class="key" data-key="4"><b>4</b><span>ghi<i>ийкл</i></span></button>
+      <button class="key" data-key="5"><b>5</b><span>jkl<i>мноп</i></span></button>
+      <button class="key" data-key="6"><b>6</b><span>mno<i>рсту</i></span></button>
+      <button class="key" data-key="7"><b>7</b><span>pqrs<i>фхцч</i></span></button>
+      <button class="key" data-key="8"><b>8</b><span>tuv<i>шщъы</i></span></button>
+      <button class="key" data-key="9"><b>9</b><span>wxyz<i>ьэюя</i></span></button>
+      <button class="key" data-key="*"><b>*</b><span>+<i>симв.</i></span></button>
+      <button class="key" data-key="0"><b>0</b><span>␣<i>пробел</i></span></button>
+      <button class="key" data-key="#"><b>#</b><span>⇧<i>язык</i></span></button>
+    </div>
+  </main>
+  <p class="help">Клавиатура: цифры, * и # · Enter — выбор · Backspace/Esc — C · стрелки</p>
+  <script src="logic.js"></script>
+  <script src="font.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

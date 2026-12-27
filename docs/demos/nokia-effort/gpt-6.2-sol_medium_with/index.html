@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <meta name="description" content="Интерактивный Nokia 3310: игра «Змейка», набор SMS и визуализатор рингтона на монохромном экране.">
+  <title>Nokia 3310 — Змейка, SMS и рингтон</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="exhibit">
+    <header class="caption">
+      <h1>Nokia <span>3310</span></h1>
+      <p>Кнопки телефона или клавиши ↑ ↓, Enter и Esc</p>
+    </header>
+    <section class="phone" aria-label="Интерактивный телефон Nokia 3310">
+      <svg class="body" viewBox="0 0 304 570" aria-hidden="true">
+        <defs>
+          <linearGradient id="shell" x2="1" y2="0.58" gradientUnits="objectBoundingBox">
+            <stop stop-color="#627891"/><stop offset=".21" stop-color="#394f69"/><stop offset=".59" stop-color="#26394f"/><stop offset="1" stop-color="#111e30"/>
+          </linearGradient>
+          <linearGradient id="rim" x2="0.85" y2="1" gradientUnits="objectBoundingBox">
+            <stop stop-color="#a9b9c6"/><stop offset=".28" stop-color="#566c83"/><stop offset=".72" stop-color="#283e56"/><stop offset="1" stop-color="#0b1523"/>
+          </linearGradient>
+          <linearGradient id="face" x2="0.9" y2="1" gradientUnits="objectBoundingBox">
+            <stop stop-color="#e3e8e9"/><stop offset=".25" stop-color="#aab6bd"/><stop offset=".60" stop-color="#cbd2d4"/><stop offset="1" stop-color="#74858f"/>
+          </linearGradient>
+          <linearGradient id="crown" x2="0" y2="1" gradientUnits="objectBoundingBox">
+            <stop stop-color="#5e748d"/><stop offset="1" stop-color="#26394f"/>
+          </linearGradient>
+          <linearGradient id="glass" x2="0.8" y2="1" gradientUnits="objectBoundingBox">
+            <stop stop-color="#101a1d"/><stop offset=".7" stop-color="#273638"/><stop offset="1" stop-color="#4a5653"/>
+          </linearGradient>
+          <radialGradient id="keywell" cx=".45" cy=".25" r=".78">
+            <stop stop-color="#344960"/><stop offset="1" stop-color="#192a40"/>
+          </radialGradient>
+          <filter id="inset"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#071222" flood-opacity=".65"/></filter>
+        </defs>
+        <path d="M52 15Q87 3 152 3t100 12q33 10 41 47 10 43 7 131l-6 134q-3 53 2 116 5 58-13 88-12 22-40 29-30 7-91 7t-91-7q-28-7-40-29Q3 501 8 443q5-63 2-116L4 193Q1 105 11 62 19 25 52 15Z" fill="url(#rim)" stroke="#08121f" stroke-width="2"/>
+        <path d="M54 20Q92 9 152 9t98 11q29 8 36 44 10 43 7 129l-6 134q-3 54 2 116 5 54-12 84-11 20-36 26-30 7-89 7t-89-7q-25-6-36-26-17-30-12-84 5-62 2-116l-6-134q-3-86 7-129 7-36 36-44Z" fill="url(#shell)" stroke="#75899d" stroke-opacity=".42"/>
+        <path d="M43 253Q58 249 81 268q30 25 71 25t71-25q23-19 38-15 10 39 9 90l8 126q3 49-19 66-16 15-107 16t-107-16q-22-17-19-66l8-126q-1-51 9-90Z" fill="url(#keywell)" stroke="#15283c" stroke-width="2"/>
+        <path d="M66 43Q96 34 152 34t86 9q27 8 31 38 10 72 1 133-3 27-25 43-45 40-93 40t-93-40q-22-16-25-43-9-61 1-133 4-30 31-38Z" fill="url(#face)" stroke="#526576" stroke-width="2" filter="url(#inset)"/>
+        <path d="M70 47q38-10 82-10t82 10q27 8 30 37l2 14q-43-8-114-8T38 98l2-14q3-29 30-37Z" fill="url(#crown)" stroke="#718598"/>
+        <path d="M124 56q28-5 56 0l-4 7q-24 4-48 0Z" fill="#142434" stroke="#7b8f9e"/>
+        <path d="M135 59h34" stroke="#0a1621" stroke-width="2" stroke-linecap="round"/>
+        <path d="M60 102Q98 98 152 98t92 4q13 1 14 17l-1 93q0 16-14 17-91 7-182 0-14-1-14-17l-1-93q1-16 14-17Z" fill="url(#glass)" stroke="#9da9a8" stroke-width="2" filter="url(#inset)"/>
+        <path d="M53 122q0-13 12-14 87-5 174 0 12 1 12 14" fill="none" stroke="#788384" stroke-opacity=".55"/>
+        <path d="M30 466q-4 48 18 66 20 14 104 14t104-14q22-18 18-66" fill="none" stroke="#586e86" stroke-opacity=".5"/>
+        <path d="M127 554q25 3 50 0" fill="none" stroke="#0a1524" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <button class="power" type="button" data-key="power" aria-label="Включить или выключить телефон"><span aria-hidden="true">⏻</span></button>
+      <div class="wordmark" aria-hidden="true">NOKIA</div>
+      <div class="screen"><canvas id="lcd" width="216" height="108" role="img" aria-label="Экран телефона"></canvas></div>
+      <div class="navigation" aria-label="Клавиши навигации">
+        <button class="cancel" type="button" data-key="back" aria-label="Назад или удалить символ">C</button>
+        <button class="select" type="button" data-key="ok" aria-label="Выбрать или подтвердить"><span aria-hidden="true"></span></button>
+        <div class="rocker">
+          <button type="button" data-key="up" aria-label="Вверх"><span aria-hidden="true"></span></button>
+          <button type="button" data-key="down" aria-label="Вниз"><span aria-hidden="true"></span></button>
+        </div>
+      </div>
+      <div class="keypad" aria-label="Цифровая клавиатура">
+        <button type="button" data-key="1" aria-label="1, знаки препинания"><b>1</b><small aria-hidden="true">◉</small></button>
+        <button type="button" data-key="2" aria-label="2, А Б В Г, вверх в игре"><b>2</b><small aria-hidden="true">abc</small></button>
+        <button type="button" data-key="3" aria-label="3, Д Е Ё Ж З"><b>3</b><small aria-hidden="true">def</small></button>
+        <button type="button" data-key="4" aria-label="4, И Й К Л, влево в игре"><b>4</b><small aria-hidden="true">ghi</small></button>
+        <button type="button" data-key="5" aria-label="5, М Н О П"><b>5</b><small aria-hidden="true">jkl</small></button>
+        <button type="button" data-key="6" aria-label="6, Р С Т У, вправо в игре"><b>6</b><small aria-hidden="true">mno</small></button>
+        <button type="button" data-key="7" aria-label="7, Ф Х Ц Ч"><b>7</b><small aria-hidden="true">pqrs</small></button>
+        <button type="button" data-key="8" aria-label="8, Ш Щ Ъ Ы, вниз в игре"><b>8</b><small aria-hidden="true">tuv</small></button>
+        <button type="button" data-key="9" aria-label="9, Ь Э Ю Я"><b>9</b><small aria-hidden="true">wxyz</small></button>
+        <button type="button" data-key="*" aria-label="Звёздочка, смена регистра в SMS"><b>∗</b><small aria-hidden="true">+</small></button>
+        <button type="button" data-key="0" aria-label="0, пробел в SMS"><b>0</b><small aria-hidden="true">␣</small></button>
+        <button type="button" data-key="#" aria-label="Решётка, перезапуск игры или остановка рингтона"><b>#</b><small aria-hidden="true">⇧</small></button>
+      </div>
+    </section>
+    <p id="announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+  </main>
+</body>
+</html>
