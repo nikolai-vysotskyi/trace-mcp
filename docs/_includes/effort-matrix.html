@@ -1,0 +1,130 @@
+{%- comment -%}
+  Without | With at every effort level, from _data/nokia_effort_matrix.json.
+  The grid is captured first so the tallies above it are counted from the same
+  rows. A delta is shown only when both runs of a pair succeeded.
+{%- endcomment -%}
+{%- assign fx_runs = site.data.nokia_effort_matrix.runs -%}
+{%- assign fx_models = fx_runs | map: "model" | uniq -%}
+{%- assign fx_efforts = "low,medium,high" | split: "," -%}
+{%- assign fx_arms = "without,with" | split: "," -%}
+{%- assign fx_metrics = "Generation,Prefill,Cost,Time" | split: "," -%}
+{%- assign fx_keys = "output_tokens,prefill_tokens,cost_usd,seconds" | split: "," -%}
+{%- assign fx_failed = fx_runs | where: "status", "failed" | size -%}
+{%- assign more_0 = 0 -%}{%- assign more_1 = 0 -%}{%- assign more_2 = 0 -%}{%- assign more_3 = 0 -%}
+{%- assign pairs_0 = 0 -%}{%- assign pairs_1 = 0 -%}{%- assign pairs_2 = 0 -%}{%- assign pairs_3 = 0 -%}
+
+{%- capture fx_grid -%}
+{%- for model in fx_models -%}
+{%- assign model_runs = fx_runs | where: "model", model -%}
+{%- assign label = model_runs[0].label -%}
+<section class="fx-model" id="{{ model | replace: '.', '-' }}" aria-labelledby="{{ model | replace: '.', '-' }}-title">
+<div class="fx-model-head">
+<h2 id="{{ model | replace: '.', '-' }}-title">{{ label }}</h2>
+{%- if model contains "qwen" -%}
+<p>Runs locally, so there is no price. Another session was using the same model server, so times are inflated and noisy.</p>
+{%- endif -%}
+</div>
+<div class="fx-efforts" role="group" tabindex="0" aria-label="{{ label }}: results by effort level">
+{%- for effort in fx_efforts -%}
+{%- assign cell = model_runs | where: "effort", effort -%}
+<article class="fx-cell" data-effort="{{ effort }}" data-title="{{ label }}, {{ effort }} effort">
+<h3>{{ effort | capitalize }}<span class="fx-sr"> effort</span></h3>
+{%- if cell.size == 0 -%}
+<p class="fx-none">Not run separately. On this server, medium effort returns the same output as high.</p>
+{%- else -%}
+{%- assign without = cell | where: "arm", "without" | first -%}
+{%- assign with = cell | where: "arm", "with" | first -%}
+<div class="fx-pair">
+{%- for arm in fx_arms -%}
+{%- if arm == "with" -%}{%- assign run = with -%}{%- else -%}{%- assign run = without -%}{%- endif -%}
+<div class="fx-side fx-side-{{ arm }}">
+<span class="fx-arm">{{ arm | capitalize }}</span>
+{%- if run.status == "ok" -%}
+<a class="fx-shot" href="{{ run.image }}" data-demo="{{ run.demo }}"><img src="{{ run.image }}" width="1280" height="960" loading="lazy" decoding="async" alt="Phone page built by {{ label }} at {{ effort }} effort, {{ arm }} trace-mcp"></a>
+<a class="fx-play" href="{{ run.demo }}">Play demo<span class="fx-sr">: {{ label }}, {{ effort }} effort, {{ arm }} trace-mcp</span></a>
+{%- else -%}
+<div class="fx-shot fx-shot-failed"><strong>Failed</strong><span>No page was produced</span></div>
+<span class="fx-play">No demo</span>
+{%- endif -%}
+</div>
+{%- endfor -%}
+</div>
+<ul class="fx-metrics">
+<li class="fx-cols" aria-hidden="true"><span></span><span>Without</span><span>With</span><span>Change</span></li>
+<li class="fx-cols fx-cols-wide" aria-hidden="true"><span></span><span>Without</span><span>With</span><span>Change</span></li>
+{%- for metric in fx_metrics -%}
+{%- assign key = fx_keys[forloop.index0] -%}
+{%- assign m = forloop.index0 -%}
+<li><span class="fx-metric">{{ metric }}</span>
+{%- for arm in fx_arms -%}
+{%- if arm == "with" -%}{%- assign v = with[key] -%}{%- else -%}{%- assign v = without[key] -%}{%- endif -%}
+<span class="fx-value"><span class="fx-sr">{{ arm }} </span>
+{%- if v == nil -%}n/a
+{%- elsif key == "cost_usd" -%}
+{%- if v < 0.01 -%}${{ v | round: 4 }}{%- elsif v < 1 -%}${{ v | round: 3 }}{%- else -%}${{ v | round: 2 }}{%- endif -%}
+{%- elsif key == "seconds" -%}{{ v | round }} s
+{%- elsif v >= 1000000 -%}{{ v | divided_by: 1000000.0 | round: 2 }}M
+{%- elsif v >= 100000 -%}{{ v | divided_by: 1000.0 | round }}k
+{%- elsif v >= 1000 -%}{{ v | divided_by: 1000.0 | round: 1 }}k
+{%- else -%}{{ v }}{%- endif -%}
+</span>
+{%- endfor -%}
+{%- assign a = without[key] -%}{%- assign b = with[key] -%}
+{%- if without.status == "ok" and with.status == "ok" and a and b -%}
+{%- assign more = 0 -%}{%- if b > a -%}{%- assign more = 1 -%}{%- endif -%}
+{%- case m -%}
+{%- when 0 -%}{%- assign more_0 = more_0 | plus: more -%}{%- assign pairs_0 = pairs_0 | plus: 1 -%}
+{%- when 1 -%}{%- assign more_1 = more_1 | plus: more -%}{%- assign pairs_1 = pairs_1 | plus: 1 -%}
+{%- when 2 -%}{%- assign more_2 = more_2 | plus: more -%}{%- assign pairs_2 = pairs_2 | plus: 1 -%}
+{%- when 3 -%}{%- assign more_3 = more_3 | plus: more -%}{%- assign pairs_3 = pairs_3 | plus: 1 -%}
+{%- endcase -%}
+{%- assign pct = b | minus: a | times: 100.0 | divided_by: a -%}
+{%- assign size = pct | abs -%}
+{%- if more == 1 -%}<span class="fx-delta fx-more">+{{ size | round }}%</span>
+{%- elsif size >= 99.95 -%}<span class="fx-delta">&minus;99.9%</span>
+{%- elsif size >= 99.5 -%}<span class="fx-delta">&minus;{{ size | round: 1 }}%</span>
+{%- else -%}<span class="fx-delta">&minus;{{ size | round }}%</span>{%- endif -%}
+{%- else -%}<span class="fx-delta fx-na"><span aria-hidden="true">&mdash;</span><span class="fx-sr">not compared</span></span>
+{%- endif -%}
+</li>
+{%- endfor -%}
+</ul>
+{%- endif -%}
+</article>
+{%- endfor -%}
+</div>
+</section>
+{%- endfor -%}
+{%- endcapture -%}
+
+<link rel="stylesheet" href="{{ '/assets/css/effort.css' | relative_url }}">
+<div class="fx" id="effort-matrix" data-show="all">
+<ul class="fx-tally" aria-label="Pairs where the with run used more than the without run">
+{%- for metric in fx_metrics -%}
+{%- case forloop.index0 -%}
+{%- when 0 -%}{%- assign n = more_0 -%}{%- assign of = pairs_0 -%}{%- assign word = "higher" -%}
+{%- when 1 -%}{%- assign n = more_1 -%}{%- assign of = pairs_1 -%}{%- assign word = "higher" -%}
+{%- when 2 -%}{%- assign n = more_2 -%}{%- assign of = pairs_2 -%}{%- assign word = "higher" -%}
+{%- when 3 -%}{%- assign n = more_3 -%}{%- assign of = pairs_3 -%}{%- assign word = "slower" -%}
+{%- endcase -%}
+<li><span class="fx-metric">{{ metric }}</span><strong>{{ of | minus: n }} of {{ of }}</strong><span>pairs lower with <span class="fx-nowrap">trace-mcp</span></span><span class="{% if n > 0 %}fx-more{% endif %}">{% if n == 0 %}none{% else %}{{ n }}{% endif %} {{ word }}</span></li>
+{%- endfor -%}
+</ul>
+<p class="fx-tally-note">Only pairs where both runs succeeded are counted. {{ fx_failed }} of {{ fx_runs.size }} runs failed; they stay in the grid, without a percentage.</p>
+<div class="fx-bar">
+<nav aria-label="Jump to model">
+{%- for model in fx_models -%}
+{%- assign first_run = fx_runs | where: "model", model | first -%}
+<a href="#{{ model | replace: '.', '-' }}">{{ first_run.label | remove: "Claude " | remove: "Codex " }}</a>
+{%- endfor -%}
+</nav>
+<div class="fx-filter" role="group" aria-label="Effort level shown" hidden>
+<button type="button" data-show="all" aria-pressed="true">All</button>
+{%- for effort in fx_efforts -%}
+<button type="button" data-show="{{ effort }}" aria-pressed="false">{{ effort | capitalize }}</button>
+{%- endfor -%}
+</div>
+</div>
+{{ fx_grid }}
+</div>
+<script src="{{ '/assets/js/effort.js' | relative_url }}" defer></script>
