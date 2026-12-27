@@ -485,6 +485,10 @@ function autoSyntaxInfo(check: ResolvedCheck): AutoSyntaxInfo | null {
   return nameAutoSyntaxInfo(check.name);
 }
 
+function packFilePaths(pack: TaskPack): string[] {
+  return Array.isArray(pack.files) ? pack.files.map((file) => String(file?.path ?? '')) : [];
+}
+
 /**
  * Resolve the checks to run for this patch:
  *  1. the pack's own checks when it carries any: configured/custom checks
@@ -555,7 +559,11 @@ export function resolveChecks(
       // script syntax, heading/title/text, labelled controls, no external
       // assets/placeholders). Not a browser or behaviour test.
       if (String(pack.mode ?? '').toLowerCase() === 'create') {
-        for (const detected of detectWebQualityChecks(changedFiles, defaultTimeout)) {
+        for (const detected of detectWebQualityChecks(
+          changedFiles,
+          defaultTimeout,
+          packFilePaths(pack),
+        )) {
           if (seen.has(detected.name)) continue;
           seen.add(detected.name);
           out.push(detected);
@@ -594,7 +602,7 @@ export function resolveChecks(
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
       ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout, undefined, { probe: false }) : []),
       ...(String(pack.mode ?? '').toLowerCase() === 'create'
-        ? detectWebQualityChecks(changedFiles, defaultTimeout)
+        ? detectWebQualityChecks(changedFiles, defaultTimeout, packFilePaths(pack))
         : []),
     ];
     for (const detected of detectedRaw) {
