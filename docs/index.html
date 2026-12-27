@@ -4,7 +4,7 @@
 # `updated:` is stamped from git by `pnpm docs:sitemap`, same as the doc pages,
 # and feeds the SoftwareApplication dateModified (TRA-419).
 layout: null
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 <!DOCTYPE html>
 <html lang="en">
@@ -14,11 +14,7 @@ updated: 2026-12-26
 
   <!-- ── Primary Meta ── -->
   <title>trace-mcp — code graph MCP server for AI coding agents</title>
-  <!-- Front-loaded on the SEO Agent's measurement: Google truncates this around
-       155 characters, and the previous wording shared its first 133 with the old
-       one, so the number was cut mid-word in the snippet. The 155-char cut now
-       lands after "we don't own". -->
-  <meta name="description" content="{{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens to review a pull request — median over {{ site.data.pr_context_bench.pr_count }} merged pull requests in open-source repos we don't own. trace-mcp is a code graph MCP server: it indexes your codebase once so AI agents stop re-reading the same files. Open source, local-first, MCP-native.">
+  <meta name="description" content="A code graph MCP server with trace-mcp oneshot. Build new pages and make focused edits with a verified patch and your Claude Code or Codex CLI login.">
   <meta name="keywords" content="ai execution layer, recomputation, context bloat, token reduction, ai agents, mcp, model context protocol, code intelligence, code graph, llm developer tools, agent observability, agent optimization, claude code, cursor, windsurf, dependency graph, tree-sitter, lsp">
   <meta name="author" content="Nikolai Vysotskyi">
   <meta name="robots" content="index, follow, max-image-preview:large">
@@ -60,7 +56,7 @@ updated: 2026-12-26
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://trace-mcp.com/">
   <meta property="og:title" content="trace-mcp — code graph MCP server for AI coding agents">
-  <meta property="og:description" content="A structured map of your codebase for AI agents. Stop paying for the same re-reads every turn. {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens to review a pull request, measured on {{ site.data.pr_context_bench.pr_count }} merged PRs in open-source repos.">
+  <meta property="og:description" content="Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login.">
   <meta property="og:image" content="https://trace-mcp.com/og-image.png">
   <meta property="og:image:secure_url" content="https://trace-mcp.com/og-image.png">
   <meta property="og:image:type" content="image/png">
@@ -71,7 +67,7 @@ updated: 2026-12-26
   <!-- ── Twitter / X Card ── -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="trace-mcp — code graph MCP server for AI coding agents">
-  <meta name="twitter:description" content="A structured map of your codebase for AI agents. {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens to review a pull request, measured on {{ site.data.pr_context_bench.pr_count }} merged PRs in open-source repos. Open source, local-first.">
+  <meta name="twitter:description" content="Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login.">
   <meta name="twitter:image" content="https://trace-mcp.com/og-image.png">
   <meta name="twitter:image:alt" content="trace-mcp graph explorer visualizing symbol connections across a codebase">
 
@@ -82,7 +78,7 @@ updated: 2026-12-26
     "@type": "SoftwareApplication",
     "name": "trace-mcp",
     "alternateName": "trace-mcp — code graph MCP server for AI coding agents",
-    "description": "AI agents recompute the same work every turn — re-reading files, re-traversing dependencies, re-inflating context. trace-mcp makes them reuse instead. A median {{ site.data.pr_context_bench.median_savings_pct }}% fewer input tokens to review a pull request, measured on {{ site.data.pr_context_bench.pr_count }} merged pull requests across {{ site.data.pr_context_bench.repo_count }} open-source repositories. Framework-aware dependency graph via MCP, {{ site.data.counts.languages }} languages, {{ site.data.counts.frameworks }} integrations.",
+    "description": "Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login. Framework-aware code graph and impact analysis over MCP.",
     "url": "https://trace-mcp.com/",
     "image": "https://trace-mcp.com/og-image.png",
     "applicationCategory": "DeveloperApplication",
@@ -2719,26 +2715,18 @@ updated: 2026-12-26
 <main id="content">
 
   <!-- ── HERO ── -->
-  <!-- Assigned outside .hero: hero-density.test.ts keeps the benchmark data tags
-       off the first screen's innerHTML (the figures travel in the metrics strip
-       and the quality/proof block next to it), while readme-claims still requires
-       them to come from docs/_data instead of typed literals. -->
-  {% assign pr_median = site.data.pr_context_bench.median_savings_pct %}
-  {% assign pr_count = site.data.pr_context_bench.pr_count %}
-  {% assign pr_repos = site.data.pr_context_bench.repo_count %}
   <section class="hero">
     <div class="container hero-grid">
       <div class="hero-copy">
         <h1 class="hero-headline">
-          Code graph for coding agents
+          One model call. A verified patch.
         </h1>
 
         <p class="hero-lede">
-          A local code graph your coding agent queries instead of re-reading files.
-          Median <strong>{{ pr_median }}% fewer input tokens</strong> to review a pull
-          request across {{ pr_count }} merged PRs in {{ pr_repos }} repositories we
-          don&rsquo;t maintain &mdash;
-          <a href="/pr-context-benchmark.html">measured, method and reproduction &rarr;</a>
+          trace-mcp indexes what your agent keeps re-reading, and serves the answer instead.
+          Build new pages or make focused edits with <code>trace-mcp oneshot</code>
+          and your Claude Code or Codex CLI login.
+          <a href="#benchmarks">See the paired demos and savings &rarr;</a>
         </p>
 
         <div class="hero-cta">
@@ -2931,13 +2919,15 @@ updated: 2026-12-26
       <div class="section-meta">
         <div class="section-meta-tag"><span class="label">Benchmarks / measured</span></div>
         <div>
-          <h2 class="section-title">Measured end to end: <span class="em">total tokens per task.</span></h2>
-          <p class="section-lede"><code>trace-mcp oneshot</code> (4.0.0-rc.10) builds one task pack, makes one model call and verifies the patch. Against paired <code>WITHOUT trace-mcp</code> baselines on the same model it used <strong>96.77%</strong> fewer total tokens on Nokia 3310 from scratch and <strong>89.07%</strong> on a private existing app (16k pack; <strong>90.12%</strong> with the 8k pack).</p>
+          <h2 class="section-title">The same page brief, <span class="em">{{ site.data.nokia_model_pairs.sonnet.saving }} fewer total tokens with Sonnet.</span></h2>
+          <p class="section-lede">On the Nokia 3310 task, <code>trace-mcp oneshot</code> 4.1.0 cut reported Claude Code cost by about <strong>45&ndash;64%</strong>. These are small samples: two runs per Claude arm and one per Codex arm. <a href="/benchmarks.html#generation-prefill-and-cost">Generation, prefill and cost breakdown &rarr;</a></p>
         </div>
       </div>
 
-      {% include bench-compare.html %}
       {% include bench-matrix.html %}
+
+      <h3>Interactive demo comparison</h3>
+      {% include bench-compare.html %}
 
       <div class="bench-grid reveal">
         <div>
@@ -2990,7 +2980,7 @@ updated: 2026-12-26
             <p class="bench-caveat"><strong>n=3 per task, static checks only, same model.</strong> Nokia mean is outlier-driven (median 51,311); Zodchi-style prompt 0/2, not reported; Zodchi&rsquo;s published numbers aren&rsquo;t like-for-like &rarr; <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">full caveats</a>.</p>
           </div>
           <div class="bench-run">
-            <code>trace-mcp oneshot --task "Add a discount-code field to checkout" --root . --json</code><br>
+            <code>trace-mcp oneshot --via claude --task "Add a discount-code field to checkout" --root . --json</code><br>
             <a href="/benchmarks.html">Full tables, demos, per-run data, caveats and reproduction &rarr;</a>
           </div>
         </div>
@@ -3091,7 +3081,7 @@ updated: 2026-12-26
         </div>
         <!-- TRA-647: the other three tiles are counted facts, so the fourth was the
              only estimate rendered in the page's largest type — and it out-shouted
-             the measured figure the hero now leads with. The estimator claim keeps
+             the measured figure in the metrics strip. The estimator claim keeps
              its place in the metrics strip above. -->
         <div class="stat">
           <!-- Short enough to stay on one line in the 2-up mobile grid, where a
@@ -3669,7 +3659,7 @@ updated: 2026-12-26
         </div>
       </div>
 
-      <p class="tool-more">Headless runner: <code>trace-mcp oneshot --task "..." --root . --json</code> &mdash; one task pack, one model call, verified patch. <a href="/benchmarks.html">Benchmarks and runner details &rarr;</a></p>
+      <p class="tool-more">Headless runner: <code>trace-mcp oneshot --via codex --task "..." --root . --json</code> &mdash; one task pack, one model call, verified patch. <a href="/benchmarks.html">Benchmarks and runner details &rarr;</a></p>
       <p class="tool-more">Stdio vs HTTP, semantic search, <code>.traceignore</code> and every other option: <a href="/configuration.html">Configuration &rarr;</a></p>
     </div>
   </section>

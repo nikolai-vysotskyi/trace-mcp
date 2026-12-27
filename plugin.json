@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "trace-mcp",
   "version": "4.1.0",
-  "description": "Framework-aware code intelligence MCP server — 91 framework integrations, 81 languages, 86.9% fewer input tokens to review a pull request, comprehension at parity",
+  "description": "Framework-aware code intelligence MCP server with 91 framework integrations and 81 languages. Run trace-mcp oneshot for a locally verified patch, with Claude Code or Codex CLI login support.",
   "author": {
     "name": "Nikolai Vysotskyi",
     "url": "https://github.com/nikolai-vysotskyi"

@@ -19,7 +19,7 @@
     const measurements = [
       [demo.tokens, 'total tokens'],
       [demo.time, 'wall time'],
-      [demo.cost, 'cost'],
+      [demo.cost, model.apiPricePerMillion ? 'estimated API cost' : 'reported cost'],
     ];
     measurements.forEach(([value, label], index) => {
       const stat = stats[index];

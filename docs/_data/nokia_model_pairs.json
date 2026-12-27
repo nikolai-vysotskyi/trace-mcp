@@ -1,7 +1,7 @@
 {
   "haiku": {
     "name": "Claude Haiku 5.5",
-    "effort": "Claude Code · default effort",
+    "effort": "Claude Code · default effort (medium)",
     "runs": 2,
     "saving": "93%",
     "arms": {
@@ -9,23 +9,27 @@
         "href": "/demos/nokia/haiku-without-trace-mcp/",
         "image": "/images/bench-haiku-without.webp",
         "tokens": "978k",
-        "cost": "$0.062",
+        "cost": "$0.0620",
         "time": "360s",
-        "observation": "The dark handset shows a clock and date on its LCD."
+        "observation": "The dark handset shows a clock and date on its LCD.",
+        "generationTokens": 61371,
+        "prefillTokens": 916244
       },
       "with": {
         "href": "/demos/nokia/haiku-with-trace-mcp/",
         "image": "/images/bench-haiku-with.webp",
         "tokens": "69k",
-        "cost": "$0.034",
+        "cost": "$0.0339",
         "time": "273s",
-        "observation": "The dark handset shows a three-item menu with Snake selected, above a keyboard hint line."
+        "observation": "The dark handset shows a three-item menu with Snake selected, above a keyboard hint line.",
+        "generationTokens": 67029,
+        "prefillTokens": 1820
       }
     }
   },
   "sonnet": {
     "name": "Claude Sonnet 5.6",
-    "effort": "Claude Code · default effort",
+    "effort": "Claude Code · default effort (medium)",
     "runs": 2,
     "saving": "95%",
     "arms": {
@@ -33,23 +37,27 @@
         "href": "/demos/nokia/sonnet-without-trace-mcp/",
         "image": "/images/bench-sonnet-without.webp",
         "tokens": "422k",
-        "cost": "$0.43",
+        "cost": "$0.4288",
         "time": "436s",
-        "observation": "The blue handset shows a clock and a menu soft key."
+        "observation": "The blue handset shows a clock and a menu soft key.",
+        "generationTokens": 21941,
+        "prefillTokens": 400204
       },
       "with": {
         "href": "/demos/nokia/sonnet-with-trace-mcp/",
         "image": "/images/bench-sonnet-with.webp",
         "tokens": "21k",
-        "cost": "$0.20",
+        "cost": "$0.2009",
         "time": "112s",
-        "observation": "The blue handset shows the Nokia name and a clock on a green display."
+        "observation": "The blue handset shows the Nokia name and a clock on a green display.",
+        "generationTokens": 19640,
+        "prefillTokens": 1798
       }
     }
   },
   "opus": {
     "name": "Claude Opus 5.6",
-    "effort": "Claude Code · default effort",
+    "effort": "Claude Code · default effort (medium)",
     "runs": 2,
     "saving": "93%",
     "arms": {
@@ -57,17 +65,21 @@
         "href": "/demos/nokia/opus-without-trace-mcp/",
         "image": "/images/bench-opus-without.webp",
         "tokens": "525k",
-        "cost": "$1.89",
+        "cost": "$1.8901",
         "time": "766s",
-        "observation": "The copper handset shows an amber clock display beside a keyboard guide."
+        "observation": "The copper handset shows an amber clock display beside a keyboard guide.",
+        "generationTokens": 46758,
+        "prefillTokens": 478532
       },
       "with": {
         "href": "/demos/nokia/opus-with-trace-mcp/",
         "image": "/images/bench-opus-with.webp",
         "tokens": "36k",
-        "cost": "$0.69",
+        "cost": "$0.6887",
         "time": "272s",
-        "observation": "The blue handset shows a green clock and date display beside a short controls guide."
+        "observation": "The blue handset shows a green clock and date display beside a short controls guide.",
+        "generationTokens": 33986,
+        "prefillTokens": 1794
       }
     }
   },
@@ -81,18 +93,29 @@
         "href": "/demos/nokia/luna-without-trace-mcp/",
         "image": "/images/bench-luna-without.webp",
         "tokens": "79k",
-        "cost": null,
+        "cost": "$0.0038",
         "time": "88s",
-        "observation": "The landing page pairs a light handset on its startup screen with a Russian introduction."
+        "observation": "The landing page pairs a light handset on its startup screen with a Russian introduction.",
+        "generationTokens": 4449,
+        "prefillTokens": 74960,
+        "cachedInputTokens": 66131
       },
       "with": {
         "href": "/demos/nokia/luna-with-trace-mcp/",
         "image": "/images/bench-luna-with.webp",
         "tokens": "16k",
-        "cost": null,
+        "cost": "$0.0018",
         "time": "52s",
-        "observation": "A pale, square handset shows a welcome screen above labelled feature buttons, without a number keypad."
+        "observation": "A pale, square handset shows a welcome screen above labelled feature buttons, without a number keypad.",
+        "generationTokens": 2556,
+        "prefillTokens": 13559,
+        "cachedInputTokens": 8960
       }
+    },
+    "apiPricePerMillion": {
+      "uncachedInput": 0.1,
+      "cachedInput": 0.01,
+      "output": 0.5
     }
   },
   "sol": {
@@ -105,18 +128,29 @@
         "href": "/demos/nokia/sol-without-trace-mcp/",
         "image": "/images/bench-sol-without.webp",
         "tokens": "257k",
-        "cost": null,
+        "cost": "$0.1841",
         "time": "263s",
-        "observation": "The handset shows a Snake board beside a page with separate feature panels."
+        "observation": "The handset shows a Snake board beside a page with separate feature panels.",
+        "generationTokens": 12153,
+        "prefillTokens": 244905,
+        "cachedInputTokens": 224865
       },
       "with": {
         "href": "/demos/nokia/sol-with-trace-mcp/",
         "image": "/images/bench-sol-with.webp",
         "tokens": "25k",
-        "cost": null,
+        "cost": "$0.1046",
         "time": "196s",
-        "observation": "The blue handset shows a clock on a green display below a one-line keyboard hint."
+        "observation": "The blue handset shows a clock on a green display below a one-line keyboard hint.",
+        "generationTokens": 9450,
+        "prefillTokens": 15261,
+        "cachedInputTokens": 10752
       }
+    },
+    "apiPricePerMillion": {
+      "uncachedInput": 2,
+      "cachedInput": 0.1,
+      "output": 10
     }
   },
   "astra": {
@@ -129,18 +163,29 @@
         "href": "/demos/nokia/astra-without-trace-mcp/",
         "image": "/images/bench-astra-without.webp",
         "tokens": "395k",
-        "cost": null,
+        "cost": "$0.7239",
         "time": "314s",
-        "observation": "The blue handset shows Snake alongside separate feature buttons and color swatches."
+        "observation": "The blue handset shows Snake alongside separate feature buttons and color swatches.",
+        "generationTokens": 10484,
+        "prefillTokens": 384384,
+        "cachedInputTokens": 364550
       },
       "with": {
         "href": "/demos/nokia/astra-with-trace-mcp/",
         "image": "/images/bench-astra-with.webp",
         "tokens": "22k",
-        "cost": null,
+        "cost": "$0.3974",
         "time": "186s",
-        "observation": "The blue handset shows a menu with Snake selected on a green display."
+        "observation": "The blue handset shows a menu with Snake selected on a green display.",
+        "generationTokens": 8949,
+        "prefillTokens": 13318,
+        "cachedInputTokens": 8832
       }
+    },
+    "apiPricePerMillion": {
+      "uncachedInput": 8,
+      "cachedInput": 0.4,
+      "output": 40
     }
   }
 }

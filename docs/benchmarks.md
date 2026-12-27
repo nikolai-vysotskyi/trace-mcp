@@ -1,16 +1,43 @@
 ---
-title: "Token Benchmarks — One-Shot Runner and MCP Savings, Measured"
-description: "Measured token cost of trace-mcp oneshot on a Nokia 3310 task and a private existing app, with demos, charts, baselines and caveats."
+title: "Token and Cost Benchmarks — trace-mcp oneshot"
+description: "Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos."
 category: benchmarks
-updated: 2026-12-26
+updated: 2026-12-27
 schema: benchmarks
 ---
 
-# Token Benchmarks — One-Shot Runner and MCP Savings
+# Token and Cost Benchmarks
 
-`trace-mcp oneshot` (4.0.0-rc.10) builds one task pack, makes **one** model call and verifies the patch. On the same model, against paired `WITHOUT trace-mcp` baselines, it cut total tokens by **96.77%** on Nokia 3310 from scratch and **89.07%** on a private existing app (**90.12%** with the 8k pack). Every number on this page comes from [`benchmarks/oneshot/results-rc10.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/oneshot/results-rc10.json).
+`trace-mcp oneshot` 4.1.0 uses one task pack and one model call on a successful first attempt. It verifies the patch in an isolated copy before applying it. You can run it with an existing Claude Code or Codex CLI login. The new-page prompt guides layout, typography, color and responsive details. Play the paired demos to see the difference on the same Nokia 3310 brief.
 
-The **pack** is the repo context sent to the model in one call — 16k tokens by default, or 8k with the smaller pack.
+Across the six published model pairs, the one-shot arm used **80–95% fewer total tokens**. Claude Code reported **about 45–64% lower cost**. The sample is small: two runs per Claude arm and one per Codex arm. Claude used its default effort (medium), and Codex used medium. The 4.1.0 results used a local CLI bridge. The baseline was the stock Claude Code or Codex agent.
+
+## Generation, prefill and cost
+
+Each cell shows **without trace-mcp → with `oneshot` 4.1.0** on the Nokia 3310 task. Figures are means per run. Generation includes reasoning. Prefill counts all input, including cached input.
+
+| Model | Generation tokens | Prefill tokens | Cost |
+| --- | ---: | ---: | ---: |
+| Claude Haiku 5.5 | 61,371 → 67,029 | 916,244 → 1,820 | $0.0620 → $0.0339 |
+| Claude Sonnet 5.6 | 21,941 → 19,640 | 400,204 → 1,798 | $0.4288 → $0.2009 |
+| Claude Opus 5.6 | 46,758 → 33,986 | 478,532 → 1,794 | $1.8901 → $0.6887 |
+| Codex GPT-6 Luna | 4,449 → 2,556 | 74,960 → 13,559 | $0.0038 → $0.0018 |
+| Codex GPT-6.2 Sol | 12,153 → 9,450 | 244,905 → 15,261 | $0.1841 → $0.1046 |
+| Codex GPT-6.3 Astra | 10,484 → 8,949 | 384,384 → 13,318 | $0.7239 → $0.3974 |
+
+Most of the reduction came from prefill. Haiku generated **9% more** tokens, even as its total fell by **93%**. Cost fell less than total tokens because cached input is priced below fresh input and generation.
+
+Claude costs are as reported by Claude Code. Codex costs are API-equivalent estimates, calculated per run using [OpenAI’s Standard short-context rates](https://developers.openai.com/api/docs/pricing), checked 27 December 2026. The calculation prices uncached input, cached input and generation separately. The [paired dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) records the counts and rates used.
+
+## Paired demos on 4.1.0
+
+The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Haiku has keyboard-focus and SMS navigation defects. Luna is missing the number keypad and has ringtone visualizer defects. The demo notes below describe what happened in the browser.
+
+{% include bench-matrix.html %}
+
+## Earlier DeepSeek measurements
+
+The release-candidate study measured the same Nokia brief and a private existing app on `opencode-go/deepseek-v4.1-flash#low`. The pack is the project context sent to the model. The private-app study used 16k- and 8k-token pack budgets.
 
 <div class="stat-grid" markdown="1">
 
@@ -43,8 +70,6 @@ The **pack** is the repo context sent to the model in one call — 16k tokens by
 ## Head to head — see it yourself
 
 {% include bench-compare.html %}
-
-{% include bench-matrix.html %}
 
 ### Run detail — Nokia 3310
 
