@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOKIA 3310 — симулятор</title>
+<style>
+  :root{
+    --lcd:#b6c78e; --lcd2:#a3b578; --ink:#1d2a12;
+    --body1:#43566b; --body2:#232d3a; --bezel:#141a22;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    margin:0; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(1200px 800px at 50% 20%, #232a33 0%, #12161c 60%, #0b0e12 100%);
+    font-family:"Segoe UI",system-ui,Arial,sans-serif; color:#8fa0b3;
+    overflow:hidden;
+  }
+  #stage{transform-origin:center center;}
+  .phone{
+    width:320px; padding:26px 26px 30px;
+    background:linear-gradient(160deg,var(--body1) 0%,#31404f 45%,var(--body2) 100%);
+    border-radius:46px 46px 60px 60px / 60px 60px 90px 90px;
+    box-shadow:0 30px 60px rgba(0,0,0,.6), inset 0 2px 3px rgba(255,255,255,.25), inset 0 -6px 12px rgba(0,0,0,.45);
+    position:relative; user-select:none;
+  }
+  .phone::before{ /* блик корпуса */
+    content:""; position:absolute; inset:6px 8px auto 8px; height:120px;
+    background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0));
+    border-radius:40px 40px 80px 80px/50px 50px 60px 60px; pointer-events:none;
+  }
+  .brand{
+    text-align:center; font-weight:700; letter-spacing:6px; font-size:20px;
+    color:#dfe7ee; text-shadow:0 1px 0 rgba(0,0,0,.6), 0 0 12px rgba(160,200,255,.25);
+    margin:2px 0 10px; font-family:Verdana,Arial,sans-serif;
+  }
+  .screen-bezel{
+    background:var(--bezel); border-radius:14px; padding:12px 14px 14px;
+    box-shadow:inset 0 3px 8px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.12);
+  }
+  .screen{
+    position:relative; background:linear-gradient(180deg,var(--lcd),var(--lcd2));
+    border-radius:4px; overflow:hidden;
+    box-shadow:inset 0 0 18px rgba(40,60,20,.55);
+  }
+  canvas{display:block; width:264px; height:151px; image-rendering:pixelated;}
+  .screen::after{ /* сетка пикселей + стекло */
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:
+      repeating-linear-gradient(0deg, rgba(20,30,10,.10) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(20,30,10,.07) 0 1px, transparent 1px 3px),
+      linear-gradient(115deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.05) 22%, transparent 40%);
+    mix-blend-mode:multiply;
+  }
+  .glare{position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(115deg, rgba(255,255,255,.10), transparent 45%);}
+  /* --- клавиши --- */
+  .keyrow{display:flex; justify-content:space-between; align-items:stretch; margin-top:16px; gap:10px;}
+  .key{
+    border:none; cursor:pointer; color:#e8eef4; font-family:inherit;
+    background:linear-gradient(180deg,#5a6b7d,#37434f);
+    box-shadow:0 3px 0 #1b222b, 0 5px 8px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.3);
+    transition:transform .04s, box-shadow .04s, filter .04s;
+  }
+  .key:active,.key.pressed{transform:translateY(3px); box-shadow:0 0 0 #1b222b, 0 2px 4px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.2); filter:brightness(1.15);}
+  .soft{width:86px; height:34px; border-radius:16px 16px 20px 20px/12px 12px 22px 22px; font-size:11px; letter-spacing:.5px;}
+  .call{background:linear-gradient(180deg,#5f7d54,#3c5237); }
+  .endk{background:linear-gradient(180deg,#7d5454,#523737); }
+  .navi{
+    width:74px; height:74px; border-radius:50%; position:relative; margin:-6px 4px 0;
+    background:radial-gradient(circle at 35% 30%, #6b7d90, #3a4653 70%);
+    box-shadow:0 4px 0 #1b222b, 0 7px 12px rgba(0,0,0,.5), inset 0 2px 3px rgba(255,255,255,.35);
+  }
+  .navi .ok{
+    position:absolute; left:50%; top:50%; width:30px; height:30px; margin:-15px 0 0 -15px;
+    border-radius:50%; border:none; cursor:pointer;
+    background:linear-gradient(180deg,#8496a8,#4a5866);
+    box-shadow:0 2px 0 #202830, inset 0 1px 0 rgba(255,255,255,.4);
+    color:#dfe7ee; font-size:9px; font-weight:700;
+  }
+  .navi .nub{position:absolute; width:0; height:0; border:7px solid transparent; pointer-events:none;}
+  .navi .u{left:50%; top:4px; margin-left:-7px; border-bottom-color:rgba(230,240,250,.75);}
+  .navi .d{left:50%; bottom:4px; margin-left:-7px; border-top-color:rgba(230,240,250,.75);}
+  .navi .l{top:50%; left:4px; margin-top:-7px; border-right-color:rgba(230,240,250,.75);}
+  .navi .r{top:50%; right:4px; margin-top:-7px; border-left-color:rgba(230,240,250,.75);}
+  .navi button[dir]{position:absolute; inset:0; border:none; background:transparent; cursor:pointer; border-radius:50%;}
+  .navi button[dir="up"]{clip-path:polygon(0 0,100% 0,50% 50%);}
+  .navi button[dir="down"]{clip-path:polygon(50% 50%,100% 100%,0 100%);}
+  .navi button[dir="left"]{clip-path:polygon(0 0,50% 50%,0 100%);}
+  .navi button[dir="right"]{clip-path:polygon(100% 0,100% 100%,50% 50%);}
+  .keypad{display:grid; grid-template-columns:repeat(3,1fr); gap:12px 18px; margin-top:20px; padding:0 8px;}
+  .pkey{
+    height:40px; border-radius:14px/18px; font-size:16px; font-weight:600; line-height:1;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+  }
+  .pkey small{font-size:8px; letter-spacing:1px; opacity:.75; font-weight:400;}
+  .hint{margin-top:18px; text-align:center; font-size:11px; line-height:1.6; color:#6d7f92;}
+  .hint b{color:#9fb2c5; font-weight:600;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="phone" id="phone">
+    <div class="brand">NOKIA</div>
+    <div class="screen-bezel">
+      <div class="screen">
+        <canvas id="lcd" width="84" height="48"></canvas>
+        <div class="glare"></div>
+      </div>
+    </div>
+
+    <div class="keyrow">
+      <button class="key soft" data-key="softL" id="softL">Меню</button>
+      <div class="navi">
+        <button dir="up"    data-key="up"    aria-label="вверх"></button>
+        <button dir="down"  data-key="down"  aria-label="вниз"></button>
+        <button dir="left"  data-key="left"  aria-label="влево"></button>
+        <button dir="right" data-key="right" aria-label="вправо"></button>
+        <button class="ok"  data-key="ok"    aria-label="ок">OK</button>
+        <span class="nub u"></span><span class="nub d"></span><span class="nub l"></span><span class="nub r"></span>
+      </div>
+      <button class="key soft" data-key="softR" id="softR">Выход</button>
+    </div>
+
+    <div class="keyrow" style="margin-top:12px;">
+      <button class="key soft call" data-key="call" style="width:86px;">Звонок</button>
+      <button class="key soft endk" data-key="end"  style="width:86px;">Сброс</button>
+    </div>
+
+    <div class="keypad" id="keypad"></div>
+
+    <div class="hint">
+      <b>Клавиатура:</b> стрелки — навигация, Enter — ОК, Backspace — стереть,<br>
+      Esc — выход, цифры и * # — как на телефоне, пробел — 0.
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================
+   NOKIA 3310 — симулятор: пиксельный экран 84x48, змейка,
+   мультитап-SMS, визуализатор рингтонов.
+   ============================================================ */
+
+/* ---------- пиксельный шрифт 5x7 ----------
+   Каждый глиф — 7 строк по 5 бит (бит 4 = левый пиксель). */
+/*FONT-START*/
+const FONT = {
+' ':[0,0,0,0,0,0,0],
+'!':[4,4,4,4,4,0,4],
+'"':[10,10,0,0,0,0,0],
+'#':[10,31,10,10,31,10,0],
+'$':[4,15,20,14,5,30,4],
+'%':[24,25,2,4,8,19,3],
+'&':[12,18,20,8,21,18,13],
+"'":[4,4,0,0,0,0,0],
+'(':[2,4,8,8,8,4,2],
+')':[8,4,2,2,2,4,8],
+'*':[0,21,14,31,14,21,0],
+'+':[0,4,4,31,4,4,0],
+',':[0,0,0,0,0,4,8],
+'-':[0,0,0,31,0,0,0],
+'.':[0,0,0,0,0,0,4],
+'/':[1,1,2,4,8,16,16],
+':':[0,0,4,0,0,4,0],
+';':[0,0,4,0,0,4,8],
+'<':[2,4,8,16,8,4,2],
+'=':[0,0,31,0,31,0,0],
+'>':[8,4,2,1,2,4,8],
+'?':[14,17,1,2,4,0,4],
+'@':[14,25,29,21,29,16,14],
+'А':[14,17,17,31,17,17,17],
+'Б':[30,16,16,30,17,17,30],
+'В':[30,17,17,30,17,17,30],
+'Г':[31,16,16,16,16,16,16],
+'Д':[14,17,17,17,31,17,17],
+'Е':[31,16,16,30,16,16,31],
+'Ё':[10,17,16,30,16,17,10],
+'Ж':[21,21,21,31,21,21,21],
+'З':[14,17,1,6,1,17,14],
+'И':[17,17,19,21,25,17,17],
+'Й':[10,17,19,21,25,17,17],
+'К':[17,18,20,24,20,18,17],
+'Л':[15,10,10,17,17,17,17],
+'М':[17,27,21,21,17,17,17],
+'Н':[17,17,17,31,17,17,17],
+'О':[14,17,17,17,17,17,14],
+'П':[31,17,17,17,17,17,17],
+'Р':[30,17,17,30,16,16,16],
+'С':[14,17,16,16,16,17,14],
+'Т':[31,4,4,4,4,4,4],
+'У':[17,17,17,10,4,4,4],
+'Ф':[4,14,17,17,17,14,4],
+'Х':[17,17,10,4,10,17,17],
+'Ц':[17,17,17,17,17,31,1],
+'Ч':[17,17,17,15,1,1,1],
+'Ш':[21,21,21,21,21,21,31],
+'Щ':[21,21,21,21,21,31,1],
+'Ъ':[30,16,16,30,17,17,30],
+'Ы':[17,17,17,23,21,21,23],
+'Ь':[16,16,16,30,17,17,30],
+'Э':[14,17,1,7,1,17,14],
+'Ю':[16,22,21,21,22,16,16],
+'Я':[15,17,17,15,5,9,17],
+'а':[0,0,14,1,15,17,15],
+'б':[0,0,14,16,30,17,14],
+'в':[0,0,30,17,30,17,30],
+'г':[0,0,30,16,16,16,16],
+'д':[0,0,14,17,17,14,17],
+'е':[0,0,14,17,31,16,14],
+'ё':[0,10,14,17,31,16,14],
+'ж':[0,0,21,21,31,21,21],
+'з':[0,0,14,1,3,1,14],
+'и':[0,0,17,19,21,25,17],
+'й':[0,10,17,19,21,25,17],
+'к':[0,0,17,18,24,18,17],
+'л':[0,0,15,10,17,17,17],
+'м':[0,0,21,21,21,21,21],
+'н':[0,0,17,17,31,17,17],
+'о':[0,0,14,17,17,17,14],
+'п':[0,0,31,17,17,17,17],
+'р':[0,0,30,17,17,30,16],
+'с':[0,0,14,17,16,17,14],
+'т':[0,0,31,4,4,4,4],
+'у':[0,0,17,10,4,4,8],
+'ф':[8,8,30,21,21,30,8],
+'х':[0,0,17,10,4,10,17],
+'ц':[0,0,17,17,17,31,1],
+'ч':[0,0,17,17,15,1,1],
+'ш':[0,0,21,21,21,21,31],
+'щ':[0,0,21,21,21,31,1],
+'ъ':[0,0,30,16,30,17,30],
+'ы':[0,0,17,23,21,21,23],
+'ь':[0,0,16,16,30,17,30],
+'э':[0,0,14,1,7,1,14],
+'ю':[0,0,17,17,31,21,21],
+'я':[0,0,15,17,15,5,9],
+'A':[14,17,17,31,17,17,17],
+'B':[30,17,17,30,17,17,30],
+'C':[14,17,16,16,16,17,14],
+'D':[30,17,17,17,17,17,30],
+'E':[31,16,16,30,16,16,31],
+'F':[31,16,16,30,16,16,16],
+'G':[14,17,16,23,17,17,15],
+'H':[17,17,17,31,17,17,17],
+'I':[31,4,4,4,4,4,31],
+'J':[7,2,2,2,2,18,12],
+'K':[17,18,20,24,20,18,17],
+'L':[16,16,16,16,16,16,31],
+'M':[17,27,21,21,17,17,17],
+'N':[17,25,21,19,17,17,17],
+'O':[14,17,17,17,17,17,14],
+'P':[30,17,17,30,16,16,16],
+'Q':[14,17,17,17,21,18,13],
+'R':[30,17,17,30,20,18,17],
+'S':[15,16,16,14,1,1,30],
+'T':[31,4,4,4,4,4,4],
+'U':[17,17,17,17,17,17,14],
+'V':[17,17,17,17,10,10,4],
+'W':[17,17,17,21,21,21,10],
+'X':[17,17,10,4,10,17,17],
+'Y':[17,17,10,4,4,4,4],
+'Z':[31,1,2,4,8,16,31],
+'a':[0,0,14,1,15,17,15],
+'b':[16,16,30,17,17,17,30],
+'c':[0,0,15,16,16,16,15],
+'d':[1,1,15,17,17,17,15],
+'e':[0,0,14,17,31,16,14],
+'f':[6,9,8,28,8,8,8],
+'g':[0,0,15,17,17,15,1],
+'h':[16,16,30,17,17,17,17],
+'i':[4,0,12,4,4,4,14],
+'j':[2,0,6,2,2,18,12],
+'k':[16,16,18,20,24,20,18],
+'l':[12,4,4,4,4,4,14],
+'m':[0,0,26,21,21,21,21],
+'n':[0,0,30,17,17,17,17],
+'o':[0,0,14,17,17,17,14],
+'p':[0,0,30,17,17,30,16],
+'q':[0,0,15,17,17,15,1],
+'r':[0,0,25,24,16,16,16],
+'s':[0,0,15,16,14,1,30],
+'t':[8,8,28,8,8,9,6],
+'u':[0,0,17,17,17,19,13],
+'v':[0,0,17,17,17,10,4],
+'w':[0,0,17,17,21,21,10],
+'x':[0,0,17,10,4,10,17],
+'y':[0,0,17,17,17,15,1],
+'z':[0,0,31,2,4,8,31],
+'0':[14,17,19,21,25,17,14],
+'1':[4,12,4,4,4,4,14],
+'2':[14,17,1,2,4,8,31],
+'3':[31,2,4,2,1,17,14],
+'4':[2,6,10,18,31,2,2],
+'5':[31,16,30,1,1,17,14],
+'6':[6,8,16,30,17,17,14],
+'7':[31,1,2,4,8,8,8],
+'8':[14,17,17,14,17,17,14],
+'9':[14,17,17,15,1,2,12],
+'─':[31,31,31,31,31,31,31],
+'♥':[0,10,31,31,31,14,4],
+'♪':[6,5,6,8,8,8,8],
+'↑':[4,14,31,4,4,4,4],
+'←':[0,4,8,31,8,4,0],
+'→':[0,4,2,31,2,4,0],
+};
+/*FONT-END*/
+
+/* ---------- экран ---------- */
+const W=84, H=48;
+const cv=document.getElementById('lcd'), ctx=cv.getContext('2d');
+const INK='#1d2a12', PAPER='#b6c78e';
+let CUR=INK;
+function px(x,y){ ctx.fillStyle=CUR; ctx.fillRect(x,y,1,1); }
+function clr(x,y){ ctx.fillStyle=PAPER; ctx.fillRect(x,y,1,1); }
+function rect(x,y,w,h){ if(w>0&&h>0){ ctx.fillStyle=CUR; ctx.fillRect(x,y,w,h); } }
+function rectOutline(x,y,w,h){ rect(x,y,w,1);rect(x,y+h-1,w,1);rect(x,y,1,h);rect(x+w-1,y,1,h); }
+function clear(){ ctx.fillStyle=PAPER; ctx.fillRect(0,0,W,H); }
+function text(str,x,y){
+  for(let i=0;i<str.length;i++){
+    const g=FONT[str[i]]||FONT[str[i].toUpperCase()]||FONT['?'];
+    for(let r=0;r<7;r++){ const row=g[r];
+      for(let c=0;c<5;c++){ if((row>>(4-c))&1) px(x+i*6+c, y+r); }
+    }
+  }
+}
+function textW(s){ return s.length*6-1; }
+function textC(str,y){ text(str, Math.floor((W-textW(str))/2), y); }
+function textR(str,y){ text(str, W-1-textW(str), y); }
+function bar(x,y,w,h,frac){
+  rectOutline(x,y,w,h);
+  const fw=Math.max(0,Math.min(w-2,Math.round((w-2)*frac)));
+  if(fw>0) rect(x+1,y+1,fw,h-2);
+}
+function wrapText(str,n){
+  const lines=[]; let cur='';
+  for(const ch of str){ cur+=ch; if(cur.length>=n){ lines.push(cur.slice(0,n-1)); cur=cur.slice(n-1); } }
+  if(cur)lines.push(cur);
+  return lines;
+}
+
+/* статус-бар: сигнал + батарея */
+function statusBar(){
+  for(let i=0;i<4;i++){ const h=2+i*2; rect(1+i*3, 7-h, 2, h); }
+  rectOutline(70,1,12,7); rect(82,3,2,3); rect(71,2,10,5);
+}
+
+/* ---------- звук ---------- */
+let AC=null;
+function audio(){ if(!AC){ AC=new (window.AudioContext||window.webkitAudioContext)(); } if(AC.state==='suspended')AC.resume(); return AC; }
+function click(){ try{ const ac=audio(); const o=ac.createOscillator(), g=ac.createGain();
+  o.type='square'; o.frequency.value=1800; o.connect(g); g.connect(ac.destination); const t=ac.currentTime;
+  g.gain.setValueAtTime(.03,t); g.gain.exponentialRampToValueAtTime(.0001,t+.03);
+  o.start(t); o.stop(t+.035);}catch(e){} }
+function keyBeep(){ try{ const ac=audio(); const o=ac.createOscillator(), g=ac.createGain();
+  o.type='square'; o.frequency.value=1200; o.connect(g); g.connect(ac.destination);
+  const t=ac.currentTime; g.gain.setValueAtTime(.02,t); g.gain.exponentialRampToValueAtTime(.0001,t+.05);
+  o.start(t); o.stop(t+.05);}catch(e){} }
+
+/* ---------- мелодии ----------
+   Nokia Tune — фрагмент Gran Vals Тарреги (такты 13–16), ля-мажор.
+   Ноты: [имя с октавой, длительность в восьмых]. */
+const NOTE_FREQ=(function(){ const names={c:0,'c#':1,d:2,'d#':3,e:4,f:5,'f#':6,g:7,'g#':8,a:9,'a#':10,b:11};
+  return (n)=>{ const m=/^([a-g]#?)(\d)$/.exec(n); if(!m)return 0;
+    const midi=(parseInt(m[2])+1)*12+names[m[1]]; return 440*Math.pow(2,(midi-69)/12); };})();
+const TUNES=[
+ {name:'Nokia Tune', b:210, seq:[
+   ['e6',1],['d6',1],['f#5',2],['g#5',2],['c#6',1],['b5',1],['d5',2],['e5',2],
+   ['b5',1],['a5',1],['c#5',2],['e5',2],['a5',4]]},
+ {name:'Ringtone II', b:230, seq:[
+   ['e5',1],['g5',1],['c6',2],['b5',1],['g5',1],['e5',2],['d5',1],['e5',1],
+   ['g5',2],['e5',1],['d5',1],['c5',4]]},
+ {name:'Ringtone III', b:250, seq:[
+   ['c5',1],['d5',1],['e5',1],['g5',1],['e5',1],['c5',1],['d5',2],
+   ['e5',1],['g5',1],['a5',1],['g5',1],['e5',1],['c5',2],['g5',2],['c5',4]]},
+];
+function tuneFreq(t,i){ return NOTE_FREQ(t.seq[i][0]); }
+function tuneDur(t,i){ return t.seq[i][1]*30/t.b; }
+function tuneTotal(t){ let s=0; for(let i=0;i<t.seq.length;i++)s+=tuneDur(t,i); return s; }
+
+/* ---------- плеер/визуализатор ---------- */
+const player={
+  playing:false, tune:null, idx:0, nextTime:0, gain:null, analyser:null, startT:0, noteName:'',
+  start(t){ this.stop(); const ac=audio();
+    this.tune=t; this.idx=0; this.playing=true; this.noteName='';
+    this.analyser=ac.createAnalyser(); this.analyser.fftSize=128;
+    this.gain=ac.createGain(); this.gain.gain.value=.16;
+    this.gain.connect(this.analyser); this.analyser.connect(ac.destination);
+    this.nextTime=ac.currentTime+.06; this.startT=this.nextTime;
+    this.schedule();
+  },
+  schedule(){ if(!this.playing)return; const ac=audio(); const t=this.tune;
+    while(this.nextTime < ac.currentTime+.25 && this.idx<t.seq.length){
+      const i=this.idx, f=tuneFreq(t,i), dur=tuneDur(t,i);
+      const o=ac.createOscillator(), g=ac.createGain();
+      o.type='square'; o.frequency.value=f;
+      g.gain.setValueAtTime(0,this.nextTime);
+      g.gain.linearRampToValueAtTime(1,this.nextTime+.01);
+      g.gain.setValueAtTime(1,this.nextTime+Math.max(.02,dur*.7));
+      g.gain.linearRampToValueAtTime(0,this.nextTime+dur*.95);
+      o.connect(g); g.connect(this.gain);
+      o.start(this.nextTime); o.stop(this.nextTime+dur);
+      this.noteName=t.seq[i][0].toUpperCase();
+      this.idx++; this.nextTime+=dur;
+    }
+    if(this.idx>=t.seq.length){ this.playing=false; }
+    else setTimeout(()=>this.schedule(),60);
+  },
+  stop(){ this.playing=false; if(this.gain){try{this.gain.disconnect();}catch(e){} this.gain=null;} },
+  progress(){ if(!this.tune||!AC)return 0;
+    const el=AC.currentTime-this.startT; return Math.max(0,Math.min(1,el/tuneTotal(this.tune))); }
+};
+
+/* ---------- состояние ---------- */
+const APP={MENU:0,SNAKE:1,SMS:2,TUNES:3,PLAY:4,CLOCK:5};
+let app=APP.MENU, menuSel=0, tuneSel=0, bootT=performance.now();
+const MENU=[
+  {t:'Змейка', icon:'snake', app:APP.SNAKE},
+  {t:'СМС', icon:'sms', app:APP.SMS},
+  {t:'Мелодии', icon:'note', app:APP.TUNES},
+  {t:'Часы', icon:'clock', app:APP.CLOCK},
+];
+function go(a){ app=a; if(a===APP.SNAKE&&!snake.on)snake.start(); }
+
+/* ---------- змейка ---------- */
+const snake={
+  on:false, over:false, paused:false,
+  cells:[], dir:{x:1,y:0}, queue:[], food:{x:0,y:0},
+  score:0, hi:0, acc:0, step:160, grow:0,
+  COLS:21, ROWS:8, OX:0, OY:8, CS:4,
+  start(){ this.on=true;this.over=false;this.paused=false;this.score=0;this.step=160;this.acc=0;this.grow=0;
+    this.cells=[{x:6,y:3},{x:5,y:3},{x:4,y:3}]; this.dir={x:1,y:0}; this.queue=[];
+    this.placeFood(); },
+  placeFood(){ let f; do{ f={x:(Math.random()*this.COLS)|0,y:(Math.random()*this.ROWS)|0}; }
+    while(this.cells.some(c=>c.x===f.x&&c.y===f.y)); this.food=f; },
+  turn(x,y){ const last=this.queue.length?this.queue[this.queue.length-1]:this.dir;
+    if(last.x===-x&&last.y===-y)return; if(last.x===x&&last.y===y)return;
+    if(this.queue.length<3)this.queue.push({x,y}); },
+  update(dt){ if(!this.on||this.over||this.paused)return;
+    this.acc+=dt;
+    while(this.acc>=this.step){ this.acc-=this.step; this.stepTick(); } },
+  stepTick(){ if(this.queue.length)this.dir=this.queue.shift();
+    const h=this.cells[0]; const nh={x:h.x+this.dir.x,y:h.y+this.dir.y};
+    if(nh.x<0||nh.y<0||nh.x>=this.COLS||nh.y>=this.ROWS||this.cells.some(c=>c.x===nh.x&&c.y===nh.y)){
+      this.over=true; if(this.score>this.hi){this.hi=this.score; try{memoryStore.setItem('n3310hi',String(this.hi));}catch(e){}}
+      return; }
+    this.cells.unshift(nh);
+    if(nh.x===this.food.x&&nh.y===this.food.y){ this.score++; this.grow+=2; this.step=Math.max(70,160-this.score*4); this.placeFood(); }
+    if(this.grow>0)this.grow--; else this.cells.pop();
+  },
+  draw(){
+    if((performance.now()/300|0)%2===0){ rect(this.OX+this.food.x*this.CS,this.OY+this.food.y*this.CS,this.CS-1,this.CS-1); }
+    for(const c of this.cells){ rect(this.OX+c.x*this.CS,this.OY+c.y*this.CS,this.CS-1,this.CS-1); }
+    const h=this.cells[0]; clr(this.OX+h.x*this.CS+1,this.OY+h.y*this.CS+1);
+  }
+};
+try{ snake.hi=parseInt(memoryStore.getItem('n3310hi')||'0')||0; }catch(e){}
+
+/* ---------- СМС (мультитап) ---------- */
+const KEYMAP_RUS={'1':'.,!?:1','2':'абвг2','3':'дежз3','4':'ийклм4','5':'нопрс5','6':'туфхц6','7':'чшщъ7','8':'ыьэю8','9':'я9','0':' 0'};
+const KEYMAP_ENG={'1':'.,!?:1','2':'abc2','3':'def3','4':'ghi4','5':'jkl5','6':'mno6','7':'pqrs7','8':'tuv8','9':'wxyz9','0':' 0'};
+const sms={
+  text:'', pending:null, pendingT:0, layout:'RUS', upper:false, toast:'', toastT:0, sent:0,
+  opts(){ return this.layout==='RUS'?KEYMAP_RUS:KEYMAP_ENG; },
+  press(k){ const o=this.opts()[k]; if(!o)return;
+    if(this.pending&&this.pending.key===k){ this.pending.i=(this.pending.i+1)%o.length; }
+    else { this.pending={key:k,i:0}; }
+    this.pendingT=performance.now(); keyBeep(); },
+  commit(){ if(this.pending){ const o=this.opts()[this.pending.key]; const ch=o[this.pending.i];
+      if(this.text.length<160){ this.text+= this.upper?ch.toUpperCase():ch; }
+      this.pending=null; } },
+  erase(){ this.commit(); this.text=this.text.slice(0,-1); keyBeep(); },
+  type(k){ this.commit(); if(this.text.length<160){ this.text+= this.upper?k.toUpperCase():k; } },
+  toggleLayout(){ this.commit(); this.layout=this.layout==='RUS'?'ENG':'RUS'; this.showToast(this.layout==='RUS'?'РУС':'ENG'); },
+  toggleCase(){ this.commit(); this.upper=!this.upper; this.showToast(this.upper?'АБВ':'абв'); },
+  showToast(s){ this.toast=s; this.toastT=performance.now(); },
+  send(){ this.commit(); if(this.text.length){ this.sent=performance.now(); } },
+  update(now){ if(this.pending&&now-this.pendingT>900)this.commit(); },
+  draw(){
+    rect(0,0,W,8); CUR=PAPER;
+    text('НОВОЕ СМС',1,1); textR(String(this.text.length),1);
+    CUR=INK;
+    const lines=wrapText(this.text,13);
+    const show=lines.slice(-4);
+    for(let i=0;i<show.length;i++){ text(show[i],1,8+i*8); }
+    const lastLine=show.length?show[show.length-1]:'';
+    const cx=Math.min(1+lastLine.length*6, W-6);
+    const cy=8+Math.max(0,show.length-1)*8;
+    if(this.pending){
+      const o=this.opts()[this.pending.key]; const ch=o[this.pending.i];
+      const cc=this.upper?ch.toUpperCase():ch;
+      rect(cx,cy,5,7); CUR=PAPER; text(cc,cx,cy); CUR=INK;
+      rectOutline(cx-1,cy-1,7,9);
+    } else if((performance.now()/500|0)%2===0){ rect(cx,cy+5,5,2); }
+    if(this.toast&&performance.now()-this.toastT<1200){
+      const tw=textW(this.toast); const tx=Math.floor((W-tw)/2);
+      rect(tx-2,18,tw+4,11); CUR=PAPER; text(this.toast,tx,19); CUR=INK;
+    }
+    if(this.sent&&performance.now()-this.sent<1600){
+      clear(); CUR=INK;
+      rectOutline(33,8,18,12);
+      for(let i=0;i<=9;i++){ const dy=Math.round(6*i/9); px(34+i,9+dy); px(50-i,9+dy); }
+      textC('ОТПРАВЛЕНО',24);
+      textC(this.text.slice(0,13),34);
+    }
+  }
+};
+
+/* ---------- иконки меню (8x8) ---------- */
+function icon(name,x,y){
+  switch(name){
+    case 'snake':
+      rect(x,y+5,2,2);rect(x+2,y+5,2,2);rect(x+4,y+3,2,2);rect(x+6,y+1,2,3);
+      break;
+    case 'sms':
+      rectOutline(x,y+2,8,5);
+      px(x+1,y+3);px(x+2,y+4);px(x+3,y+4);
+      px(x+6,y+3);px(x+5,y+4);px(x+4,y+4);
+      break;
+    case 'note':
+      rect(x+4,y,1,5);rect(x+2,y+4,3,3);rect(x+5,y,2,1);
+      break;
+    case 'clock':
+      rect(x+2,y,4,1);rect(x+2,y+7,4,1);rect(x,y+2,1,4);rect(x+7,y+2,1,4);
+      rect(x+1,y+1,1,1);rect(x+6,y+1,1,1);rect(x+1,y+6,1,1);rect(x+6,y+6,1,1);
+      rect(x+3,y+2,1,2);rect(x+4,y+3,2,1);
+      break;
+  }
+}
+
+/* ---------- отрисовка экранов ---------- */
+function drawMenu(){
+  statusBar();
+  for(let i=0;i<MENU.length;i++){ const m=MENU[i]; const y=8+i*8; const sel=(i===menuSel);
+    if(sel){ rect(0,y,W,8); CUR=PAPER; }
+    icon(m.icon,2,y);
+    text(m.t,14,y);
+    CUR=INK;
+  }
+}
+function drawSnake(){
+  if(snake.over){
+    clear(); CUR=INK;
+    textC('ИГРА ОКОНЧЕНА',5);
+    textC('СЧЁТ:'+snake.score,16);
+    textC('РЕКОРД:'+snake.hi,25);
+    return;
+  }
+  if(snake.paused){
+    clear(); CUR=INK;
+    textC('ПАУЗА',12);
+    textC('СЧЁТ:'+snake.score,23);
+    return;
+  }
+  text('СЧЁТ:'+snake.score,1,0);
+  textR('РЕК:'+snake.hi,0);
+  snake.draw();
+}
+function drawTunes(){
+  statusBar();
+  for(let i=0;i<TUNES.length;i++){ const t=TUNES[i]; const y=9+i*10; const sel=(i===tuneSel);
+    if(sel){ rect(0,y-1,W,10); CUR=PAPER; }
+    text(t.name,2,y+1);
+    CUR=INK;
+  }
+}
+function drawPlay(){
+  CUR=INK;
+  textC(player.tune?player.tune.name:'',0);
+  let data=null;
+  if(player.analyser&&player.playing){ data=new Uint8Array(player.analyser.frequencyBinCount); player.analyser.getByteFrequencyData(data); }
+  const bars=14, bw=3, gap=3;
+  for(let i=0;i<bars;i++){
+    let v=0;
+    if(data){
+      const b0=Math.floor(i*data.length*0.65/bars);
+      const b1=Math.max(b0+1,Math.floor((i+1)*data.length*0.65/bars));
+      for(let b=b0;b<b1&&b<data.length;b++) if(data[b]>v)v=data[b];
+      v/=255;
+    } else if(player.playing){ v=0.2+0.15*Math.sin(performance.now()/120+i); }
+    const h=Math.round(v*18);
+    const x=i*(bw+gap)+2, y=30-h;
+    rect(x,y,bw,h);
+    if(h>0)rect(x,y-2,bw,1);
+  }
+  rect(0,31,W,1);
+  text('♪'+(player.noteName||'-'),1,33);
+  bar(40,33,30,7,player.progress());
+  if(!player.playing&&player.tune){ textC('ЗАВЕРШЕНО',17); }
+}
+function drawClock(){
+  statusBar();
+  const d=new Date();
+  const hh=String(d.getHours()).padStart(2,'0'), mm=String(d.getMinutes()).padStart(2,'0');
+  const s=hh+':'+mm;
+  const ox=Math.floor((W-(s.length*12-2))/2);
+  for(let i=0;i<s.length;i++){ const g=FONT[s[i]];
+    for(let r=0;r<7;r++){ const row=g[r];
+      for(let c=0;c<5;c++){ if((row>>(4-c))&1){ rect(ox+i*12+c*2, 13+r*2, 2,2); } } } }
+  const days=['ВС','ПН','ВТ','СР','ЧТ','ПТ','СБ'];
+  const ds=days[d.getDay()]+' '+d.getDate()+'.'+(d.getMonth()+1)+'.'+(d.getFullYear()%100);
+  textC(ds,32);
+}
+
+/* ---------- мягкие клавиши ---------- */
+function softLabels(){
+  switch(app){
+    case APP.MENU: return ['ОК','Выход'];
+    case APP.SNAKE: return snake.over?['Ещё','Выход']:(snake.paused?['Продолж.','Выход']:['Пауза','Выход']);
+    case APP.SMS: return ['Отпр.','Стер.'];
+    case APP.TUNES: return ['Играть','Выход'];
+    case APP.PLAY: return player.playing?['Стоп','Назад']:['Играть','Назад'];
+    case APP.CLOCK: return ['','Выход'];
+  }
+  return ['',''];
+}
+let lastSoftL=null,lastSoftR=null;
+function drawSoftLabels(){
+  const lr=softLabels(); const l=lr[0], r=lr[1];
+  CUR=INK;
+  if(l)text(l,0,41);
+  if(r)textR(r,41);
+  const elL=document.getElementById('softL'), elR=document.getElementById('softR');
+  if(l!==lastSoftL){ elL.textContent=l||'—'; lastSoftL=l; }
+  if(r!==lastSoftR){ elR.textContent=r||'—'; lastSoftR=r; }
+}
+
+/* ---------- главный цикл ---------- */
+let lastT=performance.now();
+function frame(now){
+  const dt=now-lastT; lastT=now;
+  if(now-bootT<1500){
+    clear(); CUR=INK;
+    const ph=(now-bootT)/1500;
+    textC('NOKIA',16);
+    const bw=40, bx=Math.floor((W-bw)/2);
+    rectOutline(bx,30,bw,6);
+    const fw=Math.floor((bw-2)*Math.min(1,ph*1.2));
+    if(fw>0)rect(bx+1,31,fw,4);
+    requestAnimationFrame(frame); return;
+  }
+  clear(); CUR=INK;
+  sms.update(now);
+  snake.update(dt);
+  if(app===APP.SMS&&sms.sent&&now-sms.sent>1600){ sms.text=''; sms.sent=0; go(APP.MENU); }
+  switch(app){
+    case APP.MENU: drawMenu(); break;
+    case APP.SNAKE: drawSnake(); break;
+    case APP.SMS: sms.draw(); break;
+    case APP.TUNES: drawTunes(); break;
+    case APP.PLAY: drawPlay(); break;
+    case APP.CLOCK: drawClock(); break;
+  }
+  drawSoftLabels();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- ввод ---------- */
+function press(key){
+  click();
+  switch(app){
+    case APP.MENU:
+      if(key==='up'){menuSel=(menuSel+MENU.length-1)%MENU.length;}
+      else if(key==='down'){menuSel=(menuSel+1)%MENU.length;}
+      else if(key==='ok'||key==='call'){ go(MENU[menuSel].app); }
+      break;
+    case APP.SNAKE:
+      if(snake.over){ if(key==='ok'||key==='call'||key==='softL'){snake.start();} else if(key==='end'||key==='softR'){go(APP.MENU);snake.on=false;} return; }
+      if(snake.paused){ if(key==='ok'||key==='call'||key==='softL'){snake.paused=false;} else if(key==='end'||key==='softR'){go(APP.MENU);snake.on=false;} return; }
+      if(key==='up')snake.turn(0,-1);
+      else if(key==='down')snake.turn(0,1);
+      else if(key==='left')snake.turn(-1,0);
+      else if(key==='right')snake.turn(1,0);
+      else if(key==='ok'||key==='softL'){snake.paused=true;}
+      else if(key==='end'||key==='softR'){go(APP.MENU);snake.on=false;}
+      break;
+    case APP.SMS:
+      if(sms.sent&&performance.now()-sms.sent<1600){ return; }
+      if(/^[0-9]$/.test(key)){ sms.press(key); }
+      else if(key==='*'){ sms.toggleLayout(); }
+      else if(key==='#'){ sms.toggleCase(); }
+      else if(key==='softL'||key==='call'){ sms.send(); }
+      else if(key==='softR'){ sms.erase(); }
+      else if(key==='end'){ go(APP.MENU); }
+      break;
+    case APP.TUNES:
+      if(key==='up'){tuneSel=(tuneSel+TUNES.length-1)%TUNES.length;}
+      else if(key==='down'){tuneSel=(tuneSel+1)%TUNES.length;}
+      else if(key==='ok'||key==='softL'||key==='call'){ player.start(TUNES[tuneSel]); go(APP.PLAY); }
+      else if(key==='end'||key==='softR'){go(APP.MENU);}
+      break;
+    case APP.PLAY:
+      if(key==='softL'||key==='ok'){ if(player.playing)player.stop(); else player.start(player.tune); }
+      else if(key==='softR'||key==='end'){player.stop();go(APP.TUNES);}
+      break;
+    case APP.CLOCK:
+      if(key==='end'||key==='softR'){go(APP.MENU);}
+      break;
+  }
+}
+
+/* клавиатура */
+const keyMap={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',
+  Enter:'ok',Escape:'end',Backspace:'softR',Delete:'softR',' ':'0'};
+const wasd=['w','a','s','d','W','A','S','D'];
+window.addEventListener('keydown',e=>{
+  let k=keyMap[e.key];
+  if(app===APP.SMS&&wasd.includes(e.key))k=undefined; // в СМС буквы печатаются, а не навигация
+  if(!k&&/^[0-9*#]$/.test(e.key))k=e.key;
+  if(k){ e.preventDefault(); flash(k); press(k); return; }
+  if(app===APP.SMS&&e.key.length===1){ e.preventDefault(); sms.type(e.key); }
+});
+
+/* экранные кнопки */
+function flash(key){ const el=document.querySelector('[data-key="'+key+'"]'); if(el){ el.classList.add('pressed'); setTimeout(()=>el.classList.remove('pressed'),90);} }
+document.querySelectorAll('[data-key]').forEach(el=>{
+  el.addEventListener('pointerdown',e=>{ e.preventDefault(); press(el.dataset.key); });
+});
+
+/* цифровая клавиатура */
+const KP=[
+ ['1','.,?!'],[2,'абв'],[3,'деж'],
+ ['4','ийк'],[5,'нопр'],[6,'туф'],
+ ['7','чшщ'],[8,'ыьэ'],[9,'я'],
+ ['*','eng'],[0,'␣'],['#','Аа'],
+];
+const kp=document.getElementById('keypad');
+for(const pair of KP){
+  const k=pair[0], sub=pair[1];
+  const b=document.createElement('button');
+  b.className='key pkey'; b.dataset.key=String(k);
+  b.innerHTML=String(k)+'<small>'+sub+'</small>';
+  kp.appendChild(b);
+  b.addEventListener('pointerdown',e=>{e.preventDefault();press(String(k));});
+}
+
+/* масштаб под экран */
+function fit(){ const s=Math.min(1,(innerHeight-16)/660,(innerWidth-16)/340);
+  document.getElementById('stage').style.transform='scale('+s+')'; }
+addEventListener('resize',fit); fit();
+
+/* старт */
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

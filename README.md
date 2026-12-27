@@ -88,7 +88,7 @@ Most of the token savings came from prefill. Haiku generated **9% more** tokens 
 
 <sub>Small sample: two runs per Claude arm and one per Codex arm. Haiku had keypad focus and SMS navigation defects. Luna lacked a number keypad and had ringtone visualizer defects. <a href="https://trace-mcp.com/benchmarks.html#generation-prefill-and-cost">Method, checks and all six demo pairs</a>.</sub>
 
-### Low, medium and high effort
+### Effort levels
 
 <!-- Generated: `node scripts/gen-readme-banner.mjs effort` renders this from
      docs/_data/nokia_effort_matrix.json and docs/images/effort. -->
@@ -97,7 +97,7 @@ Most of the token savings came from prefill. Haiku generated **9% more** tokens 
     <source media="(max-width: 500px) and (prefers-color-scheme:light)" srcset="docs/images/readme/effort-narrow-light.webp" />
     <source media="(max-width: 500px)" srcset="docs/images/readme/effort-narrow-dark.webp" />
     <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/effort-light.webp" />
-    <img src="docs/images/readme/effort-dark.webp" width="820" alt="Nokia 3310 task at low, medium and high effort, trace-mcp oneshot against the agent alone. Lower cost in 14 of 16 priced pairs. Cost more in 2, took longer in 6. Two GPT-6 Luna runs failed, one in each arm. One run per cell." />
+    <img src="docs/images/readme/effort-dark.webp" width="820" alt="Nokia 3310 task at three effort levels (low, medium, high; Qwen4: low, high, xhigh), trace-mcp oneshot against the agent alone. Lower cost in 14 of 16 priced pairs. Cost more in 2, took longer in 6. Three runs failed: two GPT-6 Luna, one Qwen4 xhigh with trace-mcp. One run per cell." />
   </picture></a>
 </p>
 

@@ -15,14 +15,14 @@
       "gpt-6.2-sol": [2.0, 0.1, 10.0],
       "gpt-6.3-astra": [8.0, 0.4, 40.0]
     },
-    "passed": "exit code 0, a page exists, it loads and renders without JavaScript errors, and the code contains snake, SMS and a melody with audio code; same rule for both arms, not a play-through. passed_original_static is the earlier file-layout check, which rejects any single-file page and any ringtone called a melody",
+    "passed": "the run completed (exit code 0, or see rc_note), a page exists, it loads and renders without JavaScript errors, and the code contains snake, SMS and a melody with audio code; same rule for both arms, not a play-through. passed_original_static is the earlier file-layout check, which rejects any single-file page and any ringtone called a melody",
     "screenshot": "fresh load, no input, clock fixed at 10:00, 960x720 view rendered at 1280x960 px",
     "qwen4": {
       "model": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp on the local MLX-Serve app",
       "without": "stock opencode v2.6.7, isolated config without trace-mcp",
       "with": "trace-mcp oneshot calling the same MLX server directly through its OpenAI-compatible endpoint",
-      "effort": "reasoning_effort logged in every request by a pass-through proxy. Only low and high exist: the server returns identical output for medium and high (and for minimal and low), and the model defines off, low, high and xhigh. No medium cell was run. opencode also makes one small session-title call that always uses low",
-      "timing": "client jobs ran through heavy, but heavy pauses only the client, not the MLX server. Another session used the server during every run (other_sessions_requests_during_run), so seconds are inflated and noisy",
+      "effort": "reasoning_effort logged in every request by a proxy. Distinct levels run: low, high, xhigh. No medium cell: the server returned identical output for medium and high (and for minimal and low). xhigh differs from high in prompt tokens and output. trace-mcp 4.1.0 has no xhigh flag, so its xhigh cell used --effort max and the proxy sent reasoning_effort xhigh to the server. opencode's small session-title call always uses low",
+      "timing": "client jobs ran through heavy, but heavy pauses only the client, not the MLX server. Another session used the server during five of the six runs (other_sessions_requests_during_run), so seconds are inflated and noisy",
       "cost": "local, null"
     }
   },
@@ -793,6 +793,47 @@
       "passed": true,
       "passed_original_static": true,
       "other_sessions_requests_during_run": 2,
+      "demo_edits": []
+    },
+    {
+      "model": "qwen4",
+      "effort": "xhigh",
+      "arm": "without",
+      "run": 1,
+      "started_at": "2026-12-27T19:56:48+0400",
+      "output_tokens": 439614,
+      "total_input_tokens": 14682909,
+      "cached_input_tokens": 14241275,
+      "cache_write_tokens": null,
+      "cost_usd": null,
+      "seconds": 3297.2,
+      "rc": 1,
+      "effort_seen": ["xhigh"],
+      "models_seen": ["mlx-community/Qwen4-35B-A3B-oQ4e-mtp"],
+      "passed": true,
+      "passed_original_static": false,
+      "other_sessions_requests_during_run": 6,
+      "demo_edits": ["localStorage replaced with in-memory storage", "removed README.md"],
+      "rc_note": "agent finished its final answer; opencode exited 1 only because an unanswerable web-search prompt was cancelled"
+    },
+    {
+      "model": "qwen4",
+      "effort": "xhigh",
+      "arm": "with",
+      "run": 1,
+      "started_at": "2026-12-27T19:46:11+0400",
+      "output_tokens": 89832,
+      "total_input_tokens": 836,
+      "cached_input_tokens": 8,
+      "cache_write_tokens": null,
+      "cost_usd": null,
+      "seconds": 529.4,
+      "rc": 0,
+      "effort_seen": ["xhigh"],
+      "models_seen": ["mlx-community/Qwen4-35B-A3B-oQ4e-mtp"],
+      "passed": false,
+      "passed_original_static": false,
+      "other_sessions_requests_during_run": 0,
       "demo_edits": []
     }
   ]

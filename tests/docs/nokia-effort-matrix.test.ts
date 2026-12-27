@@ -25,6 +25,7 @@ interface Published {
   status: 'ok' | 'failed';
   demo: string | null;
   image: string | null;
+  failure?: string;
 }
 interface Ledger {
   model: string;
@@ -47,7 +48,7 @@ const key = (r: { model: string; effort: string; arm: string }) =>
 describe('nokia effort matrix', () => {
   it('publishes every manifest run with its exact figures, failures included', () => {
     expect(new Set(runs.map(key)).size).toBe(runs.length);
-    expect(runs.map(({ label, ...r }) => r)).toEqual(
+    expect(runs.map(({ label, failure, ...r }) => r)).toEqual(
       ledger.map((r) => ({
         model: r.model,
         effort: r.effort,
@@ -64,6 +65,14 @@ describe('nokia effort matrix', () => {
     expect(runs.filter((r) => r.status === 'failed').map(key)).toEqual([
       'gpt-6-luna_low_without',
       'gpt-6-luna_medium_with',
+      'qwen4_xhigh_with',
+    ]);
+    expect(runs).toHaveLength(42);
+    expect(runs.filter((r) => r.failure).map(key)).toEqual(['qwen4_xhigh_with']);
+    expect([...new Set(runs.filter((r) => r.model === 'qwen4').map((r) => r.effort))]).toEqual([
+      'low',
+      'high',
+      'xhigh',
     ]);
   });
 

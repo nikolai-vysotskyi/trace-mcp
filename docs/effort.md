@@ -1,6 +1,6 @@
 ---
-title: "Same Prompt at Low, Medium and High Effort — trace-mcp"
-description: "Seven models build one Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare tokens and cost, and play each demo."
+title: "Same Prompt at Three Effort Levels — trace-mcp"
+description: "Seven models build one Nokia 3310 page at three effort levels, with and without trace-mcp. Compare tokens and cost, and play each demo."
 category: benchmarks
 updated: 2026-12-27
 schema: effort
@@ -10,7 +10,7 @@ schema: effort
 
 **This is one run per cell.** A single run can land high or low by chance, so read each pair as an example, not as an average. The [benchmarks page](/benchmarks.html) has the repeated runs.
 
-Every page below was built from the same 198-byte Nokia 3310 prompt in an empty project. **Without** is the stock agent. **With** is `trace-mcp oneshot` 4.1.0: one task pack, one model call if the first attempt passes, and one verified patch. Select a screenshot to enlarge the pair, or play the demo.
+Every page below was built from the same 198-byte Nokia 3310 prompt in an empty project. **Without** is the stock agent. **With** is `trace-mcp oneshot` 4.1.0: one task pack, one model call if the first attempt passes, and one verified patch. The levels are low, medium and high, except for Qwen4, which ran low, high and xhigh. Select a screenshot to enlarge the pair, or play the demo.
 
 {% include effort-matrix.html %}
 

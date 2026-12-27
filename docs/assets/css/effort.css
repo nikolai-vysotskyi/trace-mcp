@@ -189,11 +189,6 @@ body {
   margin: 0 0 12px;
   font-size: 18px;
 }
-.fx-none {
-  max-width: 34ch;
-  margin: 0;
-  color: var(--text-secondary);
-}
 .fx-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -329,7 +324,11 @@ a.fx-shot:hover img {
 }
 .fx[data-show="low"] .fx-cell:not([data-effort="low"]),
 .fx[data-show="medium"] .fx-cell:not([data-effort="medium"]),
-.fx[data-show="high"] .fx-cell:not([data-effort="high"]) {
+.fx[data-show="high"] .fx-cell:not([data-effort="high"]),
+.fx[data-show="xhigh"] .fx-cell:not([data-effort="xhigh"]),
+/* A model that did not run the chosen level is left out, not shown empty. */
+.fx[data-show="medium"] .fx-model:not(:has([data-effort="medium"])),
+.fx[data-show="xhigh"] .fx-model:not(:has([data-effort="xhigh"])) {
   display: none;
 }
 @media (min-width: 900px) {
