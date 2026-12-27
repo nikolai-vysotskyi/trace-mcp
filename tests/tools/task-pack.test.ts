@@ -658,12 +658,12 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
   });
 
   it('reproduces Scenario C p1/p2: key Laravel files get full content and rest stay non-empty', async () => {
-    const fixtureRoot = createTmpDir('trace-pack-lead-gate-');
+    const fixtureRoot = createTmpDir('trace-pack-ticket-gate-');
     dirs.push(fixtureRoot);
-    fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/lead-gate'), fixtureRoot, {
+    fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/ticket-gate'), fixtureRoot, {
       recursive: true,
     });
-    const controllerPath = path.join(fixtureRoot, 'app/Http/Controllers/LeadController.php');
+    const controllerPath = path.join(fixtureRoot, 'app/Http/Controllers/TicketController.php');
     const originalController = fs.readFileSync(controllerPath, 'utf8');
     const padding = Array.from(
       { length: 260 },
@@ -671,7 +671,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     ).join('\n');
     const controllerSource = originalController.replace(/\n}\s*$/, `\n${padding}\n}\n`);
     fs.writeFileSync(controllerPath, controllerSource);
-    const gateTestRel = 'tests/Feature/LeadContactGateTest.php';
+    const gateTestRel = 'tests/Feature/TicketContactGateTest.php';
     const gateTestSource = fs.readFileSync(path.join(fixtureRoot, gateTestRel), 'utf8');
     // Extra lower-ranked files make the pack allocate compact snippets after
     // the top-ranked full files.
@@ -684,7 +684,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       writeFixtureFile(
         fixtureRoot,
         rel,
-        `<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel${i}\n{\n${lines}\n}\n`,
+        `<?php\n\nnamespace App\\Models;\n\n// subscription access_source vip admin note\nclass PaddingModel${i}\n{\n${lines}\n}\n`,
       );
     }
 
@@ -701,16 +701,16 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     await new IndexingPipeline(store, registry, config, fixtureRoot).indexAll();
 
     const p1 =
-      'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
+      'В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам тикета ' +
       'ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, ' +
       'классы и методы, условия, при которых доступ открывается, и какие именно поля ответа ' +
       'API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах ' +
       'применяется эта проверка. Ничего не меняй в коде.';
     const p2 =
-      'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
-      'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason ' +
+      'Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также ' +
+      'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source ' +
       'со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
-      'tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
+      'tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
       'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';
 
     const p1Pack = await getTaskPack(store, fixtureRoot, {
@@ -721,7 +721,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(p1Pack.tokenBudget).toBe(16_000);
     expect(p1Pack.estimatedTokens).toBeLessThanOrEqual(16_000);
     const p1Controller = p1Pack.files.find(
-      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+      (f) => f.path === 'app/Http/Controllers/TicketController.php',
     );
     expect(p1Controller?.content).toBe(controllerSource);
     expect(p1Controller?.truncated).toBeUndefined();
@@ -736,7 +736,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(p2Pack.estimatedTokens).toBeLessThanOrEqual(16_000);
     expect(p2Pack.checks).toEqual([]);
     const p2Controller = p2Pack.files.find(
-      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+      (f) => f.path === 'app/Http/Controllers/TicketController.php',
     );
     expect(p2Controller?.content).toBe(controllerSource);
     expect(p2Controller?.truncated).toBeUndefined();
@@ -759,7 +759,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
     expect(p1Tight.estimatedTokens).toBeLessThanOrEqual(8000);
     const p1TightController = p1Tight.files.find(
-      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+      (f) => f.path === 'app/Http/Controllers/TicketController.php',
     );
     expect(p1TightController?.content).toBe(controllerSource);
     expect(p1TightController?.truncated).toBeUndefined();
@@ -771,7 +771,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     });
     expect(p2Tight.estimatedTokens).toBeLessThanOrEqual(8000);
     const p2TightController = p2Tight.files.find(
-      (f) => f.path === 'app/Http/Controllers/LeadController.php',
+      (f) => f.path === 'app/Http/Controllers/TicketController.php',
     );
     expect(p2TightController?.content).toBe(controllerSource);
     expect(p2TightController?.truncated).toBeUndefined();
@@ -813,7 +813,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       'маршрутах применяется эта проверка. Ничего не меняй в коде.';
     const p2 =
       'Расширь гейт доступа к контактам в обращениях: доступ должен открываться также ' +
-      'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле contact_source ' +
+      'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source ' +
       'со значениями plan, addon, admin или none. Обнови или добавь feature-тест в ' +
       'tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
       'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';

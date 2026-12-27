@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-class EventLead
+class EventTicket
 {
     public function event()
     {

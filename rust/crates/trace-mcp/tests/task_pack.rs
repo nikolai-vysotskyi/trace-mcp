@@ -598,9 +598,9 @@ fn pack_does_not_mark_a_complete_deferred_file_as_truncated() {
 #[test]
 fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     let _home = IsolatedHome::new("task-pack-it-home-5");
-    let tmp = TempDir::from_fixture("task-pack-lead-gate", "lead-gate");
+    let tmp = TempDir::from_fixture("task-pack-ticket-gate", "ticket-gate");
 
-    let controller_rel = "app/Http/Controllers/LeadController.php";
+    let controller_rel = "app/Http/Controllers/TicketController.php";
     let controller_path = tmp.path().join(controller_rel);
     let original = std::fs::read_to_string(&controller_path).unwrap();
     let padding = (0..260)
@@ -614,7 +614,7 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     let controller_source = format!("{}{}\n}}\n", &trimmed[..insert_at], padding);
     write_file(tmp.path(), controller_rel, &controller_source);
 
-    let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
+    let gate_test_rel = "tests/Feature/TicketContactGateTest.php";
     let gate_test_source = std::fs::read_to_string(tmp.path().join(gate_test_rel)).unwrap();
 
     for i in 0..10 {
@@ -624,7 +624,7 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
             .join("\n");
         let rel = format!("app/Models/PaddingModel{i}.php");
         let content = format!(
-            "<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
+            "<?php\n\nnamespace App\\Models;\n\n// subscription access_source vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
         );
         write_file(tmp.path(), &rel, &content);
     }
@@ -634,8 +634,8 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
     let server = full_server(&tmp);
 
-    let p1 = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам \
-              лида ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные \
+    let p1 = "В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам \
+              тикета ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные \
               файлы, классы и методы, условия, при которых доступ открывается, и какие именно \
               поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на \
               каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
@@ -650,14 +650,14 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     let p1_controller = p1_files
         .iter()
         .find(|f| f["path"] == controller_rel)
-        .expect("LeadController in p1 pack");
+        .expect("TicketController in p1 pack");
     assert_eq!(p1_controller["content"], controller_source);
     assert!(p1_controller.get("truncated").is_none());
 
-    let p2 = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также \
-              администраторам (role=admin), а в ответе GET /api/my/leads добавь поле \
-              access_reason со значениями subscription, vip, admin или none. Обнови или \
-              добавь feature-тест в tests/Feature/LeadContactGateTest.php на администратора. \
+    let p2 = "Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также \
+              администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле \
+              access_source со значениями subscription, vip, admin или none. Обнови или \
+              добавь feature-тест в tests/Feature/TicketContactGateTest.php на администратора. \
               Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не \
               трогай БД).";
     let p2_pack = server
@@ -671,13 +671,13 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
     let p2_controller = p2_files
         .iter()
         .find(|f| f["path"] == controller_rel)
-        .expect("LeadController in p2 pack");
+        .expect("TicketController in p2 pack");
     assert_eq!(p2_controller["content"], controller_source);
     assert!(p2_controller.get("truncated").is_none());
     let p2_test = p2_files
         .iter()
         .find(|f| f["path"] == gate_test_rel)
-        .expect("LeadContactGateTest in p2 pack");
+        .expect("TicketContactGateTest in p2 pack");
     assert_eq!(p2_test["content"], gate_test_source);
     assert!(p2_test.get("truncated").is_none());
     let truncated: Vec<&Value> = p2_files
@@ -719,7 +719,7 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
               ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких \
               маршрутах применяется эта проверка. Ничего не меняй в коде.";
     let p2 = "Расширь гейт доступа к контактам в обращениях: доступ должен открываться также \
-              администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле contact_source \
+              администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source \
               со значениями plan, addon, admin или none. Обнови или добавь feature-тест в \
               tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых \
               PHP-файлов через php -l (не запускай phpunit и не трогай БД).";
@@ -1022,8 +1022,8 @@ fn pack_markdown_and_json_sanitize_identically() {
 #[test]
 fn pack_scenario_c_metrics_fixture() {
     let _home = IsolatedHome::new("task-pack-metrics-home");
-    let tmp = TempDir::from_fixture("task-pack-metrics", "lead-gate");
-    let controller_rel = "app/Http/Controllers/LeadController.php";
+    let tmp = TempDir::from_fixture("task-pack-metrics", "ticket-gate");
+    let controller_rel = "app/Http/Controllers/TicketController.php";
     let controller_path = tmp.path().join(controller_rel);
     let original = std::fs::read_to_string(&controller_path).unwrap();
     let padding = (0..260)
@@ -1043,24 +1043,24 @@ fn pack_scenario_c_metrics_fixture() {
             .join("\n");
         let rel = format!("app/Models/PaddingModel{i}.php");
         let content = format!(
-            "<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
+            "<?php\n\nnamespace App\\Models;\n\n// subscription access_source vip admin note\nclass PaddingModel{i}\n{{\n{lines}\n}}\n"
         );
         write_file(tmp.path(), &rel, &content);
     }
     for i in 0..24 {
         let comment = (0..26)
-            .map(|n| format!("    // subscription access_reason admin vip note lead contact {n}"))
+            .map(|n| format!("    // subscription access_source admin vip note ticket contact {n}"))
             .collect::<Vec<_>>()
             .join("\n");
         let rel = format!("app/Services/NoiseService{i}.php");
         let content = format!(
-            "<?php\n\nnamespace App\\Services;\n\nclass NoiseService{i}\n{{\n{comment}\n    public function handleSubscription{i}($lead)\n    {{\n        return $lead->access_reason ?? 'none';\n    }}\n}}\n"
+            "<?php\n\nnamespace App\\Services;\n\nclass NoiseService{i}\n{{\n{comment}\n    public function handleSubscription{i}($ticket)\n    {{\n        return $ticket->access_source ?? 'none';\n    }}\n}}\n"
         );
         write_file(tmp.path(), &rel, &content);
     }
     for i in 0..8 {
         let body = (0..8)
-            .map(|n| format!("    public function testSubscriptionAccess{i}_{n}(): void\n    {{\n        $this->getJson('/api/my/leads')->assertOk();\n    }}"))
+            .map(|n| format!("    public function testSubscriptionAccess{i}_{n}(): void\n    {{\n        $this->getJson('/api/my/tickets')->assertOk();\n    }}"))
             .collect::<Vec<_>>()
             .join("\n\n");
         let rel = format!("tests/Feature/Noise{i}Test.php");
@@ -1072,21 +1072,21 @@ fn pack_scenario_c_metrics_fixture() {
     for i in 0..4 {
         let rel = format!("database/migrations/2026_01_0{i}_add_access_columns.php");
         let content = format!(
-            "<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\n\nreturn new class extends Migration\n{{\n    public function up(): void\n    {{\n        // subscription access_reason admin vip lead contact {i}\n    }}\n}};\n"
+            "<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\n\nreturn new class extends Migration\n{{\n    public function up(): void\n    {{\n        // subscription access_source admin vip ticket contact {i}\n    }}\n}};\n"
         );
         write_file(tmp.path(), &rel, &content);
     }
     write_file(
         tmp.path(),
-        "config/lead_gate.php",
-        "<?php\n\nreturn [\n    'subscription' => true,\n    'access_reason' => 'admin',\n];\n",
+        "config/ticket_gate.php",
+        "<?php\n\nreturn [\n    'subscription' => true,\n    'access_source' => 'admin',\n];\n",
     );
     let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
     let server = full_server(&tmp);
-    let p1 = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, классы и методы, условия, при которых доступ открывается, и какие именно поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
-    let p2 = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не трогай БД).";
-    let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
+    let p1 = "В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам тикета ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, классы и методы, условия, при которых доступ открывается, и какие именно поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
+    let p2 = "Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не трогай БД).";
+    let gate_test_rel = "tests/Feature/TicketContactGateTest.php";
     for (label, task, budget) in [
         ("p1_16k", p1, 16_000),
         ("p1_8k", p1, 8_000),
@@ -1143,7 +1143,7 @@ fn pack_scenario_c_metrics_fixture() {
             assert!(controller["content"]
                 .as_str()
                 .unwrap()
-                .contains("public function userHasLeadAccess"));
+                .contains("public function userHasTicketAccess"));
         }
         if label.starts_with("p2") {
             let controller = files.iter().find(|f| f["path"] == controller_rel).unwrap();
@@ -1154,13 +1154,13 @@ fn pack_scenario_c_metrics_fixture() {
             assert!(controller["content"]
                 .as_str()
                 .unwrap()
-                .contains("public function accessReason"));
+                .contains("public function accessSource"));
             let gate_test = files.iter().find(|f| f["path"] == gate_test_rel).unwrap();
             assert!(gate_test.get("truncated").is_none(), "{label}: {gate_test}");
             assert!(gate_test["content"]
                 .as_str()
                 .unwrap()
-                .contains("LeadContactGateTest"));
+                .contains("TicketContactGateTest"));
             assert!(
                 paths.contains(&"routes/api.php"),
                 "{label} paths: {paths:?}"
@@ -1180,7 +1180,7 @@ fn pack_scenario_c_metrics_fixture() {
                 let content = file["content"].as_str().unwrap();
                 assert!(!content.is_empty(), "{label} empty truncated content");
                 assert!(
-                    !content.contains("subscription access_reason admin vip note"),
+                    !content.contains("subscription access_source admin vip note"),
                     "{content}"
                 );
             }

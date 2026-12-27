@@ -879,15 +879,15 @@ fn get_task_context_intents_sections_and_quirks() {
     assert_eq!(invalid["error"]["code"], "invalid_input");
 }
 
-// ── get_task_context: Scenario C regressions (lead-gate fixture) ────────────
+// ── get_task_context: Scenario C regressions (ticket-gate fixture) ────────────
 
-/// Vocabulary the Laravel "lead gate" fixture is built around (PR #2146):
-/// `LeadController::index` + `userHasLeadAccess` + `access_reason`, reached via
-/// `GET /api/my/leads` (routes-table `controllerRef`, not a direct edge), plus
+/// Vocabulary the Laravel "ticket gate" fixture is built around (PR #2146):
+/// `TicketController::index` + `userHasTicketAccess` + `access_source`, reached via
+/// `GET /api/my/tickets` (routes-table `controllerRef`, not a direct edge), plus
 /// two test files — one named by the task, one off-target suite whose method
 /// names all match the literal `subscription` in the task.
-fn lead_gate_server(tag: &str) -> (TempDir, Server) {
-    let tmp = TempDir::from_fixture(tag, "lead-gate");
+fn ticket_gate_server(tag: &str) -> (TempDir, Server) {
+    let tmp = TempDir::from_fixture(tag, "ticket-gate");
     let options = IndexOptions::new(tmp.path(), tmp.db_path());
     let report = index_repository(&options).unwrap();
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
@@ -914,13 +914,13 @@ fn task_context_items(payload: &Value) -> Vec<(String, String, String, i64)> {
 
 #[test]
 fn get_task_context_understand_task_with_only_generic_tokens_gets_compact_overview() {
-    let (_tmp, server) = lead_gate_server("nav-task-cy-russian");
+    let (_tmp, server) = ticket_gate_server("nav-task-cy-russian");
     // Russian "understand" task (the Scenario C prompt 1 shape): the only Latin
     // tokens are `Laravel` and `API` (both weak), so nothing matches FTS/entities.
     // The pack must still be a useful, compact overview — not the old empty stub
     // and not the 26 KB caller storm that walking out of a hub model produces.
-    let task = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам \
-                лида ограничен. Найти гейт доступа к контактам лида: файлы, классы, методы, \
+    let task = "В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам \
+                тикета ограничен. Найти гейт доступа к контактам тикета: файлы, классы, методы, \
                 условия открытия доступа, какие поля ответа API маскируются без доступа.";
     let (is_error, payload) = call_tool(
         &server,
@@ -982,16 +982,16 @@ fn get_task_context_understand_task_with_only_generic_tokens_gets_compact_overvi
 
 #[test]
 fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
-    let (_tmp, server) = lead_gate_server("nav-task-cy-entities");
-    // Scenario C prompt 2: names a route (`GET /api/my/leads`), a field
-    // (`access_reason`), a file (`tests/Feature/LeadContactGateTest.php`) and
+    let (_tmp, server) = ticket_gate_server("nav-task-cy-entities");
+    // Scenario C prompt 2: names a route (`GET /api/my/tickets`), a field
+    // (`access_source`), a file (`tests/Feature/TicketContactGateTest.php`) and
     // the literal value `subscription` — which every method in the off-target
     // `PaymentNotificationServiceTest` also contains. Before the fix those
-    // test bodies filled a 26.7 KB pack with zero `LeadController` items.
-    let task = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также \
-                администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason \
+    // test bodies filled a 26.7 KB pack with zero `TicketController` items.
+    let task = "Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также \
+                администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source \
                 со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в \
-                tests/Feature/LeadContactGateTest.php";
+                tests/Feature/TicketContactGateTest.php";
     let (is_error, payload) = call_tool(
         &server,
         "get_task_context",
@@ -1012,21 +1012,21 @@ fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
         .collect();
     assert!(
         primary_names.contains(&"index"),
-        "route hint did not resolve LeadController::index: {primary:?}"
+        "route hint did not resolve TicketController::index: {primary:?}"
     );
     assert!(
-        primary_names.contains(&"LeadController"),
+        primary_names.contains(&"TicketController"),
         "controller class missing from primary: {primary:?}"
     );
     let index_item = primary.iter().find(|item| item["name"] == "index").unwrap();
     assert_eq!(
-        index_item["filePath"], "app/Http/Controllers/LeadController.php",
+        index_item["filePath"], "app/Http/Controllers/TicketController.php",
         "{index_item}"
     );
     // The hinted test file resolves to its class, so it is allowed in primary;
     // the off-target suite is not, in any section.
     assert!(
-        primary_names.contains(&"LeadContactGateTest"),
+        primary_names.contains(&"TicketContactGateTest"),
         "named test file was not resolved: {primary:?}"
     );
     let all = task_context_items(&payload);
@@ -1048,7 +1048,7 @@ fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert!(
-        dependency_names.contains(&"userHasLeadAccess"),
+        dependency_names.contains(&"userHasTicketAccess"),
         "gate method missing from dependencies: {dependency_names:?}"
     );
 
@@ -1074,9 +1074,9 @@ fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
 
 #[test]
 fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
-    let (_tmp, server) = lead_gate_server("nav-task-cy-sparse");
+    let (_tmp, server) = ticket_gate_server("nav-task-cy-sparse");
     // A single-word task that is not a named entity (`access` is neither a
-    // route, file path nor identifier hint) but prefix-matches `accessReason`
+    // route, file path nor identifier hint) but prefix-matches `accessSource`
     // in FTS. With only a few FTS seeds and no hints, the pack must still be
     // padded to OVERVIEW_MIN_SEEDS (5) with central top-level definitions —
     // not skipped because the combined seed list is non-empty.
@@ -1098,7 +1098,7 @@ fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert!(
-        names.contains(&"accessReason"),
+        names.contains(&"accessSource"),
         "the FTS match must survive the supplement: {names:?}"
     );
     // Matches the TS engine (`hintSeeds.length === 0 && seeds.length <
@@ -1112,13 +1112,13 @@ fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
 
 #[test]
 fn get_task_context_resolves_route_and_file_hints_alone() {
-    let (_tmp, server) = lead_gate_server("nav-task-cy-hints");
+    let (_tmp, server) = ticket_gate_server("nav-task-cy-hints");
 
     // Route hint alone (no class name in the task) → controller + method.
     let (_, route) = call_tool(
         &server,
         "get_task_context",
-        json!({ "task": "GET /api/my/leads — где проверяется доступ?", "token_budget": 8000 }),
+        json!({ "task": "GET /api/my/tickets — где проверяется доступ?", "token_budget": 8000 }),
     );
     let route_names: Vec<&str> = route["sections"]["primary"]
         .as_array()
@@ -1127,7 +1127,7 @@ fn get_task_context_resolves_route_and_file_hints_alone() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert!(
-        route_names.contains(&"index") && route_names.contains(&"LeadController"),
+        route_names.contains(&"index") && route_names.contains(&"TicketController"),
         "route hint did not resolve controller: {route}"
     );
     let route_deps: Vec<&str> = route["sections"]["dependencies"]
@@ -1137,7 +1137,7 @@ fn get_task_context_resolves_route_and_file_hints_alone() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert!(
-        route_deps.contains(&"userHasLeadAccess"),
+        route_deps.contains(&"userHasTicketAccess"),
         "route walk missed the gate method: {route_deps:?}"
     );
 
@@ -1145,14 +1145,14 @@ fn get_task_context_resolves_route_and_file_hints_alone() {
     let (_, file) = call_tool(
         &server,
         "get_task_context",
-        json!({ "task": "tests/Feature/LeadContactGateTest.php", "token_budget": 8000 }),
+        json!({ "task": "tests/Feature/TicketContactGateTest.php", "token_budget": 8000 }),
     );
     let file_items = task_context_items(&file);
     assert!(
         file_items
             .iter()
-            .any(|(name, path, ..)| name == "LeadContactGateTest"
-                && path == "tests/Feature/LeadContactGateTest.php"),
+            .any(|(name, path, ..)| name == "TicketContactGateTest"
+                && path == "tests/Feature/TicketContactGateTest.php"),
         "file hint did not resolve the test class: {file}"
     );
     assert!(

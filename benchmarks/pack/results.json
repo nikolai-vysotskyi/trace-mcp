@@ -12,8 +12,8 @@
       "sourceTokens": 2818
     },
     {
-      "id": "lead-gate",
-      "relDir": "rust/fixtures/lead-gate",
+      "id": "ticket-gate",
+      "relDir": "rust/fixtures/ticket-gate",
       "files": 10,
       "sourceFiles": 7,
       "sourceTokens": 1258
@@ -3023,9 +3023,9 @@
       }
     },
     {
-      "id": "lead-understand-en",
-      "fixture": "lead-gate",
-      "task": "explain how LeadController gates access to lead contact details",
+      "id": "ticket-understand-en",
+      "fixture": "ticket-gate",
+      "task": "explain how TicketController gates access to ticket contact details",
       "category": "understand",
       "language": "en",
       "hint": "natural",
@@ -3038,7 +3038,7 @@
       "responseBytes": 5029,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 1889,
@@ -3047,7 +3047,7 @@
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 223,
@@ -3074,7 +3074,7 @@
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 827,
@@ -3184,9 +3184,9 @@
       }
     },
     {
-      "id": "lead-edit-en-admin-reason",
-      "fixture": "lead-gate",
-      "task": "add an access_reason admin branch to LeadController",
+      "id": "ticket-edit-en-admin-reason",
+      "fixture": "ticket-gate",
+      "task": "add an access_source admin branch to TicketController",
       "category": "edit",
       "language": "en",
       "hint": "natural",
@@ -3199,7 +3199,7 @@
       "responseBytes": 5011,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 1889,
@@ -3208,7 +3208,7 @@
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 223,
@@ -3235,7 +3235,7 @@
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 827,
@@ -3345,9 +3345,9 @@
       }
     },
     {
-      "id": "lead-edit-ru-subscription",
-      "fixture": "lead-gate",
-      "task": "fix доступ к контактам лидов для пользователей без подписки в LeadController",
+      "id": "ticket-edit-ru-subscription",
+      "fixture": "ticket-gate",
+      "task": "fix доступ к контактам тикетов для пользователей без подписки в TicketController",
       "category": "edit",
       "language": "ru",
       "hint": "natural",
@@ -3360,7 +3360,7 @@
       "responseBytes": 4257,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 1889,
@@ -3378,7 +3378,7 @@
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 827,
@@ -3494,9 +3494,9 @@
       }
     },
     {
-      "id": "lead-edit-tight-budget",
-      "fixture": "lead-gate",
-      "task": "fix LeadController access check for admin users",
+      "id": "ticket-edit-tight-budget",
+      "fixture": "ticket-gate",
+      "task": "fix TicketController access check for admin users",
       "category": "edit",
       "language": "en",
       "hint": "natural",
@@ -3509,7 +3509,7 @@
       "responseBytes": 3010,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": true,
           "contentChars": 410,
@@ -3518,7 +3518,7 @@
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 223,
@@ -3545,7 +3545,7 @@
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": true,
           "contentChars": 351,
@@ -3609,8 +3609,8 @@
           "truncatedRecall": 0,
           "missing": [
             {
-              "file": "app/Http/Controllers/LeadController.php",
-              "needle": "public function accessReason",
+              "file": "app/Http/Controllers/TicketController.php",
+              "needle": "public function accessSource",
               "reason": "truncated"
             }
           ]

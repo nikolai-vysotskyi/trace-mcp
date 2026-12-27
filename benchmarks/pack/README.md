@@ -36,14 +36,14 @@ re-baseline after an intended pack format/ranking change. A warm run takes
 ## Fixtures and task set
 
 - `benchmarks/token-economy/fixtures/sample-repo` — 46 files (43 source: TS/TSX/JS/PHP).
-- `rust/fixtures/lead-gate` — 8 files (7 PHP: Laravel-like controller/models/tests/route).
+- `rust/fixtures/ticket-gate` — 8 files (7 PHP: Laravel-like controller/models/tests/route).
 
 15 frozen tasks in [`tasks.ts`](tasks.ts): 4 understand + 5 edit/bugfix on
 sample-repo (English + Russian, hinted file paths + natural language), 2 tight
-budget tasks, 1 create-mode task, and 4 on lead-gate (including a tight budget
+budget tasks, 1 create-mode task, and 4 on ticket-gate (including a tight budget
 and a Russian task). Each task carries labeled `expectedFiles`, `requiredFiles`
 (direct/hinted targets the pack must emit) and exact `evidence` substrings a
-reader needs (e.g. `export function verifyToken`, `public function isLeadAccess`).
+reader needs (e.g. `export function verifyToken`, `public function isTicketAccess`).
 Labels are written from reading the fixture sources, never derived from the
 pack.
 
@@ -69,10 +69,10 @@ the subset of needles that live in truncated files.
 | `edit-en-tight-budget-token` | sample-repo | edit | 2000 | 2155 | 596 (27.66%) | 103 (4.78%) | 1189 (55.17%) | 99 (4.59%) | 168 (7.8%) | -7.75% | 4/20 | 20 | 0/3 (0%) | 0/3 |
 | `understand-en-tight-budget-auth` | sample-repo | understand | 2000 | 2162 | 616 (28.49%) | 107 (4.95%) | 1180 (54.58%) | 101 (4.67%) | 158 (7.31%) | -8.1% | 6/20 | 20 | 1/3 (33%) | 1/3 |
 | `create-en-session` | sample-repo | create | 3000 | 128 | 0 (0%) | 0 (0%) | 18 (14.06%) | 102 (79.69%) | 8 (6.25%) | 95.73% | 0/1 | 1 | 0/0 | 0/0 |
-| `lead-understand-en` | lead-gate | understand | 16000 | 1457 | 844 (57.93%) | 165 (11.32%) | 305 (20.93%) | 102 (7%) | 41 (2.81%) | 90.89% | 0/5 | 5 | 4/4 (100%) | 0/0 |
-| `lead-edit-en-admin-reason` | lead-gate | edit | 16000 | 1454 | 844 (58.05%) | 165 (11.35%) | 305 (20.98%) | 99 (6.81%) | 41 (2.82%) | 90.91% | 0/5 | 5 | 3/3 (100%) | 0/0 |
-| `lead-edit-ru-subscription` | lead-gate | edit | 16000 | 1186 | 734 (61.89%) | 138 (11.64%) | 181 (15.26%) | 94 (8.85%) | 28 (2.36%) | 92.59% | 0/3 | 3 | 2/3 (67%) | 0/0 |
-| `lead-edit-tight-budget` | lead-gate | edit | 900 | 896 | 362 (40.4%) | 86 (9.6%) | 311 (34.71%) | 96 (10.71%) | 41 (4.58%) | 0.44% | 2/5 | 5 | 1/2 (50%) | 0/1 |
+| `ticket-understand-en` | ticket-gate | understand | 16000 | 1457 | 844 (57.93%) | 165 (11.32%) | 305 (20.93%) | 102 (7%) | 41 (2.81%) | 90.89% | 0/5 | 5 | 4/4 (100%) | 0/0 |
+| `ticket-edit-en-admin-reason` | ticket-gate | edit | 16000 | 1454 | 844 (58.05%) | 165 (11.35%) | 305 (20.98%) | 99 (6.81%) | 41 (2.82%) | 90.91% | 0/5 | 5 | 3/3 (100%) | 0/0 |
+| `ticket-edit-ru-subscription` | ticket-gate | edit | 16000 | 1186 | 734 (61.89%) | 138 (11.64%) | 181 (15.26%) | 94 (8.85%) | 28 (2.36%) | 92.59% | 0/3 | 3 | 2/3 (67%) | 0/0 |
+| `ticket-edit-tight-budget` | ticket-gate | edit | 900 | 896 | 362 (40.4%) | 86 (9.6%) | 311 (34.71%) | 96 (10.71%) | 41 (4.58%) | 0.44% | 2/5 | 5 | 1/2 (50%) | 0/1 |
 
 ### Context / markdown arms (same task, exact o200k on normalized text)
 
@@ -89,10 +89,10 @@ the subset of needles that live in truncated files.
 | `edit-en-tight-budget-token` | 2155 | 5190 | 3635 | unsupported (old shape) |
 | `understand-en-tight-budget-auth` | 2162 | 2615 | 1851 | unsupported (old shape) |
 | `create-en-session` | 128 | 2659 | 1926 | unsupported (old shape) |
-| `lead-understand-en` | 1457 | 1731 | 1343 | unsupported (old shape) |
-| `lead-edit-en-admin-reason` | 1454 | 2186 | 1619 | unsupported (old shape) |
-| `lead-edit-ru-subscription` | 1186 | 614 | 507 | unsupported (old shape) |
-| `lead-edit-tight-budget` | 896 | 2146 | 1618 | unsupported (old shape) |
+| `ticket-understand-en` | 1457 | 1731 | 1343 | unsupported (old shape) |
+| `ticket-edit-en-admin-reason` | 1454 | 2186 | 1619 | unsupported (old shape) |
+| `ticket-edit-ru-subscription` | 1186 | 614 | 507 | unsupported (old shape) |
+| `ticket-edit-tight-budget` | 896 | 2146 | 1618 | unsupported (old shape) |
 
 `Pack markdown` is **unsupported** on the classic JSON shape: `output_format`
 is ignored for `mode:"pack"` today and a JSON pack is returned. The bench
@@ -182,7 +182,7 @@ the committed JSON in CI:
 - reported `estimatedTokens ≤ budget` for every task (hard invariant);
 - exact o200k over-budget ≤ 200 tokens and ≤ 9% (`maxExactOverBudgetTokens`,
   `maxExactOverBudgetPct`);
-- for budget-bound tasks (3 tasks: two sample-repo at 2000, lead-gate at 900),
+- for budget-bound tasks (3 tasks: two sample-repo at 2000, ticket-gate at 900),
   unused budget ≤ 5%; current max unused is 0.44% (the two sample-repo tight
   tasks over-fill by 155–162 tokens instead);
 - every task's `requiredFiles` (hinted/direct targets) present — currently 0
@@ -238,11 +238,11 @@ after worker 173 changes oneshot prompts, re-run `benchmarks/oneshot/run-offline
   It is recorded as a baseline floor and should improve sharply with worker
   172's structural outline/snippet allocation.
 - **Russian natural-language selection is narrower:** `understand-ru-natural-auth`
-  emits only 3 files (expected recall 2/4) and `lead-edit-ru-subscription` 3
+  emits only 3 files (expected recall 2/4) and `ticket-edit-ru-subscription` 3
   files (2/3 evidence). Russian task tokens are not English intent keywords.
 - **Pack vs context is not one-directional:** context markdown is cheaper than
   pack JSON on `understand-en-natural-auth` (1831 vs 3384) and
-  `lead-edit-ru-subscription` (507 vs 1186), while pack is cheaper on
+  `ticket-edit-ru-subscription` (507 vs 1186), while pack is cheaper on
   `edit-en-hinted-token` (3125 vs 3643) and far cheaper on the create pack
   (128 vs 1926). They answer different jobs; the table shows both.
 - **`get_change_impact:compact` is not cheaper on small lists:** 3262 vs 3213

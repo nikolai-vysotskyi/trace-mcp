@@ -153,9 +153,10 @@ body.
 The costlier and under-half rows are mostly small changes to a few small files
 (`axios/axios#11121` is the wider exception). When the whole file is 200 lines,
 loading it outright is already cheap, and the symbol bodies plus the callers and
-the impact list can come to more than the files themselves. The two `express`
-rows are different: they save well over 90% of tokens, and are listed because a
-changed section heading in `History.md` arrived without its body.
+the impact list can come to more than the files themselves.
+`expressjs/express#7390` and `#4893` are different: they save well over 90% of
+tokens, and are listed because a changed section heading in `History.md` arrived
+without its body.
 
 `axios/axios#11039` is the extreme at
 {{ site.data.pr_context_bench.losses[0].savings_pct }}%: the assembled context
