@@ -115,14 +115,22 @@ function fire(on, ev, capture) {
   if (forwarded && on === document.body) return;
   let h = Object.prototype.hasOwnProperty.call(on, name) ? on[name] : null;
   const holder = on === G ? (forwarded ? document.body : null) : on instanceof Element ? on : null;
-  if (h === null && holder && holder.getAttribute(name)) h = inline(holder.getAttribute(name), name);
+  if (h === null && holder && holder.getAttribute(name)) h = inline(holder.getAttribute(name), name, holder);
   if (typeof h === 'function' && call(h, on, ev) === false) ev.preventDefault();
 }
 const BODY_TO_WINDOW = /^on(?:blur|error|focus|load|resize|scroll|beforeunload|hashchange|message|offline|online|pagehide|pageshow|popstate|storage|unhandledrejection|unload)$/;
-// Plain calls only: other inline code may rely on the element/document scope chain.
-function inline(code, name) {
-  const calls = /^(?:\s*(?:return\s+)?([\w$]+)[\w$.]*\((?:[^()'"]|'[^']*'|"[^"]*")*\)\s*(?:;|$))+\s*$/;
-  if (!calls.test(code) || code.match(/[A-Za-z_$][\w$]*/g).some((w) => w in Document.prototype)) { skip('inline ' + name + ' attribute'); return null; }
+// Plain calls only, and no name that the element or document would supply.
+const ELEMENT_CALLS = /^(?:animate|checkValidity|close|hidePopover|load|pause|play|reportValidity|requestSubmit|reset|select|setCustomValidity|setRangeText|setSelectionRange|show|showModal|showPicker|showPopover|stepDown|stepUp|submit|togglePopover)$/;
+function inline(code, name, el) {
+  const calls = /^(?:\s*(?:return\s+)?[\w$]+[\w$.]*\((?:[^()'"]|'[^']*'|"[^"]*")*\)\s*(?:;|$))+\s*$/;
+  const scoped = (w, callee) => {
+    if (w in Document.prototype || w in Object.getPrototypeOf(el) || Object.getOwnPropertyNames(el).includes(w)) return true;
+    let known = true;
+    try { known = new Function('return typeof ' + w)() !== 'undefined'; } catch (e) {}
+    return !known && (!callee || ELEMENT_CALLS.test(w));
+  };
+  const bare = code.replace(/'[^']*'|"[^"]*"/g, '0').matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(\s*\()?/g);
+  if (!calls.test(code) || Array.from(bare).some((m) => !/^(?:return|this|event|true|false|null|undefined|typeof|new|void)$/.test(m[1]) && scoped(m[1], !!m[2]))) { skip('inline ' + name + ' attribute'); return null; }
   try { return new Function('event', code); } catch (e) { report(e); return null; }
 }
 function dispatch(ev) {
@@ -204,8 +212,10 @@ class Node extends EventTarget {
       if (at < 0) throw new Error("Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.");
       kids.splice(at, 0, x);
       x[S].parent = this;
+      if (parsing && x instanceof HTMLOptionElement) inserted(x);
       if (!parsing && x.nodeType === 1) {
         if (/^(?:SCRIPT|IFRAME)$/.test(x.tagName)) skip('scripted <' + x.localName + '>');
+        for (const o of [x].concat(walk(x))) if (o instanceof HTMLOptionElement) inserted(o);
         if (x.isConnected) for (const e of [x].concat(walk(x))) nameGlobal(e);
       }
     }
@@ -405,9 +415,9 @@ class HTMLTextAreaElement extends HTMLInputElement {
 class HTMLSelectElement extends HTMLElement {
   get options() {
     const sel = this;
-    const fn = (f) => ({ value: f });
+    const fn = (f) => ({ value: f, configurable: true });
     return live(() => opts(sel), HTMLCollection, {
-      add: fn((o, before) => sel.add(o, before)), remove: fn((i) => sel.remove(i)), selectedIndex: { get: () => sel.selectedIndex },
+      add: fn((o, before) => sel.add(o, before)), remove: fn((i) => sel.remove(i)), selectedIndex: { get: () => sel.selectedIndex, configurable: true },
     }, (t, k, v) => {
       if (k === 'length') sel.length = v;
       else if (k === 'selectedIndex') sel.selectedIndex = v;
@@ -431,16 +441,30 @@ class HTMLSelectElement extends HTMLElement {
     if (own === null) return -1;
     if (o.includes(own)) return o.indexOf(own);
     const marked = o.map((e) => e.hasAttribute('selected')).lastIndexOf(true);
-    return marked >= 0 ? marked : o.length ? 0 : -1;
+    return marked >= 0 ? marked : o.findIndex((e) => !e.disabled);
   }
   set selectedIndex(i) { this[S].value = opts(this)[i] || null; }
   get value() { const x = opts(this)[this.selectedIndex]; return x ? x.value : ''; }
   set value(v) { this[S].value = opts(this).find((e) => e.value === String(v)) || null; }
 }
+// A selected option takes over; any option revives a select with no choice.
+function inserted(o) {
+  const sel = o.closest('select');
+  if (!sel) return;
+  if (o[S].selected || o.hasAttribute('selected')) sel[S].value = o;
+  else if (sel[S].value === null) sel[S].value = undefined;
+}
 function opts(sel) { return walk(sel).filter((e) => e.localName === 'option'); }
 class HTMLOptionElement extends HTMLElement {
   get value() { const v = this.getAttribute('value'); return v === null ? this.textContent.trim() : v; }
   set value(v) { this.setAttribute('value', v); }
+  get selected() { const sel = this.closest('select'); return sel ? opts(sel)[sel.selectedIndex] === this : !!this[S].selected || this.hasAttribute('selected'); }
+  set selected(v) {
+    this[S].selected = !!v;
+    const sel = this.closest('select');
+    if (sel && v) sel[S].value = this;
+    else if (sel && this.selected) miss('option.selected = false');
+  }
   get text() { return this.textContent.trim(); }
   set text(v) { this.textContent = v; }
 }
@@ -733,7 +757,7 @@ define('Option', function (text, value, selected) {
   if (text !== undefined) o.textContent = String(text);
   if (value !== undefined) o.value = value;
   if (selected) o.setAttribute('selected', '');
-  if (arguments.length > 3) miss('Option selectedness');
+  if (arguments.length > 3) o.selected = arguments[3];
   return o;
 });
 for (const k of ('beforeunload blur click contextmenu dblclick error focus hashchange input keydown keypress keyup load message mousedown mousemove mouseup offline online pagehide pageshow pointerdown pointermove pointerup popstate ' +

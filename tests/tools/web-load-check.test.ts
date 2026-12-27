@@ -204,6 +204,63 @@ describe('web-load: writable DOM members', () => {
   });
 });
 
+// Each script was also run in Chrome, where it loads without an error.
+describe('web-load: select and inline handler behaviour', () => {
+  const eq =
+    'const eq = (a, b) => { if (String(a) !== String(b)) throw new TypeError(a + " != " + b); };';
+  const sel = "const sel = document.querySelector('select');";
+  it.each([
+    [
+      'options members',
+      '<select><option>A</option><option>B</option></select>',
+      `${sel} sel.options.selectedIndex = 1; eq(sel.value, 'B'); eq(Object.keys(sel.options), '0,1');
+       const seen = []; for (const i in sel.options) if (/^\\d+$/.test(i)) seen.push(i); eq(seen, '0,1');`,
+    ],
+    [
+      'value set before the options',
+      '<select></select>',
+      `${sel} sel.value = 'b'; eq(sel.selectedIndex, -1); sel.add(new Option('A', 'a')); eq(sel.value, 'a');
+       sel.innerHTML = ''; sel.value = 'x'; sel.innerHTML = '<option value="c">C</option>'; eq(sel.value, 'c');`,
+    ],
+    [
+      'option.selected',
+      '<select><option value="">Pick</option></select>',
+      `${sel} const o = new Option('E', 'easy'); sel.add(o); eq(sel.value, ''); o.selected = true; eq(sel.value, 'easy');
+       const p = document.createElement('option'); p.value = 'hard'; p.selected = true; sel.append(p); eq(sel.value, 'hard');
+       eq(o.selected, false); sel.add(new Option('N', 'n', false, true)); eq(sel.value, 'n');`,
+    ],
+    [
+      'disabled first option',
+      '<select><option disabled>Pick</option><option>B</option></select>',
+      `${sel} eq(sel.value, 'B');`,
+    ],
+  ])('matches a browser: %s', async (_name, body, script) => {
+    expect(await app(`'use strict'; ${eq} ${script}`, body)).toEqual(PASS);
+  });
+
+  it.each(['pick(value)', 'pick(form)', 'submit()'])(
+    'does not judge an inline handler that needs the element scope: %s',
+    async (code) => {
+      const result = await app(
+        'var pick = (v) => v.length; document.querySelector("button").click();',
+        `<form onsubmit="return false"><button type="button" value="2" onclick="${code}">x</button></form>`,
+      );
+      expect(result.ok).toBe(true);
+      expect(result.note).toContain('inline onclick attribute');
+    },
+  );
+
+  it('runs an inline handler that calls a page function', async () => {
+    const run = (js: string) =>
+      app(
+        `${js} document.querySelector("button").click();`,
+        `<button onclick="pick(this, 'a')">x</button>`,
+      );
+    expect(await run('const pick = (el, v) => el.id + v.length;')).toEqual(PASS);
+    expect((await run('const other = 1;')).failure).toContain('pick is not defined');
+  });
+});
+
 describe('web-load: isolation', () => {
   it('gives page code no process, files, network or environment', async () => {
     const hits: string[] = [];
