@@ -2533,7 +2533,7 @@ updated: 2026-12-27
       <!-- TRA-647: the first tile is the only figure here taken on code we do not
            own, so it leads and it says where it came from. The other two are our
            own instrumentation and are labelled as such rather than dropped. -->
-      <p class="metrics-strip-foot"><a href="/pr-context-benchmark.html">PR benchmark</a> includes pinned commits, the script and {{ site.data.pr_context_bench.loss_count }} cases with minimal savings. <a href="/reduce-claude-code-token-usage.html#what-we-claim-and-what-we-have-measured">Tool results</a> cover {{ site.data.response_tokens.tools_measured }} tools on our own repo, including cases with near-zero savings.</p>
+      <p class="metrics-strip-foot"><a href="/pr-context-benchmark.html">PR benchmark</a> includes pinned commits, the script and {{ site.data.pr_context_bench.loss_count }} cases where it cost more, saved under half or missed a changed symbol. <a href="/reduce-claude-code-token-usage.html#what-we-claim-and-what-we-have-measured">Tool results</a> cover {{ site.data.response_tokens.tools_measured }} tools on our own repo, including cases with near-zero savings.</p>
       <!-- TRA-920: a benchmark number without the build it was taken at decays
            into a claim about code nobody is running. Both stamps render from the
            generated data files; `historical` in docs/_data/measurements.yml is
@@ -2957,7 +2957,7 @@ updated: 2026-12-27
         <ul class="diff-list">
           <li><span class="num">/ 01</span><span><strong>Definitions and references</strong> stay in a local index.</span></li>
           <li><span class="num">/ 02</span><span><strong>Framework links</strong> connect routes, models and views across {{ site.data.counts.frameworks }} integrations.</span></li>
-          <li><span class="num">/ 03</span><span><strong>The same graph</strong> supports <code>get_change_impact</code>, <code>get_call_graph</code> and <code>find_usages</code> .</span></li>
+          <li><span class="num">/ 03</span><span><strong>The same graph</strong> supports <code>get_change_impact</code>, <code>get_call_graph</code> and <code>find_usages</code>.</span></li>
           <li><span class="num">/ 04</span><span><strong>Saved decisions</strong> explain why the team chose an approach.</span></li>
         </ul>
         <p class="diff-quote">
