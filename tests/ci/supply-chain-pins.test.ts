@@ -394,6 +394,11 @@ describe('tweakcc pin is declared in package.json', () => {
     expect(pkg.devDependencies?.tweakcc).toBe(TWEAKCC_VERSION);
   });
 
+  it('is the version the init disclosure page names', () => {
+    const page = readFileSync(join(ROOT, 'docs/what-trace-init-installs.md'), 'utf8');
+    expect(page).toContain(`tweakcc@${TWEAKCC_VERSION} --apply`);
+  });
+
   it('can launch the pinned tweakcc CLI with the installed dependency graph', () => {
     const bin = join(ROOT, 'node_modules/tweakcc/dist/index.mjs');
     expect(execFileSync(process.execPath, [bin, '--version'], { encoding: 'utf8' }).trim()).toBe(

@@ -942,7 +942,7 @@ removed.
 ours: it is [`tweakcc`](https://github.com/Piebald-AI/tweakcc), and what it does
 is patch Claude Code's system prompts. What trace-mcp does is write prompt files
 into `~/.tweakcc/system-prompts/` and then shell out to
-`npx -y tweakcc@4.3.3 --apply`. The patching is tweakcc's; the decision to
+`npx -y tweakcc@4.4.0 --apply`. The patching is tweakcc's; the decision to
 invoke it, at the Max tier, is ours, and saying anything softer than that would
 be untrue of the code.
 
