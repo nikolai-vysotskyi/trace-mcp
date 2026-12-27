@@ -1098,13 +1098,22 @@ updated: 2026-12-27
     .bench-pair td span { font-size: 12px; padding: 2px 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 12%, transparent); }
     .bench-down { color: var(--lower); }
     .bench-up { color: var(--higher); }
-    .bench-note { margin: 18px 0 12px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--dim); font-size: 13px; line-height: 1.5; }
+    .bench-note { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 18px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--dim); font-size: 13px; line-height: 1.5; }
     .bench-links { justify-content: start; gap: 6px 20px; font-size: 14px; }
-    .bench-links a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+    .bench-note details { grid-column: 1 / -1; grid-row: 2; }
+    .bench-note > a { justify-self: start; }
+    .bench-note summary { position: absolute; top: 12px; right: 0; }
+    .metrics-strip-foot summary, .bench-note summary { cursor: pointer; color: var(--heading); }
+    .bench-note p, .metrics-strip-foot p { margin: 10px 0; }
+    .bench-note a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
     .bench-efforts { display: none; }
     @media (max-width: 1000px) {
       #benchmarks { padding-block: 18px; }
-      #bench-nokia-title { font-size: 15px; margin-top: 10px; }
+      #bench-nokia-title { display: none; }
+      .bench-top { gap: 8px; margin-bottom: 8px; }
+      .bench-top h2 { font-size: clamp(20px, 6.2vw, 24px); }
+      .bench-note { gap: 0 10px; margin-top: 10px; font-size: clamp(12px, 3.5vw, 14px); }
+      .bench-note summary { padding: 8px 0; top: 4px; }
       .bench-links { font-size: 13px; gap: 6px 12px; }
       #benchmarks .container { max-width: 600px; padding-inline: 14px; }
       #bench-nokia-model { width: 100%; }
@@ -1122,6 +1131,15 @@ updated: 2026-12-27
       }
       .bench-efforts [aria-pressed="true"] { background: var(--heading); color: var(--bg); }
       .bench-pair td, .bench-pair th { padding-block: 3px; }
+    }
+
+    @media (max-width: 1000px) and (max-height: 700px) {
+      #benchmarks { padding-block: 14px; }
+      .bench-shots { margin: 6px 0; }
+      .bench-pair td, .bench-pair th { padding-block: 2px; }
+      .bench-shots img, .bench-failed { max-height: 21vh; object-fit: contain; background: var(--surface); }
+      .bench-note { margin-top: 6px; padding-top: 8px; }
+      .bench-note summary { top: 0; }
     }
 
     /* ── Client guides ─────────────────────────────────────────────── */
@@ -2520,8 +2538,11 @@ updated: 2026-12-27
            into a claim about code nobody is running. Both stamps render from the
            generated data files; `historical` in docs/_data/measurements.yml is
            what turns the older one into a dated result instead of a claim. -->
-      <p class="metrics-strip-foot"><a href="/perf/prereg-pr-context/">PR test plan</a> &middot; {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}.
-        <a href="/perf/prereg-response-tokens/">Tool test plan</a> (missed target) &middot; {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
+      <details class="metrics-strip-foot">
+        <summary>Evidence, test plans and build dates</summary>
+        <p><a href="/perf/prereg-pr-context/">PR test plan</a> &middot; {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}.
+          <a href="/perf/prereg-response-tokens/">Tool test plan</a> (missed target) &middot; {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
+      </details>
     </div>
   </section>
 
@@ -2537,12 +2558,18 @@ updated: 2026-12-27
         <div class="bench-efforts" role="group" aria-label="Reasoning effort"></div>
         <div id="nokia-model-results"></div>
       </div>
-      <p class="bench-note">One run per cell, 27 Dec 2026. Stock agent vs trace-mcp 4.1.0 oneshot (adds design instructions). Generation includes reasoning, prefill includes cache. Costs are reported for Claude, estimated for Codex. Qwen4 runs locally.</p>
-      <div class="bench-links">
+      <div class="bench-note">
+        <span>One run per cell</span>
         <a href="/effort.html">Full effort matrix &rarr;</a>
-        <a href="/benchmarks.html#generation-prefill-and-cost">Runs and costs</a>
-        <a href="/benchmarks.html#headline-results">DeepSeek and Laravel</a>
-        <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">Caveats</a>
+        <details>
+          <summary>Details</summary>
+          <p>27 Dec 2026. Stock agent vs trace-mcp 4.1.0 oneshot (adds design instructions). Generation includes reasoning, prefill includes cache. Costs are reported for Claude, estimated for Codex. Qwen4 runs locally.</p>
+          <div class="bench-links">
+            <a href="/benchmarks.html#generation-prefill-and-cost">Runs and costs</a>
+            <a href="/benchmarks.html#headline-results">DeepSeek and Laravel</a>
+            <a href="/benchmarks.html#comparison-with-zodchis-published-numbers">Caveats</a>
+          </div>
+        </details>
       </div>
     </div>
     <script type="application/json" id="bench-nokia-pairs">{{ site.data.nokia_effort_matrix.runs | jsonify }}</script>

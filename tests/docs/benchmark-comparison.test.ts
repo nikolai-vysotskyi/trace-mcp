@@ -55,6 +55,11 @@ describe('head-to-head benchmark comparison', () => {
     const select = root.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
     expect(select.value).toBe('claude-sonnet-5-6');
     expect(select.options.length).toBe(7);
+    const lowCost = root.querySelector('[data-effort="low"] tbody tr:last-child')!;
+    expect(
+      [...lowCost.querySelectorAll('td[title]')].map((cell) => cell.getAttribute('title')),
+    ).toEqual(['0.263878', '0.304743']);
+    expect(lowCost.querySelector('.bench-up')!.textContent).toBe('+15%');
     for (const option of select.options) {
       select.value = option.value;
       select.dispatchEvent(new window.Event('change'));
