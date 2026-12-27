@@ -1033,7 +1033,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <nav class="articles-nav" aria-label="Article categories">
   <span class="articles-nav-label">Sections:</span>
   <a href="#vs-comparisons">VS Comparisons (21)</a>
-  <a href="#benchmarks">Benchmarks (4)</a>
+  <a href="#benchmarks">Benchmarks (5)</a>
   <a href="#guides">Guides (5)</a>
   <a href="#frameworks">Frameworks (7)</a>
   <a href="#reference">Reference (4)</a>
@@ -1257,6 +1257,15 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
+<time class="article-card-date">2026-12-27</time>
+</div>
+<h3 class="article-card-title"><a href="/effort.html">Same Prompt at Low, Medium and High Effort — trace-mcp</a></h3>
+<p class="article-card-desc">Seven models build one Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare tokens and cost, and play each demo.</p>
+</div>
+
+<div class="article-card">
+<div class="article-card-meta">
+<span class="article-card-category">BENCHMARKS</span>
 <time class="article-card-date">2026-12-25</time>
 </div>
 <h3 class="article-card-title"><a href="/toon-savings.html">TOON Output Format — Measured Token Savings on Real Tool Calls</a></h3>
@@ -1297,7 +1306,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-26</time>
+<time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>
@@ -7881,6 +7890,8 @@ Most of the reduction came from prefill. Haiku generated **9% more** tokens, eve
 
 Claude costs are as reported by Claude Code. Codex costs are API-equivalent estimates, calculated per run using [OpenAI’s Standard short-context rates](https://developers.openai.com/api/docs/pricing), checked 27 December 2026. The calculation prices uncached input, cached input and generation separately. The [paired dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) records the counts and rates used.
 
+To see how the effort setting changes the result, [compare seven models at low, medium and high effort](/effort.html). That page has one run per cell, with a screenshot and a demo for each successful run.
+
 ## Paired demos on 4.1.0
 
 The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Haiku has keyboard-focus and SMS navigation defects. Luna is missing the number keypad and has ringtone visualizer defects. The demo notes below describe what happened in the browser.
@@ -8218,6 +8229,29 @@ Whole runs are sequential. `--dry-run` validates paths before spending model cal
 - Zodchi published reference: the Zodchi site (`https://axisrow.github.io/zodchi/`) and `axisrow/zodchi` branches `codex-gateway-2026-12-20` / `nokia-3310-2026-12-21`; downloaded dataset 120 rows / 60 pairs.
 - Other measurements: [PR review context benchmark](pr-context-benchmark.md) (`docs/_data/pr_context_bench.json` and `pr_context_quality.json`, measured at 3.48.1, `e5ae1038`, 22 December 2026), [TOON output savings](toon-savings.md), [tool response tokens](/perf/response-tokens/) (`docs/_data/response_tokens.json`, measured at 3.31.0, `76996eb9`, 21 September 2026) and Benchmark Lab (`docs/_data/benchmark_lab.json`, 3.33.0, `4e1ac4fd`, 26 September 2026).
 - [Comparisons hub](comparisons.md) · [How to reduce Claude Code token usage](reduce-claude-code-token-usage.md) · Client guides: [Claude Code](clients/claude-code.md), [Codex CLI](clients/codex.md), [OpenCode](clients/opencode.md), [Orchestrator](clients/orchestrator.md).
+
+---
+
+# One prompt, seven models, three effort levels
+
+Source: https://trace-mcp.com/effort.html
+
+
+**This is one run per cell.** A single run can land high or low by chance, so read each pair as an example, not as an average. The [benchmarks page](/benchmarks.html) has the repeated runs.
+
+Every page below was built from the same 198-byte Nokia 3310 prompt in an empty project. **Without** is the stock agent. **With** is `trace-mcp oneshot` 4.1.0: one task pack, one model call if the first attempt passes, and one verified patch. Select a screenshot to enlarge the pair, or play the demo.
+
+{% include effort-matrix.html %}
+
+## How to read the numbers
+
+- **Generation** is every token the model wrote, including reasoning. **Prefill** is all input, including cached input. Cached input is cheaper, so cost falls less than prefill does.
+- **Cost** is what Claude Code reported for Claude models. For Codex models it is an estimate at standard API list prices. Both ran on subscriptions.
+- **Percentages** compare with to without. Blue means lower with trace-mcp, and red means higher.
+- **A run counts as successful** if the page loads without JavaScript errors and its code contains Snake, SMS and a ringtone. We did not score how well each page plays, so open the demos and judge for yourself.
+- **Screenshots** show a fresh load with no input. The prompt is in Russian, so most pages are too.
+
+The baselines ran in Claude Code 2.1.358, Codex CLI 0.179.0 and, for Qwen4, OpenCode 2.6.7, on 27 December 2026. The [full dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_effort_matrix.json) has the exact count for every run.
 
 ---
 

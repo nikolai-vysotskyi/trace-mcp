@@ -29,6 +29,8 @@ Most of the reduction came from prefill. Haiku generated **9% more** tokens, eve
 
 Claude costs are as reported by Claude Code. Codex costs are API-equivalent estimates, calculated per run using [OpenAI’s Standard short-context rates](https://developers.openai.com/api/docs/pricing), checked 27 December 2026. The calculation prices uncached input, cached input and generation separately. The [paired dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) records the counts and rates used.
 
+To see how the effort setting changes the result, [compare seven models at low, medium and high effort](/effort.html). That page has one run per cell, with a screenshot and a demo for each successful run.
+
 ## Paired demos on 4.1.0
 
 The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Haiku has keyboard-focus and SMS navigation defects. Luna is missing the number keypad and has ringtone visualizer defects. The demo notes below describe what happened in the browser.

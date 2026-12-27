@@ -1,0 +1,495 @@
+/* Effort comparison page. Tokens come from docs.css. */
+
+/* docs.css sets overflow-x: hidden on both, which stops position: sticky. */
+html,
+body {
+  overflow-x: clip;
+}
+.prose > .fx {
+  width: min(1360px, 100vw - 64px);
+  margin-left: 50%;
+  transform: translateX(-50%);
+  margin-top: 48px;
+}
+.fx-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.fx ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.prose .fx li {
+  margin: 0;
+  padding: 0;
+}
+.fx li::before,
+.fx li::marker {
+  content: none;
+}
+.fx a {
+  text-decoration: none;
+}
+.fx a:focus-visible,
+.fx button:focus-visible,
+.fx-efforts:focus-visible,
+.fx-dialog :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fx-metric,
+.fx-arm,
+.fx-value,
+.fx-delta {
+  font-family: var(--font-mono);
+}
+.fx-more {
+  color: var(--negative);
+}
+.fx-nowrap {
+  white-space: nowrap;
+}
+
+/* ── Tallies ── */
+.fx .fx-tally {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-block: 1px solid var(--border-visible);
+}
+.prose .fx .fx-tally li {
+  display: grid;
+  padding: 20px 24px;
+  border-left: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.prose .fx .fx-tally li:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+.fx-tally strong {
+  font-size: 32px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--text-display);
+}
+.fx-tally .fx-metric {
+  font-size: 12px;
+}
+.fx-tally .fx-more {
+  color: var(--negative);
+}
+.fx-tally-note {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+/* ── Model jump list and effort switch ── */
+.fx-bar {
+  position: sticky;
+  top: 57px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 40px;
+  padding: 10px 0;
+  background: var(--black);
+  border-bottom: 1px solid var(--border-visible);
+}
+.fx-bar nav {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fx-bar nav a {
+  flex: none;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.fx-bar nav a:first-child {
+  padding-left: 2px;
+}
+.fx-bar nav a:hover {
+  color: var(--text-display);
+}
+.fx-filter {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.fx-filter[hidden] {
+  display: none;
+}
+.fx-filter button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: 500 14px var(--font-body);
+  cursor: pointer;
+}
+.fx-filter button:hover {
+  color: var(--text-display);
+}
+.fx-filter button[aria-pressed="true"] {
+  background: var(--text-display);
+  color: var(--black);
+}
+
+/* ── Models ── */
+.fx .fx-model {
+  padding-top: 56px;
+  scroll-margin-top: 104px;
+}
+.fx-model-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 24px;
+  margin-bottom: 20px;
+}
+.fx .fx-model h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 30px;
+}
+.fx-model-head p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.fx-efforts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.fx-cell {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.fx .fx-cell h3 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+.fx-none {
+  max-width: 34ch;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.fx-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.fx-side {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.fx-arm,
+.fx-play {
+  font-size: 13px;
+  line-height: 32px;
+}
+.fx-arm {
+  color: var(--text-secondary);
+}
+.fx-side-with .fx-arm {
+  color: var(--text-display);
+  font-weight: 700;
+}
+.fx-play {
+  order: 3;
+  grid-column: 1 / -1;
+  justify-self: start;
+  color: var(--text-secondary);
+}
+a.fx-play {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fx-shot {
+  grid-column: 1 / -1;
+  display: block;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-raised);
+}
+a.fx-shot {
+  cursor: zoom-in;
+}
+.fx .fx-shot img,
+.fx-dialog .fx-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  object-fit: cover;
+  transition: transform 240ms var(--ease);
+}
+a.fx-shot:hover img {
+  transform: scale(1.03);
+}
+.fx-shot-failed {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 8px;
+  background: none;
+  border: 1px dashed var(--negative);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.fx-shot-failed strong {
+  font-size: 18px;
+  color: var(--negative);
+}
+
+/* ── Numbers ── */
+.fx .fx-metrics,
+.fx-dialog .fx-metrics {
+  margin-top: 6px;
+  list-style: none;
+}
+.fx-metrics li {
+  display: grid;
+  grid-template-columns: minmax(74px, 1.1fr) 1fr 1fr 1fr;
+  gap: 8px;
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 34px;
+}
+.fx-metrics .fx-metric {
+  font-family: var(--font-body);
+  color: var(--text-secondary);
+}
+.fx-metrics li.fx-cols {
+  border: 0;
+  font-size: 12px;
+  line-height: 28px;
+  text-align: right;
+  color: var(--text-secondary);
+}
+.fx .fx-cols-wide,
+.fx-dialog .fx-cols-wide {
+  display: none;
+}
+.fx-value,
+.fx-delta {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fx-value {
+  color: var(--text-secondary);
+}
+.fx-value + .fx-value {
+  color: var(--text-display);
+}
+.fx-delta {
+  font-weight: 700;
+  color: var(--accent);
+}
+.fx-delta.fx-more {
+  color: var(--negative);
+}
+.fx-delta.fx-na {
+  color: var(--text-disabled);
+}
+
+/* ── One effort level: each model becomes a single large pair ── */
+.fx:not([data-show="all"]) .fx-efforts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fx[data-show="low"] .fx-cell:not([data-effort="low"]),
+.fx[data-show="medium"] .fx-cell:not([data-effort="medium"]),
+.fx[data-show="high"] .fx-cell:not([data-effort="high"]) {
+  display: none;
+}
+@media (min-width: 900px) {
+  .fx:not([data-show="all"]) .fx-metrics,
+  .fx-dialog .fx-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 40px;
+  }
+  .fx:not([data-show="all"]) .fx-cols-wide,
+  .fx-dialog .fx-cols-wide {
+    display: grid;
+  }
+}
+
+/* ── Enlarged pair ── */
+.fx-dialog {
+  width: min(1500px, 100vw - 32px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px 24px 24px;
+  border: 1px solid var(--border-visible);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-primary);
+  overflow-y: auto;
+}
+.fx-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.8);
+}
+.fx-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fx-dialog-head h2 {
+  flex: 1;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-display);
+}
+.fx-dialog-head button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-visible);
+  border-radius: 8px;
+  background: none;
+  color: var(--text-primary);
+  font: 500 14px var(--font-body);
+  cursor: pointer;
+}
+.fx-dialog-head button:hover {
+  border-color: var(--text-display);
+}
+.fx-dialog .fx-pair {
+  gap: 20px;
+}
+/* Leave room for the header and the numbers, so a pair fits one laptop screen. */
+@media (min-width: 900px) {
+  .fx-dialog {
+    width: min(1500px, 100vw - 32px, (100dvh - 310px) * 2.667 + 70px);
+    min-width: 760px;
+  }
+}
+.fx-dialog a.fx-shot {
+  cursor: pointer;
+}
+
+@media (max-width: 1100px) and (min-width: 601px) {
+  .fx .fx-tally {
+    grid-template-columns: 1fr 1fr;
+  }
+  .prose .fx .fx-tally li:nth-child(odd) {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .prose .fx .fx-tally li:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* ── Narrow screens: swipe between effort levels ── */
+@media (max-width: 1100px) {
+  .fx-efforts {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: min(420px, 88%);
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 8px;
+  }
+  .fx:not([data-show="all"]) .fx-efforts {
+    grid-auto-columns: 100%;
+  }
+  .fx-cell {
+    scroll-snap-align: start;
+  }
+}
+@media (max-width: 600px) {
+  .prose > .fx {
+    width: calc(100vw - 40px);
+  }
+  .fx .fx-tally {
+    grid-template-columns: 1fr 1fr;
+  }
+  .prose .fx .fx-tally li {
+    padding: 14px 0 14px 14px;
+  }
+  .prose .fx .fx-tally li:nth-child(odd) {
+    border-left: 0;
+    padding-left: 0;
+  }
+  .prose .fx .fx-tally li:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  .fx-tally strong {
+    font-size: 26px;
+  }
+  .fx-bar {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .fx-filter button {
+    flex: 1;
+    min-height: 44px;
+  }
+  .fx .fx-model {
+    padding-top: 40px;
+    scroll-margin-top: 48px;
+  }
+  .fx-cell {
+    padding: 12px;
+  }
+  .fx-play {
+    line-height: 40px;
+  }
+  .fx-dialog {
+    padding: 12px;
+  }
+  .fx-dialog-head {
+    flex-wrap: wrap;
+  }
+  .fx-dialog-head h2 {
+    flex-basis: 100%;
+  }
+  .fx-dialog-head button {
+    flex: 1;
+  }
+  .fx-dialog .fx-pair {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx .fx-shot img {
+    transition: none;
+  }
+}
