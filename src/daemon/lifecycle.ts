@@ -21,10 +21,12 @@ import {
   DAEMON_DISABLED_PATH,
   DAEMON_LOG_PATH,
   DEFAULT_DAEMON_PORT,
+  defaultTraceHome,
   isDevCheckoutEntry,
   isEphemeralInstallPath,
   LAUNCHD_PLIST_PATH,
   LEGACY_TRACE_MCP_HOME,
+  legacyTraceHome,
   RESTART_MARKER_PATH,
   resolveUserHome,
   TRACE_MCP_HOME,
@@ -97,7 +99,9 @@ function canonicalPath(dir: string): string {
 function usesSharedState(): boolean {
   const home = loginHome() ?? resolveUserHome();
   const state = canonicalPath(TRACE_MCP_HOME);
-  return ['.trace', '.trace-mcp'].some((name) => canonicalPath(path.join(home, name)) === state);
+  return [defaultTraceHome(home), legacyTraceHome(home)].some(
+    (dir) => canonicalPath(dir) === state,
+  );
 }
 
 function canManageService(port: number): boolean {
@@ -111,7 +115,7 @@ function canManageService(port: number): boolean {
   return (
     home !== null &&
     canonicalPath(resolveUserHome()) === canonicalPath(home) &&
-    path.resolve(TRACE_MCP_HOME) === path.resolve(home, '.trace')
+    path.resolve(TRACE_MCP_HOME) === path.resolve(defaultTraceHome(home))
   );
 }
 
