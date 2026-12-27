@@ -478,6 +478,8 @@ struct SessionModeHints {
     full_surface: bool,
     preset: Option<String>,
     worktree: Option<String>,
+    /// `?pid=<pid>` — stdio proxy process that owns the session.
+    pid: Option<i64>,
 }
 
 fn parse_session_modes(query: &[(String, String)]) -> SessionModeHints {
@@ -492,10 +494,15 @@ fn parse_session_modes(query: &[(String, String)]) -> SessionModeHints {
         .iter()
         .find(|(key, value)| key == "worktree" && !value.is_empty())
         .map(|(_, value)| value.clone());
+    let pid = query
+        .iter()
+        .find(|(key, _)| key == "pid")
+        .and_then(|(_, value)| value.parse().ok());
     SessionModeHints {
         full_surface,
         preset,
         worktree,
+        pid,
     }
 }
 
@@ -997,6 +1004,7 @@ fn create_session(
         transport: "http".to_string(),
         connected_at: now.clone(),
         last_seen: now,
+        pid: crate::daemon::visible_pid(modes.pid),
     });
     state.events.broadcast(&json!({
         "type": "client_connect",

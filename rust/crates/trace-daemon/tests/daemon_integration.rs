@@ -1247,6 +1247,47 @@ fn stale_session_sweep_reaps_session_and_client() {
     assert_eq!(after.json()["error"]["message"], "Session not found");
 }
 
+/// A SIGKILLed stdio proxy never DELETEs its session; the sweep reaps it by PID
+/// long before the idle TTL while a live proxy's session stays.
+#[cfg(unix)]
+#[test]
+fn session_sweep_reaps_clients_of_dead_proxies() {
+    let daemon = RunningDaemon::start_with(
+        |cfg| cfg.session_sweep_interval = Duration::from_millis(30),
+        |_, _, _| {},
+    );
+    daemon.wait_startup();
+    let root = daemon.root_str();
+    daemon.register_ready(&root);
+    let mut proxy = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let initialize = |pid: u32| {
+        let target = format!("{}&pid={pid}", project_query("/mcp", &root));
+        let accept = [("Accept", "application/json")];
+        let (resp, _) = daemon.mcp_initialize(&target, &accept, "proxy", "2025-06-18");
+        assert_eq!(resp.status, 200);
+        daemon.clients().last().unwrap()["id"].clone()
+    };
+    let live = initialize(std::process::id());
+    let dead = initialize(proxy.id());
+    let row =
+        json!({"id": "dead-row", "project": root, "transport": "stdio-proxy", "pid": proxy.id()});
+    let registered = daemon.request_json("POST", "/api/clients", &row);
+    assert_eq!(registered.status, 201);
+    let has = |id: &Value| daemon.clients().iter().any(|client| client["id"] == *id);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(has(&dead) && has(&json!("dead-row")));
+
+    proxy.kill().unwrap();
+    proxy.wait().unwrap();
+    wait_until(Duration::from_secs(5), || {
+        !has(&dead) && !has(&json!("dead-row"))
+    });
+    assert!(has(&live));
+}
+
 #[test]
 fn graceful_shutdown_closes_listener_sse_and_releases_claims() {
     let daemon = RunningDaemon::start();
