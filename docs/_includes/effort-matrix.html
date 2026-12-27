@@ -1,11 +1,11 @@
 {%- comment -%}
-  Without | With at every effort level, from _data/nokia_effort_matrix.json.
+  Without | With at every effort level each model ran, from _data/nokia_effort_matrix.json.
   The grid is captured first so the tallies above it are counted from the same
   rows. A delta is shown only when both runs of a pair succeeded.
 {%- endcomment -%}
 {%- assign fx_runs = site.data.nokia_effort_matrix.runs -%}
 {%- assign fx_models = fx_runs | map: "model" | uniq -%}
-{%- assign fx_efforts = "low,medium,high" | split: "," -%}
+{%- assign fx_efforts = fx_runs | map: "effort" | uniq -%}
 {%- assign fx_arms = "without,with" | split: "," -%}
 {%- assign fx_metrics = "Generation,Prefill,Cost,Time" | split: "," -%}
 {%- assign fx_keys = "output_tokens,prefill_tokens,cost_usd,seconds" | split: "," -%}
@@ -21,17 +21,16 @@
 <div class="fx-model-head">
 <h2 id="{{ model | replace: '.', '-' }}-title">{{ label }}</h2>
 {%- if model contains "qwen" -%}
-<p>Runs locally, so there is no price. Another session was using the same model server, so times are inflated and noisy.</p>
+<p>Runs locally, so there is no price. Another session was using the same model server during five of the six runs, so times are inflated and noisy.</p>
+<p>There is no medium column: on this server, medium effort returns the same output as high. trace-mcp 4.1.0 has no xhigh option, so the xhigh With run used <code>--effort max</code> and the proxy sent <code>xhigh</code> to the server. That run failed, so its lower token counts and time are not a saving.</p>
 {%- endif -%}
 </div>
 <div class="fx-efforts" role="group" tabindex="0" aria-label="{{ label }}: results by effort level">
-{%- for effort in fx_efforts -%}
+{%- assign model_efforts = model_runs | map: "effort" | uniq -%}
+{%- for effort in model_efforts -%}
 {%- assign cell = model_runs | where: "effort", effort -%}
 <article class="fx-cell" data-effort="{{ effort }}" data-title="{{ label }}, {{ effort }} effort">
 <h3>{{ effort | capitalize }}<span class="fx-sr"> effort</span></h3>
-{%- if cell.size == 0 -%}
-<p class="fx-none">Not run separately. On this server, medium effort returns the same output as high.</p>
-{%- else -%}
 {%- assign without = cell | where: "arm", "without" | first -%}
 {%- assign with = cell | where: "arm", "with" | first -%}
 <div class="fx-pair">
@@ -43,7 +42,7 @@
 <a class="fx-shot" href="{{ run.image }}" data-demo="{{ run.demo }}"><img src="{{ run.image }}" width="960" height="720" loading="lazy" decoding="async" alt="Phone page built by {{ label }} at {{ effort }} effort, {{ arm }} trace-mcp"></a>
 <a class="fx-play" href="{{ run.demo }}">Play demo<span class="fx-sr">: {{ label }}, {{ effort }} effort, {{ arm }} trace-mcp</span></a>
 {%- else -%}
-<div class="fx-shot fx-shot-failed"><strong>Failed</strong><span>No page was produced</span></div>
+<div class="fx-shot fx-shot-failed"><strong>Failed</strong><span>{{ run.failure | default: "No page was produced" }}</span></div>
 <span class="fx-play">No demo</span>
 {%- endif -%}
 </div>
@@ -89,7 +88,6 @@
 </li>
 {%- endfor -%}
 </ul>
-{%- endif -%}
 </article>
 {%- endfor -%}
 </div>
