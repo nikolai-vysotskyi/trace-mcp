@@ -2701,6 +2701,9 @@ export class ProjectManager {
     const quarantineStore = getQuarantineStore();
     const eligible: typeof entries = [];
     for (const entry of entries) {
+      // Retained registrations (for example, on an unmounted volume) can
+      // load on demand once the folder returns. They need no eager-load slot.
+      if (!fs.existsSync(entry.root)) continue;
       const blocked = quarantineStore.get(entry.root);
       if (blocked) {
         logger.warn(

@@ -21,7 +21,6 @@ vi.mock('../../src/progress.js', () => ({
 }));
 
 vi.mock('../../src/project-setup.js', () => ({
-  // listProjects returns /__trace_mcp_nonexistent_parent__/proj-corrupt which is NOT a dangerous root.
   isDangerousProjectRoot: vi.fn(() => null),
   setupProject: vi.fn(),
 }));
@@ -39,17 +38,12 @@ vi.mock('../../src/logger.js', () => ({
 
 import { ProjectManager } from '../../src/daemon/project-manager.js';
 import { logger } from '../../src/logger.js';
+import { unregisterProject } from '../../src/registry.js';
 
 const mockedErrorLog = vi.mocked(logger.error);
 
-// The root sits on a volume that is not mounted (POSIX /Volumes/... or a
-// missing Windows drive root), so the issue-#168 stale-folder eviction does
-// NOT prune it before addProject runs. That keeps the test reaching the
-// failure-log path on both platforms.
-const volumeFixture = unmountedVolumeFixture('load-error', 'proj-corrupt');
-
-describe.skipIf(volumeFixture === null)('ProjectManager.loadAllRegistered — error logging', () => {
-  const projectRoot = volumeFixture?.projectRoot ?? '';
+describe('ProjectManager.loadAllRegistered — error logging', () => {
+  const projectRoot = import.meta.dirname;
 
   beforeEach(() => {
     mockedErrorLog.mockClear();
@@ -124,4 +118,20 @@ describe.skipIf(volumeFixture === null)('ProjectManager.loadAllRegistered — er
     expect(errorField.message).toBe('no such table: symbols');
     expect(errorField.code).toBe('SQLITE_ERROR');
   });
+});
+
+const volumeFixture = unmountedVolumeFixture('load-error', 'proj-unmounted');
+
+it.skipIf(volumeFixture === null)('quietly skips a project on an unmounted volume', async () => {
+  mockedErrorLog.mockClear();
+  vi.mocked(unregisterProject).mockClear();
+  listProjectsMock.mockReturnValue([{ root: volumeFixture!.projectRoot }]);
+  const pm = new ProjectManager();
+  const addProject = vi.spyOn(pm, 'addProject');
+
+  await pm.loadAllRegistered();
+
+  expect(addProject).not.toHaveBeenCalled();
+  expect(unregisterProject).not.toHaveBeenCalled();
+  expect(mockedErrorLog).not.toHaveBeenCalled();
 });
