@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.1.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.0.0...v4.1.0) (2026-12-27)
+
+
+### Features
+
+* **oneshot:** make new pages look designed, not just complete ([#2220](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2220)) ([e90445d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e90445ddf731eab0839b5e789ff0a261e108407c))
+* **oneshot:** run through claude or codex CLI and let the agent delegate edits ([#2219](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2219)) ([86c28d0](https://github.com/nikolai-vysotskyi/trace-mcp/commit/86c28d0a8bf26ed6aac6bc29e77a57ec4608b433))
+
+
+### Bug Fixes
+
+* **release:** unpin 4.0.0 and mark recovered releases latest ([#2221](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2221)) ([1930246](https://github.com/nikolai-vysotskyi/trace-mcp/commit/19302466f113dab20b9d08b510b0801106f3f033))
+* **subproject:** attribute explicit fetch methods to the right endpoint ([#2218](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2218)) ([8636ba7](https://github.com/nikolai-vysotskyi/trace-mcp/commit/8636ba78e71cd49e1b8d3e319f62bb4a9320d3e9))
+* unblock Windows build and v4.0.0 release recovery ([#2215](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2215)) ([a2cbab4](https://github.com/nikolai-vysotskyi/trace-mcp/commit/a2cbab4b33ff854aa5cdfeffad02efcd537ad80e))
+
+
+### Documentation
+
+* **benchmarks:** select the model for the Nokia comparison ([#2217](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2217)) ([5069d8e](https://github.com/nikolai-vysotskyi/trace-mcp/commit/5069d8e3323846c85f384e60d97872fa5e04735e))
+
 ## [4.0.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v3.48.1...v4.0.0) (2026-12-26)
 
 
