@@ -3,62 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nokia 3310 онлайн: Змейка, SMS и классический рингтон</title>
-<meta name="description" content="Интерактивный телефон в стиле Nokia 3310: пиксельный экран, игра Змейка, набор SMS кнопками и визуализатор мелодии Nokia Tune.">
+<title>Nokia 3310 онлайн: Змейка, SMS и рингтон Nokia Tune</title>
+<meta name="description" content="Интерактивный Nokia 3310 в браузере: пиксельный экран, игра Змейка, набор SMS и визуализатор классического рингтона Nokia Tune.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-  <section class="info" aria-labelledby="title">
-    <h1 id="title">Nokia 3310</h1>
-    <p class="lead">Пиксельный экран, Змейка, SMS и тот самый рингтон прямо в браузере.</p>
-    <h2>Управление</h2>
-    <dl>
-      <dt><kbd>Enter</kbd> / МЕНЮ</dt><dd>выбрать, старт, пауза</dd>
-      <dt><kbd>Backspace</kbd> / C</dt><dd>назад, стереть символ</dd>
-      <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>листать, скорость, громкость</dd>
-      <dt><kbd>Esc</kbd></dt><dd>в главное меню</dd>
-      <dt>Змейка</dt><dd>стрелки или 2 4 6 8; пауза: 5 или пробел</dd>
-      <dt>SMS</dt><dd>2–9: нажимайте несколько раз; # меняет язык; 0 — пробел; можно печатать с клавиатуры</dd>
-      <dt><kbd>Delete</kbd> / держать C</dt><dd>стереть весь текст</dd>
-      <dt>Мелодия</dt><dd>0 — повтор, C — стоп</dd>
-    </dl>
-    <button type="button" id="sound" class="toggle" aria-pressed="true" aria-label="Звук клавиш">Звук клавиш: вкл</button>
-    <p class="status" id="status" role="status" aria-live="polite">Главное меню</p>
-    <p class="note">Отправка SMS — имитация: сообщения остаются только в этом браузере.</p>
-  </section>
-
-  <section class="phone" aria-label="Телефон Nokia 3310">
-    <div class="speaker" aria-hidden="true"></div>
-    <div class="face">
-      <div class="brand" aria-hidden="true">NOKIA</div>
-      <canvas id="lcd" width="672" height="384" role="img" aria-label="Экран телефона"></canvas>
-    </div>
-    <div class="nav">
-      <button type="button" class="c" data-key="c" aria-label="C: назад или стереть">C</button>
-      <button type="button" class="menu" data-key="ok" aria-label="Меню: выбрать">МЕНЮ</button>
-      <div class="arrows">
-        <button type="button" data-key="up" aria-label="Вверх">▲</button>
-        <button type="button" data-key="down" aria-label="Вниз">▼</button>
-      </div>
-    </div>
-    <div class="pad">
-      <button type="button" data-key="1" aria-label="1, знаки препинания"><b>1</b><small>.,?!</small></button>
-      <button type="button" data-key="2" aria-label="2, АБВГ, вверх в игре"><b>2</b><small>абвг abc</small></button>
-      <button type="button" data-key="3" aria-label="3, ДЕЁЖЗ"><b>3</b><small>деёжз def</small></button>
-      <button type="button" data-key="4" aria-label="4, ИЙКЛ, влево в игре"><b>4</b><small>ийкл ghi</small></button>
-      <button type="button" data-key="5" aria-label="5, МНОП, пауза в игре"><b>5</b><small>мноп jkl</small></button>
-      <button type="button" data-key="6" aria-label="6, РСТУ, вправо в игре"><b>6</b><small>рсту mno</small></button>
-      <button type="button" data-key="7" aria-label="7, ФХЦЧ"><b>7</b><small>фхцч pqrs</small></button>
-      <button type="button" data-key="8" aria-label="8, ШЩЪЫ, вниз в игре"><b>8</b><small>шщъы tuv</small></button>
-      <button type="button" data-key="9" aria-label="9, ЬЭЮЯ"><b>9</b><small>ьэюя wxyz</small></button>
-      <button type="button" data-key="*" aria-label="Звёздочка, символы"><b>✱</b><small>+=/@</small></button>
-      <button type="button" data-key="0" aria-label="0, пробел, повтор мелодии"><b>0</b><small>␣</small></button>
-      <button type="button" data-key="#" aria-label="Решётка, смена языка"><b>#</b><small>ru en 123</small></button>
-    </div>
-  </section>
+<h1 id="title">Nokia 3310</h1>
+<main id="stage">
+<div id="fit">
+<div id="phone" role="group" aria-label="Телефон Nokia 3310">
+<svg class="shell" viewBox="0 0 300 690" aria-hidden="true">
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#121a2e"/><stop offset=".18" stop-color="#334468"/><stop offset=".5" stop-color="#2b3a5c"/><stop offset=".84" stop-color="#24314f"/><stop offset="1" stop-color="#0d1322"/></linearGradient>
+<linearGradient id="silver" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#f1f3f5"/><stop offset=".45" stop-color="#b9c0c8"/><stop offset="1" stop-color="#7d8794"/></linearGradient>
+<radialGradient id="gloss" cx=".3" cy=".12" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+</defs>
+<path id="hull" d="M150 8C222 8 272 20 283 68C294 118 290 215 281 300C274 370 286 450 282 545C278 634 236 683 150 683S22 634 18 545C14 450 26 370 19 300C10 215 6 118 17 68C28 20 78 8 150 8Z" fill="url(#body)" stroke="#080c17" stroke-width="3"/>
+<path d="M150 17C214 17 262 29 273 72C283 118 280 215 272 299C265 372 276 450 272 544C268 624 229 672 150 672S32 624 28 544C24 450 35 372 28 299C20 215 17 118 27 72C38 29 86 17 150 17Z" fill="url(#gloss)" stroke="#64769d" stroke-opacity=".45" stroke-width="1.5"/>
+<g stroke="#080c17" stroke-width="5" stroke-linecap="round"><path d="M128 40Q150 35 172 40"/><path d="M135 50Q150 47 165 50"/></g>
+<text x="150" y="83" text-anchor="middle" fill="#e8ecf3" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="23" letter-spacing="4">NOKIA</text>
+<path d="M42 108C66 89 234 89 258 108C276 150 272 244 250 288C222 320 78 320 50 288C28 244 24 150 42 108Z" fill="url(#silver)" stroke="#4d5665" stroke-width="2"/>
+<path d="M44 119Q150 108 256 119Q266 190 254 262Q150 278 46 262Q34 190 44 119Z" fill="#10151f" stroke="#fff" stroke-opacity=".5"/>
+<path d="M52 298Q150 322 248 298" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1.5"/>
+<g fill="#070a12"><ellipse cx="150" cy="657" rx="9" ry="3.5"/></g>
+</svg>
+<canvas id="lcd" width="168" height="96" role="img" aria-label="Экран телефона"></canvas>
+<div id="keys"></div>
+</div>
+</div>
 </main>
-<noscript>Для работы телефона включите JavaScript.</noscript>
+<p id="hint">Стрелки · Enter — синяя клавиша · Backspace — C · 0–9 * # · Esc — меню · в SMS можно печатать</p>
+<p id="live" class="sr" aria-live="polite"></p>
 <script src="app.js"></script>
 </body>
 </html>

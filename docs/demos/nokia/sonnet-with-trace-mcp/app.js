@@ -1,567 +1,401 @@
 (() => {
 'use strict';
+const $ = id => document.getElementById(id);
+const phone = $('phone'), cv = $('lcd'), g = cv.getContext('2d', { willReadFrequently: true });
+const INK = [35, 45, 25], BG = [167, 196, 106], W = 168, H = 96;
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
-// Шрифт 5x7: каждая буква — 7 строк, строка — число в base32
-const FONT = {};
-const addFont = (chars, data) => [...chars].forEach((ch, i) => { FONT[ch] = data.split(' ')[i]; });
-addFont('ABCDEFGHIJKLM', 'ehhvhhh uhhuhhu ehggghe uhhhhhu vgguggv vgguggg ehgnhhf hhhvhhh e44444e 72222ic hikokih ggggggv hrllhhh');
-addFont('NOPQRSTUVWXYZ', 'hhpljhh ehhhhhe uhhuggg ehhhlid uhhukih fgge11u v444444 hhhhhhe hhhhha4 hhhllla hha4ahh hhha444 v1248gv');
-addFont('0123456789', 'ehjlphe 4c4444e eh1248v v2421he 26aiv22 vgu11he 68guhhe v124888 ehhehhe ehhf12c');
-addFont('БГДЁЖЗИЙЛПУ', 'vgguhhu vgggggg 6aaaavh a0vgugv lllelll uh161hu hhjlphh a4hjlph 799999h vhhhhhh hhhf1he');
-addFont('ФЦЧШЩЪЫЬЭЮЯ', '4ellle4 iiiiiv1 hhhf111 llllllv lllllv1 o88e99e hhhpllp ggguhhu eh171he illtlli fhhf59h');
-addFont('.,!?-:+/()<>*#=%@_', '00000cc 0000c48 4444404 eh12404 000v000 0cc0cc0 044v440 01248g0 2488842 8422248 248g842 8421248 04lel40 aavavaa 00v0v00 op248j3 eh1dlle 000000v');
-const LAT = 'АВЕКМНОРСТХ', EQ = 'ABEKMHOPCTX';
-[...LAT].forEach((ch, i) => { FONT[ch] = FONT[EQ[i]]; });
-FONT[' '] = '0000000';
+/* ---------- keypad ---------- */
+const keys = $('keys');
+function button(id, label, html, key, cls) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = id; b.className = cls || ''; b.innerHTML = html;
+  b.setAttribute('aria-label', label);
+  b.addEventListener('mousedown', e => e.preventDefault());
+  b.addEventListener('click', () => press(key));
+  keys.appendChild(b);
+  return b;
+}
+button('power', 'Включить или выключить телефон', '⏻', 'power');
+button('navi', 'Средняя клавиша: выбрать', '<i></i>', 'ok');
+button('clr', 'C: назад или стереть', 'C', 'c');
+button('up', 'Вверх', '▲', 'up');
+button('down', 'Вниз', '▼', 'down');
+[['1', '∞', '. , ?'], ['2', 'abc', 'абвг'], ['3', 'def', 'дежз'], ['4', 'ghi', 'ийкл'], ['5', 'jkl', 'мноп'], ['6', 'mno', 'рсту'], ['7', 'pqrs', 'фхцч'], ['8', 'tuv', 'шщъы'], ['9', 'wxyz', 'ьэюя'], ['*', '+', 'знаки'], ['0', '␣', 'пробел'], ['#', '⇧', 'режим']].forEach(([d, en, ru], i) => {
+  const col = i % 3, row = Math.floor(i / 3);
+  const b = button('k' + i, `Клавиша ${d}, ${ru}`, `<b>${d}<small>${en}</small></b><span>${ru}</span>`, d, 'num ' + ['left', '', 'right'][col]);
+  b.dataset.key = d;
+  b.style.left = [44, 116, 188][col] + 'px';
+  b.style.top = (392 + row * 58 + (col === 1 ? 9 : 0) - (row === 3 && col !== 1 ? 4 : 0)) + 'px';
+  b.style.setProperty('--r', [11, 0, -11][col] + 'deg');
+});
 
-const $ = (id) => document.getElementById(id);
-const canvas = $('lcd');
-const g = canvas.getContext('2d');
-const INK = '#1f2b16', PAPER = '#a9c28a';
+/* ---------- sound ---------- */
+let ac, voices = [];
+function audio() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!ac && C) ac = new C();
+  if (ac && ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function beep(f, dur = .05, at = 0, vol = .05) {
+  if (!audio()) return;
+  const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + at;
+  o.type = 'square'; o.frequency.value = f;
+  a.gain.setValueAtTime(vol, t); a.gain.setValueAtTime(vol, t + dur * .85); a.gain.linearRampToValueAtTime(0, t + dur);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+  voices.push(o);
+  o.onended = () => { voices = voices.filter(v => v !== o); };
+}
+function hush() { voices.forEach(v => { try { v.stop(); } catch {} }); voices = []; }
 
-function px(x, y, on = true) {
-  g.fillStyle = on ? INK : PAPER;
-  if (on) g.fillRect(x * 8, y * 8, 7.5, 7.5);
-  else g.fillRect(x * 8, y * 8, 8, 8);
+/* ---------- state ---------- */
+let screen = 'idle', sel = 0, t0 = 0;
+const MENU = ['Змейка', 'Сообщения', 'Отправленные', 'Мелодия'];
+function go(s) {
+  screen = s; t0 = performance.now(); sel = 0;
+  const names = { off: 'Телефон выключен', idle: 'Главный экран', menu: 'Меню: ' + MENU[menuI], snake: 'Змейка. Нажмите среднюю клавишу для старта', sms: 'Редактор SMS', opts: 'Опции сообщения', confirm: 'Подтверждение', number: 'Введите номер', sending: 'Отправка сообщения', sent: 'Сообщение отправлено', outbox: 'Отправленные сообщения', tune: 'Мелодия Nokia Tune', saved: 'Черновик сохранён' };
+  say(names[s]);
 }
-function rect(x, y, w, h, on = true) {
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) px(x + i, y + j, on);
-}
-function text(str, x, y, on = true) {
-  [...String(str)].forEach((ch, n) => {
-    const glyph = FONT[ch.toUpperCase()] || FONT['?'];
-    for (let r = 0; r < 7; r++) {
-      const bits = parseInt(glyph[r], 32);
-      for (let c = 0; c < 5; c++) if (bits & (16 >> c)) px(x + n * 6 + c, y + r, on);
-    }
-  });
-}
-const center = (s, y, on = true) => text(s, Math.floor((84 - (s.length * 6 - 1)) / 2), y, on);
-const soft = (s) => center(s, 41);
+const say = t => { $('live').textContent = t; cv.setAttribute('aria-label', 'Экран телефона. ' + t); };
+let menuI = 0;
 
-function load(key, fallback) {
-  try { const v = JSON.parse(localStorage.getItem('n3310-' + key)); return v === null ? fallback : v; }
-  catch (e) { return fallback; }
-}
-function save(key, value) {
-  try { localStorage.setItem('n3310-' + key, JSON.stringify(value)); } catch (e) { /* хранилище недоступно */ }
-}
-
-let mode = 'menu';
-const say = (msg) => { $('status').textContent = msg; canvas.setAttribute('aria-label', 'Экран телефона. ' + msg); };
-
-// ---------- звук ----------
-let audio = null, analyser = null, master = null;
-let keySound = load('sound', true);
-let volume = load('volume', 3);
-function initAudio() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return false;
-  if (!audio) {
-    audio = new AC();
-    analyser = audio.createAnalyser();
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.5;
-    master = audio.createGain();
-    master.gain.value = volume * 0.04;
-    analyser.connect(master);
-    master.connect(audio.destination);
-  }
-  if (audio.state === 'suspended') audio.resume();
-  return true;
-}
-function beep(freq, dur = 0.05) {
-  if (!keySound || mode === 'tune' || !initAudio()) return;
-  const o = audio.createOscillator(), a = audio.createGain();
-  o.type = 'square';
-  o.frequency.value = freq;
-  a.gain.value = 0.04;
-  o.connect(a);
-  a.connect(audio.destination);
-  o.start();
-  o.stop(audio.currentTime + dur);
-}
-
-// ---------- меню и подтверждения ----------
-const ITEMS = [['ЗМЕЙКА', openSnake], ['НАПИСАТЬ SMS', openSms], ['МЕЛОДИЯ', openTune], ['ОТПРАВЛЕННЫЕ', openSent]];
-let menuIndex = 0;
-function openMenu() {
-  stopTune();
-  commitTap();
-  mode = 'menu';
-  say('Главное меню: ' + ITEMS[menuIndex][0]);
-}
-let dialog = null;
-function ask(lines, yes, no) {
-  commitTap();
-  dialog = { lines, yes, no };
-  mode = 'confirm';
-  say(lines.join(' ') + ' МЕНЮ — да, C — нет.');
-}
-
-// ---------- змейка ----------
-const COLS = 20, ROWS = 9;
-let snake, dir, turns, food, score, speed = load('speed', 3), best = load('best', 0), state, acc = 0;
-function openSnake() {
-  mode = 'snake';
-  resetSnake();
-  say('Змейка. Стрелки вверх и вниз — скорость, МЕНЮ — старт.');
-}
-function resetSnake() {
-  snake = [{ x: 6, y: 4 }, { x: 5, y: 4 }, { x: 4, y: 4 }];
-  dir = { x: 1, y: 0 };
-  turns = [];
-  score = 0;
-  acc = 0;
-  state = 'ready';
+/* ---------- snake ---------- */
+const COLS = 27, ROWS = 13, DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+let sn, level = load('n3310level', 4), best = load('n3310best', 0);
+function newSnake() {
+  sn = { body: [[8, 6], [7, 6], [6, 6], [5, 6]], dir: [1, 0], queue: [], score: 0, state: 'ready', acc: 0 };
   placeFood();
 }
 function placeFood() {
   const free = [];
-  for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++) if (!snake.some((s) => s.x === x && s.y === y)) free.push({ x, y });
-  food = free[Math.floor(Math.random() * free.length)] || null;
+  for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++) if (!sn.body.some(p => p[0] === x && p[1] === y)) free.push([x, y]);
+  sn.food = free[Math.floor(Math.random() * free.length)];
 }
-function run() { state = 'run'; say('Игра идёт. Счёт ' + score); }
-function pause() { if (mode === 'snake' && state === 'run') { state = 'pause'; say('Пауза. Счёт ' + score); } }
-function turn(x, y) {
-  if (state === 'over') return;
-  if (state !== 'run') run();
-  const last = turns[turns.length - 1] || dir;
-  if (turns.length < 3 && (x !== 0) !== (last.x !== 0)) turns.push({ x, y });
+function turn(name) {
+  const d = DIRS[name], last = sn.queue[sn.queue.length - 1] || sn.dir;
+  if (sn.state === 'play' && sn.queue.length < 3 && d[0] * last[0] + d[1] * last[1] === 0) sn.queue.push(d);
 }
 function step() {
-  dir = turns.shift() || dir;
-  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
-  const eats = food && head.x === food.x && head.y === food.y;
-  const body = eats ? snake : snake.slice(0, -1);
-  if (head.x < 0 || head.y < 0 || head.x >= COLS || head.y >= ROWS || body.some((s) => s.x === head.x && s.y === head.y)) return endGame(false);
-  snake.unshift(head);
-  if (!eats) { snake.pop(); return; }
-  score += speed;
-  beep(1200, 0.07);
-  say('Счёт ' + score);
-  placeFood();
-  if (!food) endGame(true);
+  sn.dir = sn.queue.shift() || sn.dir;
+  const h = [sn.body[0][0] + sn.dir[0], sn.body[0][1] + sn.dir[1]];
+  const eat = sn.food && h[0] === sn.food[0] && h[1] === sn.food[1];
+  const hit = h[0] < 0 || h[1] < 0 || h[0] >= COLS || h[1] >= ROWS || sn.body.slice(0, eat ? undefined : -1).some(p => p[0] === h[0] && p[1] === h[1]);
+  if (hit) return end('Игра окончена');
+  sn.body.unshift(h);
+  if (eat) {
+    sn.score += level; beep(1400, .06);
+    if (sn.score > best) { best = sn.score; save('n3310best', best); }
+    placeFood();
+    if (!sn.food) end('Победа');
+  } else sn.body.pop();
 }
-function endGame(win) {
-  state = 'over';
-  const record = score > best;
-  if (record) { best = score; save('best', best); }
-  beep(win ? 1500 : 140, 0.4);
-  say((win ? 'Победа! ' : 'Игра окончена. ') + 'Счёт ' + score + (record ? '. Новый рекорд!' : '. Рекорд ' + best) + ' МЕНЮ — заново.');
-}
+function end(msg) { sn.state = 'over'; sn.msg = msg; beep(300, .15); beep(180, .35, .17); say(`${msg}. Счёт ${sn.score}, рекорд ${best}`); }
 function snakeKey(k) {
+  const map = { '2': 'up', '8': 'down', '4': 'left', '6': 'right', up: 'up', down: 'down', left: 'left', right: 'right' };
   if (k === 'c') {
-    if (state === 'ready' || state === 'over') return openMenu();
-    pause();
-    return ask(['ВЫЙТИ ИЗ', 'ИГРЫ?'], openMenu, () => { mode = 'snake'; say('Пауза. МЕНЮ — продолжить.'); });
-  }
-  if (k === 'ok' || k === '5') {
-    if (state === 'run') pause();
-    else if (state === 'over') { resetSnake(); run(); }
-    else run();
-    return;
-  }
-  if (state === 'ready' && (k === 'up' || k === 'down')) {
-    speed = Math.min(5, Math.max(1, speed + (k === 'up' ? 1 : -1)));
-    save('speed', speed);
-    return say('Скорость ' + speed);
-  }
-  if (k === 'up' || k === '2') turn(0, -1);
-  if (k === 'down' || k === '8') turn(0, 1);
-  if (k === 'left' || k === '4') turn(-1, 0);
-  if (k === 'right' || k === '6') turn(1, 0);
-}
-function drawSnake() {
-  text(String(score), 1, 0);
-  const hi = 'HI ' + best;
-  text(hi, 84 - hi.length * 6, 0);
-  rect(0, 8, 84, 1); rect(0, 47, 84, 1); rect(0, 8, 1, 40); rect(83, 8, 1, 40);
-  if (state === 'ready') {
-    center('ЗМЕЙКА', 12);
-    center('СКОРОСТЬ ' + speed, 24);
-    center('МЕНЮ:СТАРТ', 36);
-    return;
-  }
-  if (state === 'over') {
-    center(food ? 'КОНЕЦ ИГРЫ' : 'ПОБЕДА!', 12);
-    center('СЧЕТ ' + score, 24);
-    center('МЕНЮ:ЕЩЕ', 36);
-    return;
-  }
-  snake.forEach((s, i) => {
-    const x = 2 + s.x * 4, y = 10 + s.y * 4;
-    rect(x, y, 3, 3);
-    const p = snake[i - 1];
-    if (p) rect(x + (p.x - s.x), y + (p.y - s.y), 3, 3);
-  });
-  if (food) [[1, 0], [0, 1], [2, 1], [1, 2]].forEach(([i, j]) => px(2 + food.x * 4 + i, 10 + food.y * 4 + j));
-  if (state === 'pause') { rect(22, 22, 40, 11, false); center('ПАУЗА', 24); }
+    if (sn.state === 'play') { sn.state = 'pause'; say('Пауза'); } else go('menu');
+  } else if (k === 'ok' || k === '5') {
+    if (sn.state === 'play') { sn.state = 'pause'; say('Пауза'); }
+    else { if (sn.state === 'over') newSnake(); sn.state = 'play'; sn.acc = 0; say('Игра идёт'); }
+  } else if (sn.state === 'ready' && (k === 'up' || k === 'down')) {
+    level = Math.max(1, Math.min(9, level + (k === 'up' ? 1 : -1))); save('n3310level', level); say('Уровень ' + level);
+  } else if (map[k]) turn(map[k]);
 }
 
-// ---------- SMS ----------
-const MAPS = {
-  'РУ': { 1: '.,?!1-:()', 2: 'АБВГ2', 3: 'ДЕЁЖЗ3', 4: 'ИЙКЛ4', 5: 'МНОП5', 6: 'РСТУ6', 7: 'ФХЦЧ7', 8: 'ШЩЪЫ8', 9: 'ЬЭЮЯ9', 0: ' 0', '*': '*+=/%@_#' },
-  'EN': { 1: '.,?!1-:()', 2: 'ABC2', 3: 'DEF3', 4: 'GHI4', 5: 'JKL5', 6: 'MNO6', 7: 'PQRS7', 8: 'TUV8', 9: 'WXYZ9', 0: ' 0', '*': '*+=/%@_#' }
-};
-const LANGS = ['РУ', 'EN', '123'];
-let draft = String(load('draft', '')), lang = 'РУ', tap = null, scroll = 0, option = 0, number = '', sendTimer = 0;
-const OPTIONS = ['ОТПРАВИТЬ', 'ОЧИСТИТЬ', 'ВЫЙТИ'];
-function openSms() {
-  mode = 'sms';
-  scroll = 0;
-  say('Редактор SMS, язык ' + lang + '. Набрано ' + draft.length + ' из 160.');
+/* ---------- SMS ---------- */
+const RU = { 1: '.,?!1-()@:', 2: 'абвг2', 3: 'дежзё3', 4: 'ийкл4', 5: 'мноп5', 6: 'рсту6', 7: 'фхцч7', 8: 'шщъы8', 9: 'ьэюя9', 0: ' 0', '*': '.,!?+-*/=:;"#' };
+const EN = { ...RU, 2: 'abc2', 3: 'def3', 4: 'ghi4', 5: 'jkl5', 6: 'mno6', 7: 'pqrs7', 8: 'tuv8', 9: 'wxyz9' };
+const MODES = ['Абв', 'абв', 'АБВ', 'Abc', 'abc', '123'];
+let text = load('n3310draft', ''), mode = 0, tap = null, number = '', sent = load('n3310sent', []), outI = 0, ask = null;
+const setText = t => { text = t.slice(0, 160); save('n3310draft', text); };
+function cased(ch) {
+  const m = MODES[mode];
+  if (m === 'АБВ' || ((m === 'Абв' || m === 'Abc') && /(^|[.!?]\s*)$/.test(text))) return ch.toUpperCase();
+  return ch;
 }
-function commitTap() { tap = null; }
-function setDraft(value) {
-  draft = value.slice(0, 160);
-  scroll = 0;
-  save('draft', draft);
-  say('Текст: ' + (draft || 'пусто') + '. ' + draft.length + ' из 160.');
-}
-function addChar(ch) {
-  commitTap();
-  if (draft.length >= 160) return say('Достигнут предел 160 символов.');
-  setDraft(draft + ch);
-}
-function askClear() {
-  if (!draft) return say('Текст уже пуст.');
-  ask(['УДАЛИТЬ', 'ТЕКСТ?'], () => { setDraft(''); mode = 'sms'; }, () => { mode = 'sms'; say('Текст сохранён.'); });
-}
-function smsKey(k) {
-  if (k === 'c') {
-    commitTap();
-    if (draft) setDraft(draft.slice(0, -1)); else openMenu();
-  } else if (k === 'ok') {
-    commitTap(); option = 0; mode = 'options'; say('Опции: ' + OPTIONS[0]);
-  } else if (k === 'up') scroll = Math.min(Math.max(0, wrap(draft + '_').length - 3), scroll + 1);
-  else if (k === 'down') scroll = Math.max(0, scroll - 1);
-  else if (k === '#') {
-    commitTap();
-    lang = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length];
-    say('Режим ввода ' + lang);
-  } else if (lang === '123') addChar(k);
-  else {
-    const set = MAPS[lang][k];
-    if (!set) return;
-    const now = performance.now();
-    if (tap && tap.key === k && now - tap.time < 1000) {
-      tap.index = (tap.index + 1) % set.length;
-      tap.time = now;
-      setDraft(draft.slice(0, -1) + set[tap.index]);
-    } else if (draft.length < 160) {
-      addChar(set[0]);
-      tap = { key: k, index: 0, time: now };
-    } else say('Достигнут предел 160 символов.');
+function typeKey(k) {
+  const now = performance.now();
+  if (k === '#') { mode = (mode + 1) % MODES.length; tap = null; say('Режим ' + MODES[mode]); return; }
+  if (MODES[mode] === '123' && k !== '*') { tap = null; setText(text + k); say(k); return; }
+  const set = (mode < 3 ? RU : EN)[k];
+  if (tap && tap.k === k && now < tap.until) {
+    tap.i = (tap.i + 1) % set.length;
+    const upper = tap.upper;
+    setText(text.slice(0, -1) + (upper ? set[tap.i].toUpperCase() : set[tap.i]));
+  } else {
+    if (text.length >= 160) return beep(200, .1);
+    const upper = cased('а') === 'А';
+    tap = { k, i: 0, upper };
+    setText(text + (upper ? set[0].toUpperCase() : set[0]));
   }
+  tap.until = now + 1000;
+  say(text.slice(-1) === ' ' ? 'пробел' : text.slice(-1));
 }
-function wrap(s) {
-  const lines = [];
-  let rest = s;
-  while (rest.length > 14) {
-    let cut = rest.lastIndexOf(' ', 13) + 1;
-    if (cut <= 0) cut = 14;
-    lines.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
-  }
-  lines.push(rest);
-  return lines;
-}
-function drawSms() {
-  text(lang, 0, 0);
-  const count = String(160 - draft.length);
-  text(count, 84 - count.length * 6, 0);
-  rect(0, 8, 84, 1);
-  const blink = Math.floor(performance.now() / 450) % 2;
-  const lines = wrap(draft + '_');
-  const end = lines.length - scroll;
-  const shown = lines.slice(Math.max(0, end - 3), end);
-  shown.forEach((line, i) => {
-    const hide = !blink && scroll === 0 && i === shown.length - 1;
-    text(hide ? line.slice(0, -1) : line, 0, 11 + i * 9);
-  });
-  if (tap && performance.now() - tap.time < 1000) rect(30, 6, 24, 1);
-  soft('ОПЦИИ');
-}
-function optionsKey(k) {
-  if (k === 'up' || k === 'down') {
-    option = (option + (k === 'up' ? 2 : 1)) % 3;
-    say('Опции: ' + OPTIONS[option]);
-  } else if (k === 'c') openSms();
-  else if (k === 'ok') {
-    if (option === 0) {
-      if (!draft.trim()) { openSms(); return say('Нельзя отправить пустое сообщение.'); }
-      number = ''; mode = 'number'; say('Введите номер (минимум 3 цифры) и нажмите МЕНЮ.');
-    } else if (option === 1) { mode = 'sms'; askClear(); }
-    else openMenu();
-  }
-}
-function numberKey(k) {
-  if (/^[0-9*#]$/.test(k) && number.length < 13) number += k;
-  else if (k === 'c') { if (!number) return openSms(); number = number.slice(0, -1); }
-  else if (k === 'ok') {
-    if (number.length < 3) return say('Номер слишком короткий.');
-    mode = 'sending';
-    say('Отправка сообщения…');
-    sendTimer = setTimeout(() => {
-      const list = load('sent', []);
-      list.unshift({ to: number, body: draft });
-      save('sent', list.slice(0, 20));
-      setDraft('');
-      mode = 'done';
-      beep(1000, 0.15);
-      say('Сообщение отправлено на номер ' + number + ' (имитация).');
-    }, 1600);
-    return;
-  }
-  say('Номер: ' + (number || 'пусто'));
+const OPTS = ['Отправить', 'Сохранить', 'Очистить', 'Выйти'];
+function confirmBox(q, yes, back) { ask = { q, yes, back }; go('confirm'); say(q + ' Средняя клавиша — да, C — нет'); }
+function send() {
+  if (number.replace('+', '').length < 3) { say('Номер слишком короткий'); return beep(200, .15); }
+  go('sending');
 }
 
-// ---------- отправленные ----------
-let sent = [], sentIndex = 0, page = 0;
-function openSent() { sent = load('sent', []); sentIndex = 0; mode = 'sent'; announceSent(); }
-function announceSent() {
-  page = 0;
-  const m = sent[sentIndex];
-  say(m ? 'Сообщение ' + (sentIndex + 1) + ' из ' + sent.length + ' для ' + m.to + ': ' + m.body + '. МЕНЮ — удалить.' : 'Отправленных сообщений нет.');
+/* ---------- ringtone ---------- */
+const F = { 'C#4': 277.18, D4: 293.66, E4: 329.63, 'F#4': 369.99, 'G#4': 415.3, A4: 440, B4: 493.88, 'C#5': 554.37, D5: 587.33, E5: 659.25 };
+const TUNE = [['E5', 1], ['D5', 1], ['F#4', 2], ['G#4', 2], ['C#5', 1], ['B4', 1], ['D4', 2], ['E4', 2], ['B4', 1], ['A4', 1], ['C#4', 2], ['E4', 2], ['A4', 4]];
+const UNITS = TUNE.reduce((s, n) => s + n[1], 0);
+let bpm = 180, play = null;
+const clock = () => ac ? ac.currentTime : performance.now() / 1000;
+function startTune() {
+  hush(); audio();
+  const unit = 30 / bpm;
+  let at = .05;
+  TUNE.forEach(([n, d]) => { beep(F[n], d * unit * .92, at, .06); at += d * unit; });
+  play = { start: clock() + .05, unit };
+  phone.classList.add('shake'); say('Мелодия играет');
 }
-function sentKey(k) {
-  if (k === 'c') return openMenu();
-  if (!sent.length) return;
-  if (k === 'up' || k === 'down') {
-    sentIndex = (sentIndex + (k === 'up' ? sent.length - 1 : 1)) % sent.length;
-    announceSent();
-  } else if (k === '#') page = (page + 1) % Math.ceil(wrap(sent[sentIndex].body).length / 2);
-  else if (k === 'ok') ask(['УДАЛИТЬ', 'СООБЩЕНИЕ?'], () => {
-    sent.splice(sentIndex, 1);
-    save('sent', sent);
-    sentIndex = 0;
-    mode = 'sent';
-    announceSent();
-  }, () => { mode = 'sent'; announceSent(); });
-}
-function drawSent() {
-  const m = sent[sentIndex];
-  if (!m) { center('ПУСТО', 18); return soft('C:НАЗАД'); }
-  const head = (sentIndex + 1) + '/' + sent.length;
-  text(head, 0, 0);
-  rect(0, 8, 84, 1);
-  text(m.to.slice(0, 14), 0, 11);
-  const lines = wrap(m.body);
-  lines.slice(page * 2, page * 2 + 2).forEach((l, i) => text(l, 0, 21 + i * 9));
-  if (lines.length > 2) text('#>', 72, 0);
-  soft('УДАЛИТЬ');
-}
+function stopTune() { play = null; hush(); phone.classList.remove('shake'); }
 
-// ---------- мелодия ----------
-const NOTES = [['E5', 659.25, .5], ['D5', 587.33, .5], ['F#4', 369.99, 1], ['G#4', 415.3, 1], ['C#5', 554.37, .5], ['B4', 493.88, .5], ['D4', 293.66, 1], ['E4', 329.63, 1], ['B4', 493.88, .5], ['A4', 440, .5], ['C#4', 277.18, 1], ['E4', 329.63, 1], ['A4', 440, 3]];
-const BEAT = 0.333;
-const BEATS = NOTES.reduce((s, n) => s + n[2], 0);
-const LENGTH = BEATS * BEAT;
-let playing = false, position = 0, startAt = 0, loop = false, voices = [];
-function openTune() { mode = 'tune'; position = 0; say('Мелодия Nokia Tune. МЕНЮ — играть.'); }
-function silence() {
-  voices.forEach((o) => { try { o.stop(); } catch (e) { /* уже остановлен */ } o.disconnect(); });
-  voices = [];
-}
-function playTune() {
-  if (!initAudio()) return say('Браузер не поддерживает звук.');
-  silence();
-  const now = audio.currentTime + 0.03;
-  startAt = now - position;
-  let t = 0;
-  NOTES.forEach(([, freq, beats]) => {
-    const dur = beats * BEAT, from = Math.max(t, position), to = t + dur * 0.92;
-    t += dur;
-    if (to <= from) return;
-    const o = audio.createOscillator();
-    o.type = 'square';
-    o.frequency.value = freq;
-    o.connect(analyser);
-    o.start(startAt + from);
-    o.stop(startAt + to);
-    voices.push(o);
-  });
-  playing = true;
-  say('Играет Nokia Tune.');
-}
-function pauseTune() {
-  if (!playing) return;
-  position = Math.max(0, audio.currentTime - startAt);
-  playing = false;
-  silence();
-  say('Мелодия на паузе.');
-}
-function stopTune() {
-  playing = false;
-  position = 0;
-  silence();
-}
-function tuneKey(k) {
-  if (k === 'ok' || k === '5') { if (playing) pauseTune(); else playTune(); }
-  else if (k === 'c') {
-    if (playing || position > 0) { stopTune(); say('Мелодия остановлена. C ещё раз — в меню.'); }
-    else openMenu();
-  } else if (k === 'up' || k === 'down') {
-    volume = Math.min(5, Math.max(0, volume + (k === 'up' ? 1 : -1)));
-    save('volume', volume);
-    if (master) master.gain.value = volume * 0.04;
-    say('Громкость ' + volume + ' из 5.');
-  } else if (k === '0') { loop = !loop; say('Повтор ' + (loop ? 'включён' : 'выключен')); }
-}
-function drawTune() {
-  const at = playing ? Math.max(0, audio.currentTime - startAt) : position;
-  let t = 0, current = '';
-  NOTES.forEach(([name, freq, beats]) => {
-    const x = 2 + Math.round(t / BEATS * 80), w = Math.max(2, Math.round(beats / BEATS * 80) - 1);
-    const y = 24 - Math.round(Math.log2(freq / 277) * 11);
-    const active = (playing || position > 0) && at >= t * BEAT && at < (t + beats) * BEAT;
-    rect(x, y, w, active ? 3 : 1);
-    if (active) current = name;
-    t += beats;
-  });
-  text('TUNE' + (loop ? ' *' : ''), 0, 0);
-  const label = current || 'V' + volume;
-  text(label, 84 - label.length * 6, 0);
-  const data = new Uint8Array(analyser ? analyser.frequencyBinCount : 128);
-  if (analyser && playing) analyser.getByteFrequencyData(data);
-  for (let i = 0; i < 21; i++) {
-    const h = 1 + Math.round(data[1 + i * 2] / 255 * 9);
-    rect(i * 4, 38 - h, 3, h);
-  }
-  rect(0, 39, Math.round(Math.min(1, at / LENGTH) * 84), 1);
-  soft(playing ? 'ПАУЗА' : 'ИГРАТЬ');
-}
-
-// ---------- ввод ----------
+/* ---------- input ---------- */
 function press(k) {
-  beep(k === 'ok' ? 900 : 700, 0.035);
-  if (mode === 'menu') {
-    if (k === 'up' || k === 'down') {
-      menuIndex = (menuIndex + (k === 'up' ? ITEMS.length - 1 : 1)) % ITEMS.length;
-      say('Меню: ' + ITEMS[menuIndex][0]);
-    } else if (k === 'ok') ITEMS[menuIndex][1]();
-    else if (ITEMS[k - 1]) { menuIndex = k - 1; ITEMS[menuIndex][1](); }
-  } else if (mode === 'confirm') {
-    if (k === 'ok') dialog.yes(); else if (k === 'c') dialog.no();
-  } else if (mode === 'snake') snakeKey(k);
-  else if (mode === 'sms') smsKey(k);
-  else if (mode === 'options') optionsKey(k);
-  else if (mode === 'number') numberKey(k);
-  else if (mode === 'done') { if (k === 'ok' || k === 'c') openMenu(); }
-  else if (mode === 'sending') { if (k === 'c') { clearTimeout(sendTimer); openSms(); say('Отправка отменена.'); } }
-  else if (mode === 'sent') sentKey(k);
-  else if (mode === 'tune') tuneKey(k);
-}
-
-let holdTimer = 0, held = false;
-document.querySelectorAll('[data-key]').forEach((b) => {
-  b.addEventListener('mousedown', (e) => e.preventDefault());
-  b.addEventListener('click', (e) => {
-    if (held && e.detail !== 0) { held = false; return; }
-    held = false;
-    press(b.dataset.key);
-  });
-  if (b.dataset.key === 'c') {
-    b.addEventListener('pointerdown', () => {
-      held = false;
-      holdTimer = setTimeout(() => { if (mode === 'sms' && draft) { held = true; askClear(); } }, 700);
-    });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => clearTimeout(holdTimer)));
+  if (k === 'power') {
+    stopTune();
+    if (screen === 'off') { go('idle'); beep(880, .1); beep(1320, .15, .12); } else go('off');
+    phone.classList.toggle('off', screen === 'off');
+    return;
   }
-});
-
-const KEYS = { Enter: 'ok', Backspace: 'c', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
-function flash(k) {
-  const b = document.querySelector('[data-key="' + k + '"]');
-  if (!b) return;
-  b.classList.add('pressed');
-  setTimeout(() => b.classList.remove('pressed'), 120);
+  if (screen === 'off') return;
+  if (k === 'menu') { stopTune(); go('menu'); return; }
+  if (screen !== 'snake' && screen !== 'tune') beep(/\d/.test(k) ? 700 + Number(k) * 55 : 900, .035, 0, .025);
+  const dir = k === 'up' || k === '2' ? -1 : k === 'down' || k === '8' ? 1 : 0;
+  switch (screen) {
+    case 'idle':
+      if (k === 'ok' || k === 'up' || k === 'down') go('menu');
+      else if (/^[0-9*#]$/.test(k)) { number = k; go('number'); }
+      break;
+    case 'menu':
+      if (dir) { menuI = (menuI + dir + MENU.length) % MENU.length; say(MENU[menuI]); }
+      else if (/^[1-4]$/.test(k)) { menuI = k - 1; say(MENU[menuI]); }
+      else if (k === 'c') go('idle');
+      else if (k === 'ok') {
+        if (menuI === 0) { newSnake(); go('snake'); }
+        else if (menuI === 1) { tap = null; go('sms'); }
+        else if (menuI === 2) { outI = 0; go('outbox'); }
+        else go('tune');
+      }
+      break;
+    case 'snake': snakeKey(k); break;
+    case 'sms':
+      if (k === 'ok') { tap = null; go('opts'); }
+      else if (k === 'c') { tap = null; if (text) setText(text.slice(0, -1)); else go('menu'); }
+      else if (/^[0-9*#]$/.test(k)) typeKey(k);
+      break;
+    case 'opts':
+      if (dir) { sel = (sel + dir + OPTS.length) % OPTS.length; say(OPTS[sel]); }
+      else if (k === 'c') go('sms');
+      else if (k === 'ok') {
+        if (sel === 0) { if (!text.trim()) { go('sms'); say('Сообщение пустое'); beep(200, .15); } else { number = ''; go('number'); } }
+        else if (sel === 1) go('saved');
+        else if (sel === 2) confirmBox('Очистить текст?', () => { setText(''); go('sms'); }, 'sms');
+        else go('menu');
+      }
+      break;
+    case 'confirm':
+      if (k === 'ok') ask.yes(); else if (k === 'c') go(ask.back);
+      break;
+    case 'number':
+      if (k === 'ok') { if (text.trim()) send(); else { go('sms'); say('Сначала напишите сообщение'); } }
+      else if (k === 'c') { if (number) number = number.slice(0, -1); else go(text ? 'sms' : 'idle'); }
+      else if (/^[0-9*#+]$/.test(k) && number.length < 15) { number += k === '*' && !number ? '+' : k; say(number); }
+      break;
+    case 'outbox':
+      if (k === 'c') go('menu');
+      else if (sent.length && dir) { outI = (outI + dir + sent.length) % sent.length; say(sent[outI].text); }
+      else if (sent.length && k === 'ok') confirmBox('Удалить SMS?', () => { sent.splice(outI, 1); save('n3310sent', sent); outI = 0; go('outbox'); }, 'outbox');
+      break;
+    case 'tune':
+      if (k === 'ok' || k === '5') { if (play) { stopTune(); say('Стоп'); } else startTune(); }
+      else if (k === 'c') { stopTune(); go('menu'); }
+      else if (dir) { bpm = Math.max(90, Math.min(300, bpm - dir * 15)); if (play) startTune(); say('Темп ' + bpm); }
+      break;
+    case 'sent': case 'saved': go('menu'); break;
+  }
 }
-document.addEventListener('keydown', (e) => {
+addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const onButton = e.target.tagName === 'BUTTON';
   if (onButton && (e.key === 'Enter' || e.key === ' ')) return;
-  if (e.repeat && (e.key === 'Enter' || e.key === 'Escape')) return;
-  let k = KEYS[e.key] || (/^[0-9*#]$/.test(e.key) ? e.key : null);
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    clearTimeout(sendTimer);
-    if (mode === 'snake' && (state === 'run' || state === 'pause')) return press('c');
-    return openMenu();
+  if (screen === 'sms' && e.key.length === 1 && !/[0-9*#]/.test(e.key)) {
+    e.preventDefault(); tap = null; setText(text + e.key); return;
   }
-  if (mode === 'sms') {
-    if (e.key === 'Delete') { e.preventDefault(); return askClear(); }
-    const ch = e.key.toUpperCase();
-    if (!k && e.key.length === 1 && FONT[ch]) { e.preventDefault(); return addChar(ch); }
-  }
-  if (e.key === ' ' && mode === 'snake') k = '5';
-  else if (e.key === ' ' && mode === 'tune') k = 'ok';
+  const map = { Enter: 'ok', Backspace: 'c', Delete: 'c', Escape: 'menu', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', ' ': 'ok', '+': '+' };
+  const k = map[e.key] || (/^[0-9*#]$/.test(e.key) ? e.key : null);
   if (!k) return;
   e.preventDefault();
-  flash(k);
+  if (e.repeat && k !== 'c') return;
+  const id = { ok: 'navi', c: 'clr', up: 'up', down: 'down' }[k];
+  const el = id ? $(id) : keys.querySelector(`[data-key="${k}"]`);
+  if (el) { el.classList.add('down'); setTimeout(() => el.classList.remove('down'), 110); }
   press(k);
 });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (screen === 'snake' && sn.state === 'play') sn.state = 'pause';
+  stopTune();
+});
 
-$('sound').addEventListener('click', () => { keySound = !keySound; save('sound', keySound); showSound(); });
-function showSound() {
-  $('sound').textContent = 'Звук клавиш: ' + (keySound ? 'вкл' : 'выкл');
-  $('sound').setAttribute('aria-pressed', String(keySound));
+/* ---------- drawing ---------- */
+const rect = (x, y, w, h) => g.fillRect(x, y, w, h);
+const frame = (x, y, w, h) => { rect(x, y, w, 1); rect(x, y + h - 1, w, 1); rect(x, y, 1, h); rect(x + w - 1, y, 1, h); };
+function txt(s, x, y, size = 13, align = 'left') {
+  g.font = `bold ${size}px Arial, Helvetica, sans-serif`; g.textAlign = align; g.fillText(s, x, y);
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); pauseTune(); } });
-window.addEventListener('blur', pause);
-
-// ---------- отрисовка ----------
-function drawList(title, items, index) {
-  center(title, 0);
-  rect(0, 8, 84, 1);
-  const first = Math.min(Math.max(0, index - 1), Math.max(0, items.length - 3));
-  items.slice(first, first + 3).forEach((item, i) => {
-    const y = 11 + i * 10, on = first + i === index;
-    if (on) rect(0, y - 1, 84, 9);
-    text(item, 1, y, !on);
+const soft = s => txt(s, 84, 94, 13, 'center');
+function wrap(s, width, size = 13) {
+  g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+  const lines = [''];
+  for (const word of s.split(/( )/)) {
+    let i = lines.length - 1;
+    if (g.measureText(lines[i] + word).width <= width) { lines[i] += word; continue; }
+    if (lines[i]) { lines.push(''); i++; }
+    for (const ch of word) {
+      if (g.measureText(lines[i] + ch).width > width) { lines.push(''); i++; }
+      lines[i] += ch;
+    }
+  }
+  return lines;
+}
+function icon(i) {
+  if (i === 0) { [[52, 50, 36, 6], [82, 34, 6, 22], [82, 34, 30, 6], [106, 34, 6, 16]].forEach(r => rect(...r)); rect(118, 44, 6, 6); }
+  else if (i === 3) { rect(70, 30, 4, 28); rect(96, 26, 4, 28); g.beginPath(); g.moveTo(70, 30); g.lineTo(100, 24); g.lineTo(100, 32); g.lineTo(70, 38); g.fill(); rect(62, 52, 12, 9); rect(88, 48, 12, 9); }
+  else {
+    frame(60, 30, 48, 30); frame(61, 31, 46, 28);
+    for (let n = 0; n < 23; n++) { rect(61 + n, 31 + Math.round(n * .65), 2, 2); rect(105 - n, 31 + Math.round(n * .65), 2, 2); }
+    if (i === 2) { rect(112, 44, 18, 4); for (let n = 0; n < 7; n++) rect(124 + n, 39 + n, 2, 14 - n * 2); }
+  }
+}
+function list(items, i) {
+  const first = Math.max(0, Math.min(i - 1, items.length - 4));
+  items.slice(first, first + 4).forEach((s, n) => {
+    const y = 2 + n * 19, on = first + n === i;
+    if (on) rect(0, y, 168, 18);
+    g.fillStyle = on ? '#fff' : '#000'; txt(s, 6, y + 14, 14); g.fillStyle = '#000';
   });
-  soft('ВЫБРАТЬ');
 }
+const DRAW = {
+  idle() {
+    for (let i = 0; i < 5; i++) { rect(2, 72 - i * 13, 3 + i, 10); rect(166 - 3 - i, 72 - i * 13, 3 + i, 10); }
+    txt('NOKIA', 84, 30, 18, 'center');
+    txt(new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), 84, 62, 27, 'center');
+    soft('Меню');
+  },
+  menu() {
+    txt(MENU[menuI], 80, 16, 15, 'center'); txt(String(menuI + 1), 166, 13, 12, 'right');
+    icon(menuI);
+    rect(164, 20, 1, 58); rect(162, 20 + menuI * 15, 5, 13);
+    soft('Выбрать');
+  },
+  snake() {
+    if (sn.state === 'play' || sn.state === 'pause') {
+      txt('Счёт ' + sn.score, 2, 12, 12); txt(sn.state === 'pause' ? 'ПАУЗА' : 'Рек. ' + best, 166, 12, 12, 'right');
+      frame(1, 14, 166, 82);
+      sn.body.forEach(([x, y], i) => { rect(3 + x * 6, 16 + y * 6, 6, 6); if (i === 0) { g.fillStyle = '#fff'; rect(5 + x * 6, 18 + y * 6, 2, 2); g.fillStyle = '#000'; } });
+      if (sn.food) { const [x, y] = sn.food; rect(5 + x * 6, 16 + y * 6, 2, 6); rect(3 + x * 6, 18 + y * 6, 6, 2); }
+    } else if (sn.state === 'ready') {
+      txt('Змейка', 84, 18, 17, 'center'); txt(`Уровень ${level}  ▲▼`, 84, 37, 13, 'center');
+      txt('2 4 6 8 — ход', 84, 53, 13, 'center'); txt('Рекорд: ' + best, 84, 69, 13, 'center'); soft('Старт');
+    } else {
+      txt(sn.msg, 84, 22, 15, 'center'); txt('Счёт: ' + sn.score, 84, 45, 15, 'center'); txt('Рекорд: ' + best, 84, 63, 13, 'center'); soft('Заново');
+    }
+  },
+  sms(now) {
+    txt('✎ ' + MODES[mode], 2, 12, 12); txt(String(160 - text.length), 166, 12, 12, 'right'); rect(0, 15, 168, 1);
+    const lines = wrap(text, 160).slice(-4);
+    lines.forEach((l, i) => txt(l, 2, 29 + i * 14));
+    const w = g.measureText(lines[lines.length - 1]).width, y = 18 + (lines.length - 1) * 14;
+    if (tap && now < tap.until) rect(2, y + 13, Math.round(w), 1);
+    else if (now % 1000 < 550) rect(Math.min(165, Math.round(w) + 3), y, 2, 13);
+    soft('Опции');
+  },
+  opts() { list(OPTS, sel); soft('ОК'); },
+  confirm() { wrap(ask.q, 156, 15).forEach((l, i) => txt(l, 84, 25 + i * 18, 15, 'center')); txt('C — нет', 84, 68, 13, 'center'); soft('Да'); },
+  number() {
+    txt('Номер:', 4, 16, 14); frame(2, 26, 164, 28);
+    txt(number + (performance.now() % 1000 < 550 ? '_' : ''), 8, 46, 15);
+    txt('* в начале = +', 84, 71, 12, 'center'); soft(text.trim() ? 'Отправить' : 'SMS');
+  },
+  sending(now) {
+    const p = Math.min(1, (now - t0) / 1800);
+    txt('Отправка…', 84, 18, 15, 'center');
+    const x = 4 + Math.round(p * 130), y = 34;
+    frame(x, y, 30, 20); for (let n = 0; n < 15; n++) { rect(x + n, y + Math.round(n * .7), 1, 2); rect(x + 29 - n, y + Math.round(n * .7), 1, 2); }
+    frame(10, 68, 148, 10); rect(12, 70, Math.round(144 * p), 6);
+    if (p === 1) {
+      sent.unshift({ to: number, text }); sent = sent.slice(0, 10); save('n3310sent', sent); setText('');
+      go('sent');
+      [0, .12, .24, .48, .72, .96, 1.08, 1.2].forEach((t, i) => beep(1760, i === 3 || i === 4 ? .18 : .07, t));
+    }
+  },
+  sent(now) { txt('Сообщение', 84, 34, 16, 'center'); txt('отправлено ✓', 84, 56, 16, 'center'); soft('ОК'); if (now - t0 > 3000) go('menu'); },
+  saved(now) { txt('Черновик', 84, 34, 16, 'center'); txt('сохранён ✓', 84, 56, 16, 'center'); soft('ОК'); if (now - t0 > 1800) go('menu'); },
+  outbox() {
+    const m = sent[outI];
+    if (!m) { txt('Нет сообщений', 84, 45, 15, 'center'); return soft('C — назад'); }
+    txt(m.to, 2, 12, 12); txt(`${outI + 1}/${sent.length}`, 166, 12, 12, 'right'); rect(0, 15, 168, 1);
+    const lines = wrap(m.text, 160), off = lines.length > 4 ? Math.floor((performance.now() - t0) / 1500) % (lines.length - 3) : 0;
+    lines.slice(off, off + 4).forEach((l, i) => txt(l, 2, 29 + i * 14));
+    soft('Удалить');
+  },
+  tune() {
+    let pos = -1, cur = -1;
+    if (play) {
+      pos = Math.max(0, (clock() - play.start) / play.unit);
+      if (pos >= UNITS) { stopTune(); pos = -1; say('Мелодия окончена'); }
+    }
+    let u = 0;
+    TUNE.forEach(([n, d], i) => {
+      const x = 4 + u * 7, w = d * 7 - 1, y = 58 - Math.round((F[n] - 277) / 382 * 40);
+      if (pos >= u && pos < u + d) { cur = i; rect(x, y - 2, w, 9); rect(x + Math.floor(w / 2), y + 9, 1, 65 - y - 9); }
+      else frame(x, y, w, 5);
+      u += d;
+    });
+    txt(cur < 0 ? 'Nokia Tune' : '♪ ' + TUNE[cur][0], 2, 12, 13); txt(bpm + ' bpm', 166, 12, 12, 'right');
+    for (let i = 0; i < 27; i++) {
+      const h = cur < 0 ? 1 : 2 + Math.round(Math.abs(Math.sin(i * F[TUNE[cur][0]] / 900 + pos * 5)) * 11);
+      rect(3 + i * 6, 80 - h, 4, h);
+    }
+    soft(play ? 'Стоп' : 'Играть');
+  },
+  off() {}
+};
 let last = performance.now();
-function frame(now) {
-  const dt = Math.min(100, now - last);
+function loop() {
+  const now = performance.now(), dt = Math.min(100, now - last);
   last = now;
-  if (mode === 'snake' && state === 'run') {
-    acc += dt;
-    const interval = 330 - speed * 45;
-    if (acc >= interval) { acc -= interval; step(); }
+  if (screen === 'snake' && sn.state === 'play') {
+    sn.acc += dt;
+    const speed = 330 - level * 28;
+    while (sn.acc >= speed && sn.state === 'play') { sn.acc -= speed; step(); }
   }
-  if (playing && audio.currentTime - startAt >= LENGTH) {
-    stopTune();
-    if (loop) playTune(); else say('Мелодия закончилась.');
+  g.fillStyle = '#fff'; rect(0, 0, W, H); g.fillStyle = '#000';
+  DRAW[screen](now);
+  const img = g.getImageData(0, 0, W, H), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const c = d[i] < 140 ? INK : BG;
+    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
   }
-  g.fillStyle = PAPER;
-  g.fillRect(0, 0, canvas.width, canvas.height);
-  if (mode === 'menu') drawList('МЕНЮ ' + (menuIndex + 1), ITEMS.map((i) => i[0]), menuIndex);
-  else if (mode === 'options') drawList('ОПЦИИ', OPTIONS, option);
-  else if (mode === 'confirm') {
-    dialog.lines.forEach((l, i) => center(l, 8 + i * 10));
-    center('МЕНЮ:ДА', 32);
-    center('C:НЕТ', 41);
-  } else if (mode === 'snake') drawSnake();
-  else if (mode === 'sms') drawSms();
-  else if (mode === 'number') {
-    center('НОМЕР:', 4);
-    text(number + '_', 0, 18);
-    soft('ОТПРАВИТЬ');
-  } else if (mode === 'sending') {
-    center('ОТПРАВКА', 12);
-    const n = Math.floor(now / 200) % 4;
-    for (let i = 0; i <= n; i++) rect(28 + i * 8, 28, 4, 4);
-  } else if (mode === 'done') {
-    center('СООБЩЕНИЕ', 12);
-    center('ОТПРАВЛЕНО', 23);
-    soft('OK');
-  } else if (mode === 'sent') drawSent();
-  else if (mode === 'tune') drawTune();
-  requestAnimationFrame(frame);
+  g.putImageData(img, 0, 0);
+  requestAnimationFrame(loop);
 }
-showSound();
-requestAnimationFrame(frame);
+
+function fit() {
+  const used = $('title').offsetHeight + $('hint').offsetHeight + 18;
+  const s = Math.max(.3, Math.min((innerHeight - used) / 690, (innerWidth - 16) / 300));
+  phone.style.transform = `scale(${s})`;
+  $('fit').style.width = 300 * s + 'px';
+  $('fit').style.height = 690 * s + 'px';
+}
+addEventListener('resize', fit);
+fit();
+loop();
 })();
