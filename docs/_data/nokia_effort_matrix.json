@@ -519,6 +519,33 @@
       "status": "ok",
       "demo": "/demos/nokia-effort/qwen4_high_with/",
       "image": "/images/effort/qwen4_high_with.webp"
+    },
+    {
+      "model": "qwen4",
+      "label": "Qwen4 35B (local)",
+      "effort": "xhigh",
+      "arm": "without",
+      "output_tokens": 439614,
+      "prefill_tokens": 14682909,
+      "cost_usd": null,
+      "seconds": 3297.2,
+      "status": "ok",
+      "demo": "/demos/nokia-effort/qwen4_xhigh_without/",
+      "image": "/images/effort/qwen4_xhigh_without.webp"
+    },
+    {
+      "model": "qwen4",
+      "label": "Qwen4 35B (local)",
+      "effort": "xhigh",
+      "arm": "with",
+      "output_tokens": 89832,
+      "prefill_tokens": 836,
+      "cost_usd": null,
+      "seconds": 529.4,
+      "status": "failed",
+      "demo": null,
+      "image": null,
+      "failure": "The page links style.css and app.js, which were not created"
     }
   ]
 }

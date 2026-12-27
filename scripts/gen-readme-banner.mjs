@@ -311,6 +311,10 @@ function buttonHtml(b, narrow = false) {
 
 // ── Effort comparison ───────────────────────────────────────────────────────
 const EFFORTS = ['low', 'medium', 'high'];
+// A model may run other levels; its row then gets its own column labels.
+const effortsOf = (model) => [
+  ...new Set(effortRuns.filter((r) => r.model === model).map((r) => r.effort)),
+];
 const EFFORT_SHOTS_MODEL = 'claude-sonnet-5-6';
 
 const effortPair = (model, effort) =>
@@ -321,7 +325,7 @@ const effortPair = (model, effort) =>
 // Only cells where both arms passed and have a price can be compared on cost.
 function effortSummary() {
   const priced = [...new Set(effortRuns.map((r) => r.model))]
-    .flatMap((m) => EFFORTS.map((e) => effortPair(m, e)))
+    .flatMap((m) => effortsOf(m).map((e) => effortPair(m, e)))
     .filter(([a, b]) => a?.status === 'ok' && b?.status === 'ok' && a.cost_usd && b.cost_usd);
   const cheaper = priced.filter(([a, b]) => b.cost_usd < a.cost_usd).length;
   const slower = priced.filter(([a, b]) => b.seconds > a.seconds).length;
@@ -340,7 +344,6 @@ function effortDelta(from, to, unit, show) {
 
 function effortCell(model, effort) {
   const [a, b] = effortPair(model, effort);
-  if (!a || !b) return '<span class="raw">same as high</span>';
   const failed = [a, b].filter((r) => r.status !== 'ok').map((r) => r.arm);
   if (failed.length) return `<b class="failed">${failed.join(' and ')}: failed</b>`;
   const usd = (n) => `$${n < 0.1 ? n.toPrecision(2) : n.toFixed(2)}`;
@@ -353,6 +356,12 @@ function effortHtml(narrow) {
   const labels = new Map(effortRuns.map((r) => [r.model, r.label]));
   const { title, detail } = effortSummary();
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const heads = (efforts) => efforts.map((e) => `<th>${cap(e)}</th>`).join('');
+  const row = ([m, l]) => {
+    const own = effortsOf(m);
+    const head = own.join() === EFFORTS.join() ? '' : `<tr><th></th>${heads(own)}</tr>`;
+    return `${head}<tr><th>${l}</th>${own.map((e) => `<td>${effortCell(m, e)}</td>`).join('')}</tr>`;
+  };
   const shotsLabel = labels.get(EFFORT_SHOTS_MODEL);
   const shot = (effort, arm) =>
     `<div><img src="effort/${EFFORT_SHOTS_MODEL}_${effort}_${arm}.webp" />${cap(arm)}${narrow ? '' : ' trace-mcp'}</div>`;
@@ -363,9 +372,9 @@ function effortHtml(narrow) {
       (e) =>
         `<figure><figcaption>${narrow ? cap(e) : `${shotsLabel}, ${e}`}</figcaption><div class="pair">${shot(e, 'without')}${shot(e, 'with')}</div></figure>`,
     ).join('')}</div>
-    <table class="matrix"><thead><tr><th>Effort</th>${EFFORTS.map((e) => `<th>${cap(e)}</th>`).join('')}</tr></thead>
-    <tbody>${[...labels].map(([m, l]) => `<tr><th>${l}</th>${EFFORTS.map((e) => `<td>${effortCell(m, e)}</td>`).join('')}</tr>`).join('')}</tbody></table>
-    <p class="note">${narrow ? `Screenshots: ${shotsLabel}. ` : ''}Change with trace-mcp 4.1.0, one run per cell. Costs are list-price equivalents. Qwen4 runs locally and has no price; another job on its server inflated the times.</p>
+    <table class="matrix"><thead><tr><th>Effort</th>${heads(EFFORTS)}</tr></thead>
+    <tbody>${[...labels].map(row).join('')}</tbody></table>
+    <p class="note">${narrow ? `Screenshots: ${shotsLabel}. ` : ''}Change with trace-mcp 4.1.0, one run per cell. Costs are list-price equivalents. Qwen4 runs locally and has no price; another job on its server inflated the times. Its server treats medium as high, so it ran xhigh instead.</p>
   </div>`;
 }
 

@@ -242,8 +242,8 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <span class="article-card-category">BENCHMARKS</span>
 <time class="article-card-date">2026-12-27</time>
 </div>
-<h3 class="article-card-title"><a href="/effort.html">Same Prompt at Low, Medium and High Effort — trace-mcp</a></h3>
-<p class="article-card-desc">Seven models build one Nokia 3310 page at low, medium and high effort, with and without trace-mcp. Compare tokens and cost, and play each demo.</p>
+<h3 class="article-card-title"><a href="/effort.html">Same Prompt at Three Effort Levels — trace-mcp</a></h3>
+<p class="article-card-desc">Seven models build one Nokia 3310 page at three effort levels, with and without trace-mcp. Compare tokens and cost, and play each demo.</p>
 </div>
 
 <div class="article-card">
