@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.3.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.2.1...v4.3.0) (2026-12-27)
+
+
+### Features
+
+* **docs:** compare seven models by reasoning effort on the homepage ([#2239](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2239)) ([9c31d13](https://github.com/nikolai-vysotskyi/trace-mcp/commit/9c31d13ebab36660d821605ce5df796f1e61e8e7))
+
 ## [4.2.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.2.0...v4.2.1) (2026-12-27)
 
 
