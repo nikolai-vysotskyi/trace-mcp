@@ -287,7 +287,20 @@ fn run_verify_patch(
             ))
         }
     };
-    if let Err(err) = copy_workspace(&ctx.project_root, &scratch.tree) {
+    let touched: Vec<&str> = parsed
+        .files
+        .keys()
+        .map(String::as_str)
+        .chain(parsed.edits.iter().map(|edit| edit.file.as_str()))
+        .collect();
+    let sparse = is_php_lint_only(&pack, &vcfg, &ctx.project_root, &touched)
+        .then(|| php_lint_files(&ctx.project_root, &touched))
+        .flatten();
+    let copied = match sparse {
+        Some(files) => copy_files(&ctx.project_root, &scratch.tree, &files),
+        None => copy_workspace(&ctx.project_root, &scratch.tree),
+    };
+    if let Err(err) = copied {
         return Ok(error_response(
             pack_id,
             attempts,
@@ -817,6 +830,110 @@ impl Drop for ScratchDir {
 struct CopyContext {
     workspace_root: PathBuf,
     dest_root: PathBuf,
+}
+
+/// Project paths a `php` version-manager shim or repo-local wrapper may read.
+const PHP_TOOLCHAIN_PATHS: &[&str] = &[".config", ".hermit", ".mise", "bin/php"];
+
+/// True when `resolve_checks` can only yield the built-in `php -l` for this
+/// plan. `php -l` reads nothing but the linted file, so the rest of the project
+/// does not have to be copied.
+fn is_php_lint_only(pack: &Value, vcfg: &VerifyConfig, root: &Path, touched: &[&str]) -> bool {
+    let is_php = |path: &&str| Path::new(path).extension().is_some_and(|ext| ext == "php");
+    let create_mode = pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"));
+    if create_mode || !touched.iter().all(is_php) {
+        return false;
+    }
+    match pack.get("checks").and_then(Value::as_array) {
+        Some(items) if !items.is_empty() => items.iter().all(|item| {
+            let Some(command) = parse_pack_command(item.get("command")) else {
+                return false;
+            };
+            let name = item.get("name").and_then(Value::as_str);
+            let check = CheckDef {
+                name: name.unwrap_or_default().to_string(),
+                command,
+                timeout_ms: 0,
+            };
+            // `resolve_checks` rewrites every PHP auto check to `php -l <target>`.
+            matches!(auto_syntax_info(&check), Some((AutoSyntaxKind::Php, _)))
+        }),
+        _ => {
+            vcfg.checks.is_empty()
+                && (!vcfg.run_detected || detect_package_script_checks(root, 0).is_empty())
+        }
+    }
+}
+
+/// Root-level files (PHP version selection reads composer.json and dotfiles
+/// there) plus the touched files. `None` whenever a sparse tree could differ
+/// from a full copy (symlinks, excluded dirs, a project-local toolchain).
+fn php_lint_files(root: &Path, touched: &[&str]) -> Option<BTreeSet<PathBuf>> {
+    let excluded = |name: &str| {
+        COPY_EXCLUDES
+            .iter()
+            .any(|excluded| excluded.eq_ignore_ascii_case(name))
+    };
+    if PHP_TOOLCHAIN_PATHS
+        .iter()
+        .any(|rel| root.join(rel).exists())
+    {
+        return None;
+    }
+    let mut files = BTreeSet::new();
+    for entry in fs::read_dir(root).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        if excluded(&name.to_string_lossy()) {
+            continue;
+        }
+        let file_type = entry.file_type().ok()?;
+        if file_type.is_symlink() {
+            return None;
+        }
+        if file_type.is_file() {
+            files.insert(PathBuf::from(name));
+        }
+    }
+    for rel in touched {
+        let mut prefix = PathBuf::new();
+        let mut parts = Path::new(rel).components().peekable();
+        while let Some(part) = parts.next() {
+            if excluded(&part.as_os_str().to_string_lossy()) {
+                return None;
+            }
+            prefix.push(part);
+            let meta = match fs::symlink_metadata(root.join(&prefix)) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                Err(_) => return None,
+            };
+            if meta.file_type().is_symlink() {
+                return None;
+            }
+            if parts.peek().is_none() {
+                if !meta.is_file() {
+                    return None;
+                }
+                files.insert(prefix.clone());
+            }
+        }
+    }
+    Some(files)
+}
+
+fn copy_files(src: &Path, dst: &Path, files: &BTreeSet<PathBuf>) -> io::Result<()> {
+    for rel in files {
+        let target = dst.join(rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src.join(rel), target)?;
+    }
+    Ok(())
 }
 
 fn copy_workspace(src: &Path, dst: &Path) -> io::Result<()> {

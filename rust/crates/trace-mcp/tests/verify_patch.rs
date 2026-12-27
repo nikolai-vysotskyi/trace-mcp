@@ -1581,3 +1581,59 @@ fn verify_patch_validates_arguments_pack_id_and_pack_root() {
     assert_eq!(invalid["ok"], false, "{invalid}");
     assert_eq!(invalid["error"], "invalid pack");
 }
+
+/// Patch `src/a.php` with a `php` on PATH that reports the files in its cwd.
+fn verify_with_listing_php(ctx: &Ctx, id: &str) -> String {
+    let bin_dir = ctx.tmp.root().join("listing-bin");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let fake_php = bin_dir.join("php");
+    let script = "#!/bin/sh\nfind . -type f | sort | tr '\\n' ' ' >&2\nexit 1\n";
+    fs::write(&fake_php, script).unwrap();
+    fs::set_permissions(&fake_php, fs::Permissions::from_mode(0o755)).unwrap();
+    let old_path = std::env::var_os("PATH");
+    let mut new_path = OsString::from(bin_dir.as_os_str());
+    if let Some(old) = &old_path {
+        new_path.push(":");
+        new_path.push(old);
+    }
+    std::env::set_var("PATH", &new_path);
+    let result = call_verify(
+        ctx,
+        json!({ "pack_id": id, "patch": { "files": { "src/a.php": "<?php echo 2;\n" } } }),
+    );
+    match &old_path {
+        Some(old) => std::env::set_var("PATH", old),
+        None => std::env::remove_var("PATH"),
+    }
+    result["checks"].to_string()
+}
+
+#[test]
+fn verify_patch_copies_only_edited_files_for_php_lint_plans() {
+    let ctx = setup("php-sparse");
+    write_file(&ctx.repo, "composer.lock", "{}");
+    write_file(&ctx.repo, "src/a.php", "<?php echo 1;\n");
+    write_file(&ctx.repo, "src/other.php", "<?php echo 1;\n");
+    let run = |id: &str, checks: Value| {
+        let entries = vec![existing_entry("src/a.php", "<?php echo 1;\n")];
+        write_pack(&ctx, id, entries, checks, Some(3));
+        verify_with_listing_php(&ctx, id)
+    };
+
+    let seen = run("aaaa000000000030", json!([]));
+    assert!(seen.contains("./src/a.php"), "{seen}");
+    assert!(seen.contains("./composer.lock"), "{seen}");
+    assert!(!seen.contains("other.php"), "{seen}");
+
+    // A custom check or a toolchain directory keeps the full copy.
+    let custom = json!([
+        { "name": "php-lint-src/a.php", "command": ["php", "-l", "src/a.php"] },
+        { "name": "custom", "command": "true" }
+    ]);
+    let seen = run("aaaa000000000031", custom);
+    assert!(seen.contains("./src/other.php"), "{seen}");
+
+    write_file(&ctx.repo, ".config/x", "");
+    let seen = run("aaaa000000000032", json!([]));
+    assert!(seen.contains("./src/other.php"), "{seen}");
+}
