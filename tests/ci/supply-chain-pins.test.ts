@@ -229,9 +229,7 @@ function flattenText(node: ts.Node): string {
 }
 
 type SpecScan =
-  | { kind: 'none' }
-  | { kind: 'unprovable'; token: string }
-  | { kind: 'spec'; spec: string };
+  { kind: 'none' } | { kind: 'unprovable'; token: string } | { kind: 'spec'; spec: string };
 
 /** The package spec an `npx` invocation would execute. */
 function extractSpec(rest: string): SpecScan {

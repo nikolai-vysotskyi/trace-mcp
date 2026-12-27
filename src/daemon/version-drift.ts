@@ -35,11 +35,7 @@ export function compareVersions(a: string, b: string): number {
 }
 
 export type VersionDriftStatus =
-  | 'in_sync'
-  | 'cli_older'
-  | 'cli_newer'
-  | 'daemon_offline'
-  | 'dev_build';
+  'in_sync' | 'cli_older' | 'cli_newer' | 'daemon_offline' | 'dev_build';
 
 export interface VersionDriftCheckOptions {
   cliVersion: string;
