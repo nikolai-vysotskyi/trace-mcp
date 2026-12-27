@@ -3,22 +3,7 @@ import { join } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 
-/**
- * Head-to-head benchmark comparison block.
- *
- * The old block was two plain pill links ("Play the demo: without trace-mcp →"
- * / "Play the demo: with trace-mcp →") with one sentence under them — the
- * comparison was invisible until a reader clicked through. The redesign is a
- * real left/right comparison on the homepage and the benchmarks page, driven by
- * docs/_includes/bench-compare.html so both pages stay in step.
- *
- * These tests pin the things the redesign was asked for and the things that
- * silently rot: both pages include the shared block, the old pills are gone,
- * every example has WITHOUT/WITH labels, the model is named, the playable
- * Nokia links resolve to published demos, screenshots exist with alt text, and
- * the responsive CSS in both stylesheets stacks the cards on narrow screens.
- */
-
+// The homepage uses single runs by effort. The benchmarks page keeps the repeated runs.
 const ROOT = join(import.meta.dirname, '..', '..');
 const DOCS = join(ROOT, 'docs');
 const INCLUDE = join(DOCS, '_includes', 'bench-compare.html');
@@ -54,9 +39,62 @@ describe('head-to-head benchmark comparison', () => {
   const html = readFileSync(INCLUDE, 'utf-8');
   const doc = documentOf(html);
 
-  it('is shared by the homepage and the benchmarks page', () => {
-    expect(read('docs/index.html')).toContain('{% include bench-compare.html %}');
+  it('compares all seven single-run models on the homepage and keeps repeated runs separate', () => {
+    const home = read('docs/index.html');
+    expect(home).not.toContain('{% include bench-compare.html %}');
+    expect(home).not.toContain('{% include bench-matrix.html %}');
+    expect(home).toContain('href="/effort.html"');
     expect(read('docs/benchmarks.md')).toContain('{% include bench-compare.html %}');
+    const data = JSON.parse(read('docs/_data/nokia_effort_matrix.json'));
+    const { window } = new JSDOM(
+      home.replace('{{ site.data.nokia_effort_matrix.runs | jsonify }}', JSON.stringify(data.runs)),
+      { runScripts: 'outside-only' },
+    );
+    window.eval(read('docs/assets/js/home-effort.js'));
+    const root = window.document;
+    const select = root.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
+    expect(select.value).toBe('claude-sonnet-5-6');
+    expect(select.options.length).toBe(7);
+    for (const option of select.options) {
+      select.value = option.value;
+      select.dispatchEvent(new window.Event('change'));
+      expect(root.querySelector('#bench-nokia-title')!.textContent).toContain(option.text);
+      const buttons = root.querySelectorAll<HTMLButtonElement>('.bench-efforts button');
+      expect([...buttons].map((b) => b.value)).toEqual(
+        option.value === 'qwen4' ? ['low', 'high', 'xhigh'] : ['low', 'medium', 'high'],
+      );
+      for (const button of buttons) {
+        button.click();
+        expect(button.getAttribute('aria-pressed')).toBe('true');
+        const active = root.querySelector('.bench-pair.active')!;
+        expect(active.getAttribute('data-effort')).toBe(button.value);
+        const runs = data.runs.filter(
+          (r: { model: string; effort: string }) =>
+            r.model === option.value && r.effort === button.value,
+        );
+        const links = [...active.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+        expect(links).toEqual(runs.map((r: { demo: string }) => r.demo).filter(Boolean));
+        expect(active.querySelectorAll('td span').length).toBe(
+          links.length < 2 ? 0 : option.value === 'qwen4' ? 2 : 3,
+        );
+        const metrics = ['output_tokens', 'prefill_tokens', 'cost_usd'];
+        for (const [index, row] of [
+          ...active.querySelectorAll<HTMLTableRowElement>('tbody tr'),
+        ].entries()) {
+          const key = metrics[index];
+          const values = runs.map((r: Record<string, number | null>) => r[key]);
+          for (const arm of [0, 1]) {
+            const cell = row.cells[arm + 1];
+            if (values[arm] == null) expect(cell.textContent).toBe('local');
+            else expect(cell.title).toBe(String(values[arm]));
+          }
+          if (links.length === 2 && values[0] != null) {
+            expect(row.cells[3].textContent).toMatch(values[1] < values[0] ? /^−/ : /^\+/);
+          }
+        }
+      }
+    }
+    window.close();
   });
 
   it('replaces the old plain "Play the demo" pill links everywhere', () => {
@@ -149,7 +187,7 @@ describe('head-to-head benchmark comparison', () => {
     expect(flags.filter((f) => f === 'WITH').length).toBeGreaterThanOrEqual(3);
     expect(names.every((n) => n === 'trace-mcp')).toBe(true);
     // Enlarged display heading, not body-size copy (matches the CSS).
-    expect(read('docs/index.html')).toMatch(
+    expect(read('docs/assets/css/docs.css')).toMatch(
       /\.bench-side-flag\s*\{[^}]*text-transform:\s*uppercase/,
     );
   });
@@ -228,19 +266,14 @@ describe('head-to-head benchmark comparison', () => {
     }
   });
 
-  it('carries matching responsive styles in the landing page and docs stylesheet', () => {
-    for (const file of ['docs/index.html', 'docs/assets/css/docs.css']) {
-      const css = read(file);
-      expect(css, `${file} lacks .bench-showcase`).toContain('.bench-showcase');
-      expect(css, `${file} lacks .bench-duel-grid`).toContain('.bench-duel-grid');
-      expect(css, `${file} lacks .bench-side-shot`).toContain('.bench-side-shot');
-      expect(css, `${file} lacks a 760px narrow-screen breakpoint`).toContain(
-        '@media (max-width: 760px)',
-      );
-      expect(css, `${file} does not stack the duel on narrow screens`).toMatch(
-        /@media \(max-width: 760px\)\s*\{[^}]*\.bench-duel-grid\s*\{\s*grid-template-columns:\s*1fr/,
-      );
-    }
+  it('stacks repeated runs and switches single runs on narrow screens', () => {
+    expect(read('docs/index.html')).toContain('.bench-pair:not(.active)');
+    const css = read('docs/assets/css/docs.css');
+    expect(css).toContain('.bench-showcase');
+    expect(css).toContain('.bench-side-shot');
+    expect(css).toMatch(
+      /@media \(max-width: 760px\)\s*\{[^}]*\.bench-duel-grid\s*\{\s*grid-template-columns:\s*1fr/,
+    );
   });
 
   it('links the published Sonnet demos from the README', () => {
