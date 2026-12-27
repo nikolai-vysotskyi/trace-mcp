@@ -217,9 +217,7 @@ function copyTree(
 
 /** Create an isolated copy of `root` and return it with a cleanup handle. */
 export function createIsolatedCopy(root: string, opts: IsolatedCopyOptions = {}): IsolatedCopy {
-  const base = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'trace-verify-'));
-  const dir = path.join(base, 'work');
-  fs.mkdirSync(dir, { recursive: true });
+  const copy = makeEmptyCopy(opts);
   // Canonical (realpath) project root so containment checks compare like with
   // like even when the workspace path itself traverses a system symlink
   // (e.g. macOS `/var` -> `/private/var`).
@@ -229,7 +227,62 @@ export function createIsolatedCopy(root: string, opts: IsolatedCopyOptions = {})
   } catch {
     sourceRoot = path.resolve(root);
   }
-  copyTree(sourceRoot, dir, true, sourceRoot, dir);
+  copyTree(sourceRoot, copy.dir, true, sourceRoot, copy.dir);
+  return copy;
+}
+
+// Project paths a `php` version-manager shim or repo-local wrapper may read.
+const PHP_TOOLCHAIN_PATHS = ['.config', '.hermit', '.mise', 'bin/php'];
+
+/**
+ * Sandbox for a plan that only runs `php -l`: the root-level files (PHP version
+ * selection reads composer.json and dotfiles there) plus `files`. Returns null
+ * whenever that could differ from a full copy (symlinks, excluded dirs, a
+ * project-local toolchain); the caller must then use `createIsolatedCopy`.
+ */
+export function createPhpLintCopy(
+  root: string,
+  files: string[],
+  opts: IsolatedCopyOptions = {},
+): IsolatedCopy | null {
+  if (PHP_TOOLCHAIN_PATHS.some((rel) => fs.existsSync(path.join(root, rel)))) return null;
+  const copy = makeEmptyCopy(opts);
+  try {
+    const wanted = new Set<string>();
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (COPY_EXCLUDED_DIRS.has(entry.name)) continue;
+      if (entry.isSymbolicLink()) throw new Error('symlink');
+      if (entry.isFile()) wanted.add(entry.name);
+    }
+    for (const rel of files) {
+      let prefix = '';
+      for (const segment of path.normalize(rel).split(path.sep)) {
+        if (COPY_EXCLUDED_DIRS.has(segment.toLowerCase())) throw new Error('excluded');
+        prefix = path.join(prefix, segment);
+        const stat = fs.lstatSync(path.join(root, prefix), { throwIfNoEntry: false });
+        if (!stat) break;
+        if (stat.isSymbolicLink()) throw new Error('symlink');
+        if (prefix !== path.normalize(rel)) continue;
+        if (!stat.isFile()) throw new Error('not a file');
+        wanted.add(prefix);
+      }
+    }
+    for (const rel of wanted) {
+      const target = path.join(copy.dir, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      copyFileCow(path.join(root, rel), target);
+    }
+    return copy;
+  } catch {
+    copy.cleanup();
+    return null;
+  }
+}
+
+function makeEmptyCopy(opts: IsolatedCopyOptions): IsolatedCopy {
+  const base = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'trace-verify-'));
+  const dir = path.join(base, 'work');
+  fs.mkdirSync(dir, { recursive: true });
   let cleaned = false;
   return {
     dir,
