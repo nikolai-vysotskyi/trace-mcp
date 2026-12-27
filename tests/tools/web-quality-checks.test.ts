@@ -36,7 +36,12 @@ const GOOD_HTML =
   '</head><body><main><h1>Demo</h1><p>A short page used to test the web quality gate.</p>' +
   '<button type="button" aria-label="Do something">Do</button></main></body></html>\n';
 
-function writeCreatePack(root: string, files: string[], checks: TaskPack['checks'] = []): string {
+function writeCreatePack(
+  root: string,
+  files: string[],
+  checks: TaskPack['checks'] = [],
+  optional = false,
+): string {
   const packId = `test-${crypto.randomBytes(6).toString('hex')}`;
   writePack(packId, {
     packId,
@@ -44,7 +49,7 @@ function writeCreatePack(root: string, files: string[], checks: TaskPack['checks
     mode: 'create',
     root,
     base: null,
-    files: files.map((file) => ({ path: file, status: 'new', content: '' })),
+    files: files.map((file) => ({ path: file, status: 'new', content: '', optional })),
     checks: checks ?? [],
     maxAttempts: 3,
     attempts: 0,
@@ -380,5 +385,82 @@ describe('verify_patch — greenfield web quality gate', () => {
     const webCheck = result.checks?.find((c) => c.name === WEB_QUALITY_CHECK_NAME);
     expect(webCheck?.ok).toBe(false);
     expect(webCheck?.failure).toContain('external CSS @import');
+  });
+});
+
+describe('greenfield web app completeness and keyboard use', () => {
+  const OFFERED = ['app.js', 'index.html', 'style.css'];
+
+  async function verifyFiles(files: Record<string, string>) {
+    const root = tmp();
+    // Unnamed greenfield defaults are optional, so no file is required by name.
+    const packId = writeCreatePack(root, OFFERED, [], true);
+    const result = await verifyPatch(
+      { packId, patch: { files }, applyOnPass: true },
+      { projectRoot: root, config: { verify: { checks: [] } } },
+    );
+    return { ok: result.ok, failure: result.checks?.find((c) => !c.ok)?.failure ?? '' };
+  }
+
+  const page = (script: string) => ({ 'index.html': GOOD_HTML, 'app.js': script });
+
+  it('rejects a browser script or stylesheet delivered without a page', async () => {
+    for (const files of [
+      { 'app.js': 'document.body.textContent = "hi";\n' },
+      { 'style.css': 'body { margin: 0 }\n' },
+    ]) {
+      const result = await verifyFiles(files);
+      expect(result.ok).toBe(false);
+      expect(result.failure).toContain('index.html: missing');
+    }
+  });
+
+  it('accepts a script with no DOM use and no page', async () => {
+    expect((await verifyFiles({ 'app.js': 'console.log("cli");\n' })).ok).toBe(true);
+  });
+
+  it.each([
+    "window.addEventListener('keydown', e => { if (e.key === 'Enter') go(); e.preventDefault(); });",
+    "const KEYS = { ' ': 'ok' };\nfunction onKey(e) { if (!KEYS[e.key]) return; e.preventDefault(); }\ndocument.addEventListener('keydown', onKey);",
+    "const KEYS = { Enter: 'ok' };\nwindow.addEventListener('keydown', e => { const k = KEYS[e.key]; if (!k) return; e.preventDefault(); });",
+    'document.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); } };',
+  ])('rejects a page-wide handler that swallows Enter/Space: %s', async (script) => {
+    const result = await verifyFiles(page(script));
+    expect(result.ok).toBe(false);
+    expect(result.failure).toContain('focused buttons');
+  });
+
+  it.each([
+    "window.addEventListener('keydown', e => { if (e.target.closest('button') && e.key === 'Enter') return; e.preventDefault(); });",
+    "document.addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) e.preventDefault(); });",
+    "const input = document.querySelector('input');\ninput.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });",
+  ])('accepts keyboard handling that leaves buttons usable: %s', async (script) => {
+    expect((await verifyFiles(page(script))).ok).toBe(true);
+  });
+
+  const linking = (head: string) => GOOD_HTML.replace('</head>', head + '</head>');
+
+  it('rejects a page whose local script or stylesheet was never written', async () => {
+    const result = await verifyFiles({
+      'index.html': linking(
+        '<link rel="stylesheet" href="style.css"><script src="./app.js?v=1" defer></script>',
+      ),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.failure).toContain('missing local file style.css');
+    expect(result.failure).toContain('missing local file ./app.js');
+  });
+
+  it('accepts references that are delivered or are not local files', async () => {
+    const result = await verifyFiles({
+      'index.html': linking(
+        '<link rel="stylesheet" href="/style.css"><link rel="icon" href="favicon.ico">' +
+          '<script src="js/app%20main.js#x"></script><script src="data:text/javascript,0"></script>' +
+          '<!-- <script src="old.js"></script> -->',
+      ),
+      'style.css': 'body { margin: 0 }\n',
+      'js/app main.js': 'console.log(1);\n',
+    });
+    expect(result).toEqual({ ok: true, failure: '' });
   });
 });
