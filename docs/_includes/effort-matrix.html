@@ -40,7 +40,7 @@
 <div class="fx-side fx-side-{{ arm }}">
 <span class="fx-arm">{{ arm | capitalize }}</span>
 {%- if run.status == "ok" -%}
-<a class="fx-shot" href="{{ run.image }}" data-demo="{{ run.demo }}"><img src="{{ run.image }}" width="1280" height="960" loading="lazy" decoding="async" alt="Phone page built by {{ label }} at {{ effort }} effort, {{ arm }} trace-mcp"></a>
+<a class="fx-shot" href="{{ run.image }}" data-demo="{{ run.demo }}"><img src="{{ run.image }}" width="960" height="720" loading="lazy" decoding="async" alt="Phone page built by {{ label }} at {{ effort }} effort, {{ arm }} trace-mcp"></a>
 <a class="fx-play" href="{{ run.demo }}">Play demo<span class="fx-sr">: {{ label }}, {{ effort }} effort, {{ arm }} trace-mcp</span></a>
 {%- else -%}
 <div class="fx-shot fx-shot-failed"><strong>Failed</strong><span>No page was produced</span></div>
