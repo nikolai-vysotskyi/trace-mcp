@@ -1,0 +1,183 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runCheck, toCompactCheck } from '../../src/tools/verification/checks.js';
+import { writePack } from '../../src/tools/verification/pack-store.js';
+import type { TaskPack } from '../../src/tools/verification/types.js';
+import { verifyPatch } from '../../src/tools/verification/verify-patch.js';
+import {
+  WEB_LAYOUT_CHECK_NAME,
+  webLayoutCommand,
+} from '../../src/tools/verification/web-layout-check.js';
+import { createTmpDir, removeTmpDir } from '../test-utils.js';
+
+const NO_BROWSER = process.env.CHROME_BIN;
+const dirs: string[] = [];
+afterEach(() => {
+  process.env.CHROME_BIN = NO_BROWSER;
+  for (const dir of dirs.splice(0)) removeTmpDir(dir);
+});
+
+async function layout(body: string, css = '') {
+  const root = createTmpDir('trace-web-layout-');
+  dirs.push(root);
+  fs.writeFileSync(
+    path.join(root, 'index.html'),
+    `<!doctype html>\n<html lang="en"><head><title>T</title><style>body{margin:0}${css}</style></head><body>${body}</body></html>\n`,
+  );
+  const result = await runCheck(
+    {
+      name: WEB_LAYOUT_CHECK_NAME,
+      command: webLayoutCommand(['index.html'], 60_000),
+      timeoutMs: 60_000,
+    },
+    root,
+  );
+  // The probe copy must not survive in the checked tree.
+  expect(fs.readdirSync(root)).toEqual(['index.html']);
+  return toCompactCheck(result);
+}
+
+/** A stand-in browser that prints the result real Chrome would dump. */
+function fakeBrowser(result: unknown): void {
+  const dir = createTmpDir('trace-fake-browser-');
+  dirs.push(dir);
+  const hex = Buffer.from(JSON.stringify(result)).toString('hex');
+  const bin = path.join(dir, 'browser');
+  fs.writeFileSync(bin, `#!/bin/sh\necho '<html><title>trace:${hex}:</title></html>'\n`, {
+    mode: 0o755,
+  });
+  process.env.CHROME_BIN = bin;
+}
+
+const PASS = { name: WEB_LAYOUT_CHECK_NAME, ok: true, exitCode: 0 };
+
+describe('web-layout without a browser', () => {
+  it('passes with a note', async () => {
+    const result = await layout('<main style="width:900px">wide</main>');
+    expect(result).toMatchObject(PASS);
+    expect(result.note).toMatch(/^not judged: layout, no Chrome/);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('web-layout verdicts', () => {
+  it('reports each problem once, at the smaller size', async () => {
+    fakeBrowser({
+      0: ['the page is 37px wider than the screen'],
+      1: ['the page is 5px wider than the screen'],
+    });
+    const result = await layout('x');
+    expect(result.ok).toBe(false);
+    expect(result.failure).toBe(
+      'index.html error at 390px: the page is 37px wider than the screen',
+    );
+  });
+
+  it('is only a note on the last attempt, so a working page is still delivered', async () => {
+    fakeBrowser({ 0: ['the page is 37px wider than the screen'], 1: [] });
+    const root = createTmpDir('trace-web-layout-');
+    dirs.push(root);
+    const packId = `test-layout-${process.pid}`;
+    writePack(packId, {
+      packId,
+      mode: 'create',
+      root,
+      files: [{ path: 'index.html', status: 'new', content: '' }],
+      checks: [],
+      maxAttempts: 2,
+    } as unknown as TaskPack);
+    const html =
+      '<!doctype html>\n<html lang="en"><head><title>Demo</title></head><body><h1>Demo</h1>' +
+      '<p>A small page used by the layout test.</p></body></html>\n';
+    const input = { packId, patch: { files: { 'index.html': html } }, applyOnPass: true };
+
+    const first = await verifyPatch(input, { projectRoot: root });
+    expect(first).toMatchObject({ ok: false, applied: false, next: 'fix' });
+    expect(fs.existsSync(path.join(root, 'index.html'))).toBe(false);
+
+    const last = await verifyPatch(input, { projectRoot: root });
+    expect(last).toMatchObject({ ok: true, applied: true, next: 'done' });
+    expect(last.checks?.find((c) => c.name === WEB_LAYOUT_CHECK_NAME)?.note).toContain(
+      'not fixed: index.html error at 390px',
+    );
+  });
+});
+
+const REAL = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+].find((bin) => fs.existsSync(bin));
+describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () => {
+  const inBrowser = (body: string, css?: string) => {
+    process.env.CHROME_BIN = REAL;
+    return layout(body, css);
+  };
+
+  const bad: Array<[string, string, string, RegExp]> = [
+    [
+      'a page wider than a phone',
+      '<main id="hero">Hello there</main>',
+      '#hero{width:427px}',
+      /390px: the page is 37px wider than the screen \(main#hero is 427px wide\)/,
+    ],
+    [
+      'a control cut off by a page that hides overflow',
+      '<button style="position:absolute;left:350px;width:90px">Send</button>',
+      'body{overflow:hidden}',
+      /390px: the screen edge cuts off button/,
+    ],
+    [
+      'a canvas cropped by its frame',
+      '<div class="screen"><canvas id="lcd" width="84" height="48"></canvas></div>',
+      '.screen{width:240px;overflow:hidden}canvas{width:264px;height:151px;display:block}',
+      /canvas#lcd \(264x151\) is cropped by div\.screen \(240x151\)/,
+    ],
+    [
+      'canvas text past the edge',
+      '<canvas id="lcd" width="84" height="48"></canvas><script>const c=document.getElementById("lcd").getContext("2d");c.font="bold 11px sans-serif";c.fillText("Messages",60,40)</script>',
+      '',
+      /text "Messages" drawn on the canvas is cut off at its right edge/,
+    ],
+    [
+      'help text under the hero',
+      '<p>Arrows move, Enter selects, Esc goes back</p><div class="phone"></div>',
+      'p{margin:0}.phone{position:absolute;top:0;left:0;width:200px;height:400px;background:linear-gradient(#223,#445)}',
+      /text "Arrows move, Enter selects,…" is covered by div\.phone/,
+    ],
+    [
+      'text cut by its own box',
+      '<div class="label">Ringtone composer</div>',
+      '.label{width:60px;overflow:hidden;white-space:nowrap}',
+      /text "Ringtone composer" is cut off by div\.label/,
+    ],
+  ];
+  it.each(bad)('fails %s', async (_name, body, css, message) => {
+    const result = await inBrowser(body, css);
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatch(message);
+  });
+
+  it('passes normal designs that look similar', async () => {
+    const result = await inBrowser(
+      '<div class="glow"></div><span class="sr">Screen reader only text</span>' +
+        '<div class="card"><p>Readable text</p><i class="glass"></i></div>' +
+        '<div class="ellipsis">A long title that is shortened on purpose</div>' +
+        '<div class="scroller"><button style="width:900px">Wide table</button></div>' +
+        '<canvas id="t" width="84" height="20"></canvas>' +
+        '<script>const c=document.getElementById("t").getContext("2d");let x=84;setInterval(()=>{c.clearRect(0,0,84,20);c.fillText("ticker text",x--,12)},50)</script>',
+      'body{overflow-x:hidden}.glow{position:absolute;left:-60px;width:520px;height:90px;pointer-events:none}' +
+        '.sr{position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap}.card{position:relative;padding:20px}' +
+        '.glass{position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,.3),transparent)}' +
+        '.ellipsis{width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.scroller{overflow-x:auto}',
+    );
+    expect(result).toEqual(PASS);
+  });
+
+  it('keeps the page off the network', async () => {
+    const result = await inBrowser(
+      '<p id="s">Loading the page</p><script>fetch("http://127.0.0.1:1/").catch(()=>{});' +
+        'fetch("https://example.com/",{mode:"no-cors"}).then(()=>{document.body.style.width="2000px"},()=>{})</script>',
+    );
+    expect(result).toEqual(PASS);
+  });
+});

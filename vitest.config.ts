@@ -32,6 +32,9 @@ export default defineConfig({
     // BEFORE any project module resolves it at import time, so the suite never
     // reads or writes the developer's real topology.db / decisions.db / registry.
     setupFiles: ['./tests/setup/isolate-home.ts'],
+    // verify_patch opens new pages in an installed browser; only the layout
+    // check's own tests should start one.
+    env: { CHROME_BIN: '/nonexistent/browser' },
     sequence: { sequencer: BalancedShardSequencer },
     reporters: ['default', './tests/force-exit-reporter.ts'],
   },

@@ -85,6 +85,7 @@ function sentPackText(server: MockChatServer, index = 0): string {
   expect(start).toBeGreaterThanOrEqual(0);
   const rest = user.slice(start + marker.length);
   const cuts = [
+    rest.indexOf('\n\nYour previous files, not saved yet.'),
     rest.indexOf('\n\nPrevious attempt failed'),
     rest.indexOf('\n\nYour previous response was not a valid patch JSON:'),
   ].filter((cut) => cut >= 0);
@@ -301,7 +302,7 @@ describe('oneshot runner — create mode', () => {
     );
   });
 
-  it('retries failed verification with a compact failure block (no previous patch)', async () => {
+  it('retries failed verification with the previous files and a compact failure block', async () => {
     const root = repo();
     seedIndex(root, []);
     const brokenMarker = 'BROKEN_FIRST_PATCH_MARKER_XYZ';
@@ -349,7 +350,7 @@ describe('oneshot runner — create mode', () => {
     expect(result.verify?.changedFiles).toEqual(['app.js', 'index.html', 'style.css']);
     expect(server.requests).toHaveLength(2);
 
-    // Second request: same 2-message shape + compact failure, never the first patch.
+    // Second request: same 2-message shape + the first files + compact failure.
     const second = server.requests[1]!;
     const secondMessages = second.body.messages as Array<{ role: string; content: string }>;
     expect(secondMessages).toHaveLength(2);
@@ -358,9 +359,8 @@ describe('oneshot runner — create mode', () => {
     expect(secondUser).toContain('Previous attempt failed (attempt 1/3):');
     expect(secondUser).toContain('node-check-app.js');
     expect(secondUser).toContain('SyntaxError');
-    expect(secondUser).not.toContain(brokenMarker);
-    expect(secondUser.length).toBeLessThanOrEqual(requestUser(server, 0).length + 1700);
-    // Pack is repeated unchanged; only compact feedback is appended.
+    expect(secondUser).toContain(`Previous file: app.js\n\`\`\`\nconst ${brokenMarker} = ;`);
+    // Pack is repeated unchanged; the files and feedback are appended.
     expect(secondUser).toContain('create a landing page for a todo app');
     expect(sentPackText(server, 1)).toBe(sentPackText(server, 0));
 
@@ -407,11 +407,64 @@ describe('oneshot runner — create mode', () => {
     expect(secondUser).toContain('check failed: web-quality');
     expect(secondUser).toContain('missing non-empty <title>');
     expect(secondUser).toContain('missing page heading');
-    expect(secondUser).not.toContain(badHtml);
+    expect(secondUser).toContain(badHtml);
     expect(sentPackText(server, 1)).toBe(sentPackText(server, 0));
     expect(fs.readFileSync(path.join(root, 'index.html'), 'utf8')).toBe(
       VALID_CREATE_PATCH.files['index.html'],
     );
+  });
+
+  async function createPage(replies: unknown[], maxAttempts = 3) {
+    const root = repo();
+    seedIndex(root, []);
+    const server = await mockServer(...replies.map((r) => ({ content: chatContent(r) })));
+    const result = await runOneshot({
+      task: 'create a landing page for a todo app',
+      root,
+      maxAttempts,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+    return { root, server, result, read };
+  }
+  const BROKEN = { files: { ...VALID_CREATE_PATCH.files, 'app.js': "console.log('todo app';\n" } };
+
+  it('applies a retry that only edits the previous files', async () => {
+    const { result, read } = await createPage([
+      BROKEN,
+      { edits: [{ file: 'app.js', old: "app';", new: "app');" }] },
+    ]);
+    expect(result).toMatchObject({ ok: true, modelCalls: 2, attempts: 2 });
+    for (const [rel, content] of Object.entries(VALID_CREATE_PATCH.files)) {
+      expect(read(rel)).toBe(content);
+    }
+  });
+
+  it('completes an app whose first reply had only app.js', async () => {
+    const { 'app.js': app, ...rest } = VALID_CREATE_PATCH.files;
+    const { result, server, read } = await createPage([
+      { files: { 'app.js': `${app}document.title = 'Todos';\n` } },
+      { files: rest },
+    ]);
+    expect(requestUser(server, 1)).toContain('index.html: missing');
+    expect(result).toMatchObject({ ok: true, modelCalls: 2 });
+    expect(read('app.js')).toContain('document.title');
+    expect(read('index.html')).toBe(rest['index.html']);
+  });
+
+  it('starts afresh when the model cannot edit its previous files', async () => {
+    const wrong = { edits: [{ file: 'app.js', old: 'no such text', new: 'x' }] };
+    const { result, server } = await createPage([BROKEN, wrong, wrong, VALID_CREATE_PATCH]);
+    expect(requestUser(server, 2)).toContain('old string not found');
+    expect(requestUser(server, 3)).not.toContain('Previous file:');
+    expect(result).toMatchObject({ ok: true, modelCalls: 4, attempts: 3 });
+
+    const spent = await createPage([BROKEN, wrong], 2);
+    expect(spent.result).toMatchObject({ ok: false, modelCalls: 3, attempts: 2 });
+    expect(spent.result.error).toContain('old string not found');
   });
 
   it('stops after maxAttempts failed verifications with ok:false and leaves the project unchanged', async () => {
