@@ -16,7 +16,10 @@
  *     object/embed/track tags (src/href/data/poster/srcset and unquoted forms),
  *     and no external CSS url()/@import in changed .css files or HTML style
  *     contexts (<style> blocks and style attributes);
- *   - no TODO/FIXME/XXX/PLACEHOLDER markers or lorem ipsum placeholder text.
+ *   - no TODO/FIXME/XXX/PLACEHOLDER markers or lorem ipsum placeholder text;
+ *   - a page that loads the delivered browser script or stylesheet, when the
+ *     pack offered index.html;
+ *   - no page-wide keydown handler that cancels Enter/Space on focused buttons.
  *
  * It explicitly does NOT prove rendered layout/viewport fit, visual quality,
  * interaction/behaviour, audio, canvas output or accessibility beyond the
@@ -42,7 +45,11 @@ const vm = req('vm');
 const path = req('path');
 const os = req('os');
 const cp = req('child_process');
-const files = process.argv.slice(1);
+const args = process.argv.slice(1);
+const files = args.filter((a) => a.indexOf('--page=') !== 0);
+const offeredPage = args.filter((a) => a.indexOf('--page=') === 0).map((a) => a.slice(7))[0];
+const scripts = [];
+let hasButtons = false;
 const issues = [];
 const INTERACTIVE_ROLE_RE = /^(button|link|checkbox|tab|menuitem|option|switch|textbox|combobox)$/;
 const EXTERNAL_URL_RE = /^(?:https?:)?\/\//i;
@@ -101,6 +108,7 @@ function checkInlineScripts(file, html) {
     const type = (attrs.type || '').toLowerCase();
     if (type && !/(javascript|ecmascript|module)/.test(type)) continue;
     if (!code.trim()) continue;
+    scripts.push({ file: file, code: code });
     if (type === 'module') {
       const tmp = path.join(os.tmpdir(), 'trace-web-check-' + process.pid + '-' + Math.random().toString(36).slice(2) + '.mjs');
       try {
@@ -251,12 +259,59 @@ function checkHtml(file, html) {
   checkInlineScripts(file, html);
   checkControls(file, html);
 }
+// The body of the handler that starts at "from": inline, or a named function.
+function handlerBody(code, from) {
+  let rest = code.slice(from);
+  const named = /^\s*([A-Za-z_$][\w$]*)\s*[),;\n]/.exec(rest);
+  if (named) {
+    const n = named[1].replace(/\$/g, '\\$');
+    const def = new RegExp('(?:function\\s+' + n + '\\s*(?=\\()|\\b' + n + '\\s*=\\s*(?=function\\b|\\(|[\\w$]+\\s*=>))').exec(code);
+    if (!def) return '';
+    rest = code.slice(def.index + def[0].length);
+  }
+  const head = /^\s*(?:async\s*)?(?:(?:function\b[^(]*)?\([^)]*\)\s*(?:=>)?|[A-Za-z_$][\w$]*\s*=>)\s*\{/.exec(rest);
+  if (!head) return '';
+  let depth = 1;
+  let i = head[0].length;
+  for (; i < rest.length && depth > 0; i++) {
+    if (rest[i] === '{') depth++;
+    else if (rest[i] === '}') depth--;
+  }
+  return rest.slice(head[0].length, i);
+}
+// Cancelling keydown for Enter/Space page-wide also cancels the click of a
+// focused button, so the handler has to look at where the key was pressed.
+function checkKeyboard() {
+  if (!hasButtons && !scripts.some((s) => /createElement\(\s*["']button/.test(s.code))) return;
+  if (!scripts.some((s) => /["'](?:Enter| |Space|Spacebar)["']|\bEnter\s*:/.test(s.code))) return;
+  for (const script of scripts) {
+    const re = /(?:\b(?:window|document|document\.body)\s*\.\s*|(?<![.\w$]))(?:addEventListener\s*\(\s*["']keydown["']\s*,|onkeydown\s*=(?!=))/g;
+    while (re.exec(script.code) !== null) {
+      const body = handlerBody(script.code, re.lastIndex);
+      if (!/preventDefault\s*\(/.test(body)) continue;
+      // Arrow-only handler: no activation key named and no key table lookup.
+      if (/Arrow/.test(body) && !/["'](?:Enter| |Space|Spacebar)["']|\[\s*\w+\.(?:key|code)\s*\]/.test(body)) continue;
+      if (/\.target\b|\btarget\s*[,}]|activeElement|composedPath|HTMLButtonElement|tagName/.test(body)) continue;
+      add(script.file, 'page-wide keydown handler cancels Enter/Space, so focused buttons cannot be pressed from the keyboard; ' +
+        'return early when event.target is a button and the key is Enter or Space');
+      return;
+    }
+  }
+}
 for (const file of files) {
   const text = read(file);
   if (text === null) continue;
   scanMarkers(file, text);
+  if (/\.[mc]?js$/i.test(file)) scripts.push({ file: file, code: text });
+  if (/<button\b/i.test(text)) hasButtons = true;
   if (/\.html?$/i.test(file)) checkHtml(file, text);
   else if (/\.css$/i.test(file)) checkCss(file, text);
+}
+checkKeyboard();
+if (offeredPage && !fs.existsSync(offeredPage)) {
+  const needsPage = files.some((f) => /\.css$/i.test(f)) ||
+    scripts.some((s) => /\b(?:document|window)\s*\./.test(s.code));
+  if (needsPage) add(offeredPage, 'missing: the browser script/stylesheet has no page to load it; return the complete app');
 }
 if (issues.length > 0) {
   process.stderr.write(issues.slice(0, 12).join('\n') + (issues.length > 12 ? '\n(+' + (issues.length - 12) + ' more)' : '') + '\n');
@@ -273,17 +328,25 @@ export interface WebQualityCheck {
 
 /**
  * Build the greenfield web quality check for a patch's changed web files.
- * Returns no check unless at least one changed file is HTML, so non-HTML
- * create tasks keep their existing check set.
+ * Returns no check unless a changed file is HTML, or the pack offered
+ * index.html and the patch changes a script or stylesheet without any page.
  */
 export function detectWebQualityChecks(
   changedFiles: readonly string[],
   defaultTimeout: number,
+  packFiles: readonly string[] = [],
 ): WebQualityCheck[] {
   const changed = changedFiles
     .map((file) => normalizeRelPath(file) ?? file)
     .filter((file) => WEB_FILE_RE.test(file));
-  if (!changed.some((file) => HTML_FILE_RE.test(file))) return [];
+  const hasPage = changed.some((file) => HTML_FILE_RE.test(file));
+  // Only the default greenfield names: other names (a userscript, a content
+  // script) do not promise a page of their own.
+  const pageOwed =
+    !hasPage &&
+    packFiles.includes('index.html') &&
+    changed.some((file) => file === 'app.js' || file === 'style.css');
+  if (!hasPage && !pageOwed) return [];
   const targets = [...new Set(changed)];
   return [
     {
@@ -294,6 +357,7 @@ export function detectWebQualityChecks(
         '-e',
         WEB_QUALITY_SCRIPT,
         '--',
+        ...(pageOwed ? ['--page=index.html'] : []),
         ...targets,
       ],
       timeoutMs: defaultTimeout,
