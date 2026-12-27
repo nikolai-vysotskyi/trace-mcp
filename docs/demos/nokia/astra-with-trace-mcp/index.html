@@ -2,46 +2,55 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#eeeede">
-<meta name="description" content="Интерактивная Nokia 3310 с пиксельным экраном, Змейкой, редактором SMS и визуализатором монофонического звонка.">
-<title>Nokia 3310 — Карманная классика</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#e9e7df">
+<title>Nokia 3310 — Змейка, SMS и рингтоны</title>
+<meta name="description" content="Интерактивный Nokia 3310 с пиксельным дисплеем, Змейкой, редактором SMS и визуализатором монофонической мелодии.">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <main>
-<section class="intro">
-<div class="eyebrow"><i></i> КАРМАННАЯ КЛАССИКА <span>01 / 03</span></div>
-<h1>Nokia <strong>3310</strong></h1>
-<p class="lead">Змейка, короткие сообщения и звук двухтысячных.</p>
-<nav aria-label="Функции телефона">
-<button data-mode="snake" aria-label="Открыть игру Змейка"><span class="icon"><svg viewBox="0 0 24 24"><path d="M3 18h12v-5H6V6h11M19 4v4h3V4zM3 16v4"/></svg></span><span>Змейка<small>Побейте свой рекорд</small></span><b>01</b></button>
-<button data-mode="sms" aria-label="Открыть редактор SMS"><span class="icon"><svg viewBox="0 0 24 24"><path d="M2 5h20v14H2zM2 6l10 8L22 6"/></svg></span><span>Сообщения<small>Наберите SMS на кнопках</small></span><b>02</b></button>
-<button data-mode="ring" aria-label="Открыть визуализатор звонка"><span class="icon"><svg viewBox="0 0 24 24"><path d="M9 17V5l12-3v13M9 9l12-3M9 17c0 4-7 5-7 1s7-5 7-1ZM21 15c0 4-7 5-7 1s7-5 7-1Z"/></svg></span><span>Мелодия<small>Монофонический звонок</small></span><b>03</b></button>
-</nav>
-<div class="guide"><div class="guide-title">УПРАВЛЕНИЕ</div><div id="legend"></div></div>
+<header><h1>Nokia 3310</h1><span>2000</span></header>
+<section class="phone" aria-label="Телефон Nokia 3310">
+<svg class="shell" viewBox="0 0 320 700" aria-hidden="true">
+<defs>
+<linearGradient id="edge"><stop stop-color="#151d2d"/><stop offset=".045" stop-color="#68788e"/><stop offset=".1" stop-color="#36465e"/><stop offset=".5" stop-color="#26354b"/><stop offset=".91" stop-color="#29374c"/><stop offset=".97" stop-color="#536178"/><stop offset="1" stop-color="#101928"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#52657f"/><stop offset=".25" stop-color="#344761"/><stop offset=".6" stop-color="#263750"/><stop offset="1" stop-color="#19283e"/></linearGradient>
+<linearGradient id="silver"><stop stop-color="#87919b"/><stop offset=".08" stop-color="#c8cdd0"/><stop offset=".3" stop-color="#e4e5e2"/><stop offset=".67" stop-color="#cdd1d1"/><stop offset=".94" stop-color="#a5afb5"/><stop offset="1" stop-color="#727e89"/></linearGradient>
+<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#f4f4ee"/><stop offset=".55" stop-color="#c6cbcd"/><stop offset="1" stop-color="#78838d"/></linearGradient>
+<linearGradient id="glass" x2=".3" y2="1"><stop stop-color="#17202a"/><stop offset="1" stop-color="#414b51"/></linearGradient>
+<radialGradient id="light" cx=".3" cy="0" r="1"><stop stop-color="white" stop-opacity=".17"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".82" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+<clipPath id="bodyclip"><path d="M160 7C73 7 33 22 21 66C8 124 10 215 21 293C28 349 21 406 17 475C11 566 23 633 51 664Q77 692 160 693Q243 692 269 664C297 633 309 566 303 475C299 406 292 349 299 293C310 215 312 124 299 66C287 22 247 7 160 7Z"/></clipPath>
+</defs>
+<path d="M115 13Q119 2 131 2H189Q201 2 205 13" fill="#263044" stroke="#101a2a" stroke-width="2"/>
+<path d="M160 7C73 7 33 22 21 66C8 124 10 215 21 293C28 349 21 406 17 475C11 566 23 633 51 664Q77 692 160 693Q243 692 269 664C297 633 309 566 303 475C299 406 292 349 299 293C310 215 312 124 299 66C287 22 247 7 160 7Z" fill="url(#edge)" stroke="#172235" stroke-width="3"/>
+<path d="M160 13C79 13 40 25 28 70C17 124 18 211 29 294C36 353 28 406 25 477C20 561 31 626 57 656Q85 683 160 684Q235 683 263 656C289 626 300 561 295 477C292 406 284 353 291 294C302 211 303 124 292 70C280 25 241 13 160 13Z" fill="url(#blue)" stroke="#708198" stroke-width="1.3"/>
+<path d="M42 74Q52 23 160 22Q268 23 278 74L284 174L277 285Q271 339 280 412L286 516Q289 629 246 655Q214 675 160 675Q106 675 74 655Q31 629 34 516L40 412Q49 339 43 285L36 174Z" fill="url(#light)"/>
+<path d="M160 77C97 77 54 87 43 111Q32 141 37 217C40 264 47 286 60 304Q76 322 95 335Q113 350 160 350Q207 350 225 335Q244 322 260 304C273 286 280 264 283 217Q288 141 277 111C266 87 223 77 160 77Z" fill="#18263b" stroke="#19273a" stroke-width="5"/>
+<path d="M160 75C97 75 54 85 43 109Q32 139 37 215C40 262 47 284 60 302Q76 320 95 333Q113 348 160 348Q207 348 225 333Q244 320 260 302C273 284 280 262 283 215Q288 139 277 109C266 85 223 75 160 75Z" fill="url(#silver)" stroke="url(#rim)" stroke-width="3"/>
+<path d="M57 126Q61 111 80 109Q160 101 240 109Q259 111 263 126L265 241Q265 258 248 263Q160 280 72 263Q55 258 55 241Z" fill="url(#glass)" stroke="#818990" stroke-width="3"/>
+<path d="M61 131Q61 119 75 119H245Q259 119 259 131V239Q259 251 245 251H75Q61 251 61 239Z" fill="#667358" stroke="#111b24" stroke-width="3"/>
+<path d="M53 282Q82 317 160 320Q238 317 267 282" fill="none" stroke="#f2f3ef" stroke-opacity=".65" stroke-width="2"/>
+<path d="M46 366Q160 402 274 366M39 432Q160 462 281 432M36 496Q160 522 284 496M37 560Q160 586 283 560M47 621Q160 647 273 621" fill="none" stroke="#111e31" stroke-opacity=".7" stroke-width="2"/>
+<path d="M52 372Q160 405 268 372M43 437Q160 467 277 437M40 501Q160 527 280 501M41 565Q160 591 279 565M51 626Q160 652 269 626" fill="none" stroke="#8ca0ba" stroke-opacity=".22"/>
+<g fill="#101c2c" stroke="#63768c" stroke-width="1.2">
+<rect x="134" y="29" width="52" height="5" rx="2.5"/><rect x="125" y="39" width="70" height="5" rx="2.5"/><rect x="125" y="49" width="70" height="5" rx="2.5"/><rect x="134" y="59" width="52" height="5" rx="2.5"/>
+</g>
+<g fill="#0c1929"><ellipse cx="151" cy="658" rx="2.6" ry="3.4"/><ellipse cx="160" cy="659" rx="2.6" ry="3.4"/><ellipse cx="169" cy="658" rx="2.6" ry="3.4"/></g>
+<rect width="320" height="700" filter="url(#grain)" opacity=".045" clip-path="url(#bodyclip)"/>
+</svg>
+<div class="brand" aria-hidden="true">NOKIA</div>
+<div class="display"><canvas id="lcd" width="252" height="144" role="img" aria-label="Экран телефона"></canvas></div>
+<button class="key cancel" data-key="back" aria-label="Назад, удалить или остановить">C</button>
+<button class="key navi" data-key="ok" aria-label="Выбрать или подтвердить"><i></i></button>
+<div class="rocker"><button data-key="up" aria-label="Вверх"><i></i></button><button data-key="down" aria-label="Вниз"><i></i></button></div>
+<div id="keys"></div>
+<textarea id="typing" aria-label="Текст SMS" maxlength="160" autocapitalize="sentences" autocomplete="off" spellcheck="false"></textarea>
 </section>
-<section class="stage" aria-label="Интерактивный телефон Nokia 3310">
-<div class="orbit"></div><div class="orbit second"></div>
-<div class="phone">
-<button class="power" data-key="power" aria-label="Включить или выключить телефон"></button>
-<div class="face">
-<div class="speaker" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-<div class="brand">NOKIA</div>
-<div class="bezel"><div class="lcd"><canvas id="screen" width="180" height="114" role="img" aria-label="Пиксельный экран телефона"></canvas></div></div>
-<div class="controls">
-<button class="cancel" data-key="back" aria-label="Назад, стереть или отменить">C</button>
-<button class="select" data-key="ok" aria-label="Выбрать или подтвердить"><span></span></button>
-<div class="rocker"><button data-key="up" aria-label="Вверх">▲</button><button data-key="down" aria-label="Вниз">▼</button></div>
-</div>
-<div class="keypad" id="keypad"></div>
-<div class="mic"></div>
-</div>
-</div>
-<div class="caption"><span></span> 2000 &nbsp; / &nbsp; СЕРИЯ 3000</div>
-</section>
+<p id="hint">↑ ↓ выбор · Enter подтвердить · Esc назад</p>
+<div class="sr" id="status" role="status" aria-live="polite"></div>
 </main>
-<div id="status" class="sr" role="status" aria-live="polite"></div>
 </body>
 </html>

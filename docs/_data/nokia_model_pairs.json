@@ -16,10 +16,10 @@
       "with": {
         "href": "/demos/nokia/haiku-with-trace-mcp/",
         "image": "/images/bench-haiku-with.webp",
-        "tokens": "67k",
-        "cost": "$0.033",
-        "time": "254s",
-        "observation": "The handset shows its feature menu beside a keyboard guide."
+        "tokens": "69k",
+        "cost": "$0.034",
+        "time": "273s",
+        "observation": "The dark handset shows a three-item menu with Snake selected, above a keyboard hint line."
       }
     }
   },
@@ -27,7 +27,7 @@
     "name": "Claude Sonnet 5.6",
     "effort": "Claude Code · default effort",
     "runs": 2,
-    "saving": "94%",
+    "saving": "95%",
     "arms": {
       "without": {
         "href": "/demos/nokia/sonnet-without-trace-mcp/",
@@ -40,10 +40,10 @@
       "with": {
         "href": "/demos/nokia/sonnet-with-trace-mcp/",
         "image": "/images/bench-sonnet-with.webp",
-        "tokens": "24k",
-        "cost": "$0.24",
-        "time": "134s",
-        "observation": "The blue handset shows the feature menu beside an on-page controls guide."
+        "tokens": "21k",
+        "cost": "$0.20",
+        "time": "112s",
+        "observation": "The blue handset shows the Nokia name and a clock on a green display."
       }
     }
   },
@@ -64,10 +64,10 @@
       "with": {
         "href": "/demos/nokia/opus-with-trace-mcp/",
         "image": "/images/bench-opus-with.webp",
-        "tokens": "37k",
-        "cost": "$0.87",
-        "time": "394s",
-        "observation": "The blue handset shows a green clock display beneath separate Snake, SMS and ringtone shortcuts."
+        "tokens": "36k",
+        "cost": "$0.69",
+        "time": "272s",
+        "observation": "The blue handset shows a green clock and date display beside a short controls guide."
       }
     }
   },
@@ -75,7 +75,7 @@
     "name": "Codex GPT-6 Luna",
     "effort": "Codex · medium effort",
     "runs": 1,
-    "saving": "78%",
+    "saving": "80%",
     "arms": {
       "without": {
         "href": "/demos/nokia/luna-without-trace-mcp/",
@@ -88,10 +88,10 @@
       "with": {
         "href": "/demos/nokia/luna-with-trace-mcp/",
         "image": "/images/bench-luna-with.webp",
-        "tokens": "18k",
+        "tokens": "16k",
         "cost": null,
-        "time": "85s",
-        "observation": "The screenshot shows a Snake board on the handset and game controls below its display."
+        "time": "52s",
+        "observation": "A pale, square handset shows a welcome screen above labelled feature buttons, without a number keypad."
       }
     }
   },
@@ -99,7 +99,7 @@
     "name": "Codex GPT-6.2 Sol",
     "effort": "Codex · medium effort",
     "runs": 1,
-    "saving": "91%",
+    "saving": "90%",
     "arms": {
       "without": {
         "href": "/demos/nokia/sol-without-trace-mcp/",
@@ -112,10 +112,10 @@
       "with": {
         "href": "/demos/nokia/sol-with-trace-mcp/",
         "image": "/images/bench-sol-with.webp",
-        "tokens": "23k",
+        "tokens": "25k",
         "cost": null,
-        "time": "168s",
-        "observation": "The handset shows a Snake board next to a compact group of feature buttons."
+        "time": "196s",
+        "observation": "The blue handset shows a clock on a green display below a one-line keyboard hint."
       }
     }
   },
@@ -123,7 +123,7 @@
     "name": "Codex GPT-6.3 Astra",
     "effort": "Codex · medium effort",
     "runs": 1,
-    "saving": "95%",
+    "saving": "94%",
     "arms": {
       "without": {
         "href": "/demos/nokia/astra-without-trace-mcp/",
@@ -138,8 +138,8 @@
         "image": "/images/bench-astra-with.webp",
         "tokens": "22k",
         "cost": null,
-        "time": "176s",
-        "observation": "The handset shows a feature menu alongside separate Snake, message and ringtone panels."
+        "time": "186s",
+        "observation": "The blue handset shows a menu with Snake selected on a green display."
       }
     }
   }
