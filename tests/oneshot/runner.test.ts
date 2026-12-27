@@ -9,7 +9,10 @@ import {
   requestChatCompletion,
   runOneshot,
 } from '../../src/oneshot/index.js';
+import { initializeDatabase } from '../../src/db/schema.js';
+import { Store } from '../../src/db/store.js';
 import { getDbPath } from '../../src/global.js';
+import { getTaskPack } from '../../src/tools/navigation/task-pack.js';
 import {
   TASK_PACKS_DIR,
   VERIFY_LOGS_DIR,
@@ -136,6 +139,35 @@ describe('oneshot runner — checks that fail without the patch', () => {
     if (result.packId) packIds.push(result.packId);
     expect(result.ok).toBe(true);
     expect(readPack(result.packId as string)?.mode).toBe('edit');
+  });
+
+  it('packs the one file that defines a symbol the task names', async () => {
+    const decoys = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [
+        `src/marker-${i}.js`,
+        '// registered project marker directory ancestor root\n'.repeat(20),
+      ]),
+    );
+    const files = { ...decoys, 'lib/x.js': 'export function findRoot() {}\n' };
+    const root = repo(files);
+    const db = initializeDatabase(seedIndex(root, []));
+    const store = new Store(db);
+    for (const [file, content] of Object.entries(files)) {
+      const id = store.insertFile(file, 'javascript', null, content.length);
+      if (file !== 'lib/x.js') continue;
+      store.insertSymbol(id, {
+        symbolId: 'lib/x.js::findRoot#function',
+        name: 'findRoot',
+        kind: 'function',
+        byteStart: 0,
+        byteEnd: 29,
+      });
+    }
+    const task = 'findRoot ignores a registered project with no marker in an ancestor directory';
+    const pack = await getTaskPack(store, root, { task, forPatch: true });
+    db.close();
+    packIds.push(pack.packId);
+    expect(pack.files[0]?.path).toBe('lib/x.js');
   });
 
   it('gives up after one model call, changing nothing, when no check is left', async () => {

@@ -2752,6 +2752,18 @@ export async function getTaskPack(
   const hints = extractedHints.filePaths
     .map((p) => normalizePackRelPath(p))
     .filter((p): p is string => p !== null);
+  if (opts.forPatch) {
+    // A patch cannot reach code that is not in the pack, and ranking alone can
+    // miss it: include the file of each named symbol only one file defines.
+    for (const { text } of extractedHints.identifiers) {
+      const rows = store.findSymbolsByName(text.split('::').pop() ?? text);
+      const files = new Set(rows.map((row) => store.getFileById(row.file_id)?.path));
+      const [file] = files;
+      if (files.size === 1 && file && !isExternalPath(file) && !hints.includes(file)) {
+        hints.push(file);
+      }
+    }
+  }
   const routeHints = extractedHints.routes;
 
   let explicit: string[] = [];
