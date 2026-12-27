@@ -47,7 +47,7 @@ export { generatePlist, PLIST_LABEL, PLIST_MARKER, PLIST_VERSION } from './daemo
 const IS_WINDOWS = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 
-import { getLauncherDir, getLauncherShimPath, SHIM_NAMES } from './trace-home';
+import { getLauncherDir, getLauncherShimPath, getTraceDataDir, SHIM_NAMES } from './trace-home';
 
 export { getLauncherDir };
 
@@ -741,6 +741,24 @@ function plistPath(): string {
   return path.join(os.homedir(), 'Library', 'LaunchAgents', `${PLIST_LABEL}.plist`);
 }
 
+function canManageLaunchAgent(home: string, port: number): boolean {
+  try {
+    const loginHome = os.userInfo().homedir;
+    if (!loginHome || path.resolve(os.homedir()) !== path.resolve(loginHome)) return false;
+    const current = path.join(loginHome, '.trace');
+    const defaultHome = fs.existsSync(current) ? current : path.join(loginHome, '.trace-mcp');
+    return (
+      port === DEFAULT_DAEMON_PORT &&
+      Number(process.env.TRACE_MCP_DAEMON_PORT || DEFAULT_DAEMON_PORT) === DEFAULT_DAEMON_PORT &&
+      process.env.TRACE_MCP_NO_DAEMON !== '1' &&
+      path.resolve(home) === defaultHome &&
+      path.resolve(getTraceDataDir()) === defaultHome
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Is something already listening on this port?
  *
@@ -879,6 +897,13 @@ export async function ensureDaemonInstalled(opts: EnsureOptions): Promise<Ensure
   const execPath = opts.execPath ?? process.execPath;
   const home = getLauncherDir();
   const binDir = path.join(home, 'bin');
+
+  // A fixture may supply its own plist and launchctl implementation.
+  const simulatedLaunchAgent = opts.launchAgentPath && opts.runLaunchctl;
+  if (IS_MAC && !simulatedLaunchAgent && !canManageLaunchAgent(home, port)) {
+    log('daemon install: skipping launchd in an isolated daemon scope');
+    return { state: { phase: 'idle' }, changed: false, reason: 'isolated daemon scope' };
+  }
 
   const serverDir = bundledServerDir(opts.resourcesPath);
   const env = readLauncherEnv(home);
