@@ -144,8 +144,8 @@ describe('oneshot runner — checks that fail without the patch', () => {
   it('packs the one file that defines a symbol the task names', async () => {
     const decoys = Object.fromEntries(
       Array.from({ length: 30 }, (_, i) => [
-        `src/marker-${i}.js`,
-        '// registered project marker directory ancestor root\n'.repeat(20),
+        `src/area${i}/marker.js`,
+        `// area ${i}: registered project marker in an ancestor directory\n`.repeat(20),
       ]),
     );
     const files = { ...decoys, 'lib/x.js': 'export function findRoot() {}\n' };
