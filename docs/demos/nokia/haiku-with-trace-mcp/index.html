@@ -1,65 +1,52 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang='ru'>
 <head>
-<meta charset='utf-8'>
+<meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>
-<meta name='description' content='Веб-имитация телефона Nokia 3310: игра Змейка, составление SMS и визуализатор классического рингтона.'>
-<title>Nokia 3310 — Змейка, SMS и рингтон</title>
+<meta name='description' content='Nokia 3310 в браузере: игра Змейка, составление SMS и визуализатор классической мелодии звонка.'>
+<title>Nokia 3310 — Змейка, SMS и мелодия</title>
 <link rel='stylesheet' href='style.css'>
 </head>
 <body>
-<main class='page'>
-<header class='intro'>
-<h1>Nokia 3310: Змейка, SMS и рингтон</h1>
-<p class='lead'>Классический телефон с пиксельным экраном: играйте в змейку, пишите SMS и смотрите визуализатор знаменитой мелодии.</p>
-</header>
-<div class='layout'>
-<section class='phone' aria-label='Телефон Nokia 3310'>
-<div class='brand' aria-hidden='true'>NOKIA</div>
-<div class='bezel'>
-<canvas id='screen' width='84' height='48' role='img' aria-label='Пиксельный экран телефона'></canvas>
-</div>
-<div class='nav' role='group' aria-label='Навигация и софт-клавиши'>
-<button type='button' class='soft' data-key='softL' aria-label='Левая софт-клавиша: выбрать или подтвердить'>ВЫБОР</button>
-<button type='button' class='arrow' data-key='U' aria-label='Вверх'>▲</button>
-<button type='button' class='soft' data-key='softR' aria-label='Правая софт-клавиша: назад'>НАЗАД</button>
-<button type='button' class='arrow' data-key='L' aria-label='Влево'>◀</button>
-<button type='button' class='ok' data-key='OK' aria-label='OK'>OK</button>
-<button type='button' class='arrow' data-key='R' aria-label='Вправо'>▶</button>
-<button type='button' class='soft' data-key='clr' aria-label='Клавиша C: стереть символ или удалить'>C</button>
-<button type='button' class='arrow' data-key='D' aria-label='Вниз'>▼</button>
-<span aria-hidden='true'></span>
-</div>
-<div class='keypad' role='group' aria-label='Цифровая клавиатура'>
-<button type='button' class='key' data-key='1' aria-label='Клавиша 1'><b>1</b><i></i></button>
-<button type='button' class='key' data-key='2' aria-label='Клавиша 2, ABC'><b>2</b><i>ABC</i></button>
-<button type='button' class='key' data-key='3' aria-label='Клавиша 3, DEF'><b>3</b><i>DEF</i></button>
-<button type='button' class='key' data-key='4' aria-label='Клавиша 4, GHI'><b>4</b><i>GHI</i></button>
-<button type='button' class='key' data-key='5' aria-label='Клавиша 5, JKL'><b>5</b><i>JKL</i></button>
-<button type='button' class='key' data-key='6' aria-label='Клавиша 6, MNO'><b>6</b><i>MNO</i></button>
-<button type='button' class='key' data-key='7' aria-label='Клавиша 7, PQRS'><b>7</b><i>PQRS</i></button>
-<button type='button' class='key' data-key='8' aria-label='Клавиша 8, TUV'><b>8</b><i>TUV</i></button>
-<button type='button' class='key' data-key='9' aria-label='Клавиша 9, WXYZ'><b>9</b><i>WXYZ</i></button>
-<button type='button' class='key' data-key='*' aria-label='Клавиша звездочка: переключить черновик и отправленные'><b>*</b><i>F2</i></button>
-<button type='button' class='key' data-key='0' aria-label='Клавиша 0, пробел'><b>0</b><i>SP</i></button>
-<button type='button' class='key' data-key='#' aria-label='Клавиша решетка: заново или очистить черновик'><b>#</b><i>R</i></button>
-</div>
-</section>
-<aside class='legend' aria-labelledby='legend-title'>
-<h2 id='legend-title'>Управление</h2>
-<ul>
-<li><kbd>↑ ↓ ← →</kbd> / <kbd>W A S D</kbd> / кнопки ▲ ▼ ◀ ▶ — движение и навигация по меню</li>
-<li><kbd>Enter</kbd> / <kbd>5</kbd> / <kbd>ВЫБОР</kbd> — выбрать пункт, старт и пауза, отправить SMS, подтвердить</li>
-<li><kbd>Esc</kbd> / <kbd>НАЗАД</kbd> — назад в меню, отмена подтверждения</li>
-<li><kbd>R</kbd> — заново (змейка, рингтон); <kbd>#</kbd> — заново или очистить черновик</li>
-<li><kbd>Backspace</kbd> / <kbd>C</kbd> — стереть символ или удалить SMS (с подтверждением)</li>
-<li><kbd>F2</kbd> / <kbd>*</kbd> — переключить черновик и отправленные SMS</li>
-<li>Цифры 0–9 на кнопках — мультитап (2 = ABC и т.д.); с клавиатуры символы печатаются сразу</li>
-</ul>
-</aside>
-</div>
-<p id='announce' class='sr-only' aria-live='polite'></p>
+<h1 class='title'>Nokia 3310</h1>
+<main class='stage'>
+  <div class='phone' id='phone'>
+    <div class='speaker' aria-hidden='true'></div>
+    <div class='logo' aria-hidden='true'>NOKIA</div>
+    <div class='glass'>
+      <canvas id='screen' width='168' height='96' role='img' aria-label='Экран телефона: меню'></canvas>
+    </div>
+    <button type='button' class='sk sk-l' data-key='F1' aria-label='Левая софт-клавиша (F1)'></button>
+    <button type='button' class='sk sk-r' data-key='F2' aria-label='Правая софт-клавиша (F2)'></button>
+    <div class='nav'>
+      <button type='button' class='nav-up' data-key='ArrowUp' aria-label='Вверх'><svg viewBox='0 0 10 10' aria-hidden='true'><path d='M5 2L9 8H1Z'/></svg></button>
+      <button type='button' class='nav-down' data-key='ArrowDown' aria-label='Вниз'><svg viewBox='0 0 10 10' aria-hidden='true'><path d='M5 8L9 2H1Z'/></svg></button>
+      <button type='button' class='nav-left' data-key='ArrowLeft' aria-label='Влево'><svg viewBox='0 0 10 10' aria-hidden='true'><path d='M2 5L8 1V9Z'/></svg></button>
+      <button type='button' class='nav-right' data-key='ArrowRight' aria-label='Вправо'><svg viewBox='0 0 10 10' aria-hidden='true'><path d='M8 5L2 1V9Z'/></svg></button>
+      <button type='button' class='nav-ok' data-key='Enter' aria-label='OK (Enter)'>OK</button>
+    </div>
+    <div class='call-row'>
+      <button type='button' class='call' data-key='Enter' aria-label='Вызов (Enter)'>Вызов</button>
+      <button type='button' class='end' data-key='Escape' aria-label='Отбой (Esc)'>Отбой</button>
+    </div>
+    <div class='keypad'>
+      <button type='button' class='key' data-key='1' aria-label='Цифра 1'><b>1</b><i></i></button>
+      <button type='button' class='key' data-key='2' aria-label='Цифра 2'><b>2</b><i>ABC</i></button>
+      <button type='button' class='key' data-key='3' aria-label='Цифра 3'><b>3</b><i>DEF</i></button>
+      <button type='button' class='key' data-key='4' aria-label='Цифра 4'><b>4</b><i>GHI</i></button>
+      <button type='button' class='key' data-key='5' aria-label='Цифра 5'><b>5</b><i>JKL</i></button>
+      <button type='button' class='key' data-key='6' aria-label='Цифра 6'><b>6</b><i>MNO</i></button>
+      <button type='button' class='key' data-key='7' aria-label='Цифра 7'><b>7</b><i>PQRS</i></button>
+      <button type='button' class='key' data-key='8' aria-label='Цифра 8'><b>8</b><i>TUV</i></button>
+      <button type='button' class='key' data-key='9' aria-label='Цифра 9'><b>9</b><i>WXYZ</i></button>
+      <button type='button' class='key' data-key='*' aria-label='Звёздочка (*)'><b>*</b><i></i></button>
+      <button type='button' class='key' data-key='0' aria-label='Цифра 0'><b>0</b><i>SPACE</i></button>
+      <button type='button' class='key' data-key='#' aria-label='Решётка (#)'><b>#</b><i></i></button>
+    </div>
+    <div class='mic' aria-hidden='true'></div>
+  </div>
 </main>
-<script src='app.js' defer></script>
+<p class='hint'>Стрелки — навигация · Enter — OK · F1 / F2 — софт-клавиши · цифры, * и # · Esc — отбой · Пробел — пауза и старт · 5 — сброс мелодии</p>
+<script src='app.js'></script>
 </body>
 </html>

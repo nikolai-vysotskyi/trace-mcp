@@ -1,90 +1,81 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang='ru'>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nokia 3310 в браузере: Змейка, SMS и рингтоны</title>
-  <meta name="description" content="Интерактивный телефон в духе Nokia 3310: пиксельный экран 84×48, игра Змейка, набор SMS и визуализатор классического рингтона.">
-  <meta name="theme-color" content="#d9ded3">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' width='10' height='16' rx='3' fill='%23243356'/%3E%3Crect x='5' y='3' width='6' height='4' fill='%23a9c653'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
-  <script src="app.js" defer></script>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>
+<title>Nokia 3310: Змейка, SMS и рингтон в браузере</title>
+<meta name='description' content='Интерактивный телефон Nokia 3310 с пиксельным экраном: игра «Змейка», набор SMS кнопками и визуализатор классического рингтона.'>
+<meta name='theme-color' content='#dfe5e0'>
+<link rel='icon' href='data:,'>
+<link rel='stylesheet' href='style.css'>
 </head>
 <body>
-  <main class="layout">
-    <header class="intro">
-      <h1>Nokia 3310</h1>
-      <p class="lead">Играйте в Змейку, набирайте SMS и смотрите, как звучит классический рингтон.</p>
-      <div class="quick" role="group" aria-label="Быстрый запуск">
-        <button type="button" data-go="snake" aria-label="Открыть игру Змейка">Змейка</button>
-        <button type="button" data-go="compose" aria-label="Написать SMS">SMS</button>
-        <button type="button" data-go="player" aria-label="Открыть визуализатор рингтона">Рингтон</button>
-      </div>
-      <p class="status"><span>На экране</span> <strong id="status" role="status" aria-live="polite">Включение</strong></p>
-    </header>
+<main>
+  <header class='intro'>
+    <h1>Nokia 3310</h1>
+    <p class='hint'>Стрелки: ход и меню, Enter: выбор, Backspace: C, пробел: пауза</p>
+    <p class='note'>«Змейка» здесь собственная, не копия оригинала. Мелодия: «Гран-вальс» Ф. Тарреги, 1902. SMS не покидают эту страницу.</p>
+  </header>
 
-    <section class="phone" id="phone" aria-label="Телефон">
-      <button type="button" class="power" data-key="power" aria-label="Включить или выключить телефон"></button>
-      <div class="speaker" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div class="bezel">
-        <canvas id="lcd" width="504" height="288" role="img" aria-label="Пиксельный экран телефона, 84 на 48 точек"></canvas>
-        <span class="model" aria-hidden="true">3310</span>
-      </div>
-
-      <div class="nav">
-        <button type="button" class="key key-c" data-key="c" aria-label="C: стереть или назад">C</button>
-        <button type="button" class="key key-ok" data-key="ok" aria-label="Главная кнопка: выбрать"><span></span></button>
-        <div class="rocker">
-          <button type="button" class="key" data-key="up" aria-label="Вверх">▲</button>
-          <button type="button" class="key" data-key="down" aria-label="Вниз">▼</button>
-        </div>
-      </div>
-
-      <div class="pad">
-        <button type="button" class="key" data-key="1" aria-label="1, знаки препинания"><b>1</b><small>. , ?</small></button>
-        <button type="button" class="key" data-key="2" aria-label="2, буквы АБВГ, в игре вверх"><b>2</b><small>абвг<br>abc</small></button>
-        <button type="button" class="key" data-key="3" aria-label="3, буквы ДЕЁЖЗ"><b>3</b><small>дежз<br>def</small></button>
-        <button type="button" class="key" data-key="4" aria-label="4, буквы ИЙКЛ, в игре влево"><b>4</b><small>ийкл<br>ghi</small></button>
-        <button type="button" class="key" data-key="5" aria-label="5, буквы МНОП, в игре пауза"><b>5</b><small>мноп<br>jkl</small></button>
-        <button type="button" class="key" data-key="6" aria-label="6, буквы РСТУ, в игре вправо"><b>6</b><small>рсту<br>mno</small></button>
-        <button type="button" class="key" data-key="7" aria-label="7, буквы ФХЦЧ"><b>7</b><small>фхцч<br>pqrs</small></button>
-        <button type="button" class="key" data-key="8" aria-label="8, буквы ШЩЪЫ, в игре вниз"><b>8</b><small>шщъы<br>tuv</small></button>
-        <button type="button" class="key" data-key="9" aria-label="9, буквы ЬЭЮЯ"><b>9</b><small>ьэюя<br>wxyz</small></button>
-        <button type="button" class="key" data-key="*" aria-label="Звёздочка"><b>*</b><small>+</small></button>
-        <button type="button" class="key" data-key="0" aria-label="0, пробел"><b>0</b><small>пробел</small></button>
-        <button type="button" class="key" data-key="#" aria-label="Решётка: смена режима"><b>#</b><small>режим</small></button>
-      </div>
-    </section>
-
-    <aside class="legend" aria-label="Управление">
-      <h2>Управление</h2>
-      <h3>Везде</h3>
-      <dl>
-        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>листать</dd>
-        <dt><kbd>Enter</kbd></dt><dd>синяя кнопка: выбрать</dd>
-        <dt><kbd>Esc</kbd></dt><dd>назад</dd>
-        <dt><kbd>M</kbd></dt><dd>звук (кроме набора SMS)</dd>
-      </dl>
-      <h3>Змейка</h3>
-      <dl>
-        <dt><kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <kbd>8</kbd></dt><dd>поворот, также стрелки и WASD</dd>
-        <dt><kbd>5</kbd> <kbd>Пробел</kbd></dt><dd>пауза</dd>
-      </dl>
-      <h3>SMS</h3>
-      <dl>
-        <dt><kbd>2</kbd>–<kbd>9</kbd></dt><dd>на телефоне: нажимайте до нужной буквы</dd>
-        <dt><kbd>#</kbd></dt><dd>на телефоне: РУС, ЛАТ, 123</dd>
-        <dt><kbd>C</kbd> <kbd>⌫</kbd></dt><dd>стереть букву</dd>
-      </dl>
-      <h3>Рингтон</h3>
-      <dl>
-        <dt><kbd>0</kbd></dt><dd>сначала</dd>
-        <dt><kbd>#</kbd></dt><dd>ноты, спектр, волна</dd>
-        <dt><kbd>*</kbd></dt><dd>звук</dd>
-      </dl>
-      <p class="note">Неофициальная модель. SMS остаются в браузере и никому не отправляются. Мелодии: общественное достояние.</p>
-    </aside>
-  </main>
+  <section class='phone' id='phone' aria-label='Телефон Nokia 3310'>
+    <svg class='body' viewBox='0 0 480 1130' aria-hidden='true' focusable='false'>
+      <defs>
+        <linearGradient id='side' x1='0' x2='1' y1='0' y2='0'>
+          <stop offset='0' stop-color='#0b1226'/><stop offset='.05' stop-color='#4c5d86'/>
+          <stop offset='.12' stop-color='#1b2747'/><stop offset='.88' stop-color='#182340'/>
+          <stop offset='.95' stop-color='#3a4970'/><stop offset='1' stop-color='#080d1c'/>
+        </linearGradient>
+        <linearGradient id='face' x1='.1' x2='.9' y1='0' y2='1'>
+          <stop offset='0' stop-color='#4a5d8c'/><stop offset='.25' stop-color='#2f4070'/>
+          <stop offset='.65' stop-color='#233157'/><stop offset='1' stop-color='#141d38'/>
+        </linearGradient>
+        <radialGradient id='sheen' cx='.28' cy='.08' r='.6'>
+          <stop offset='0' stop-color='#fff' stop-opacity='.34'/><stop offset='1' stop-color='#fff' stop-opacity='0'/>
+        </radialGradient>
+        <radialGradient id='chin' cx='.5' cy='1' r='.5'>
+          <stop offset='0' stop-color='#050915' stop-opacity='.6'/><stop offset='1' stop-color='#050915' stop-opacity='0'/>
+        </radialGradient>
+        <linearGradient id='rim' x1='0' x2='1' y1='0' y2='1'>
+          <stop offset='0' stop-color='#f3f6fa'/><stop offset='.45' stop-color='#8f9bb0'/>
+          <stop offset='.7' stop-color='#cdd5e0'/><stop offset='1' stop-color='#66728a'/>
+        </linearGradient>
+        <linearGradient id='lens' x1='0' x2='0' y1='0' y2='1'>
+          <stop offset='0' stop-color='#27314a'/><stop offset='.4' stop-color='#141b2d'/><stop offset='1' stop-color='#1f2940'/>
+        </linearGradient>
+      </defs>
+      <path fill='url(#side)' d='M240 6C332 6 402 20 438 58C464 88 472 140 474 230C476 380 464 520 462 640C460 780 464 860 454 950C444 1052 382 1124 240 1124C98 1124 36 1052 26 950C16 860 20 780 18 640C16 520 4 380 6 230C8 140 16 88 42 58C78 20 148 6 240 6Z'/>
+      <g id='cover'>
+        <path fill='url(#face)' d='M240 18C326 18 392 32 425 66C449 94 457 144 459 232C461 380 449 520 447 640C445 780 449 860 439 946C428 1040 372 1108 240 1108C108 1108 52 1040 41 946C31 860 35 780 33 640C31 520 19 380 21 232C23 144 31 94 55 66C88 32 154 18 240 18Z'/>
+        <path fill='url(#sheen)' d='M240 18C326 18 392 32 425 66C449 94 457 144 459 232C461 380 449 520 447 640L33 640C31 520 19 380 21 232C23 144 31 94 55 66C88 32 154 18 240 18Z'/>
+        <path fill='url(#chin)' d='M35 780C31 860 31 860 41 946C52 1040 108 1108 240 1108C372 1108 428 1040 439 946C449 860 449 860 445 780Z'/>
+        <path fill='none' stroke='#fff' stroke-opacity='.3' stroke-width='3' d='M58 72C92 36 156 22 240 22C324 22 388 36 422 72'/>
+      </g>
+      <g fill='none' stroke-linecap='round'>
+        <g stroke='#060a16' stroke-width='9'>
+          <path d='M196 62Q240 54 284 62'/><path d='M204 80Q240 73 276 80'/>
+          <path d='M156 70L170 67'/><path d='M310 67L324 70'/>
+        </g>
+        <g stroke='#8b9bc4' stroke-opacity='.5' stroke-width='1.5'>
+          <path d='M196 68Q240 60 284 68'/><path d='M204 86Q240 79 276 86'/>
+        </g>
+      </g>
+      <path fill='url(#lens)' stroke='url(#rim)' stroke-width='8' d='M92 118C150 98 330 98 388 118C422 130 430 170 430 230L426 420C422 472 360 500 240 504C120 500 58 472 54 420L50 230C50 170 58 130 92 118Z'/>
+      <path fill='none' stroke='#05080f' stroke-width='2' stroke-opacity='.8' d='M94 124C152 104 328 104 386 124C416 135 424 172 424 230L420 418C416 466 356 494 240 498C124 494 64 466 60 418L56 230C56 172 64 135 94 124Z'/>
+      <path fill='#fff' fill-opacity='.07' d='M94 126C152 106 328 106 386 126C404 133 412 148 416 172L64 172C68 148 76 133 94 126Z'/>
+      <text x='243' y='161' text-anchor='middle' textLength='132' lengthAdjust='spacing' font-family='Arial, Helvetica, sans-serif' font-weight='700' font-size='31' fill='#e4e9f1'>NOKIA</text>
+      <path fill='none' stroke='#0a1124' stroke-opacity='.65' stroke-width='4' d='M44 602C120 624 360 624 436 602'/>
+      <path fill='none' stroke='#8296c6' stroke-opacity='.35' stroke-width='2' d='M44 606C120 628 360 628 436 606'/>
+      <ellipse cx='240' cy='1046' rx='9' ry='5' fill='#04070f'/>
+      <path d='M231 1049Q240 1056 249 1049' fill='none' stroke='#8b9bc4' stroke-opacity='.5' stroke-width='1.5'/>
+    </svg>
+    <div class='glass' id='glass'>
+      <canvas id='lcd' width='100' height='68' role='img' aria-label='Экран телефона'></canvas>
+    </div>
+    <div id='keys' role='group' aria-label='Клавиатура телефона'></div>
+  </section>
+  <p id='live' class='sr' role='status' aria-live='polite'></p>
   <noscript>Для работы телефона включите JavaScript.</noscript>
+</main>
+<script src='app.js'></script>
 </body>
 </html>

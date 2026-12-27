@@ -51,7 +51,7 @@
       link.href = '#nokia-model-results';
       link.textContent = 'Published results and caveats →';
       foot.replaceChildren(
-        `n=${model.runs} per arm. Total tokens include cache reads. The browser check covered page load only. `,
+        `n=${model.runs} per arm. Total tokens include cache reads. The WITH demo was also played through; its known defects are listed with the results. `,
         link,
       );
     }
