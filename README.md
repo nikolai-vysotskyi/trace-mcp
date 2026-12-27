@@ -88,6 +88,25 @@ Most of the token savings came from prefill. Haiku generated **9% more** tokens 
 
 <sub>Small sample: two runs per Claude arm and one per Codex arm. Haiku had keypad focus and SMS navigation defects. Luna lacked a number keypad and had ringtone visualizer defects. <a href="https://trace-mcp.com/benchmarks.html#generation-prefill-and-cost">Method, checks and all six demo pairs</a>.</sub>
 
+### Low, medium and high effort
+
+<!-- Generated: `node scripts/gen-readme-banner.mjs effort` renders this from
+     docs/_data/nokia_effort_matrix.json and docs/images/effort. -->
+<p align="center">
+  <a href="https://trace-mcp.com/effort.html"><picture>
+    <source media="(max-width: 500px) and (prefers-color-scheme:light)" srcset="docs/images/readme/effort-narrow-light.webp" />
+    <source media="(max-width: 500px)" srcset="docs/images/readme/effort-narrow-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/readme/effort-light.webp" />
+    <img src="docs/images/readme/effort-dark.webp" width="820" alt="Nokia 3310 task at low, medium and high effort, trace-mcp oneshot against the agent alone. Lower cost in 14 of 16 priced pairs. Cost more in 2, took longer in 6. Two GPT-6 Luna runs failed, one in each arm. One run per cell." />
+  </picture></a>
+</p>
+
+[See every run, screenshot and playable result](https://trace-mcp.com/effort.html).
+
+### Automatic routing
+
+Since 4.2.0, `trace-mcp oneshot --decide` tells you whether a task fits one-shot, and `--auto` runs it only if it does. Neither makes a model call to decide. Set `TRACE_MCP_DELEGATE=auto` to let the Claude Code prompt hook do the same; it is off by default. On 82 labelled requests it routed 68 correctly, sent 5 to one-shot by mistake and missed 9. On seven Sonnet tasks, `auto` passed 6 against 5 for the agent alone and used 1.77M tokens against 2.84M, but took 1,226 s against 812 s. That is one run per task, so a difference of one pass is noise. [Options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot) · [Measurements](https://github.com/nikolai-vysotskyi/trace-mcp/pull/2229).
+
 ## Install and index a repository
 
 ```bash

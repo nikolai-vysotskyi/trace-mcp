@@ -12,7 +12,10 @@
 //
 //   node scripts/gen-readme-banner.mjs
 //
-// Output: docs/images/readme/*.png, two themes — and for the banner also a
+// Pass part of a file name to render only the matching images, e.g. `effort`
+// after docs/_data/nokia_effort_matrix.json changes.
+//
+// Output: docs/images/readme/*, two themes — and for the banner also a
 // narrow cut for phones. README.md picks between them inside one <picture>,
 // through <source media="(max-width: 500px)"> and "(prefers-color-scheme: light)".
 import { spawn, spawnSync } from 'node:child_process';
@@ -47,6 +50,10 @@ const counts = readCounts();
 const bench = JSON.parse(
   fs.readFileSync(path.join(DOCS, '_data', 'pr_context_bench.json'), 'utf8'),
 );
+
+const effortRuns = JSON.parse(
+  fs.readFileSync(path.join(DOCS, '_data', 'nokia_effort_matrix.json'), 'utf8'),
+).runs;
 
 const fmt = (n) => n.toLocaleString('en-US');
 
@@ -104,6 +111,7 @@ const BANNER_W = 1200;
 // a phone), so the 1200px cut arrives at 0.33 scale and its 25px tagline lands
 // at 8px. Rendering the same copy at 480 makes that scale ~0.8 instead.
 const BANNER_NARROW_W = 480;
+const EFFORT_W = 1000;
 const BUTTON_W = 400;
 const BUTTON_H = 108;
 // The phone cut of the buttons. `width="250"` cannot be varied per breakpoint —
@@ -219,6 +227,37 @@ function css(t) {
     .plate.narrow .btn { width: ${BUTTON_NARROW_W - 24}px; height: 88px; gap: 6px; }
     .plate.narrow .btn .t { font-size: 24px; }
     .plate.narrow .btn .s { font-size: 14px; }
+
+    .effort { width: ${EFFORT_W}px; padding: 32px; background: ${t.bg}; color: ${t.primary}; }
+    .effort h2 { font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; color: ${t.display}; }
+    .effort .sub { margin-top: 8px; font-size: 16px; line-height: 1.4; color: ${t.secondary}; }
+    .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 22px 0 24px; }
+    .shots figcaption { margin-bottom: 8px; font-size: 15px; font-weight: 600; color: ${t.display}; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .pair div { font-size: 13px; color: ${t.secondary}; }
+    .pair img { display: block; width: 100%; height: 190px; object-fit: cover; margin-bottom: 5px; border-radius: 6px; }
+    .matrix { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 15px; }
+    .matrix th { padding: 9px 10px 9px 0; text-align: left; font-weight: 600; vertical-align: top; color: ${t.display}; }
+    .matrix th:first-child { width: 20%; }
+    .matrix td { padding: 9px 10px 9px 0; vertical-align: top; }
+    .matrix tbody tr { border-top: 1px solid ${t.border}; }
+    .matrix .cell { display: grid; grid-template-columns: 92px 1fr; line-height: 1.45; font-variant-numeric: tabular-nums; }
+    .matrix b { font-weight: 600; }
+    .matrix .less { color: ${t.success}; }
+    .matrix .more, .matrix .failed { color: ${t.negative}; }
+    .matrix .raw { color: ${t.secondary}; white-space: nowrap; }
+    .effort .note { margin-top: 16px; font-size: 13px; line-height: 1.5; color: ${t.secondary}; }
+
+    .effort.narrow { width: ${BANNER_NARROW_W}px; padding: 24px 20px; }
+    .effort.narrow h2 { font-size: 25px; }
+    .effort.narrow .shots { gap: 8px; }
+    .effort.narrow .pair { gap: 3px; }
+    .effort.narrow .pair img { height: 130px; }
+    .effort.narrow .matrix { font-size: 14px; }
+    .effort.narrow .matrix th:first-child { width: 28%; }
+    .effort.narrow .matrix .cell { display: block; }
+    .effort.narrow .matrix .cell b { display: block; }
+    .effort.narrow .matrix .cell .raw { display: none; }
   `;
 }
 
@@ -268,6 +307,66 @@ function buttonHtml(b, narrow = false) {
   return `<div class="plate${narrow ? ' narrow' : ''}" id="shot"><div class="btn ${b.style}">
     <span class="t">${b.title}</span><span class="s${b.subIsCommand ? ' cmd' : ''}">${b.sub}</span>
   </div></div>`;
+}
+
+// ── Effort comparison ───────────────────────────────────────────────────────
+const EFFORTS = ['low', 'medium', 'high'];
+const EFFORT_SHOTS_MODEL = 'claude-sonnet-5-6';
+
+const effortPair = (model, effort) =>
+  ['without', 'with'].map((arm) =>
+    effortRuns.find((r) => r.model === model && r.effort === effort && r.arm === arm),
+  );
+
+// Only cells where both arms passed and have a price can be compared on cost.
+function effortSummary() {
+  const priced = [...new Set(effortRuns.map((r) => r.model))]
+    .flatMap((m) => EFFORTS.map((e) => effortPair(m, e)))
+    .filter(([a, b]) => a?.status === 'ok' && b?.status === 'ok' && a.cost_usd && b.cost_usd);
+  const cheaper = priced.filter(([a, b]) => b.cost_usd < a.cost_usd).length;
+  const slower = priced.filter(([a, b]) => b.seconds > a.seconds).length;
+  return {
+    title: `Lower cost in ${cheaper} of ${priced.length} priced pairs`,
+    detail: `Cost more in ${priced.length - cheaper}, took longer in ${slower}`,
+  };
+}
+
+function effortDelta(from, to, unit, show) {
+  const pct = Math.round((to / from - 1) * 100);
+  const sign = pct > 0 ? '+' : pct < 0 ? '−' : '';
+  const tone = pct > 0 ? 'more' : pct < 0 ? 'less' : '';
+  return `<b class="${tone}">${sign}${Math.abs(pct)}% ${unit}</b><span class="raw">${show(from)} → ${show(to)}</span>`;
+}
+
+function effortCell(model, effort) {
+  const [a, b] = effortPair(model, effort);
+  if (!a || !b) return '<span class="raw">same as high</span>';
+  const failed = [a, b].filter((r) => r.status !== 'ok').map((r) => r.arm);
+  if (failed.length) return `<b class="failed">${failed.join(' and ')}: failed</b>`;
+  const usd = (n) => `$${n < 0.1 ? n.toPrecision(2) : n.toFixed(2)}`;
+  const sec = (n) => `${Math.round(n)} s`;
+  const cost = a.cost_usd && b.cost_usd ? effortDelta(a.cost_usd, b.cost_usd, 'cost', usd) : '';
+  return `<div class="cell">${cost}${effortDelta(a.seconds, b.seconds, 'time', sec)}</div>`;
+}
+
+function effortHtml(narrow) {
+  const labels = new Map(effortRuns.map((r) => [r.model, r.label]));
+  const { title, detail } = effortSummary();
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const shotsLabel = labels.get(EFFORT_SHOTS_MODEL);
+  const shot = (effort, arm) =>
+    `<div><img src="effort/${EFFORT_SHOTS_MODEL}_${effort}_${arm}.webp" />${cap(arm)}${narrow ? '' : ' trace-mcp'}</div>`;
+  return `<div class="effort${narrow ? ' narrow' : ''}" id="shot">
+    <h2>${title}</h2>
+    <p class="sub">${detail}. Same Nokia 3310 task, trace-mcp oneshot against the agent alone.</p>
+    <div class="shots">${EFFORTS.map(
+      (e) =>
+        `<figure><figcaption>${narrow ? cap(e) : `${shotsLabel}, ${e}`}</figcaption><div class="pair">${shot(e, 'without')}${shot(e, 'with')}</div></figure>`,
+    ).join('')}</div>
+    <table class="matrix"><thead><tr><th>Effort</th>${EFFORTS.map((e) => `<th>${cap(e)}</th>`).join('')}</tr></thead>
+    <tbody>${[...labels].map(([m, l]) => `<tr><th>${l}</th>${EFFORTS.map((e) => `<td>${effortCell(m, e)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <p class="note">${narrow ? `Screenshots: ${shotsLabel}. ` : ''}Change with trace-mcp 4.1.0, one run per cell. Costs are list-price equivalents. Qwen4 runs locally and has no price; another job on its server inflated the times.</p>
+  </div>`;
 }
 
 // ── Chrome ──────────────────────────────────────────────────────────────────
@@ -367,7 +466,10 @@ function quantise(file) {
   return Math.round(fs.statSync(file).size / 1024);
 }
 
+const only = process.argv[2];
+
 async function shoot(send, { file, body, theme, width, height }) {
+  if (only && !path.basename(file).includes(only)) return;
   const t = THEMES[theme];
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css(t)}</style></head><body>${body}</body></html>`;
   // Written inside docs/ so the relative ../fonts/*.woff2 URLs resolve; a
@@ -388,17 +490,29 @@ async function shoot(send, { file, body, theme, width, height }) {
       expression: `JSON.stringify((r=>({x:r.x,y:r.y,width:r.width,height:r.height}))(document.getElementById('shot').getBoundingClientRect()))`,
       returnByValue: true,
     });
-    const clip = { ...JSON.parse(box.result.value), scale: 2 };
-    const shot = await send('Page.captureScreenshot', { format: 'png', clip, fromSurface: true });
+    const webp = file.endsWith('.webp'); // photos: a fraction of the PNG size
+    const clip = { ...JSON.parse(box.result.value), scale: webp ? 1 : 2 };
+    const shot = await send('Page.captureScreenshot', {
+      format: webp ? 'webp' : 'png',
+      ...(webp && { quality: 88 }),
+      clip,
+      fromSurface: true,
+    });
     fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
     const raw = fs.statSync(file).size;
-    const kb = quantise(file);
+    const kb = webp ? Math.round(raw / 1024) : quantise(file);
     console.log(
       `  ${path.relative(REPO_ROOT, file)}  ${clip.width}×${clip.height} @2x  ${Math.round(raw / 1024)} KB${kb === null ? ' (pngquant not installed — committed unoptimised)' : ` → ${kb} KB`}`,
     );
   } finally {
     fs.rmSync(tmpHtml, { force: true });
   }
+}
+
+// README.md repeats the image's headline in its alt text.
+const effortClaim = `${effortSummary().title}. ${effortSummary().detail}.`;
+if (!fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8').includes(effortClaim)) {
+  throw new Error(`README.md effort image alt text must say: ${effortClaim}`);
 }
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -421,6 +535,15 @@ await withChrome(async (send) => {
       width: BANNER_NARROW_W,
       height: 900,
     });
+    for (const narrow of [false, true]) {
+      await shoot(send, {
+        file: path.join(OUT_DIR, `effort${narrow ? '-narrow' : ''}-${theme}.webp`),
+        body: effortHtml(narrow),
+        theme,
+        width: narrow ? BANNER_NARROW_W : EFFORT_W,
+        height: 1200,
+      });
+    }
     for (const b of BUTTONS) {
       await shoot(send, {
         file: path.join(OUT_DIR, `btn-${b.name}-${theme}.png`),
