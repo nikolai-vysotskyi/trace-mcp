@@ -529,6 +529,9 @@ pub fn run(
         session.cfg.surface.preset_name,
     );
 
+    #[cfg(unix)]
+    end_stdin_on_signal();
+
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut reader = stdin.lock();
@@ -565,6 +568,51 @@ pub fn run(
     }
     session.shutdown();
     Ok(0)
+}
+
+/// Turns SIGTERM/SIGINT/SIGHUP into stdin EOF, so the read loop ends and
+/// `shutdown` releases the daemon-side session instead of leaking it until the
+/// idle TTL. Repeating a signal exits at once if shutdown is stuck.
+#[cfg(unix)]
+fn end_stdin_on_signal() {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    static MAIN_THREAD: AtomicUsize = AtomicUsize::new(0);
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+
+    // Only async-signal-safe calls are allowed here.
+    extern "C" fn on_signal(signal: libc::c_int) {
+        unsafe {
+            let main = MAIN_THREAD.load(Ordering::SeqCst) as libc::pthread_t;
+            if libc::pthread_self() != main {
+                // Only the reading thread gets its blocked read interrupted.
+                libc::pthread_kill(main, signal);
+                return;
+            }
+            let bit = 1u64 << signal;
+            if SEEN.fetch_or(bit, Ordering::SeqCst) & bit != 0 {
+                libc::_exit(128 + signal);
+            }
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY);
+            if null < 0 || libc::dup2(null, libc::STDIN_FILENO) < 0 {
+                libc::_exit(128 + signal);
+            }
+            if null != libc::STDIN_FILENO {
+                libc::close(null);
+            }
+        }
+    }
+
+    unsafe {
+        MAIN_THREAD.store(libc::pthread_self() as usize, Ordering::SeqCst);
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        // No SA_RESTART: a blocked read must return so it sees the new fd.
+        libc::sigemptyset(&mut action.sa_mask);
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
 }
 
 /// Normal MCP frames are a few KB; after one unusually large client request

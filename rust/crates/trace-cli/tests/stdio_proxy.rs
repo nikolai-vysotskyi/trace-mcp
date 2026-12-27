@@ -610,6 +610,44 @@ fn proxy_serves_daemon_filters_preset_registers_client_and_escalates() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn proxy_releases_daemon_session_when_signalled() {
+    let (_tmp, repo, db, data_dir) = setup_fixture("cli-stdio-proxy-signal");
+    let port = free_port();
+    let mut daemon = DaemonGuard::spawn(port, Path::new(&repo), &data_dir);
+    wait_for_health(port, &mut daemon.child);
+
+    for signal in ["TERM", "INT", "HUP"] {
+        let mut client = StdioProbe::spawn(&repo, &db, &data_dir, port);
+        client.initialize();
+        client.send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+        client.read_id(2, Duration::from_secs(10));
+
+        // stdin stays open: only the signal can end the session.
+        let killed = Command::new("kill")
+            .args([format!("-{signal}"), client.child.id().to_string()])
+            .status()
+            .expect("kill");
+        assert!(killed.success(), "kill -{signal} failed");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = client.child.try_wait().expect("try_wait") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "no exit after SIG{signal}");
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert!(status.success(), "SIG{signal} exit: {status}");
+
+        let debug = get_json(port, "/debug/memory");
+        assert_eq!(
+            debug["caches"]["sessionTransports"], 0,
+            "daemon MCP session should be deleted on SIG{signal}: {debug}"
+        );
+    }
+}
+
 #[test]
 fn session_survives_daemon_death_with_local_fallback() {
     let (_tmp, repo, db, data_dir) = setup_fixture("cli-stdio-proxy-death");
