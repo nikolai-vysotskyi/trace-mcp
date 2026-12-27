@@ -2,7 +2,7 @@
   "schema": "oneshot-runner-bench/v1",
   "measuredAt": "2026-12-25",
   "timezone": "Asia/Dubai",
-  "description": "Structured copy of the measured trace-mcp one-shot runner benchmark (rc.8) and its rc.6 baselines: Nokia 3310 greenfield task (plain + zodchi-prompt variants) and Scenario C existing-repo Laravel comprehension/edit prompts, at default 16k and 8k pack budgets.",
+  "description": "Structured copy of the measured trace-mcp one-shot runner benchmark (rc.8) and its rc.6 baselines: Nokia 3310 greenfield task (plain + zodchi-prompt variants) and Scenario C private existing-app comprehension/edit prompts, at default 16k and 8k pack budgets.",
   "provenance": {
     "runnerVersion": "4.0.0-rc.8",
     "masterCommit": "fd79af831",
@@ -38,7 +38,7 @@
   "methodology": {
     "runner": "trace-mcp oneshot: builds a deterministic get_task_context(mode:\"pack\") task pack, makes exactly one OpenAI-compatible /chat/completions call (no tools/history), parses JSON patch/answer, verifies with verify_patch(apply_on_pass:true) in an isolated copy, and on ok:false retries with only a compact error (<=~400 tokens) up to attempts. --mode answer is one plain-text call with no verify.",
     "model": "Same model and effort for every arm: opencode-go/deepseek-v4.1-flash#low.",
-    "scenarioC": "Existing Laravel repo snapshot (626 files): p1 comprehension (read-only, no verify), p2 edit with verify_patch apply. Same-session fresh rc.6 WITHOUT baseline (r5) per prompt; default pack budget 16k and alternate 8k.",
+    "scenarioC": "Private existing-app snapshot: p1 comprehension (read-only, no verify), p2 edit with verify_patch apply. Same-session fresh rc.6 WITHOUT baseline (r5) per prompt; default pack budget 16k and alternate 8k.",
     "nokia": "Greenfield empty repo (Nokia 3310 Snake/SMS/ringtone): plain prompt (198 bytes) and zodchi prompt (560 bytes, 362-byte preamble + task). Same-variant fresh rc.6 WITHOUT baseline; archived A_without_r2 plain baseline; rc.6 agentic WITH arm shown for context.",
     "sample": {
       "scenarioCRunner": {
@@ -61,7 +61,7 @@
       "rc.6 zodchi WITH made 0 trace-mcp calls, so its savings are not attributable to trace-mcp.",
       "Nokia rc.6 plain WITH r1 is a token outlier (7,713,983, 39 steps); n=2 plain.",
       "Zodchi published reference numbers use a different model (GPT-6.x), harness (Codex CLI), prompt constraints, baseline (three stubs, 55-128k low cells) and hidden gateway context; they are external and not apples-to-apples.",
-      "Scenario C quality is static eval only (no phpunit/DB/browser); p2 linted the two changed files with Herd PHP 8.5.14 and verify_patch applied in attempt 1."
+      "Scenario C quality is static eval only (no test-suite/DB/browser); p2 linted the two changed files and verify_patch applied in attempt 1."
     ]
   },
   "comparisons": {
@@ -87,7 +87,7 @@
   },
   "suites": {
     "scenario-c": {
-      "description": "Existing-code Laravel repo (626 files): p1 comprehension and p2 edit with verify_patch.",
+      "description": "Private existing app: p1 comprehension and p2 edit with verify_patch.",
       "taskTypes": {
         "p1": {
           "type": "comprehension",
@@ -95,7 +95,7 @@
         },
         "p2": {
           "type": "edit",
-          "verify": "verify_patch apply_on_pass:true; php -l on changed files"
+          "verify": "verify_patch apply_on_pass:true; syntax check on changed files"
         }
       },
       "baselines": [
@@ -124,7 +124,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 19.89,
           "rc": 0,
@@ -159,7 +159,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 32.32,
           "rc": 0,
@@ -200,10 +200,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.48,
@@ -238,10 +235,7 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": 2,
             "attempts": 1,
             "source": "rc6 report (verify_patch apply_on_pass:true, attempt 1/3)"
@@ -251,10 +245,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.08,
@@ -299,7 +290,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 9.89,
           "runnerWallMs": 9663,
@@ -333,18 +324,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -356,10 +344,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 19.76,
@@ -395,7 +380,7 @@
           "eval": {
             "pass": true,
             "score": "8/11",
-            "missed": ["user_has_lead_access", "compute_is_paid", "event_lead_model"]
+            "missed": ["check_b", "check_c", "check_a"]
           },
           "wallSec": 9.6,
           "runnerWallMs": 9390,
@@ -429,18 +414,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -452,10 +434,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 81.98,

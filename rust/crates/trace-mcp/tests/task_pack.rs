@@ -698,14 +698,14 @@ fn pack_scenario_c_keeps_key_laravel_files_full_and_snippets_non_empty() {
 
 #[test]
 fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
-    let _home = IsolatedHome::new("task-pack-lead-gate-pack-home");
-    let tmp = TempDir::from_fixture("task-pack-lead-gate-pack", "lead-gate-pack");
-    let controller_rel = "app/Http/Controllers/Leads/LeadController.php";
-    let gate_test_rel = "tests/Feature/LeadContactGateTest.php";
+    let _home = IsolatedHome::new("task-pack-helpdesk-pack-home");
+    let tmp = TempDir::from_fixture("task-pack-helpdesk-pack", "helpdesk-pack");
+    let controller_rel = "app/Http/Controllers/Support/TicketController.php";
+    let gate_test_rel = "tests/Feature/TicketContactGateTest.php";
     let routes_rel = "routes/api.php";
     let controller_source = std::fs::read_to_string(tmp.path().join(controller_rel)).unwrap();
-    let event_lead_rel = "app/Models/Events/EventLead.php";
-    let event_lead_source = std::fs::read_to_string(tmp.path().join(event_lead_rel)).unwrap();
+    let ticket_model_rel = "app/Models/Support/Ticket.php";
+    let ticket_model_source = std::fs::read_to_string(tmp.path().join(ticket_model_rel)).unwrap();
     let gate_test_source = std::fs::read_to_string(tmp.path().join(gate_test_rel)).unwrap();
     let routes_source = std::fs::read_to_string(tmp.path().join(routes_rel)).unwrap();
 
@@ -713,17 +713,16 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     assert_eq!(report.files_failed, 0, "errors: {:?}", report.errors);
     let server = full_server(&tmp);
 
-    let p1 = "В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам \
-              лида ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные \
-              файлы, классы и методы, условия, при которых доступ открывается, и какие именно \
-              поля ответа API маскируются без доступа. Отметь, в каких методах контроллера и на \
-              каких маршрутах применяется эта проверка. Ничего не меняй в коде.";
-    let p2 = "Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также \
-              администраторам (role=admin), а в ответе GET /api/my/leads добавь поле \
-              access_reason со значениями subscription, vip, admin или none. Обнови или \
-              добавь feature-тест в tests/Feature/LeadContactGateTest.php на администратора. \
-              Проверь синтаксис изменённых PHP-файлов через php -l (не запускай phpunit и не \
-              трогай БД).";
+    let p1 = "В Laravel-бэкенде очереди поддержки собирают обращения, но доступ агента к контактам \
+              заявителя ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные \
+              файлы, классы и методы, условия, при которых доступ открывается, и какие именно поля \
+              ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких \
+              маршрутах применяется эта проверка. Ничего не меняй в коде.";
+    let p2 = "Расширь гейт доступа к контактам в обращениях: доступ должен открываться также \
+              администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле contact_source \
+              со значениями plan, addon, admin или none. Обнови или добавь feature-тест в \
+              tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых \
+              PHP-файлов через php -l (не запускай phpunit и не трогай БД).";
 
     let find = |pack: &Value, path: &str| -> Value {
         pack["files"]
@@ -736,7 +735,7 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     };
 
     // Cell p2@16000 (edit): the route hint resolves to its handler
-    // (LeadController::index), which gets the full-content slot; the large
+    // (TicketController::index), which gets the full-content slot; the large
     // route-definition file stays a lower-ranked summary snippet.
     let p2_wide = server
         .call_tool(
@@ -773,9 +772,9 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     let p2_tight_content = p2_tight_controller["content"].as_str().unwrap();
     for needle in [
         "$user = auth()->user();",
-        "$leads = EventLead::whereIn('event_id', $allEventIds)",
-        "$response = $leads->toArray();",
-        "$response['requires_subscription'] = !$hasAccess;",
+        "$tickets = Ticket::whereIn('queue_id', $allQueueIds)",
+        "$response = $tickets->toArray();",
+        "$response['requires_plan'] = !$hasAccess;",
         "lines omitted]",
     ] {
         assert!(
@@ -783,11 +782,9 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
             "p2@8k controller summary missing {needle:?}: {p2_tight_content}"
         );
     }
-    let body_at = p2_tight_content
-        .find("$leads = EventLead::whereIn")
-        .unwrap();
+    let body_at = p2_tight_content.find("$tickets = Ticket::whereIn").unwrap();
     let outline_at = p2_tight_content
-        .find("class LeadController extends Controller")
+        .find("class TicketController extends Controller")
         .expect("outline rest in p2@8k summary");
     assert!(body_at < outline_at, "body lines must precede outline rest");
 
@@ -809,9 +806,9 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     assert_eq!(p1_tight_controller["truncated"], true);
     let p1_tight_content = p1_tight_controller["content"].as_str().unwrap();
     for needle in [
-        "$user->loadCount('pixels');",
+        "$user->loadCount('addons');",
         "$user->loadMissing([",
-        "return $user->computeIsPaid();",
+        "return $user->computeHasPlan();",
         "lines omitted]",
     ] {
         assert!(
@@ -833,7 +830,7 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
 
     // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
     // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
-    let cyr_task = "Как реализован EventLead в контактах лидов?";
+    let cyr_task = "Как реализован Ticket в контактах заявителей?";
     let cyr_tight = server
         .call_tool(
             "get_task_context",
@@ -844,8 +841,8 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
     assert_eq!(find(&cyr_tight, gate_test_rel)["content"], gate_test_source);
 
     // Trailing sentence punctuation on a route hint captured from prose
-    // (`GET /api/my/leads.`) must still resolve to the handler and route file.
-    let p2_dotted = p2.replace("GET /api/my/leads ", "GET /api/my/leads. ");
+    // (`GET /api/my/tickets.`) must still resolve to the handler and route file.
+    let p2_dotted = p2.replace("GET /api/my/tickets ", "GET /api/my/tickets. ");
     let dotted = server
         .call_tool(
             "get_task_context",
@@ -860,8 +857,8 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
         .contains("$user = auth()->user();"));
     let dotted_routes = find(&dotted, routes_rel);
     let dotted_routes_content = dotted_routes["content"].as_str().unwrap();
-    let preferred_route = "GET /my/leads -> LeadController::index";
-    let next_route = "GET /my/leads/unread-count -> LeadController::unreadCount";
+    let preferred_route = "GET /my/tickets -> TicketController::index";
+    let next_route = "GET /my/tickets/unread-count -> TicketController::unreadCount";
     let preferred_at = dotted_routes_content
         .find(preferred_route)
         .unwrap_or_else(|| panic!("preferred route line missing: {dotted_routes_content}"));
@@ -872,18 +869,18 @@ fn pack_scenario_c_benchmark_fixture_resolves_handlers_and_keeps_bodies() {
 
     // Phase 3 promotes a file skipped by phase 1 to its full content even
     // when its phase-2 structural summary is longer than the file itself
-    // (5k understand: EventLead is full rather than a longer truncated summary).
+    // (5k understand: Ticket is full rather than a longer truncated summary).
     let phase3_tight = server
         .call_tool(
             "get_task_context",
-            json!({ "task": p1, "mode": "pack", "token_budget": 5_000 }),
+            json!({ "task": cyr_task, "mode": "pack", "token_budget": 5_000 }),
         )
         .unwrap();
     assert_eq!(phase3_tight["mode"], "understand");
     assert!(phase3_tight["estimatedTokens"].as_i64().unwrap() <= 5_000);
-    let phase3_event_lead = find(&phase3_tight, event_lead_rel);
-    assert_eq!(phase3_event_lead["content"], event_lead_source);
-    assert!(phase3_event_lead.get("truncated").is_none());
+    let phase3_ticket_model = find(&phase3_tight, ticket_model_rel);
+    assert_eq!(phase3_ticket_model["content"], ticket_model_source);
+    assert!(phase3_ticket_model.get("truncated").is_none());
 }
 
 fn call_tool_text(server: &Server, name: &str, args: Value) -> (bool, String) {

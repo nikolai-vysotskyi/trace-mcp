@@ -25,10 +25,11 @@ change can break visible — {{ site.data.pr_context_bench.trace_dependent_reada
 of affected call sites readable against
 {{ site.data.pr_context_bench.baseline_dependent_readable }}, and
 {{ site.data.pr_context_bench.trace_dependent_pointed }} at least located — and
-{{ site.data.pr_context_bench.trace_changed_symbol_readable }} of changed
-symbols arrive with their bodies, against
+the median PR gets
+{{ site.data.pr_context_bench.trace_changed_symbol_readable }} of its changed
+symbol bodies, the same as
 {{ site.data.pr_context_bench.baseline_changed_symbol_readable }} for whole
-files. That clears the
+files. Not every PR does: see the dropped bodies below. That clears the
 [preregistered bar]({{ '/perf/prereg-pr-context/' | relative_url }}): priority
 packing gives requested symbol bodies first call on the same 8,000-token budget,
 and whole-file wrapper nodes (`__module__`, `<module>`, document roots) are
@@ -37,7 +38,7 @@ counted as file pointers rather than symbol bodies. Of
 changed symbols, {{ site.data.pr_context_bench.symbol_coverage.non_module_full }}
 carry their bodies; the remaining
 {{ site.data.pr_context_bench.symbol_coverage.non_module_missing }} are two
-markdown section headings, reported here rather than hidden.
+markdown section headings in `History.md`, reported here rather than hidden.
 
 The review written from it holds up. Sending both contexts to the same model on
 the same PRs, the trace-mcp arm understood the change as often as the naive one
@@ -60,9 +61,9 @@ has not been re-run against this repacked context (see
 | input tokens, worst case | {{ site.data.pr_context_bench.baseline_max_tokens }} | **{{ site.data.pr_context_bench.trace_max_tokens }}** |
 | cost per PR, median | ${{ site.data.pr_context_bench.baseline_median_cost }} | **${{ site.data.pr_context_bench.trace_median_cost }}** |
 | cost per PR, p90 | ${{ site.data.pr_context_bench.baseline_p90_cost }} | **${{ site.data.pr_context_bench.trace_p90_cost }}** |
-| changed symbols readable | {{ site.data.pr_context_bench.baseline_changed_symbol_readable }} | {{ site.data.pr_context_bench.trace_changed_symbol_readable }} |
-| affected call sites readable | {{ site.data.pr_context_bench.baseline_dependent_readable }} | **{{ site.data.pr_context_bench.trace_dependent_readable }}** |
-| affected call sites at least located | {{ site.data.pr_context_bench.baseline_dependent_pointed }} | **{{ site.data.pr_context_bench.trace_dependent_pointed }}** |
+| changed symbols readable, median per PR | {{ site.data.pr_context_bench.baseline_changed_symbol_readable }} | {{ site.data.pr_context_bench.trace_changed_symbol_readable }} |
+| affected call sites readable, median per PR | {{ site.data.pr_context_bench.baseline_dependent_readable }} | **{{ site.data.pr_context_bench.trace_dependent_readable }}** |
+| affected call sites at least located, median per PR | {{ site.data.pr_context_bench.baseline_dependent_pointed }} | **{{ site.data.pr_context_bench.trace_dependent_pointed }}** |
 
 Measured at trace-mcp **{{ site.data.pr_context_bench.measured_build.version }}
 (`{{ site.data.pr_context_bench.measured_build.commit }}`)** on
@@ -134,7 +135,8 @@ is typed by hand.
 
 A benchmark without this section is marketing. On this dataset
 **{{ site.data.pr_context_bench.loss_count }} of {{ site.data.pr_context_bench.pr_count }} PRs**
-were cases where the index barely earned its keep:
+cost more than reading the files, saved under half, or dropped a changed-symbol
+body:
 
 | PR | files | changed symbols | naive | trace-mcp | saved |
 |---|---:|---:|---:|---:|---:|
@@ -142,14 +144,20 @@ were cases where the index barely earned its keep:
 | [{{ l.url | split: "/" | slice: -3, 3 | join: "/" }}]({{ l.url }}) | {{ l.changed_files }} | {{ l.changed_symbols }} | {{ l.baseline_tokens }} | {{ l.trace_tokens }} | {{ l.savings_pct }}% |
 {% endfor %}
 
-They share a shape: a small change to one or two small files. When the whole
-file is 200 lines, loading it outright is already cheap, and the symbol bodies
-plus the callers and the impact list come to more than the files themselves.
 On this run {{ site.data.pr_context_bench.loss_reasons.costlier }} rows cost
 more than reading the files outright,
 {{ site.data.pr_context_bench.loss_reasons.marginal }} saved under half, and
 {{ site.data.pr_context_bench.loss_reasons.truncated }} missed a changed-symbol
-body. `axios/axios#11039` is the extreme at
+body.
+
+The costlier and under-half rows are mostly small changes to a few small files
+(`axios/axios#11121` is the wider exception). When the whole file is 200 lines,
+loading it outright is already cheap, and the symbol bodies plus the callers and
+the impact list can come to more than the files themselves. The two `express`
+rows are different: they save well over 90% of tokens, and are listed because a
+changed section heading in `History.md` arrived without its body.
+
+`axios/axios#11039` is the extreme at
 {{ site.data.pr_context_bench.losses[0].savings_pct }}%: the assembled context
 costs {{ site.data.pr_context_bench.losses[0].trace_tokens }} tokens against
 {{ site.data.pr_context_bench.losses[0].baseline_tokens }} for the files.
@@ -165,9 +173,9 @@ Two further limits worth stating plainly:
   import-line change. They are still listed in
   [`benchmarks/pr-context/symbol-detail.json`](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/pr-context/symbol-detail.json)
   with their detail level, and excluded from body coverage. Scored with them
-  included, this same run is {{ site.data.pr_context_bench.trace_changed_symbol_readable }}
-  over non-wrapper bodies and {{ site.data.pr_context_bench.symbol_coverage.missing }}
-  of {{ site.data.pr_context_bench.symbol_coverage.total }} symbols missing overall;
+  included, {{ site.data.pr_context_bench.symbol_coverage.full }}
+  of {{ site.data.pr_context_bench.symbol_coverage.total }} symbols carry bodies and
+  {{ site.data.pr_context_bench.symbol_coverage.missing }} do not;
   on the earlier 3.23.2 run, 65 of the 98 missing were these wrapper nodes.
   The 2026-09-07 measurement scored them in the denominator and read 71%.
 - **The coverage gap no longer pays for the saving.** The 3.23.2 diagnosis
@@ -178,11 +186,10 @@ Two further limits worth stating plainly:
   containers demoted when their changed children are smaller. At the same
   8,000-token budget the corpus now measures
   {{ site.data.pr_context_bench.median_savings_pct }}% median saving,
-  {{ site.data.pr_context_bench.trace_changed_symbol_readable }} readable
-  changed-symbol bodies ({{ site.data.pr_context_bench.symbol_coverage.non_module_missing }}
-  of {{ site.data.pr_context_bench.symbol_coverage.non_module_total }} non-wrapper
-  bodies remain missing), and {{ site.data.pr_context_bench.loss_count }} PRs
-  where the index barely paid off, down from 56.
+  {{ site.data.pr_context_bench.symbol_coverage.non_module_full }} of
+  {{ site.data.pr_context_bench.symbol_coverage.non_module_total }} non-wrapper
+  changed-symbol bodies, and {{ site.data.pr_context_bench.loss_count }} PRs
+  in the table above, down from 56.
 - **Changed-symbol resolution changed with the packing.**
   `get_changed_symbols` now reports the most specific overlapping symbol per
   hunk instead of also its enclosing class and module wrapper, which is why the

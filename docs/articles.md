@@ -234,7 +234,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
-<p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare generation, prefill, costs and playable demos.</p>
+<p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos.</p>
 </div>
 
 <div class="article-card">
