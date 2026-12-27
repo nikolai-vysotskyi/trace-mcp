@@ -169,6 +169,7 @@ describe('postinstall-control-plane', () => {
         const os = require('node:os');
         Object.defineProperty(process, 'platform', { value: 'darwin' });
         process.getuid = () => 501;
+        os.homedir = () => process.env.HOME;
         os.userInfo = () => ({ homedir: ${JSON.stringify(loginHome)} });
         child.execFileSync = (file, args) => {
           if (file === '/bin/launchctl') {
@@ -182,7 +183,7 @@ describe('postinstall-control-plane', () => {
       );
       const env = {
         CI: undefined,
-        NODE_OPTIONS: `--require="${preload}"`,
+        NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"`,
         HOME: loginHome,
         TRACE_HOME: undefined,
         TRACE_MCP_DAEMON_PORT: undefined,

@@ -111,7 +111,7 @@ function canManageService(port: number): boolean {
   return (
     home !== null &&
     canonicalPath(resolveUserHome()) === canonicalPath(home) &&
-    canonicalPath(TRACE_MCP_HOME) === canonicalPath(path.join(home, '.trace'))
+    path.resolve(TRACE_MCP_HOME) === path.resolve(home, '.trace')
   );
 }
 

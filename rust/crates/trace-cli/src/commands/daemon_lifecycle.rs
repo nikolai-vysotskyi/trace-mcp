@@ -547,10 +547,19 @@ pub fn log_launchd_action(paths: &Paths, action: &str, via: &str) {
 
 // ── launchd LaunchAgent (macOS) ─────────────────────────────────────────
 
+fn service_login_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("USERPROFILE")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+    }
+    passwd_home_dir()
+}
+
 // The launchd label is scoped to the login user. A detached daemon also needs
 // separate state because the PID file and opt-out are shared across ports.
 fn uses_shared_state(paths: &Paths) -> bool {
-    let home = passwd_home_dir().unwrap_or_else(resolve_user_home);
+    let home = service_login_home().unwrap_or_else(resolve_user_home);
     let state = canonical_compare_path(&paths.home);
     [".trace", ".trace-mcp"]
         .iter()
@@ -565,15 +574,15 @@ fn can_manage_service(paths: &Paths, port: u16) -> bool {
         return false;
     }
     let home = if cfg!(target_os = "macos") {
-        let Some(home) = passwd_home_dir() else {
+        let Some(home) = service_login_home() else {
             return false;
         };
         home
     } else {
-        passwd_home_dir().unwrap_or_else(resolve_user_home)
+        service_login_home().unwrap_or_else(resolve_user_home)
     };
     canonical_compare_path(&resolve_user_home()) == canonical_compare_path(&home)
-        && canonical_compare_path(&paths.home) == canonical_compare_path(&home.join(".trace"))
+        && paths.home == trace_core::normalize_abs(&home.join(".trace"))
 }
 
 pub fn daemon_management_error(paths: &Paths, port: u16) -> Option<&'static str> {

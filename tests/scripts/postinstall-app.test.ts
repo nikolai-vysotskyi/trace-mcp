@@ -632,7 +632,7 @@ describe('postinstall-app.mjs daemon stop', () => {
         ...process.env,
         HOME: tmp,
         USERPROFILE: tmp,
-        NODE_OPTIONS: `--require="${preload}"`,
+        NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"`,
         TRACE_HOME: undefined,
         TRACE_MCP_HOME: undefined,
         TRACE_MCP_DATA_DIR: dataDir,
