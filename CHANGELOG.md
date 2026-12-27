@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.2.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.1.0...v4.2.0) (2026-12-27)
+
+
+### Features
+
+* **oneshot:** decide automatically when a task goes to one-shot ([#2229](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2229)) ([63c49d9](https://github.com/nikolai-vysotskyi/trace-mcp/commit/63c49d9210fa694a7dd13baeb9a909e67504441d))
+
+
+### Bug Fixes
+
+* isolate daemon lifecycle from the user service ([#2228](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2228)) ([0e9366d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/0e9366deb0a8551d14bccc49194a6d6ce933c525))
+* negotiate Streamable HTTP across Rust and Node ([#2226](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2226)) ([09547b4](https://github.com/nikolai-vysotskyi/trace-mcp/commit/09547b4a81fcdb2d9f8957d17c5c894dc0a756aa))
+* publish to the MCP Registry and skip missing startup projects ([#2227](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2227)) ([76371fa](https://github.com/nikolai-vysotskyi/trace-mcp/commit/76371faa738ba5c365cf8fec19dcc0d70c0ae918))
+
+
+### Documentation
+
+* add ways to contribute and support trace-mcp ([#2225](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2225)) ([810056e](https://github.com/nikolai-vysotskyi/trace-mcp/commit/810056e4be39a03d7ca8a0c8a297196b86a8c4c0))
+* **benchmarks:** regenerate the with-trace-mcp Nokia demos on 4.1.0 ([#2222](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2222)) ([e0b1d16](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e0b1d16ad87a3038db3cedca1b934212c3087fe3))
+* **oneshot:** lead with the 4.1.0 workflow and benchmarks ([#2224](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2224)) ([32a7147](https://github.com/nikolai-vysotskyi/trace-mcp/commit/32a7147b1833eef7393999cf59c149e450c0c13d))
+
 ## [4.1.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.0.0...v4.1.0) (2026-12-27)
 
 
