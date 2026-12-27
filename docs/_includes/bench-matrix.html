@@ -12,7 +12,7 @@
 <h3>Claude and Codex, with and without trace-mcp (26&ndash;27 Dec 2026)</h3>
 <p><strong>Without</strong> is the stock Claude Code or Codex agent. <strong>With</strong> is <code>trace-mcp oneshot</code>: one task pack, one model call, one verified patch. Each pair uses the same model. Claude uses its default effort (medium), and Codex uses medium. Models are reached through a local bridge to <code>claude -p</code> / <code>codex exec</code>.</p>
 <h4 id="nokia-model-results">Nokia 3310 from scratch</h4>
-<p>WITH was measured on 27 December 2026 with the npm release of trace-mcp 4.1.0. WITHOUT is the stock agent, which does not use trace-mcp, measured on 26 December. Figures are means; each demo is run 1, except Opus WITHOUT, which is run 2 because run 1 built a differently branded phone.</p>
+<p>WITH was measured on 27 December 2026 with the npm release of trace-mcp 4.1.0. WITHOUT is the stock agent, which does not use trace-mcp, measured on 26 December. Figures are means. Claude costs are reported by Claude Code. Nokia Codex costs are API-equivalent estimates. Each demo is run 1, except Opus WITHOUT, which is run 2 because run 1 built a differently branded phone.</p>
 <table><thead><tr><th>Model</th><th>Arm</th><th>Total tokens</th><th>Cost</th><th>Time</th><th>Result</th><th>Runs</th></tr></thead><tbody>
 {% for entry in site.data.nokia_model_pairs %}
 {% assign model = entry[1] %}
@@ -34,7 +34,7 @@
 <tr class="bm-with"><td></td><td>with</td><td>54k <b>&minus;77%</b></td><td>&mdash;</td><td>43s</td><td>1/1 pass</td><td>1</td></tr>
 <tr class="bm-without"><td>Codex GPT-6.3 Astra</td><td>without</td><td>161k</td><td>&mdash;</td><td>53s</td><td>1/1 pass</td><td>1</td></tr>
 <tr class="bm-with"><td></td><td>with</td><td>25k <b>&minus;84%</b></td><td>&mdash;</td><td>37s</td><td>1/1 pass</td><td>1</td></tr></tbody></table>
-<p>Small samples (Claude n=2, Codex n=1; Sonnet Laravel baseline n=6). Total tokens count cache reads in full. Cost is as reported by Claude Code. In the Codex Sol Laravel run the bridge made one internal tool call, which inflates its WITH number. Codex Luna failed the Laravel edit with trace-mcp (ambiguous edit, three attempts). Checks: <code>php -l</code> and static task checks for Laravel; all Nokia apps were loaded in headless Chrome and checked for JavaScript errors.</p>
+<p>Small samples (Claude n=2, Codex n=1; Sonnet Laravel baseline n=6). Total tokens count cache reads in full. The Laravel edit table shows costs reported by Claude Code. In the Codex Sol Laravel run the bridge made one internal tool call, which inflates its WITH number. Codex Luna failed the Laravel edit with trace-mcp (ambiguous edit, three attempts). Checks: <code>php -l</code> and static task checks for Laravel; all Nokia apps were loaded in headless Chrome and checked for JavaScript errors.</p>
 <p>We also played through the WITH demos in Chrome: keyboard, keypad, pause, leaving a screen, and layout at 390 and 1280 px. We found defects in two. Haiku: with keyboard focus on an on-screen key, Enter and Space do not press that key, and only <code>*</code> moves from the SMS number to the message text, which the page does not explain. Luna: the ringtone visualiser is silent and its bars are dark on a dark block, so they cannot be seen; it also keeps drawing over Snake, and starting it twice stops the Home button from closing it. We published these runs as they came.</p>
 {% assign arms = "without,with" | split: "," %}
 {% for entry in site.data.nokia_model_pairs %}

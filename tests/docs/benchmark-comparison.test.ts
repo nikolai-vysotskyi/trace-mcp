@@ -25,6 +25,27 @@ const INCLUDE = join(DOCS, '_includes', 'bench-compare.html');
 
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf-8');
 
+type PublishedPair = {
+  name: string;
+  saving: string;
+  apiPricePerMillion?: { uncachedInput: number; cachedInput: number; output: number };
+  arms: Record<
+    'without' | 'with',
+    {
+      href: string;
+      image: string;
+      tokens: string;
+      time: string;
+      cost: string;
+      observation: string;
+      generationTokens: number;
+      prefillTokens: number;
+      cachedInputTokens?: number;
+    }
+  >;
+};
+const pairs: Record<string, PublishedPair> = JSON.parse(read('docs/_data/nokia_model_pairs.json'));
+
 function documentOf(html: string): Document {
   return new JSDOM(html).window.document;
 }
@@ -64,23 +85,7 @@ describe('head-to-head benchmark comparison', () => {
   });
 
   it('updates both cards with each published pair and restores the original comparison', () => {
-    type PublishedPair = {
-      name: string;
-      saving: string;
-      arms: Record<
-        'without' | 'with',
-        {
-          href: string;
-          image: string;
-          tokens: string;
-          time: string;
-          cost: string | null;
-          observation: string;
-        }
-      >;
-    };
     const data = read('docs/_data/nokia_model_pairs.json');
-    const pairs: Record<string, PublishedPair> = JSON.parse(data);
     expect(Object.keys(pairs)).toEqual(['haiku', 'sonnet', 'opus', 'luna', 'sol', 'astra']);
     const { window } = new JSDOM(html, { runScripts: 'outside-only' });
     const { document } = window;
@@ -123,7 +128,10 @@ describe('head-to-head benchmark comparison', () => {
         expect(existsSync(join(DOCS, demo.image))).toBe(true);
         expect(
           [...card.querySelectorAll('.bench-stat strong')].map((node) => node.textContent),
-        ).toEqual(demo.cost ? [demo.tokens, demo.time, demo.cost] : [demo.tokens, demo.time]);
+        ).toEqual([demo.tokens, demo.time, demo.cost]);
+        expect(card.querySelector('.bench-stat:last-child small')!.textContent).toBe(
+          model.apiPricePerMillion ? 'estimated API cost' : 'reported cost',
+        );
       }
     }
 
@@ -235,16 +243,44 @@ describe('head-to-head benchmark comparison', () => {
     }
   });
 
-  it('shows the published Sonnet pair in the README with working screenshots and demos', () => {
+  it('links the published Sonnet demos from the README', () => {
     const readme = read('README.md');
-    const { sonnet } = JSON.parse(read('docs/_data/nokia_model_pairs.json'));
-    for (const arm of [sonnet.arms.without, sonnet.arms.with]) {
-      expect(readme).toContain(`docs${arm.image}`);
+    for (const arm of Object.values(pairs.sonnet.arms)) {
       expect(readme).toContain(`https://trace-mcp.com${arm.href}`);
-      expect(readme).toContain(`${arm.tokens} total tokens`);
+      expect(readme).toContain(arm.tokens);
       expect(readme).toContain(arm.cost);
-      expect(existsSync(join(DOCS, arm.image))).toBe(true);
-      expect(existsSync(join(DOCS, arm.href, 'index.html'))).toBe(true);
+    }
+  });
+
+  it('publishes the same 4.1.0 token and cost breakdown in both tables', () => {
+    for (const file of ['README.md', 'docs/benchmarks.md']) {
+      const page = read(file);
+      for (const model of Object.values(pairs)) {
+        const { without, with: oneshot } = model.arms;
+        const generation = `${without.generationTokens.toLocaleString('en-US')} → ${oneshot.generationTokens.toLocaleString('en-US')}`;
+        const prefill = `${without.prefillTokens.toLocaleString('en-US')} → ${oneshot.prefillTokens.toLocaleString('en-US')}`;
+        expect(page).toContain(
+          `| ${model.name} | ${generation} | ${prefill} | ${without.cost} → ${oneshot.cost} |`,
+        );
+      }
+    }
+  });
+
+  it('prices Codex cached input separately at the published rates', () => {
+    for (const model of Object.values(pairs)) {
+      const rates = model.apiPricePerMillion;
+      if (!rates) continue;
+      for (const arm of Object.values(model.arms)) {
+        expect(arm.cachedInputTokens).toBeGreaterThanOrEqual(0);
+        expect(arm.cachedInputTokens).toBeLessThanOrEqual(arm.prefillTokens);
+        const cached = arm.cachedInputTokens!;
+        const estimate =
+          ((arm.prefillTokens - cached) * rates.uncachedInput +
+            cached * rates.cachedInput +
+            arm.generationTokens * rates.output) /
+          1_000_000;
+        expect(arm.cost).toBe(`$${estimate.toFixed(4)}`);
+      }
     }
   });
 });

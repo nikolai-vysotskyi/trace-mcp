@@ -1,6 +1,6 @@
 ---
 title: "Token and Cost Benchmarks — trace-mcp oneshot"
-description: "Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare token usage, Claude Code costs and playable demos."
+description: "Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare generation, prefill, costs and playable demos."
 category: benchmarks
 updated: 2026-12-27
 schema: benchmarks
@@ -14,15 +14,20 @@ Across the six published model pairs, the one-shot arm used **80–95% fewer tot
 
 ## Generation, prefill and cost
 
-| Nokia 3310 metric and source | Without trace-mcp | With `trace-mcp oneshot` |
-| --- | ---: | ---: |
-| Generation tokens, including reasoning · DeepSeek rc.6 / rc.10 | 68,525 | 63,386 mean |
-| Input tokens (prefill), including cached input · DeepSeek rc.6 / rc.10 | 1,904,298 | 405 mean |
-| Reported cost · Claude Haiku 5.5 | $0.062 | $0.034 |
-| Reported cost · Claude Sonnet 5.6 | $0.43 | $0.20 |
-| Reported cost · Claude Opus 5.6 | $1.89 | $0.69 |
+Each cell shows **without trace-mcp → with `oneshot` 4.1.0** on the Nokia 3310 task. Figures are means per run. Generation includes reasoning. Prefill counts all input, including cached input.
 
-The generation and input figures come from the [earlier DeepSeek records](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/benchmarks/oneshot/results-rc10.json) (fresh baseline n=1, one-shot n=3). Nearly all of that measured reduction came from prefill. The [4.1.0 paired records](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) publish totals. They do not break out generation and prefill. The Claude cost figures are means as reported by Claude Code. Cached input counts in the token total and generally costs less than fresh input or output, so cost fell by a smaller percentage than total tokens.
+| Model | Generation tokens | Prefill tokens | Cost |
+| --- | ---: | ---: | ---: |
+| Claude Haiku 5.5 | 61,371 → 67,029 | 916,244 → 1,820 | $0.0620 → $0.0339 |
+| Claude Sonnet 5.6 | 21,941 → 19,640 | 400,204 → 1,798 | $0.4288 → $0.2009 |
+| Claude Opus 5.6 | 46,758 → 33,986 | 478,532 → 1,794 | $1.8901 → $0.6887 |
+| Codex GPT-6 Luna | 4,449 → 2,556 | 74,960 → 13,559 | $0.0038 → $0.0018 |
+| Codex GPT-6.2 Sol | 12,153 → 9,450 | 244,905 → 15,261 | $0.1841 → $0.1046 |
+| Codex GPT-6.3 Astra | 10,484 → 8,949 | 384,384 → 13,318 | $0.7239 → $0.3974 |
+
+Most of the reduction came from prefill. Haiku generated **9% more** tokens, even as its total fell by **93%**. Cost fell less than total tokens because cached input is priced below fresh input and generation.
+
+Claude costs are as reported by Claude Code. Codex costs are API-equivalent estimates, calculated per run using [OpenAI’s Standard short-context rates](https://developers.openai.com/api/docs/pricing), checked 27 December 2026. The calculation prices uncached input, cached input and generation separately. The [paired dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_model_pairs.json) records the counts and rates used.
 
 ## Paired demos on 4.1.0
 

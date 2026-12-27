@@ -1,11 +1,3 @@
-# trace-mcp
-
-**Build a page or make a focused edit with one model call and a verified patch.** In trace-mcp 4.1.0, `trace-mcp oneshot` packs the task and relevant project context, asks the model for a patch, and checks it in an isolated copy before applying it. You can use your existing Claude Code or Codex CLI login.
-
-The new-page prompt guides the model on layout, typography, color and responsive details. In the [Nokia 3310 demos](#benchmarks), the stronger runs turn loose feature panels into a cohesive handset interface. The Sonnet pair used **95% fewer total tokens**. Each of the six model pairs has only one or two runs per arm.
-
-Claude Code reported **about 45–64% lower cost** on the Nokia task.
-
 <!-- Header images are generated — `node scripts/gen-readme-banner.mjs` re-renders
      them from docs/_data/counts.yml and docs/_data/pr_context_bench.json. Never
      retouch a PNG by hand: the numbers in it would stop tracking the data.
@@ -48,6 +40,16 @@ Claude Code reported **about 45–64% lower cost** on the Nokia task.
   <sub><b>WORKS WITH</b> &nbsp;&middot;&nbsp; Claude Code &nbsp;&middot;&nbsp; Cursor &nbsp;&middot;&nbsp; Codex &nbsp;&middot;&nbsp; Windsurf &nbsp;&middot;&nbsp; Zed &nbsp;&middot;&nbsp; any MCP client</sub>
 </p>
 
+<!-- The banner carries this sentence as a picture; this line carries it as text,
+     so search and screen readers get the same claim. Keep the two in sync, and keep
+     both verbatim with the hero on trace-mcp.com and with docs/_config.yml —
+     The boundary line under it is not a footnote: it travels with the claim wherever the claim goes, including the one
+     declinable exception (TRA-979) — keep that clause verbatim with the hero too. -->
+<p align="center">
+  <strong>trace-mcp indexes what your agent keeps re-reading, and serves the answer instead.</strong><br />
+  <strong>86.9% fewer input tokens</strong> to review a pull request &mdash; median over 60 merged pull requests in open-source repos we don't own.
+</p>
+
 <p align="center">
   <sub>We change configuration you could change yourself. We do not patch your client's binary, intercept its traffic, or rewrite its files. One declinable exception: the Max tier's <a href="https://trace-mcp.com/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc pairing</a> runs a third-party patcher for you.</sub>
 </p>
@@ -57,6 +59,36 @@ Claude Code reported **about 45–64% lower cost** on the Nokia task.
   <a href="https://www.npmjs.com/package/trace-mcp"><img src="https://img.shields.io/npm/v/trace-mcp" alt="npm version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
 </p>
+
+## Build a page with `trace-mcp oneshot`
+
+Go from a brief to a polished page in one model call on the first attempt. trace-mcp checks the patch in an isolated copy before applying it. Version 4.1.0 guides the model on layout, typography, color and responsive details. Use your existing Claude Code or Codex CLI login.
+
+```bash
+trace add
+trace-mcp oneshot --base-url cli:claude --task "Build a landing page for a neighborhood bakery"
+```
+
+Use `cli:codex` to run through Codex. [Install and runner options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot).
+
+On the same Nokia 3310 task, Sonnet went from **422k to 21k total tokens** and **$0.4288 to $0.2009**. [Play the stock agent result](https://trace-mcp.com/demos/nokia/sonnet-without-trace-mcp/) · [Play the one-shot result](https://trace-mcp.com/demos/nokia/sonnet-with-trace-mcp/).
+
+Each cell shows **without trace-mcp → with `oneshot` 4.1.0**. Generation includes reasoning and prefill includes cached input.
+
+| Model | Generation tokens | Prefill tokens | Cost |
+| --- | ---: | ---: | ---: |
+| Claude Haiku 5.5 | 61,371 → 67,029 | 916,244 → 1,820 | $0.0620 → $0.0339 |
+| Claude Sonnet 5.6 | 21,941 → 19,640 | 400,204 → 1,798 | $0.4288 → $0.2009 |
+| Claude Opus 5.6 | 46,758 → 33,986 | 478,532 → 1,794 | $1.8901 → $0.6887 |
+| Codex GPT-6 Luna | 4,449 → 2,556 | 74,960 → 13,559 | $0.0038 → $0.0018 |
+| Codex GPT-6.2 Sol | 12,153 → 9,450 | 244,905 → 15,261 | $0.1841 → $0.1046 |
+| Codex GPT-6.3 Astra | 10,484 → 8,949 | 384,384 → 13,318 | $0.7239 → $0.3974 |
+
+Most of the token savings came from prefill. Haiku generated **9% more** tokens while its reported cost fell from **$0.0620 to $0.0339**. Claude costs come from Claude Code. Codex costs are API-price estimates using [OpenAI’s Standard short-context rates](https://developers.openai.com/api/docs/pricing).
+
+<sub>Small sample: two runs per Claude arm and one per Codex arm. Haiku had keypad focus and SMS navigation defects. Luna lacked a number keypad and had ringtone visualizer defects. <a href="https://trace-mcp.com/benchmarks.html#generation-prefill-and-cost">Method, checks and all six demo pairs</a>.</sub>
+
+## Install and index a repository
 
 ```bash
 npm install -g trace-mcp   # MCP server, no app
@@ -77,32 +109,6 @@ Cheaper is not the same as better, so the same 60 pull requests were reviewed tw
   <br/>
   <sub>The <a href="#desktop-app">desktop app</a>: a GPU graph explorer over the same index the MCP server serves.</sub>
 </p>
-
----
-
-## Benchmarks
-
-The same Nokia 3310 page brief was run with the stock Claude Code or Codex agent and with `trace-mcp oneshot` 4.1.0. The Claude runs used the default effort (medium), and Codex used medium. Here is the Sonnet pair.
-
-| Without trace-mcp | With `trace-mcp oneshot` |
-| --- | --- |
-| [![Sonnet baseline with a blue handset and menu soft key](docs/images/bench-sonnet-without.webp)](https://trace-mcp.com/demos/nokia/sonnet-without-trace-mcp/) | [![Sonnet one-shot run with a Nokia-branded blue handset and green LCD](docs/images/bench-sonnet-with.webp)](https://trace-mcp.com/demos/nokia/sonnet-with-trace-mcp/) |
-| 422k total tokens · $0.43 | 21k total tokens · $0.20 |
-
-Figures are means of two runs per arm. In the earlier DeepSeek Nokia runs, most of the token saving came from input (prefill). Cached input costs less than fresh input or output, which helps explain why reported Claude costs fell by less than total tokens. [Generation, prefill, and reported cost breakdown](https://trace-mcp.com/benchmarks.html#generation-prefill-and-cost).
-
-The [other five demo pairs](https://trace-mcp.com/benchmarks.html#nokia-model-results) show where the design holds up and where it breaks. Haiku has keyboard-focus and SMS navigation defects. Luna has no number keypad, and its ringtone visualizer has visibility, audio and navigation defects.
-
-### Run one shot
-
-From an indexed project, try either of these commands after signing in to the corresponding CLI.
-
-```bash
-trace-mcp oneshot --base-url cli:claude --task "Create a landing page for a neighborhood bakery"
-trace-mcp oneshot --base-url cli:codex --task "Create a landing page for a neighborhood bakery"
-```
-
-Run `trace add` first to index the project. A successful first attempt takes one model call. The runner can retry with a compact error if the patch is invalid or verification fails. For a read-only question, `--mode answer` returns plain text in a single call. The task and selected context go to the chosen provider, including when you use a CLI login. [Runner options and API endpoints](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot) · [Privacy](https://trace-mcp.com/privacy.html#one-shot-runner-and-other-outbound-model-calls).
 
 ---
 

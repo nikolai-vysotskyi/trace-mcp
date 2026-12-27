@@ -1,5 +1,5 @@
 title: trace-mcp
-description: Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login. A framework-aware code graph MCP server.
+description: trace-mcp indexes what your agent keeps re-reading, and serves the answer instead. A code graph MCP server for AI coding agents — open source, local-first.
 url: https://trace-mcp.com
 lang: en
 markdown: kramdown
