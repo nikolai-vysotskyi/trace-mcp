@@ -165,17 +165,28 @@ jobs:
 
       # The first publication and the un-stick path both pass this gate.
       # Draft releases become visible only after all updater assets verify.
+      #
+      # `latest` is set explicitly: v4.0.0 was demoted to a prerelease while still
+      # a draft, and clearing both flags on recovery left /releases/latest on
+      # v3.48.1. Only the highest version claims it, so recovering an older tag
+      # never points updaters backwards.
       - name: Publish the verified release as stable
+        env:
+          REPO: ${{ github.repository }}
         run: |
-          ID=$(gh release view "$TAG" --repo "${{ github.repository }}" --json databaseId --jq '.databaseId')
-          if [ "$(gh api "repos/${{ github.repository }}/releases/$ID" --jq '.draft or .prerelease')" != "true" ]; then
-            exit 0
-          fi
+          ID=$(gh release view "$TAG" --repo "$REPO" --json databaseId --jq '.databaseId')
           for i in 1 2 3; do
-            gh api -X PATCH "repos/${{ github.repository }}/releases/$ID" -F draft=false -F prerelease=false --silent && exit 0
+            if gh api -X PATCH "repos/$REPO/releases/$ID" -F draft=false -F prerelease=false --silent \
+              && LATEST=$(gh api "repos/$REPO/releases/latest" --jq '.tag_name'); then
+              if [ "$(printf '%s\n' "$LATEST" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+                echo "$TAG is stable; $LATEST is newer and stays latest"
+                exit 0
+              fi
+              gh release edit "$TAG" --repo "$REPO" --latest && exit 0
+            fi
             sleep 5
           done
-          echo "::error::$TAG verified but could not be published as stable — users will not be offered it"
+          echo "::error::$TAG verified but could not be published as the latest stable release — users will not be offered it"
           exit 1
 
   # An SPDX SBOM is the first artifact an enterprise evaluator asks for, and

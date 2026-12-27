@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 
@@ -30,6 +32,52 @@ describe('release visibility gate', () => {
     expect(steps[publish].run).toContain('draft=false');
     expect(steps[publish].run).toContain('prerelease=false');
     expect(workflow.jobs.publish.needs).toContain('verify-release-assets');
+  });
+
+  // The step runs on ubuntu; a stub `gh` records its calls.
+  it.skipIf(process.platform === 'win32').each([
+    { tag: 'v4.0.0', latest: 'v3.48.1', promoted: true },
+    { tag: 'v4.0.0', latest: 'v4.0.0', promoted: true },
+    { tag: 'v3.10.0', latest: 'v3.9.0', promoted: true },
+    { tag: 'v3.48.1', latest: 'v4.0.0', promoted: false },
+  ])('publishing $tag while $latest is latest: promoted=$promoted', ({ tag, latest, promoted }) => {
+    const steps = workflow.jobs['verify-release-assets'].steps as Array<{
+      name?: string;
+      run?: string;
+    }>;
+    const { run } = steps.find((s) => s.name === 'Publish the verified release as stable')!;
+    const dir = mkdtempSync(join(tmpdir(), 'release-gate-'));
+    try {
+      const log = join(dir, 'calls.log');
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh
+echo "$*" >> "$GH_LOG"
+case "$*" in
+  "release view"*) echo 42 ;;
+  *releases/latest*) echo "$GH_LATEST" ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const result = spawnSync('bash', ['-e', '-c', run!], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${dir}${delimiter}${process.env.PATH}`,
+          GH_LOG: log,
+          GH_LATEST: latest,
+          REPO: 'o/r',
+          TAG: tag,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(log, 'utf8');
+      expect(calls).toContain('repos/o/r/releases/42 -F draft=false -F prerelease=false');
+      expect(calls.includes(`release edit ${tag} --repo o/r --latest`)).toBe(promoted);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('runs downstream publish jobs after a dispatch skips app builds', () => {
