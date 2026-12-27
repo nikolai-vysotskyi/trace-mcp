@@ -437,4 +437,30 @@ describe('greenfield web app completeness and keyboard use', () => {
   ])('accepts keyboard handling that leaves buttons usable: %s', async (script) => {
     expect((await verifyFiles(page(script))).ok).toBe(true);
   });
+
+  const linking = (head: string) => GOOD_HTML.replace('</head>', head + '</head>');
+
+  it('rejects a page whose local script or stylesheet was never written', async () => {
+    const result = await verifyFiles({
+      'index.html': linking(
+        '<link rel="stylesheet" href="style.css"><script src="./app.js?v=1" defer></script>',
+      ),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.failure).toContain('missing local file style.css');
+    expect(result.failure).toContain('missing local file ./app.js');
+  });
+
+  it('accepts references that are delivered or are not local files', async () => {
+    const result = await verifyFiles({
+      'index.html': linking(
+        '<link rel="stylesheet" href="/style.css"><link rel="icon" href="favicon.ico">' +
+          '<script src="js/app%20main.js#x"></script><script src="data:text/javascript,0"></script>' +
+          '<!-- <script src="old.js"></script> -->',
+      ),
+      'style.css': 'body { margin: 0 }\n',
+      'js/app main.js': 'console.log(1);\n',
+    });
+    expect(result).toEqual({ ok: true, failure: '' });
+  });
 });

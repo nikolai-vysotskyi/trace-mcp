@@ -19,6 +19,7 @@
  *   - no TODO/FIXME/XXX/PLACEHOLDER markers or lorem ipsum placeholder text;
  *   - a page that loads the delivered browser script or stylesheet, when the
  *     pack offered index.html;
+ *   - local script and stylesheet references that point at existing files;
  *   - no page-wide keydown handler that cancels Enter/Space on focused buttons.
  *
  * It explicitly does NOT prove rendered layout/viewport fit, visual quality,
@@ -195,6 +196,19 @@ function checkControls(file, html) {
     }
   }
 }
+// A referenced script or stylesheet that does not exist leaves the page dead.
+function checkLocalRef(file, ref) {
+  const clean = String(ref || '').trim().split(/[?#]/)[0];
+  // Skip URLs with a scheme or host (reported elsewhere) and template syntax.
+  if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/)|[{}<>$]/i.test(clean)) return;
+  let target = clean;
+  try { target = decodeURIComponent(clean); } catch (e) {}
+  // "/x" is relative to whatever serves the page: the root, public/ or its folder.
+  const rooted = target.charAt(0) === '/';
+  const rel = target.replace(/^\/+/, '');
+  const bases = rooted ? ['.', 'public', path.dirname(file)] : [path.dirname(file)];
+  if (!bases.some((base) => fs.existsSync(path.join(base, rel)))) add(file, 'missing local file ' + clean.slice(0, 80) + ': write it or remove the reference');
+}
 function checkHtml(file, html) {
   if (!/<!doctype\s+html/i.test(html)) add(file, 'missing <!doctype html>');
   if (!/<html[\s>]/i.test(html)) add(file, 'missing <html> element');
@@ -230,6 +244,10 @@ function checkHtml(file, html) {
     if (tag === 'link') {
       const rel = (attrs.rel || '').toLowerCase();
       if (rel && /^(canonical|alternate|preconnect|dns-prefetch|license|author|me|next|prev)$/.test(rel)) continue;
+    }
+    const stylesheet = tag === 'link' && /(?:^|\s)stylesheet(?:\s|$)/i.test(attrs.rel || '');
+    if (!/<base\b/i.test(markup) && (tag === 'script' || stylesheet)) {
+      checkLocalRef(file, tag === 'script' ? attrs.src : attrs.href);
     }
     for (const key of ['src', 'href', 'data', 'poster', 'background']) {
       if (typeof attrs[key] === 'string' && isExternalUrl(attrs[key])) {
