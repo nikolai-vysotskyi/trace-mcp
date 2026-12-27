@@ -16,6 +16,8 @@ import {
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
 import { normalizeRelPath } from '../tools/verification/patch-plan.js';
+import { resolveChecks, runChecks } from '../tools/verification/checks.js';
+import { createIsolatedCopy } from '../tools/verification/isolated-copy.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
 import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
 import { verifyPatch } from '../tools/verification/verify-patch.js';
@@ -39,6 +41,7 @@ import {
   compactVerifyFeedback,
   shouldIncludeQualityBar,
 } from './prompt.js';
+import { decideOneshotRoute, type OneshotRoute } from './route.js';
 import { accumulateUsage, createOneshotTokens } from './usage.js';
 import type {
   OneshotEffort,
@@ -277,6 +280,35 @@ async function openIndexedProject(rootPath: string): Promise<ProjectOpenResult> 
   }
 }
 
+/** Model-free verdict for `--auto` and `--decide`; an unusable project goes to the agent. */
+export async function routeOneshotTask(task: string, root = process.cwd()): Promise<OneshotRoute> {
+  const project = await openIndexedProject(root);
+  if (!project.ok) return { route: 'agent', reason: project.error };
+  try {
+    return decideOneshotRoute(task, project);
+  } finally {
+    project.close();
+  }
+}
+
+/** Failed project checks that fail on the unpatched code too: no patch can pass them. */
+async function checksFailingWithoutPatch(
+  pack: TaskPackOutput,
+  failed: ReadonlySet<string>,
+  root: string,
+  config: TraceMcpConfig,
+): Promise<string[]> {
+  const copy = createIsolatedCopy(root);
+  try {
+    const checks = resolveChecks(pack as unknown as TaskPack, config.verify, [], copy.dir).filter(
+      (check) => failed.has(check.name),
+    );
+    return (await runChecks(checks, copy.dir)).filter((r) => !r.ok).map((r) => r.name);
+  } finally {
+    copy.cleanup();
+  }
+}
+
 function summarizeVerify(result: VerifyPatchResult): OneshotVerifySummary {
   return {
     ok: result.ok === true,
@@ -304,6 +336,8 @@ interface RunState {
   attempts: number;
   tokens: OneshotTokens;
   lastVerify?: VerifyPatchResult;
+  /** Set after the first failed attempt; empty when the project itself is healthy. */
+  skippedChecks?: string[];
 }
 
 function buildResult(
@@ -322,6 +356,7 @@ function buildResult(
     tokens: copyTokens(state.tokens),
     ...(answer !== undefined ? { answer } : {}),
     ...(state.lastVerify ? { verify: summarizeVerify(state.lastVerify) } : {}),
+    ...(state.skippedChecks?.length ? { skippedChecks: state.skippedChecks } : {}),
     wallMs: Math.max(0, Date.now() - startedAt),
   };
   if (error) result.error = error;
@@ -387,6 +422,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         tokenBudget: opts.tokenBudget,
         files: opts.files,
         verifyConfig: project.config.verify,
+        forPatch: mode === 'patch',
       });
     } catch (err) {
       return buildResult(startedAt, state, false, errorMessage(err));
@@ -558,16 +594,38 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
 
       state.attempts += 1;
-      let verifyResult: VerifyPatchResult;
-      try {
-        verifyResult = await verifyPatch(
-          {
-            packId: pack.packId,
-            patch: parsed.patch,
-            applyOnPass,
-          },
+      const { patch } = parsed;
+      const verify = (): Promise<VerifyPatchResult> =>
+        verifyPatch(
+          { packId: pack.packId, patch, applyOnPass },
           { projectRoot: project.absRoot, config: project.config },
         );
+      let verifyResult: VerifyPatchResult;
+      try {
+        verifyResult = await verify();
+        const failed = (verifyResult.checks ?? []).filter((c) => !c.ok).map((c) => c.name);
+        if (failed.length > 0 && !state.skippedChecks) {
+          state.skippedChecks = await checksFailingWithoutPatch(
+            pack,
+            new Set(failed),
+            project.absRoot,
+            project.config,
+          );
+          if (state.skippedChecks.length > 0) {
+            // No patch can pass these: judge it by the remaining checks.
+            const skipped = new Set(state.skippedChecks);
+            pack.checks = pack.checks.filter((check) => !skipped.has(check.name));
+            if (pack.checks.length === 0) {
+              state.lastVerify = verifyResult;
+              finalError =
+                `every project check already fails without the patch: ${[...skipped].join(', ')}. ` +
+                'Fix them or set verify.checks to ones that pass';
+              break;
+            }
+            writePack(pack.packId, pack as unknown as TaskPack);
+            if (failed.every((name) => skipped.has(name))) verifyResult = await verify();
+          }
+        }
       } catch (err) {
         finalError = `verify_patch failed: ${errorMessage(err)}`;
         break;

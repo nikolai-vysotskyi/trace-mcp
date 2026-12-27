@@ -9,7 +9,10 @@ import {
   requestChatCompletion,
   runOneshot,
 } from '../../src/oneshot/index.js';
+import { initializeDatabase } from '../../src/db/schema.js';
+import { Store } from '../../src/db/store.js';
 import { getDbPath } from '../../src/global.js';
+import { getTaskPack } from '../../src/tools/navigation/task-pack.js';
 import {
   TASK_PACKS_DIR,
   VERIFY_LOGS_DIR,
@@ -88,6 +91,99 @@ function sentPackText(server: MockChatServer, index = 0): string {
   const end = cuts.length > 0 ? Math.min(...cuts) : -1;
   return end === -1 ? rest : rest.slice(0, end);
 }
+
+describe('oneshot runner — checks that fail without the patch', () => {
+  const source = 'const value = 1;\n';
+  const fix = { edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 2' }] };
+
+  async function run(checks: Array<{ name: string; command: string }>, ...patches: unknown[]) {
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({ verify: { run_detected: false, checks } }),
+    });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer(...patches.map((p) => ({ content: chatContent(p) })));
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 2',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    return { result, app: fs.readFileSync(path.join(root, 'app.js'), 'utf8') };
+  }
+
+  it('judges the patch by the other checks and reports the skipped one', async () => {
+    const { result, app } = await run(
+      [
+        { name: 'red', command: 'exit 1' },
+        { name: 'green', command: 'node app.js' },
+      ],
+      fix,
+    );
+    expect(result).toMatchObject({ ok: true, modelCalls: 1, skippedChecks: ['red'] });
+    expect(result.verify?.checks.map((c) => c.name)).toEqual(['green']);
+    expect(app).toBe('const value = 2;\n');
+  });
+
+  it('builds an edit pack for a bug report that never says "fix"', async () => {
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer({ content: chatContent(fix) });
+    const result = await runOneshot({
+      task: 'значение в app.js должно быть 2, а сейчас 1',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result.ok).toBe(true);
+    expect(readPack(result.packId as string)?.mode).toBe('edit');
+  });
+
+  it('packs the one file that defines a symbol the task names', async () => {
+    const decoys = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [
+        `src/area${i}/marker.js`,
+        `// area ${i}: registered project marker in an ancestor directory\n`.repeat(20),
+      ]),
+    );
+    const files = { ...decoys, 'lib/x.js': 'export function findRoot() {}\n' };
+    const root = repo(files);
+    const db = initializeDatabase(seedIndex(root, []));
+    const store = new Store(db);
+    for (const [file, content] of Object.entries(files)) {
+      const id = store.insertFile(file, 'javascript', null, content.length);
+      if (file !== 'lib/x.js') continue;
+      store.insertSymbol(id, {
+        symbolId: 'lib/x.js::findRoot#function',
+        name: 'findRoot',
+        kind: 'function',
+        byteStart: 0,
+        byteEnd: 29,
+      });
+    }
+    const task = 'findRoot ignores a registered project with no marker in an ancestor directory';
+    const pack = await getTaskPack(store, root, { task, forPatch: true });
+    db.close();
+    packIds.push(pack.packId);
+    expect(pack.files[0]?.path).toBe('lib/x.js');
+  });
+
+  it('gives up after one model call, changing nothing, when no check is left', async () => {
+    const { result, app } = await run([{ name: 'red', command: 'exit 1' }], fix);
+    expect(result).toMatchObject({ ok: false, modelCalls: 1, skippedChecks: ['red'] });
+    expect(result.error).toContain('already fails without the patch: red');
+    expect(app).toBe(source);
+  });
+
+  it('still retries when the patch itself breaks a healthy check', async () => {
+    const broken = { edits: [{ file: 'app.js', old: 'value = 1', new: 'value = ' }] };
+    const { result } = await run([{ name: 'green', command: 'node app.js' }], broken, fix);
+    expect(result).toMatchObject({ ok: true, modelCalls: 2, attempts: 2 });
+    expect(result.skippedChecks).toBeUndefined();
+  });
+});
 
 describe('oneshot runner — create mode', () => {
   it('packs -> one model call -> verify_patch -> applies all 3 new files', async () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trace-mcp-user-prompt-submit v0.7.0
+# trace-mcp-user-prompt-submit v0.8.0
 # trace-mcp UserPromptSubmit hook
 #
 # Three jobs, in this order:
@@ -121,13 +121,18 @@ printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || 
 [[ "${0##*/}" == "trace-mcp-pack-reset.sh" ]] && exit 0
 
 # ─── Opt-in delegation to one-shot ───
-# TRACE_MCP_DELEGATE=1: an edit request is handed to `trace-mcp oneshot` in one
-# command instead of being explored and edited by this agent.
+# The request is handed to `trace-mcp oneshot` in one command instead of being
+# explored and edited by this agent:
+#   TRACE_MCP_DELEGATE=auto  when `oneshot --decide` says it fits (below)
+#   TRACE_MCP_DELEGATE=1     every edit request, without judgement
 # shortcut: this prompt gets no decision-memory block, and only the POSIX hook
 # delegates; merge both and add the .cmd variant if it becomes the default.
-if [[ "${TRACE_MCP_DELEGATE:-}" == "1" && "$UPS_EDIT_INTENT" == "1" ]]; then
-  jq -n --arg ctx 'trace-mcp delegation is on. If this request is a self-contained code change, do not explore or edit yourself: run exactly one Bash command with a 600000 ms timeout from the project root: trace-mcp oneshot --via claude --json --root . --task "<the request, copied verbatim, plus any fact from this conversation it depends on>" . If it prints "ok": true the change is applied and verified: reply with a short summary of verify.changedFiles and stop. If not, do the task yourself.' \
+delegate_to_oneshot() {
+  jq -n --arg ctx 'trace-mcp delegation is on. If this request is a self-contained code change, do not explore or edit yourself: run exactly one Bash command with a 600000 ms timeout from the project root: trace-mcp oneshot --via claude --json --root . --task "<the request, copied verbatim, plus any fact from this conversation it depends on>" . If it prints "ok": true the change is applied and verified: reply with a short summary of verify.changedFiles and stop, except that if skippedChecks is present those checks already failed before the change and did not judge it: say so. If not, nothing was changed: do the task yourself and do not run the command again.' \
     '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$ctx}}' 2>/dev/null
+}
+if [[ "${TRACE_MCP_DELEGATE:-}" == "1" && "$UPS_EDIT_INTENT" == "1" ]]; then
+  delegate_to_oneshot
   exit 0
 fi
 
@@ -198,6 +203,13 @@ run_with_timeout() {
   rm -f "$out" 2>/dev/null || true
   return $rc
 }
+
+if [[ "${TRACE_MCP_DELEGATE:-}" == "auto" ]] \
+   && [[ "$(run_with_timeout 5 "$TRACE_MCP_BIN" oneshot --decide --json --root "$PROJECT_ROOT" \
+        --task="$PROMPT" 2>/dev/null | jq -r '.route' 2>/dev/null)" == "oneshot" ]]; then
+  delegate_to_oneshot
+  exit 0
+fi
 
 DECISIONS_JSON=$(run_with_timeout 10 "$TRACE_MCP_BIN" memory decisions \
   --project "$PROJECT_ROOT" \

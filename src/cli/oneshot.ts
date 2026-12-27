@@ -15,6 +15,7 @@ import {
   type OneshotEffort,
   type OneshotMode,
 } from '../oneshot/index.js';
+import { routeOneshotTask } from '../oneshot/runner.js';
 
 interface OneshotCliOptions {
   task?: string;
@@ -26,6 +27,8 @@ interface OneshotCliOptions {
   model?: string;
   baseUrl?: string;
   via?: string;
+  auto?: boolean;
+  decide?: boolean;
   effort?: string;
   /** Commander maps `--no-apply` to `apply: false` (default true). */
   apply?: boolean;
@@ -108,6 +111,11 @@ export const oneshotCommand = new Command('oneshot')
     '--via <cli>',
     'Call the model through a logged-in CLI instead of an API: claude | codex (no API key)',
   )
+  .option(
+    '--auto',
+    'Run only if the task fits one-shot (decided without a model call); otherwise exit 1 with route "agent"',
+  )
+  .option('--decide', 'Print the --auto decision and stop: no model call, no changes')
   .option('--no-apply', 'Verify only; do not apply the patch when checks pass')
   .option(
     '--no-consent-persist',
@@ -184,6 +192,25 @@ export const oneshotCommand = new Command('oneshot')
       );
       process.exitCode = 1;
       return;
+    }
+
+    if (opts.auto || opts.decide) {
+      const decision = await routeOneshotTask(task, opts.root);
+      if (opts.decide) {
+        process.stdout.write(
+          opts.json ? `${JSON.stringify(decision)}\n` : `${decision.route}: ${decision.reason}\n`,
+        );
+        return;
+      }
+      if (decision.route === 'agent') {
+        const result = {
+          ...emptyOneshotFailure(`not a one-shot task: ${decision.reason}`),
+          route: 'agent',
+        };
+        emit(result, opts.json === true);
+        process.exitCode = 1;
+        return;
+      }
     }
 
     const files = opts.files

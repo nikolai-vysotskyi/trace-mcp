@@ -6297,6 +6297,9 @@ Flags:
 | `--model <id>` | Model id (default: `TRACE_MCP_ONESHOT_MODEL` or `deepseek-v4.1-flash`) |
 | `--base-url <url>` | OpenAI-compatible base URL (default: `TRACE_MCP_ONESHOT_BASE_URL` or `https://opencode.ai/inference/go/openai/v1`) |
 | `--effort <low\|medium\|high\|max>` | `reasoning_effort` sent to the model (default: `high` for create+HTML packs, `low` otherwise) |
+| `--via <claude\|codex>` | Call the model through a logged-in CLI instead of an API |
+| `--auto` | Run only if the task fits one-shot; otherwise exit 1 with `route: "agent"` and make no model call |
+| `--decide` | Print the `--auto` verdict (`{ route, reason }` with `--json`) and stop |
 | `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
 | `--no-consent-persist` | Auto-approve a remote endpoint for this run without writing the consent grant |
 | `--no-auto-key` | Disable read-only OpenCode credential discovery for `opencode.ai` base URLs |
@@ -6316,7 +6319,23 @@ The runner spawns no daemons and writes no
 project files itself: `verify_patch` copies the tree to a temp dir and only
 applies to the workspace when every check passes.
 
-Output (`--json`): `{ ok, packId, packPath?, modelCalls, attempts, tokens: { prompt, completion, reasoning, total }, verify: { ok, applied, changedFiles, checks, next, error? }, wallMs }`.
+`--auto` and `--decide` use the task text and the index only. A task goes to
+one-shot when it is a single bounded edit, names a file, symbol or route in the
+index, and the project has a check that can verify it. Questions, investigations,
+tasks that need the running app or this conversation, git or release work, wide
+changes and lists of several parts stay with the agent.
+
+A check that fails with the patch is run once more on the untouched code. If it fails
+there too, no patch could pass it: it is dropped, listed in `skippedChecks`, and the
+remaining checks judge the patch. With no check left the run fails and applies
+nothing. A test suite that is red or slower than the 60 s check timeout therefore
+adds its own run time twice; set `verify.checks` with `run_detected: false` to name
+the checks that should judge a patch.
+
+`TRACE_MCP_DELEGATE` makes the Claude Code prompt hook hand requests to this runner:
+`auto` only when `--decide` says so, `1` for every edit request. Unset is off.
+
+Output (`--json`): `{ ok, packId, packPath?, modelCalls, attempts, tokens: { prompt, completion, reasoning, total }, verify: { ok, applied, changedFiles, checks, next, error? }, skippedChecks?, wallMs }`.
 In `answer` mode: `{ ok, packId, packPath?, answer, modelCalls, attempts: 0, tokens, wallMs }`
 (`verify` omitted). Exit code is `0` when verification passed and the patch was
 applied (or `--no-apply` was passed) — in answer mode, when the model returned

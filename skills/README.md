@@ -28,6 +28,7 @@ trace-mcp add    # indexes the current project
 |---|---|
 | [`trace-mcp`](./trace-mcp/SKILL.md) | Core routing rules — when to use each trace-mcp tool instead of `Read`/`Grep`/`Glob`. The main entry point. |
 | [`trace-mcp-refactoring`](./trace-mcp-refactoring/SKILL.md) | Safe refactoring workflow — risk assessment, renames across all files, extract function. |
+| [`trace-delegate`](./trace-delegate/SKILL.md) | Hand a bounded fix to `trace-mcp oneshot`, or let `--auto` decide, before exploring or starting a worker. |
 | [`trace-mcp-codemod`](./trace-mcp-codemod/SKILL.md) | Bulk mechanical changes via `apply_codemod` instead of repeated `Edit` calls. |
 | [`trace-mcp-pre-commit`](./trace-mcp-pre-commit/SKILL.md) | Security scan, quality gates, antipattern detection before commit/PR. |
 
