@@ -76,18 +76,22 @@ describe('oneshot quality bar gating', () => {
     const addedWords = `${ONESHOT_QUALITY_BAR} ${ONESHOT_RESEARCH_FIRST}`
       .trim()
       .split(/\s+/).length;
-    expect(addedWords).toBeLessThanOrEqual(200);
+    expect(addedWords).toBeLessThanOrEqual(360);
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
     const words = ONESHOT_QUALITY_BAR.trim().split(/\s+/).length;
     expect(words).toBeGreaterThanOrEqual(100);
-    expect(words).toBeLessThanOrEqual(150);
+    expect(words).toBeLessThanOrEqual(280);
     expect(ONESHOT_QUALITY_BAR).not.toMatch(/nokia|sms|ringtone|snake|game/i);
     for (const phrase of [
-      'visible heading',
-      'one-line lead',
-      'legend of the controls',
+      'looks designed, not a wireframe',
+      'is the hero',
+      'add none the original lacks',
+      'Page chrome is secondary',
+      'control hints',
+      'exactly two colours',
+      'language of the request',
       '1280x720',
       '390 px',
       '<button>',
@@ -101,7 +105,7 @@ describe('oneshot quality bar gating', () => {
       'external assets',
       'CDN links',
       'TODO',
-      'silently check every item',
+      'check every item above',
       'Keep the JSON reply format unchanged',
     ]) {
       expect(ONESHOT_QUALITY_BAR).toContain(phrase);

@@ -35,21 +35,39 @@ export const ONESHOT_SYSTEM_PROMPT =
   'the change (1-5 lines) and do not touch unrelated lines.';
 
 /**
- * Compact generic definition of done for greenfield UI/page creation tasks
- * (validated on the Nokia 3310 one-shot probe: baseline-level page chrome,
- * heading/lead/legend, accessibility and feature completeness for ~190 extra
- * prompt tokens). Task-agnostic: no example app or domain wording.
+ * Generic definition of done for greenfield UI/page creation tasks: how the
+ * requested object or content should look, then fit, accessibility and feature
+ * completeness. Task-agnostic: no example app or domain wording.
+ *
+ * Measured against the previous page-chrome wording (~310 extra prompt tokens):
+ * - Phone task, 6 runs per arm: looked clearly better on Sonnet (+11% total
+ *   tokens) and better on Haiku, but at +55% tokens; 2/6 Haiku outputs also
+ *   ignored the focused button on Enter (0/6 before).
+ * - Dashboard task: better on Sonnet (6 per arm), mildly on Opus (3 per arm), at
+ *   about equal tokens per call; Sonnet cut text at 390 px in 2/6 (0/6 before).
+ * Looks were judged by eye. Re-run both tasks before changing the wording.
  */
 export const ONESHOT_QUALITY_BAR =
-  'Quality bar (definition of done): deliver a finished, presentable page, not a bare widget. ' +
-  'The page must have a visible heading, a one-line lead, and a short on-screen legend of the controls; ' +
-  'the layout must fit a 1280x720 viewport without clipping or scrolling and stay usable at 390 px width. ' +
-  'Use real <button> elements with aria-labels, support full keyboard control, and make every requested ' +
-  'feature complete and interactive: start/stop and pause/restart where they apply, clear/delete and ' +
-  'confirmation, plus score or status feedback wherever the feature implies one. ' +
-  'Use no external assets or CDN links; leave no TODOs or placeholders. ' +
-  'Before replying, silently check every item above and fix any gap in the same response. ' +
-  'Keep the JSON reply format unchanged.';
+  'Quality bar (definition of done): deliver a finished page that looks designed, not a ' +
+  'wireframe. The requested object or content is the hero: centred, filling about 90% of the ' +
+  'viewport height, immediately recognisable. If it is a real-world thing, first recall its ' +
+  'actual silhouette, proportions, colours, materials and list its parts; draw exactly those ' +
+  'parts in their true shape and place and add none the original lacks. Use curved contours ' +
+  '(SVG paths or asymmetric elliptical radii), layered gradients, highlights, bevels, seams and ' +
+  'soft shadows; never settle for a plain rounded rectangle holding a grid of identical ' +
+  'buttons. Page chrome is secondary: a small heading and one short line of control hints on a ' +
+  'calm background that contrasts with the hero. Low-resolution screens use exactly two ' +
+  'colours, whole-pixel shapes and image-rendering: pixelated, and their text must be easy to ' +
+  'read: draw it with fillText in a bold sans-serif of at least 11px on a canvas large enough ' +
+  'to hold it, then threshold every pixel to the two colours; hand-draw a bitmap font only if ' +
+  'every glyph is certain to be right. Everything must fit 1280x720 without scrolling or ' +
+  'clipping and work at 390 px width. Write the interface in the language of the request. Use ' +
+  'real <button> elements with aria-labels, support full keyboard control, and make every ' +
+  'requested feature complete and interactive: start/stop and pause/restart where they apply, ' +
+  'clear/delete and confirmation, plus score or status feedback wherever the feature implies ' +
+  'one. Use no external assets or CDN links; leave no TODOs or placeholders. Plan briefly and ' +
+  'write the code once; before replying, check every item above and fix any gap in the same ' +
+  'response. Keep the JSON reply format unchanged.';
 
 /**
  * The quality bar is gated to greenfield page creation: only `create`-mode
