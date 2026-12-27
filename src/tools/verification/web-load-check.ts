@@ -32,6 +32,9 @@ const S = Symbol('state');
 let gap = '';
 const errors = [];
 function miss(name) { if (!gap) gap = name; }
+// Page code that was not run: worth a note even when nothing failed.
+let unrun = '';
+function skip(name) { miss(name); if (!unrun) unrun = name; }
 // Implemented, but with made-up sizes or pixels.
 let guess = '';
 function guessed(name) { if (!guess) guess = name; }
@@ -41,6 +44,8 @@ function guard(obj, label) {
   return new Proxy(obj, {
     get(t, k, r) { seen(t, k); return Reflect.get(t, k, r); },
     has(t, k) { seen(t, k); return Reflect.has(t, k); },
+    // Writes a browser would turn into something else; other names are expandos.
+    set(t, k, v, r) { if (typeof k === 'string' && !(k in t) && /^(?:valueAs|default|outerText$|aria[A-Z]|selection|scroll|srcdoc$)/.test(k)) miss(label + '.' + k + ' setter'); return Reflect.set(t, k, v, r); },
   });
 }
 function report(e) {
@@ -104,9 +109,21 @@ function fire(on, ev, capture) {
     call(x.fn, on, ev);
   }
   if (capture) return;
-  const h = Object.prototype.hasOwnProperty.call(on, 'on' + ev.type) ? on['on' + ev.type] : null;
+  const name = 'on' + ev.type;
+  // <body onload> and document.body.onload belong to the window.
+  const forwarded = BODY_TO_WINDOW.test(name);
+  if (forwarded && on === document.body) return;
+  let h = Object.prototype.hasOwnProperty.call(on, name) ? on[name] : null;
+  const holder = on === G ? (forwarded ? document.body : null) : on instanceof Element ? on : null;
+  if (h === null && holder && holder.getAttribute(name)) h = inline(holder.getAttribute(name), name);
   if (typeof h === 'function' && call(h, on, ev) === false) ev.preventDefault();
-  else if (on instanceof Element && on.getAttribute('on' + ev.type) && h === null) miss('inline on' + ev.type + ' attribute');
+}
+const BODY_TO_WINDOW = /^on(?:blur|error|focus|load|resize|scroll|beforeunload|hashchange|message|offline|online|pagehide|pageshow|popstate|storage|unhandledrejection|unload)$/;
+// Plain calls only: other inline code may rely on the element/document scope chain.
+function inline(code, name) {
+  const calls = /^(?:\s*(?:return\s+)?([\w$]+)[\w$.]*\((?:[^()'"]|'[^']*'|"[^"]*")*\)\s*(?:;|$))+\s*$/;
+  if (!calls.test(code) || code.match(/[A-Za-z_$][\w$]*/g).some((w) => w in Document.prototype)) { skip('inline ' + name + ' attribute'); return null; }
+  try { return new Function('event', code); } catch (e) { report(e); return null; }
 }
 function dispatch(ev) {
   const self = this === undefined ? G : this;
@@ -134,12 +151,13 @@ class HTMLCollection {
   *[Symbol.iterator]() { for (let i = 0; i < this.length; i++) yield this[i]; }
 }
 function list(items) { const l = Object.create(NodeList.prototype); items.forEach((x, i) => { l[i] = x; }); Object.defineProperty(l, 'length', { value: items.length }); return l; }
-function live(get, Type) {
-  return new Proxy(Object.create(Type.prototype), {
+function live(get, Type, extra, set) {
+  return new Proxy(Object.create(Type.prototype, extra || {}), {
+    set: set || Reflect.set,
     get(t, k, r) {
       if (k === 'length') return get().length;
       if (typeof k !== 'string' || k in t) return Reflect.get(t, k, r);
-      return /^\d+$/.test(k) ? get()[k] : get().find((e) => e.id === k) || undefined;
+      return /^\d+$/.test(k) ? get()[k] : get().find((e) => e.id === k || (e.getAttribute && e.getAttribute('name') === k)) || undefined;
     },
     has(t, k) { return k === 'length' || (/^\d+$/.test(String(k)) ? Number(k) < get().length : k in t); },
     ownKeys() { return get().map((x, i) => String(i)); },
@@ -187,7 +205,7 @@ class Node extends EventTarget {
       kids.splice(at, 0, x);
       x[S].parent = this;
       if (!parsing && x.nodeType === 1) {
-        if (/^(?:SCRIPT|IFRAME)$/.test(x.tagName)) miss('scripted <' + x.localName + '>');
+        if (/^(?:SCRIPT|IFRAME)$/.test(x.tagName)) skip('scripted <' + x.localName + '>');
         if (x.isConnected) for (const e of [x].concat(walk(x))) nameGlobal(e);
       }
     }
@@ -252,6 +270,7 @@ class DocumentFragment extends Node {
 class DOMTokenList {
   constructor(el) { this[S] = el; }
   get value() { return this[S].className; }
+  set value(v) { this[S].className = v; }
   get length() { return tokens(this[S]).length; }
   item(i) { return tokens(this[S])[i] || null; }
   contains(c) { return tokens(this[S]).includes(String(c)); }
@@ -321,6 +340,7 @@ class Element extends Node {
   get innerHTML() { return this[S].kids.map(html).join(''); }
   set innerHTML(v) { this.replaceChildren(); parse(v === null ? '' : String(v), this); }
   get outerHTML() { return html(this); }
+  set outerHTML(v) { if (!this.parentNode) return; const f = new DocumentFragment(); parse(v === null ? '' : String(v), f); this.replaceWith(f); }
   insertAdjacentElement(where, el) {
     const at = { beforebegin: 'before', afterbegin: 'prepend', beforeend: 'append', afterend: 'after' }[String(where).toLowerCase()];
     if (!at) throw new Error("Failed to execute 'insertAdjacentElement' on 'Element': The value provided ('" + where + "') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'.");
@@ -383,16 +403,50 @@ class HTMLTextAreaElement extends HTMLInputElement {
   set value(v) { this[S].value = v === null ? '' : String(v); }
 }
 class HTMLSelectElement extends HTMLElement {
-  get options() { return this.getElementsByTagName('option'); }
-  get length() { return this.options.length; }
-  get value() { const o = Array.from(this.options); const x = o.find((e) => e === this[S].value) || o.find((e) => e.hasAttribute('selected')) || o[0]; return x ? x.value : ''; }
-  set value(v) { this[S].value = Array.from(this.options).find((e) => e.value === String(v)); }
+  get options() {
+    const sel = this;
+    const fn = (f) => ({ value: f });
+    return live(() => opts(sel), HTMLCollection, {
+      add: fn((o, before) => sel.add(o, before)), remove: fn((i) => sel.remove(i)), selectedIndex: { get: () => sel.selectedIndex },
+    }, (t, k, v) => {
+      if (k === 'length') sel.length = v;
+      else if (k === 'selectedIndex') sel.selectedIndex = v;
+      else miss('select.options.' + String(k) + ' setter');
+      return true;
+    });
+  }
+  get length() { return opts(this).length; }
+  set length(n) { const o = opts(this); if (n > o.length) miss('growing a select'); o.slice(n).forEach((e) => e.remove()); }
+  add(o, before) {
+    if (!(o instanceof HTMLElement)) throw new TypeError("Failed to execute 'add' on 'HTMLSelectElement': The provided value is not of type '(HTMLOptGroupElement or HTMLOptionElement)'.");
+    const ref = typeof before === 'number' ? opts(this)[before] : before;
+    if (ref) ref.before(o); else this.appendChild(o);
+  }
+  remove(i) { if (arguments.length === 0) super.remove(); else if (opts(this)[i]) opts(this)[i].remove(); }
+  // null: nothing selected; undefined: the default choice.
+  get selectedIndex() {
+    if (this.multiple || this.hasAttribute('size')) miss('list box selection');
+    const o = opts(this);
+    const own = this[S].value;
+    if (own === null) return -1;
+    if (o.includes(own)) return o.indexOf(own);
+    const marked = o.map((e) => e.hasAttribute('selected')).lastIndexOf(true);
+    return marked >= 0 ? marked : o.length ? 0 : -1;
+  }
+  set selectedIndex(i) { this[S].value = opts(this)[i] || null; }
+  get value() { const x = opts(this)[this.selectedIndex]; return x ? x.value : ''; }
+  set value(v) { this[S].value = opts(this).find((e) => e.value === String(v)) || null; }
 }
+function opts(sel) { return walk(sel).filter((e) => e.localName === 'option'); }
 class HTMLOptionElement extends HTMLElement {
   get value() { const v = this.getAttribute('value'); return v === null ? this.textContent.trim() : v; }
   set value(v) { this.setAttribute('value', v); }
   get text() { return this.textContent.trim(); }
   set text(v) { this.textContent = v; }
+}
+class HTMLBodyElement extends HTMLElement {}
+for (const k of 'blur error focus load resize scroll beforeunload hashchange message offline online pagehide pageshow popstate storage unhandledrejection unload'.split(' ')) {
+  Object.defineProperty(HTMLBodyElement.prototype, 'on' + k, { configurable: true, get() { return G['on' + k]; }, set(v) { G['on' + k] = v; } });
 }
 class HTMLButtonElement extends HTMLElement {
   get value() { return this.getAttribute('value') || ''; }
@@ -435,7 +489,7 @@ class CanvasRenderingContext2D {
 for (const k of ('save restore scale rotate translate transform setTransform resetTransform clearRect fillRect strokeRect fillText strokeText beginPath closePath moveTo lineTo ' +
   'bezierCurveTo quadraticCurveTo arc arcTo ellipse rect roundRect fill stroke clip drawImage putImageData setLineDash reset').split(' ')) CanvasRenderingContext2D.prototype[k] = function () {};
 
-const TAGS = { input: HTMLInputElement, textarea: HTMLTextAreaElement, select: HTMLSelectElement, option: HTMLOptionElement, button: HTMLButtonElement, canvas: HTMLCanvasElement };
+const TAGS = { input: HTMLInputElement, textarea: HTMLTextAreaElement, select: HTMLSelectElement, option: HTMLOptionElement, button: HTMLButtonElement, body: HTMLBodyElement, canvas: HTMLCanvasElement };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function make(name, ns) {
   if (ns && ns !== 'http://www.w3.org/1999/xhtml') return ns === SVG_NS ? new SVGElement(String(name), ns) : new Element(String(name), ns);
@@ -589,9 +643,11 @@ class Document extends Node {
   get title() { const t = this.querySelector('title'); return t ? t.textContent.trim() : ''; }
   set title(v) { let t = this.querySelector('title'); if (!t) this.head.appendChild(t = make('title')); t.textContent = v; }
   get readyState() { return ready; }
+  set body(v) { miss('document.body setter'); }
   get activeElement() { return focused || this.body; }
   get defaultView() { return G; }
   get location() { return G.location; }
+  set location(v) { miss('navigation'); }
   get scrollingElement() { return this.documentElement; }
   get forms() { return this.getElementsByTagName('form'); }
   get images() { return this.getElementsByTagName('img'); }
@@ -625,7 +681,7 @@ let now = 0;
 let seq = 0;
 const tasks = new Map();
 function later(fn, ms, every, args) {
-  if (typeof fn !== 'function') { miss('string timer'); return 0; }
+  if (typeof fn !== 'function') { skip('string timer'); return 0; }
   const id = ++seq;
   tasks.set(id, { fn: fn, at: now + Math.max(Number(ms) || 0, 1), every: every ? Math.max(Number(ms) || 0, 4) : 0, args: args, id: id });
   return id;
@@ -635,7 +691,7 @@ const define = (k, v) => Object.defineProperty(G, k, { value: v, writable: true,
 const quiet = {};
 for (const k of 'log info warn error debug table group groupCollapsed groupEnd time timeEnd timeLog trace dir dirxml assert count countReset clear'.split(' ')) quiet[k] = () => {};
 const classes = { Event, UIEvent, CustomEvent, KeyboardEvent, MouseEvent, PointerEvent, EventTarget, NodeList, HTMLCollection, Node, CharacterData, Text, Comment, DocumentFragment, DOMTokenList, Element, HTMLElement, SVGElement,
-  HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement, HTMLCanvasElement, ImageData, CanvasRenderingContext2D, Document };
+  HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLBodyElement, HTMLButtonElement, HTMLCanvasElement, ImageData, CanvasRenderingContext2D, Document };
 for (const k in classes) Object.defineProperty(G, k, { value: classes[k], writable: true, configurable: true });
 class ResizeObserver {
   constructor(fn) { if (typeof fn !== 'function') throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'."); this[S] = fn; }
@@ -672,12 +728,20 @@ const vars = {
 };
 for (const k in vars) define(k, vars[k]);
 define('Image', function () { return make('img'); });
+define('Option', function (text, value, selected) {
+  const o = make('option');
+  if (text !== undefined) o.textContent = String(text);
+  if (value !== undefined) o.value = value;
+  if (selected) o.setAttribute('selected', '');
+  if (arguments.length > 3) miss('Option selectedness');
+  return o;
+});
 for (const k of ('beforeunload blur click contextmenu dblclick error focus hashchange input keydown keypress keyup load message mousedown mousemove mouseup offline online pagehide pageshow pointerdown pointermove pointerup popstate ' +
   'resize scroll storage touchcancel touchend touchmove touchstart unhandledrejection unload wheel').split(' ')) if (k !== 'touchstart' && k !== 'touchend' && k !== 'touchmove' && k !== 'touchcancel') define('on' + k, null);
 // Real window members we do not implement: reading one, even with typeof, is a gap.
 for (const k of ('AbortController AbortSignal Animation Audio AudioBuffer AudioContext AudioNode AudioParam Blob BroadcastChannel CSS CSSStyleSheet ClipboardItem CustomElementRegistry DOMException DOMMatrix DOMParser DOMPoint DOMRect ' +
   'DataTransfer DragEvent File FileReader FocusEvent FontFace FormData GPU GainNode HTMLAnchorElement HTMLAudioElement HTMLDialogElement HTMLDivElement HTMLFormElement HTMLImageElement HTMLMediaElement HTMLVideoElement Headers InputEvent ' +
-  'IntersectionObserver KeyframeEffect MediaRecorder MessageChannel MutationObserver Notification OfflineAudioContext OffscreenCanvas Option OscillatorNode Path2D PerformanceObserver Range ReadableStream Request Response ' +
+  'IntersectionObserver KeyframeEffect MediaRecorder MessageChannel MutationObserver Notification OfflineAudioContext OffscreenCanvas OscillatorNode Path2D PerformanceObserver Range ReadableStream Request Response ' +
   'SVGSVGElement Selection ShadowRoot SharedWorker SpeechSynthesisUtterance StorageEvent TextDecoder TextEncoder Touch TouchEvent TransitionEvent URL URLSearchParams WebGL2RenderingContext WebGLRenderingContext WebSocket WheelEvent Window Worker ' +
   'XMLHttpRequest XMLSerializer webkitAudioContext webkitURL webkitRequestAnimationFrame atob btoa caches cancelIdleCallback chrome clientInformation confirm cookieStore createImageBitmap crypto customElements external fetch find ' +
   'getComputedStyle getSelection indexedDB launchQueue moveBy moveTo navigation open postMessage prompt reportError requestIdleCallback resizeBy resizeTo scheduler screenLeft screenTop speechSynthesis styleMedia ' +
@@ -693,9 +757,11 @@ function nameGlobal(el) {
 
 let page = null;
 const deferred = [];
+gap = guess = ''; // setup itself is never the page's doing
 return {
   report: report,
-  miss: (s) => miss(String(s)),
+  skip: (s) => skip(String(s)),
+  unrun: () => unrun,
   open(text) { parsing = true; page = parser(String(text), document, true); },
   // The next script to run, as JSON, or '' when the document is parsed.
   next() {
@@ -762,12 +828,12 @@ process.on('uncaughtException', (e) => api.report(e));
 // Nothing here is reachable from the page; removed in case that ever changes.
 for (const k of ['fetch', 'WebSocket', 'EventSource', 'require', 'module', 'process']) delete globalThis[k];
 const turn = () => new Promise((r) => setImmediate(r));
-const importModuleDynamically = () => { api.miss('dynamic import()'); return new Promise(() => {}); };
+const importModuleDynamically = () => { api.skip('dynamic import()'); return new Promise(() => {}); };
 const modules = new Map();
 const mod = (code, id, line) => new vm.SourceTextModule(code, { context, identifier: 'page:' + id, lineOffset: line, importModuleDynamically, initializeImportMeta(meta) { meta.url = 'http://localhost/' + id; } });
 function link(spec, parent) {
   const k = /^[.\/]/.test(spec) ? resolveRef(spec, parent.identifier.slice(5), has) : '';
-  if (!k) { api.miss('module ' + spec); throw new Error('module not available'); }
+  if (!k) { api.skip('module ' + spec); throw new Error('module not available'); }
   if (!modules.has(k)) modules.set(k, mod(input.files[k], k, 0));
   return modules.get(k);
 }
@@ -775,7 +841,7 @@ async function run(job) {
   let file = input.page;
   if (job.src !== null) {
     file = resolveRef(job.src, input.page, has);
-    if (!file) { api.miss('script ' + job.src); return; }
+    if (!file) { api.skip('script ' + job.src); return; }
   }
   const code = job.src !== null ? input.files[file] : job.code;
   const line = job.src !== null ? 0 : job.line;
@@ -790,7 +856,7 @@ async function run(job) {
 }
 function verdict() {
   const raw = api.first();
-  if (!raw) return { ok: true };
+  if (!raw) return api.unrun() ? { ok: true, note: input.page + ': loaded without errors, but this check did not run: ' + api.unrun() } : { ok: true };
   const e = JSON.parse(raw);
   // Made-up sizes cannot cause these; anything else might come from them.
   if (!e.gap && e.guess && !/^[\w$.]+ is not (?:a function|defined)$|before initialization$|already been declared$|constant variable\.$|does not provide an export/.test(e.message)) e.gap = e.guess;

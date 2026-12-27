@@ -94,6 +94,20 @@ describe('web-load: errors at load', () => {
     expect(bad.failure).toContain("does not provide an export named 'start'");
   });
 
+  it.each([
+    ['attribute', '<body onload="init()">', ''],
+    ['property', '<body>', 'document.body.onload = init;'],
+  ])('runs the body onload %s as the window load handler', async (_name, tag, extra) => {
+    const html = (code: string) =>
+      page(`<script>const snake = {}; function init() { ${code} }\n${extra}</script>`).replace(
+        '<body>',
+        tag,
+      );
+    const bad = await load({ 'index.html': html('snake.placeFood();') });
+    expect(bad.failure).toContain('snake.placeFood is not a function');
+    expect(await load({ 'index.html': html('if (this !== window) missing();') })).toEqual(PASS);
+  });
+
   it('gives inline scripts their line in the page', async () => {
     const result = await load({ 'index.html': page('\n<script>\n\nboom();\n</script>') });
     expect(result.failure).toContain('index.html:6: uncaught ReferenceError');
@@ -107,6 +121,14 @@ describe('web-load: never fails a page it cannot judge', () => {
     ['unknown element member', 'document.body.animate([], 1).finished.then(() => {});'],
     ['made-up sizes', 'const g = []; g[document.body.clientWidth].x = 1;'],
     ['unknown selector', "document.querySelector('p:nth-of-type(2n)').remove();"],
+    [
+      'inline handler with its own scope',
+      "document.body.setAttribute('onclick', 'title.x.y()'); document.body.click();",
+    ],
+    [
+      'unmodelled setter',
+      "document.querySelector('canvas').ariaLabel = 'x'; document.querySelector('[aria-label]').id;",
+    ],
     ['unlisted browser class', 'new RTCPeerConnection();'],
   ])('passes with a note: %s', async (_name, script) => {
     const result = await app(script);
@@ -158,6 +180,30 @@ describe('web-load: never fails a page it cannot judge', () => {
   });
 });
 
+describe('web-load: writable DOM members', () => {
+  it('replaces an element through outerHTML', async () => {
+    const script = `'use strict';
+      document.getElementById('old').outerHTML = '<div id="board"></div>';
+      document.getElementById('board').textContent = 'ok';
+      if (document.getElementById('old')) missing();`;
+    expect(await app(script, '<p id="old">x</p>')).toEqual(PASS);
+  });
+
+  it('fills, reads and clears a select', async () => {
+    const script = `'use strict';
+      const sel = document.querySelector('select');
+      const eq = (a, b) => { if (a !== b) throw new TypeError(a + ' != ' + b); };
+      eq(sel.options[sel.options.selectedIndex].text, 'B');
+      sel.options.length = 0; eq(sel.length, 0); eq(sel.value, ''); eq(sel.selectedIndex, -1);
+      const o = document.createElement('option'); o.value = 'x'; o.textContent = 'X'; sel.options.add(o);
+      sel.add(new Option('Y', 'y')); eq(sel.value, 'x');
+      sel.selectedIndex = 1; eq(sel.value, 'y'); sel.value = 'none'; eq(sel.selectedIndex, -1);
+      sel.options.remove(0); eq(sel.options[0].text, 'Y'); sel.remove(); eq(document.querySelector('select'), null);`;
+    const body = '<select><option>A</option><option selected value="b">B</option></select>';
+    expect(await app(script, body)).toEqual(PASS);
+  });
+});
+
 describe('web-load: isolation', () => {
   it('gives page code no process, files, network or environment', async () => {
     const hits: string[] = [];
@@ -182,7 +228,7 @@ describe('web-load: isolation', () => {
       const img = new Image(); img.src = '${url}'; document.body.append(img);`;
     try {
       const result = await app(script);
-      expect(result).toEqual(PASS);
+      expect(result).toEqual({ ...PASS, note: expect.stringContaining('dynamic import()') });
       expect(hits).toEqual([]);
     } finally {
       server.close();
@@ -195,7 +241,7 @@ describe('web-load: isolation', () => {
         '<script src="../../../../../../etc/x.js"></script><script src="/etc/hosts.js"></script>',
       ),
     });
-    expect(result).toEqual(PASS);
+    expect(result).toEqual({ ...PASS, note: expect.stringContaining('etc/x.js') });
   });
 
   it('fits the Windows command line limit', () => {
