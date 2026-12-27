@@ -331,19 +331,22 @@ export function compactVerifyPatchResponse<T extends Record<string, unknown>>(pa
     out.error = clip(payload.error, MAX_VERIFY_ERROR_CHARS);
   }
   const checks = Array.isArray(payload.checks) ? payload.checks : [];
-  const failing = checks
+  const reported = checks
     .filter(
       (c): c is Record<string, unknown> =>
-        !!c && typeof c === 'object' && (c as { ok?: unknown }).ok !== true,
+        !!c &&
+        typeof c === 'object' &&
+        ((c as { ok?: unknown }).ok !== true || typeof (c as { note?: unknown }).note === 'string'),
     )
     .map((check) => {
-      const compact: Record<string, unknown> = { name: check.name, ok: false };
+      const compact: Record<string, unknown> = { name: check.name, ok: check.ok === true };
       if (typeof check.exitCode === 'number') compact.exitCode = check.exitCode;
       if (typeof check.failure === 'string' && check.failure.length > 0) {
         compact.failure = clip(check.failure, MAX_VERIFY_FAILURE_CHARS);
       }
+      if (typeof check.note === 'string') compact.note = clip(check.note, MAX_VERIFY_FAILURE_CHARS);
       return compact;
     });
-  if (failing.length > 0) out.checks = failing;
+  if (reported.length > 0) out.checks = reported;
   return out as T;
 }
