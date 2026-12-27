@@ -160,7 +160,8 @@ function resolveUserHome() {
 }
 
 const TRACE_MCP_HOME = (() => {
-  const override = process.env.TRACE_MCP_DATA_DIR || process.env.TRACE_MCP_HOME;
+  const override =
+    process.env.TRACE_MCP_DATA_DIR || process.env.TRACE_MCP_HOME || process.env.TRACE_HOME;
   if (override && override.length > 0) {
     const expanded = override.startsWith('~')
       ? path.join(os.homedir(), override.slice(1))
@@ -1087,6 +1088,19 @@ function healthCheckAfterKickstart(port) {
 
 function refreshLaunchAgent(launcherShimPath, attribution) {
   if (!IS_MAC) return;
+  // The label belongs to the login user, even when HOME points elsewhere.
+  // Check the scope before querying or changing that job or writing its plist.
+  const loginHome = os.userInfo().homedir;
+  if (
+    !loginHome ||
+    !samePath(resolveUserHome(), loginHome) ||
+    !samePath(TRACE_MCP_HOME, path.join(loginHome, '.trace')) ||
+    Number(process.env.TRACE_MCP_DAEMON_PORT || DEFAULT_DAEMON_PORT) !== DEFAULT_DAEMON_PORT ||
+    process.env.TRACE_MCP_NO_DAEMON === '1'
+  ) {
+    log('launchd', 'skip (isolated daemon scope)');
+    return;
+  }
   if (process.env.TRACE_MCP_MANAGED_BY === 'launchd') {
     log('launchd', 'skip (running under launchd, would recurse)');
     return;

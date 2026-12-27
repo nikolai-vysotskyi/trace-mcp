@@ -83,6 +83,45 @@ fn make_home(tmp: &TempDir) -> PathBuf {
     home
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn isolated_daemon_stop_does_not_call_launchctl() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new("isolated-daemon-stop");
+    let home = make_home(&tmp);
+    let state = tmp.join("state");
+    let plist = home.join("Library/LaunchAgents/com.trace-mcp.server.plist");
+    fs::create_dir_all(plist.parent().unwrap()).unwrap();
+    fs::write(&plist, "fixture").unwrap();
+
+    let launchctl = tmp.join("launchctl");
+    fs::write(
+        &launchctl,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TRACE_TEST_LAUNCHCTL_LOG\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o755)).unwrap();
+    let calls = tmp.join("launchctl.log");
+    let search_path = std::env::join_paths(std::iter::once(tmp.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+
+    let out = clean_env(&home)
+        .current_dir(&home)
+        .env("TRACE_MCP_DATA_DIR", &state)
+        .env("TRACE_MCP_TEST_NO_DAEMON_SWEEP", "1")
+        .env("TRACE_TEST_LAUNCHCTL_LOG", &calls)
+        .env("PATH", search_path)
+        .args(["daemon", "stop"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr_text(&out));
+    assert!(state.join("daemon.disabled").exists());
+    assert!(!calls.exists(), "isolated stop called launchctl");
+}
+
 /// Minimal project with root markers and one supported source file.
 fn make_repo(tmp: &TempDir) -> PathBuf {
     let repo = tmp.join("repo");

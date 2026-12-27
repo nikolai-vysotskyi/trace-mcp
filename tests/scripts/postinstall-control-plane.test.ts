@@ -153,6 +153,64 @@ describe('postinstall-control-plane', () => {
     expect(fs.existsSync(path.join(home, 'bin', 'trace'))).toBe(false);
   });
 
+  it('only uses launchctl for the login home, default state directory, and default port', () => {
+    const fakePkg = mkStableTmp('trace-mcp-fakepkg-');
+    try {
+      stageFakePkg(fakePkg);
+      const calls = path.join(home, 'launchctl.log');
+      const preload = path.join(home, 'fake-launchctl.cjs');
+      const loginHome = path.join(home, 'login');
+      fs.mkdirSync(loginHome);
+      fs.writeFileSync(
+        preload,
+        `
+        const child = require('node:child_process');
+        const fs = require('node:fs');
+        const os = require('node:os');
+        Object.defineProperty(process, 'platform', { value: 'darwin' });
+        process.getuid = () => 501;
+        os.userInfo = () => ({ homedir: ${JSON.stringify(loginHome)} });
+        child.execFileSync = (file, args) => {
+          if (file === '/bin/launchctl') {
+            fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n');
+          }
+          return Buffer.alloc(0);
+        };
+        child.spawnSync = () => ({ status: 0, stdout: '200' });
+        require('node:module').syncBuiltinESMExports();
+        `,
+      );
+      const env = {
+        CI: undefined,
+        NODE_OPTIONS: `--require="${preload}"`,
+        HOME: loginHome,
+        TRACE_HOME: undefined,
+        TRACE_MCP_DAEMON_PORT: undefined,
+        TRACE_MCP_NO_DAEMON: undefined,
+      };
+      const plist = path.join('Library', 'LaunchAgents', 'com.trace-mcp.server.plist');
+      for (const overrides of [
+        { HOME: home },
+        { TRACE_MCP_DATA_DIR: path.join(home, 'data-dir') },
+        { TRACE_MCP_HOME: path.join(home, 'trace-home') },
+        { TRACE_HOME: path.join(home, 'legacy-home') },
+        { TRACE_MCP_DAEMON_PORT: '39999' },
+        { TRACE_MCP_NO_DAEMON: '1' },
+      ]) {
+        runFakePkg(fakePkg, { ...env, ...overrides });
+        expect(fs.existsSync(calls), JSON.stringify(overrides)).toBe(false);
+        expect(fs.existsSync(path.join(overrides.HOME ?? loginHome, plist))).toBe(false);
+      }
+      runFakePkg(fakePkg, env);
+      expect(fs.existsSync(path.join(loginHome, plist))).toBe(true);
+      expect(fs.readFileSync(calls, 'utf-8')).toContain(
+        'kickstart -k gui/501/com.trace-mcp.server',
+      );
+    } finally {
+      fs.rmSync(fakePkg, { recursive: true, force: true });
+    }
+  });
+
   it('skips dev checkout (.git next to package.json)', () => {
     // The repo we run from IS a dev checkout — running without overrides
     // should detect .git and skip.

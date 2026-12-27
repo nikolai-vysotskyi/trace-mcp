@@ -4,6 +4,7 @@ import { Command } from 'commander';
 import { getDaemonHealth } from '../daemon/client.js';
 import {
   acquireSpawnLock,
+  daemonManagementError,
   enableDaemon,
   ensureDaemon,
   formatLaunchdLastExit,
@@ -72,6 +73,11 @@ daemonCommand
   .option('-p, --port <port>', 'Port to listen on', String(DEFAULT_DAEMON_PORT))
   .action(async (opts: { port: string }) => {
     const port = parseInt(opts.port, 10);
+    const scopeError = daemonManagementError(port);
+    if (scopeError) {
+      console.error(`Failed to start daemon: ${scopeError}`);
+      process.exit(1);
+    }
 
     const health = await getDaemonHealth(port);
     if (health) {
@@ -133,7 +139,11 @@ daemonCommand
   .command('stop')
   .description('Stop the daemon')
   .action(async () => {
-    const { swept } = stopDaemon();
+    const { swept, error } = stopDaemon();
+    if (error) {
+      console.error(`Failed to stop daemon: ${error}`);
+      process.exit(1);
+    }
     if (swept.length > 0) {
       console.log(
         `Daemon stopped (${swept.length} stray daemon(s) also terminated: ${swept.join(', ')}).`,

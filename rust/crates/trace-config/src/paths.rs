@@ -193,7 +193,7 @@ pub fn raw_home_dir() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn passwd_home_dir() -> Option<PathBuf> {
+pub fn passwd_home_dir() -> Option<PathBuf> {
     use std::ffi::CStr;
     unsafe {
         let uid = libc::getuid();
@@ -212,7 +212,7 @@ fn passwd_home_dir() -> Option<PathBuf> {
 }
 
 #[cfg(not(unix))]
-fn passwd_home_dir() -> Option<PathBuf> {
+pub fn passwd_home_dir() -> Option<PathBuf> {
     None
 }
 

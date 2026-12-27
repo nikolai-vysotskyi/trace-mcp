@@ -14,7 +14,7 @@
 
 import { execSync, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { constants as osConstants } from 'node:os';
+import os, { constants as osConstants } from 'node:os';
 import path from 'node:path';
 import { getWasmPath } from 'tree-sitter-wasm';
 import {
@@ -26,6 +26,7 @@ import {
   LAUNCHD_PLIST_PATH,
   LEGACY_TRACE_MCP_HOME,
   RESTART_MARKER_PATH,
+  resolveUserHome,
   TRACE_MCP_HOME,
 } from '../global.js';
 import { readIfExists } from '../utils/safe-fs.js';
@@ -71,6 +72,52 @@ const PLIST_MAX_FILES = 4096;
 const PLIST_MARKER = `trace-mcp plist v${PLIST_VERSION}`;
 const isMac = process.platform === 'darwin';
 const isWin = process.platform === 'win32';
+
+const servicePort = 3741;
+const isolatedServiceError = 'Use a separate TRACE_MCP_DATA_DIR to manage an isolated daemon';
+
+// launchd labels are per login user. The detached fallback also needs its own
+// state directory because the PID file and opt-out are shared across ports.
+function loginHome(): string | null {
+  try {
+    return os.userInfo().homedir || null;
+  } catch {
+    return null;
+  }
+}
+
+function canonicalPath(dir: string): string {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+}
+
+function usesSharedState(): boolean {
+  const home = loginHome() ?? resolveUserHome();
+  const state = canonicalPath(TRACE_MCP_HOME);
+  return ['.trace', '.trace-mcp'].some((name) => canonicalPath(path.join(home, name)) === state);
+}
+
+function canManageService(port: number): boolean {
+  if (
+    port !== servicePort ||
+    DEFAULT_DAEMON_PORT !== servicePort ||
+    process.env.TRACE_MCP_NO_DAEMON === '1'
+  )
+    return false;
+  const home = loginHome();
+  return (
+    home !== null &&
+    canonicalPath(resolveUserHome()) === canonicalPath(home) &&
+    canonicalPath(TRACE_MCP_HOME) === canonicalPath(path.join(home, '.trace'))
+  );
+}
+
+export function daemonManagementError(port: number): string | undefined {
+  if (!canManageService(port) && usesSharedState()) return isolatedServiceError;
+}
 
 function getLaunchdDomain(): string {
   // gui/<uid> is the correct per-user agent domain for bootstrap/kickstart.
@@ -1315,7 +1362,12 @@ function ensureDaemonGeneric(port: number): EnsureResult {
       detached: true,
       stdio: ['ignore', logFd, logFd],
       cwd: TRACE_MCP_HOME,
-      env: { ...process.env, TRACE_MCP_MANAGED_BY: 'spawn' },
+      env: {
+        ...process.env,
+        TRACE_MCP_DATA_DIR: TRACE_MCP_HOME,
+        TRACE_MCP_HOME,
+        TRACE_MCP_MANAGED_BY: 'spawn',
+      },
       shell,
       windowsHide: true,
     });
@@ -1376,25 +1428,33 @@ export async function ensureDaemon(opts?: { port?: number }): Promise<EnsureResu
     return { ok: false, strategy: 'none', error: 'daemon disabled by opt-out' };
   }
 
-  return isMac ? ensureDaemonMac(port) : ensureDaemonGeneric(port);
+  const manageService = canManageService(port);
+  if (isMac && manageService) return ensureDaemonMac(port);
+  if (!manageService && usesSharedState()) {
+    return { ok: false, error: isolatedServiceError };
+  }
+  return ensureDaemonGeneric(port);
 }
 
 /**
  * Stop the daemon (best-effort).
  *
- * Kills *all* `serve-http` processes, not just the registered one (TRA-1607):
+ * The default installation also sweeps stray `serve-http` processes (TRA-1607):
  * the platform stop (launchd bootout / pid-file SIGTERM) only reaches the
  * supervised instance, while manual spawns and bind-race leftovers keep
  * serving — with their own watchers, ONNX arena and SQLite handles on the
  * same files. The sweep is best-effort and never throws.
  */
-export function stopDaemon(): { swept: number[] } {
+export function stopDaemon(): { swept: number[]; error?: string } {
+  const manageService = canManageService(DEFAULT_DAEMON_PORT);
+  if (!manageService && usesSharedState()) return { swept: [], error: isolatedServiceError };
   // Record an explicit opt-out so the next stdio session doesn't silently
   // reinstall the daemon the user just removed (#202).
   disableDaemon('trace-mcp daemon stop');
   logLifecycleRequest('stop');
-  if (isMac) stopDaemonMac();
+  if (isMac && manageService) stopDaemonMac();
   else stopDaemonByPid();
+  if (!manageService) return { swept: [] };
   // Sweep strays the platform stop cannot see: a second daemon from a manual
   // `serve-http`, a detached orphan, a bind-race survivor. launchd KeepAlive
   // cannot resurrect these (the job is unloaded above); a detached stray has
@@ -1414,10 +1474,12 @@ export function stopDaemon(): { swept: number[] } {
  */
 export function restartDaemon(
   opts?: { port?: number; force?: boolean },
-  restartFn: (port: number) => EnsureResult = isMac ? restartDaemonMac : restartDaemonGeneric,
+  restartFn?: (port: number) => EnsureResult,
 ): EnsureResult {
   const port = opts?.port ?? DEFAULT_DAEMON_PORT;
   const force = opts?.force ?? false;
+  const manageService = canManageService(port);
+  if (!manageService && usesSharedState()) return { ok: false, error: isolatedServiceError };
 
   // An explicit restart is a clear intent to run the daemon — clear any opt-out
   // before checking throttling, so auto-spawn is re-enabled even if this restart is throttled.
@@ -1434,7 +1496,8 @@ export function restartDaemon(
   }
 
   logLifecycleRequest('restart');
-  const result = restartFn(port);
+  const restart = restartFn ?? (isMac && manageService ? restartDaemonMac : restartDaemonGeneric);
+  const result = restart(port);
   if (result.ok) {
     writeRestartMarker();
   }
