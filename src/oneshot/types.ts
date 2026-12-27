@@ -32,6 +32,8 @@ export interface OneshotResult {
   attempts: number;
   tokens: OneshotTokens;
   verify?: OneshotVerifySummary;
+  /** Checks that also fail without the patch, so they did not judge it. */
+  skippedChecks?: string[];
   /** Answer-mode plain-text reply (verify is omitted in this mode). */
   answer?: string;
   wallMs: number;

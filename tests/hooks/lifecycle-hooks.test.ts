@@ -455,6 +455,21 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         expect(run('what does add() do', '1')).not.toContain('oneshot');
       });
 
+      it('in auto mode delegates only when the CLI decides for one-shot', () => {
+        const run = (cliOutput: string, exitCode = 0) => {
+          makeStub(stubDir, cliOutput, exitCode);
+          return runHook(
+            USER_PROMPT_SUBMIT,
+            JSON.stringify({ prompt: 'fix the crash', session_id: sessionId }),
+            { stubDir, cwd: projectDir, env: { TRACE_MCP_DELEGATE: 'auto' } },
+          ).stdout;
+        };
+        expect(run('{"route":"oneshot","reason":"x"}')).toContain('trace-mcp oneshot --via claude');
+        expect(run('{"route":"agent","reason":"x"}')).not.toContain('oneshot --via');
+        // An older CLI without --decide, or a crash, leaves the task to the agent.
+        expect(run("error: unknown option '--decide'", 1)).not.toContain('oneshot --via');
+      });
+
       it('lets an explicit no-change instruction override an edit verb (EN + RU)', () => {
         submit('add a note, do not change code', sessionId);
         expect(read('.edit-intent')).toBe('0');

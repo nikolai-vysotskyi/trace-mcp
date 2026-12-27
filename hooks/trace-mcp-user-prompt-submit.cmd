@@ -1,5 +1,5 @@
 @echo off
-REM trace-mcp-user-prompt-submit v0.7.0
+REM trace-mcp-user-prompt-submit v0.8.0
 REM trace-mcp UserPromptSubmit hook (Windows)
 REM
 REM Three jobs, in this order:
