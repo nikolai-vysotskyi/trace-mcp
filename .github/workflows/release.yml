@@ -337,6 +337,18 @@ jobs:
       # the trusted-publisher exchange.
       - run: npx -y npm@11 publish --provenance --access public
 
+  # Publishing the GitHub release with GITHUB_TOKEN does not start a release
+  # event workflow. Call the Registry workflow after the stable and npm gates.
+  publish-mcp-registry:
+    needs: [release-please, verify-release-assets, publish]
+    if: "!cancelled() && needs.verify-release-assets.result == 'success' && needs.publish.result == 'success'"
+    uses: ./.github/workflows/publish-mcp-registry.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      tag: ${{ github.event.inputs.publish_tag != '' && github.event.inputs.publish_tag || needs.release-please.outputs.tag_name }}
+
   # TRA-1628: v3.27.0 shipped as a GitHub release but never reached npm — the
   # win upload flaked, verify-release-assets failed, and `publish` was silently
   # skipped. A skipped job is easy to miss, so this guard turns that outcome

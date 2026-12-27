@@ -1,22 +1,22 @@
 name: Publish to MCP Registry
 
-# We are not in the official MCP Registry, and that is what makes the directory
-# listings wrong (TRA-352). PulseMCP is hand-maintaining a server.json for us
-# that still says "44+ tools" — its own submit page says the fix is to publish
-# to the official registry, and mcp.so / Smithery auto-discover from it too.
-# server.json is already release-please-versioned, so publishing is the only
-# missing step.
+# Release calls this workflow after verification and npm publication.
+# Manual dispatch can retry a stable tag if Registry publication fails.
 #
 # GitHub OIDC needs no secret: the namespace io.github.nikolai-vysotskyi/*
 # matches this repo's owner, so the registry trusts the workflow's own token.
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Verified stable release tag to publish.'
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to publish (e.g. v3.1.1). Defaults to the latest release.'
+        description: 'Stable tag to publish (e.g. v3.1.1). Defaults to the latest stable release.'
         required: false
         default: ''
 
@@ -26,23 +26,36 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    # TRA-1756: must exceed the wait loop below (60 × 30s = up to 30 min) plus
-    # the mcp-publisher steps. 20 min cancelled v3.30.1 deterministically
-    # because npm lands only after the mac/win builds + verify + publish in
-    # release.yml. 45 leaves ~15 min of headroom.
+    # Leave time for the npm visibility loop below (up to 30 min) and publishing.
     timeout-minutes: 45
     permissions:
       contents: read
       id-token: write # OIDC authentication to the MCP Registry
     steps:
+      - name: Resolve stable release tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          args=()
+          if [ -n "$TAG" ]; then
+            args+=("$TAG")
+          fi
+          RELEASE_TAG=$(gh release view --repo "$REPO" --json tagName,isDraft,isPrerelease \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName' "${args[@]}")
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::Select a published stable release for MCP Registry publication."
+            exit 1
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag != '' && inputs.tag || github.event.release.tag_name }}
+          ref: refs/tags/${{ steps.release.outputs.tag }}
 
-      # The registry rejects a server.json whose npm package it cannot find, and
-      # the release event fires while release.yml is still building and testing
-      # the npm publish. Wait for the version to land instead of failing the
-      # release on a race.
+      # Wait for the exact version to become publicly visible on npm.
       - name: Wait for the npm package to be published
         run: |
           VERSION=$(node -p "require('./package.json').version")
