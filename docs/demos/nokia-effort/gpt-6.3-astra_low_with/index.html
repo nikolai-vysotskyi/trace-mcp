@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#e8e5dc">
+<title>Nokia 3310 — Змейка, SMS и мелодии</title>
+<meta name="description" content="Интерактивная Nokia 3310 с пиксельным дисплеем, Змейкой, набором SMS и визуализатором полифонии.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>NOKIA <span>3310</span></h1></header>
+<main>
+<div class="phone">
+<svg class="shell" viewBox="0 0 320 680" aria-hidden="true">
+<defs>
+<linearGradient id="rim"><stop stop-color="#202a38"/><stop offset=".09" stop-color="#85909c"/><stop offset=".24" stop-color="#424f63"/><stop offset=".73" stop-color="#394458"/><stop offset=".95" stop-color="#151f2c"/><stop offset="1" stop-color="#657181"/></linearGradient>
+<linearGradient id="blue" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="#526384"/><stop offset=".32" stop-color="#344666"/><stop offset=".75" stop-color="#253653"/><stop offset="1" stop-color="#172841"/></linearGradient>
+<linearGradient id="silver" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#f0f0e9"/><stop offset=".23" stop-color="#bfc4c4"/><stop offset=".55" stop-color="#e2e2d9"/><stop offset=".85" stop-color="#a5acae"/><stop offset="1" stop-color="#777f85"/></linearGradient>
+<linearGradient id="glass" x2="0" y2="1"><stop stop-color="#172337"/><stop offset="1" stop-color="#34445c"/></linearGradient>
+<pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".45" fill="white" opacity=".09"/></pattern>
+<path id="face" d="M160 9 C72 9 33 22 22 65 C9 122 13 219 23 287 C30 334 27 361 21 415 C15 477 19 567 34 619 Q43 662 160 669 Q277 662 286 619 C301 567 305 477 299 415 C293 361 290 334 297 287 C307 219 311 122 298 65 C287 22 248 9 160 9Z"/>
+</defs>
+<path fill="url(#rim)" stroke="#132038" stroke-width="2" d="M160 3Q38 1 19 52C-1 115 9 225 15 282Q23 337 14 412Q4 559 27 625Q42 674 160 677Q278 674 293 625Q316 559 306 412Q297 337 305 282C311 225 321 115 301 52Q282 1 160 3Z"/>
+<use href="#face" fill="url(#blue)" stroke="#74819a" stroke-width="1.5"/>
+<use href="#face" fill="url(#grain)"/>
+<path d="M32 75 Q37 22 160 18 Q283 22 288 75 L282 234 Q277 289 246 317 Q160 365 74 317 Q43 289 38 234Z" fill="url(#silver)" stroke="#18263b" stroke-width="3"/>
+<path d="M42 83Q45 32 160 28Q275 32 278 83L270 230Q268 261 249 278Q160 309 71 278Q52 261 50 230Z" fill="url(#glass)" stroke="#f5f5ed" stroke-width="1.4"/>
+<g fill="#111a29" stroke="#667489" stroke-width="1.3">
+<rect x="130" y="35" width="60" height="5" rx="2.5"/><rect x="123" y="44" width="74" height="5" rx="2.5"/><rect x="130" y="53" width="60" height="5" rx="2.5"/>
+</g>
+<text x="160" y="86" text-anchor="middle" fill="#e0e3e5" font-family="Arial,sans-serif" font-size="25" font-weight="1000" letter-spacing="2">NOKIA</text>
+<rect x="49" y="97" width="222" height="155" rx="15" fill="#111b29" stroke="#657085" stroke-width="2"/>
+<rect x="56" y="104" width="208" height="141" rx="10" fill="#657354"/>
+<path d="M42 364Q160 385 278 364M38 433Q160 455 282 433M36 502Q160 524 284 502M39 570Q160 592 281 570" fill="none" stroke="#14233c" stroke-width="2" opacity=".7"/>
+<path d="M48 617Q160 657 272 617" fill="none" stroke="#71809a" opacity=".5"/>
+<ellipse cx="160" cy="645" rx="10" ry="3.5" fill="#101c30" stroke="#60718a"/>
+</svg>
+<button class="power" data-key="power" aria-label="Включить или выключить телефон"></button>
+<canvas id="lcd" width="168" height="108" tabindex="0" aria-label="Экран телефона" role="img"></canvas>
+<div class="controls">
+<button class="clear" data-key="back" aria-label="Назад или удалить символ">C</button>
+<button class="ok" data-key="ok" aria-label="Выбрать или подтвердить"><i></i></button>
+<div class="rocker"><button data-key="up" aria-label="Вверх">▲</button><button data-key="down" aria-label="Вниз">▼</button></div>
+</div>
+<div class="keys" id="keys"></div>
+</div>
+<div id="status" class="sr" aria-live="polite"></div>
+</main>
+<footer id="hint">↑ ↓ выбор · Enter открыть · Esc назад</footer>
+<script src="app.js"></script>
+</body>
+</html>

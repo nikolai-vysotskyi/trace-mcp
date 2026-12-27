@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nokia 3310 онлайн: Змейка, SMS и классический рингтон</title>
+<meta name="description" content="Интерактивный Nokia 3310 с пиксельным экраном: игра Змейка, набор SMS кнопками и визуализатор мелодии Nokia Tune.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Nokia 3310</h1>
+  <p>Стрелки и цифры — клавиши телефона · Enter — выбор · Backspace — C · Esc — меню</p>
+</header>
+<main>
+<div class="phone" role="group" aria-label="Телефон Nokia 3310">
+  <svg viewBox="0 0 300 690" aria-hidden="true">
+    <defs>
+      <linearGradient id="body" x1="0" x2="1"><stop offset="0" stop-color="#121a33"/><stop offset=".18" stop-color="#34467a"/><stop offset=".55" stop-color="#263560"/><stop offset="1" stop-color="#0e152a"/></linearGradient>
+      <linearGradient id="face" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#eef1f4"/><stop offset=".5" stop-color="#aab2bd"/><stop offset="1" stop-color="#7c8593"/></linearGradient>
+      <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05070b"/><stop offset="1" stop-color="#242a36"/></linearGradient>
+    </defs>
+    <path fill="url(#body)" stroke="#080d1c" stroke-width="3" d="M150 8C225 8 283 20 290 72C296 122 292 250 286 330C280 420 284 520 272 600C262 665 222 686 150 686C78 686 38 665 28 600C16 520 20 420 14 330C8 250 4 122 10 72C17 20 75 8 150 8Z"/>
+    <path fill="none" stroke="#8fa2d8" stroke-opacity=".45" stroke-width="3" stroke-linecap="round" d="M28 68C40 30 90 19 150 19M22 100C20 190 24 270 29 335C35 430 30 520 44 600"/>
+    <path fill="url(#face)" stroke="#0b1020" stroke-width="4" d="M150 38C228 38 270 58 270 126C270 196 266 260 240 290C214 320 86 320 60 290C34 260 30 196 30 126C30 58 72 38 150 38Z"/>
+    <g stroke="#1a2030" stroke-width="4" stroke-linecap="round"><path d="M132 52h36M124 62h52M134 72h32"/></g>
+    <text x="150" y="98" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="21" letter-spacing="3" fill="#17264f">NOKIA</text>
+    <rect x="46" y="105" width="208" height="160" rx="22" fill="url(#glass)"/>
+    <path d="M58 112Q150 106 242 112" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="2"/>
+    <path d="M36 392C80 372 98 366 150 366C202 366 220 372 264 392" fill="none" stroke="#0b1022" stroke-width="2" opacity=".6"/>
+    <g fill="#060a16"><circle cx="138" cy="664" r="2.5"/><circle cx="150" cy="666" r="2.5"/><circle cx="162" cy="664" r="2.5"/></g>
+  </svg>
+  <canvas id="lcd" width="168" height="120" role="img" aria-label="Экран телефона"></canvas>
+
+  <button class="power" data-k="power" style="--x:184;--y:2;--w:46;--h:18" aria-label="Включить или выключить"></button>
+  <button class="navi" data-k="ok" style="--x:100;--y:320;--w:100;--h:38" aria-label="Главная клавиша: выбор"><i></i></button>
+  <button class="ckey" data-k="c" style="--x:36;--y:330;--w:56;--h:48" aria-label="C: назад или стереть">C</button>
+  <button class="up" data-k="up" style="--x:210;--y:326;--w:52;--h:32" aria-label="Вверх">▲</button>
+  <button class="down" data-k="down" style="--x:205;--y:359;--w:52;--h:32" aria-label="Вниз">▼</button>
+
+  <button class="key l" data-k="1" style="--x:40;--y:402" aria-label="1, знаки препинания"><b>1</b><small>.,?!</small></button>
+  <button class="key" data-k="2" style="--x:117;--y:410" aria-label="2, абвг"><b>2</b><small>абвг abc</small></button>
+  <button class="key r" data-k="3" style="--x:194;--y:402" aria-label="3, дежз"><b>3</b><small>дежз def</small></button>
+  <button class="key l" data-k="4" style="--x:42;--y:455" aria-label="4, ийкл, влево"><b>4</b><small>ийкл ghi</small></button>
+  <button class="key" data-k="5" style="--x:117;--y:463" aria-label="5, мноп, пауза"><b>5</b><small>мноп jkl</small></button>
+  <button class="key r" data-k="6" style="--x:192;--y:455" aria-label="6, рсту, вправо"><b>6</b><small>рсту mno</small></button>
+  <button class="key l" data-k="7" style="--x:45;--y:508" aria-label="7, фхцч"><b>7</b><small>фхцч pqrs</small></button>
+  <button class="key" data-k="8" style="--x:117;--y:516" aria-label="8, шщъы, вниз"><b>8</b><small>шщъы tuv</small></button>
+  <button class="key r" data-k="9" style="--x:189;--y:508" aria-label="9, ьэюя"><b>9</b><small>ьэюя wxyz</small></button>
+  <button class="key l" data-k="*" style="--x:52;--y:561" aria-label="Звёздочка: регистр или повтор"><b>✱</b><small>+</small></button>
+  <button class="key" data-k="0" style="--x:117;--y:569" aria-label="0, пробел"><b>0</b><small>␣</small></button>
+  <button class="key r" data-k="#" style="--x:182;--y:561" aria-label="Решётка: язык или стоп"><b>#</b><small>⇧ яз</small></button>
+</div>
+</main>
+<p id="status" class="sr" aria-live="polite"></p>
+<script src="app.js"></script>
+</body>
+</html>

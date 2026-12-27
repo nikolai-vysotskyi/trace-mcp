@@ -1,0 +1,153 @@
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #2a2f3a, #0b0d11);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #dde3ea;
+  padding: 24px 0;
+  user-select: none;
+}
+
+.phone {
+  position: relative;
+  width: 320px;
+  padding: 58px 34px 34px;
+  border-radius: 46px 46px 30px 30px;
+  background: linear-gradient(165deg, #4a5566 0%, #222b37 45%, #161c25 100%);
+  box-shadow:
+    0 30px 60px rgba(0, 0, 0, 0.6),
+    inset 0 2px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -4px 0 rgba(0, 0, 0, 0.4);
+}
+
+.antenna {
+  position: absolute;
+  top: -34px;
+  right: 46px;
+  width: 10px;
+  height: 60px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #0a0c10, #2b323d, #0a0c10);
+}
+
+.speaker {
+  width: 90px;
+  height: 6px;
+  margin: 0 auto 14px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #0b0e13 0 4px, transparent 4px 8px);
+}
+
+.bezel {
+  padding: 14px;
+  border-radius: 16px;
+  background: #0c1016;
+  box-shadow: inset 0 0 0 2px #2c3644, inset 0 0 18px rgba(0, 0, 0, 0.8);
+}
+
+#lcd {
+  display: block;
+  width: 100%;
+  aspect-ratio: 84 / 48;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 3px;
+  box-shadow: 0 0 14px rgba(160, 200, 120, 0.15);
+}
+
+.softkeys {
+  display: flex;
+  justify-content: space-between;
+  margin: 14px 6px 12px;
+}
+
+.sk {
+  width: 84px;
+  height: 26px;
+  border: 0;
+  border-radius: 13px;
+  background: linear-gradient(#3a4452, #252d38);
+  color: #cfd6df;
+  font: 600 11px ui-monospace, monospace;
+  letter-spacing: 1px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #111820;
+}
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  width: 170px;
+  margin: 0 auto 16px;
+}
+
+.nav {
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #3b4553, #1d242e);
+  color: #aab4c2;
+  font: 600 12px system-ui;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #111820;
+}
+
+.nav.ok {
+  color: #eef2f7;
+  font-size: 11px;
+  letter-spacing: 1px;
+  background: radial-gradient(circle at 40% 35%, #4a5565, #252d38);
+}
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.keypad button {
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(#3a4452, #252d38);
+  color: #eef2f7;
+  font: 600 18px system-ui;
+  cursor: pointer;
+  position: relative;
+  box-shadow: 0 3px 0 #111820;
+}
+
+.keypad small {
+  display: block;
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 1.5px;
+  color: #8a96a6;
+  line-height: 1;
+  margin-top: -2px;
+}
+
+.sk:active,
+.nav:active,
+.keypad button:active,
+.pressed {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #111820 !important;
+  filter: brightness(1.15);
+}
+
+.hint {
+  max-width: 340px;
+  margin-top: 26px;
+  text-align: center;
+  color: #7d8797;
+  font-size: 13px;
+  line-height: 1.5;
+}

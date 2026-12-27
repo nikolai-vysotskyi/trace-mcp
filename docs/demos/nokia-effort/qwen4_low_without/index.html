@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nokia 3310</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; padding: 24px 12px;
+    background: radial-gradient(1200px 800px at 50% 20%, #33415c, #141a26 70%);
+    font-family: "Courier New", monospace;
+  }
+  .phone {
+    width: 300px; padding: 16px 20px 26px;
+    background: linear-gradient(165deg, #55627a 0%, #38445c 45%, #232d40 100%);
+    border-radius: 30px 30px 46px 46px;
+    box-shadow: 0 24px 50px rgba(0,0,0,.55), inset 0 2px 2px rgba(255,255,255,.25), inset 0 -3px 6px rgba(0,0,0,.4);
+    user-select: none;
+  }
+  .earpiece { width: 46px; height: 8px; margin: 2px auto 10px; border-radius: 4px;
+    background: repeating-linear-gradient(90deg, #1b2333 0 3px, #3c4a63 3px 5px); box-shadow: inset 0 1px 2px #000; }
+  .brand { text-align: center; color: #c9d4e6; font-weight: 700; letter-spacing: 5px; font-size: 15px;
+    text-shadow: 0 1px 0 rgba(0,0,0,.6); margin-bottom: 10px; }
+  .bezel { background: #10151f; border-radius: 12px; padding: 10px 10px 12px;
+    box-shadow: inset 0 2px 8px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.12); }
+  canvas { display: block; width: 100%; image-rendering: pixelated; image-rendering: crisp-edges;
+    background: #a9c25a; border-radius: 3px; box-shadow: 0 0 14px rgba(169,194,90,.25); }
+  .keys { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  button { font-family: inherit; border: none; cursor: pointer; color: #1d2433; }
+  .soft { flex: 1; padding: 9px 0; border-radius: 10px; font-weight: 700; font-size: 11px; letter-spacing: 1px;
+    background: linear-gradient(#e6ebf2, #b9c2cf); box-shadow: 0 3px 0 #7c8698, inset 0 1px 0 #fff; }
+  .soft.call { color: #14501f; background: linear-gradient(#8fd69a, #4ca25c); box-shadow: 0 3px 0 #2c6b39, inset 0 1px 0 #d2f5d8; }
+  .soft.end  { color: #5c1414; background: linear-gradient(#e89a9a, #c05252); box-shadow: 0 3px 0 #7c2f2f, inset 0 1px 0 #f6d2d2; }
+  .soft.c    { flex: 0 0 54px; }
+  button:active, button.active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,.5) !important; filter: brightness(.92); }
+  .navpad { position: relative; width: 132px; height: 132px; margin: 4px auto; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #6b7890, #3a4557 70%);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,.6), 0 2px 3px rgba(255,255,255,.15); }
+  .nav { position: absolute; width: 42px; height: 42px; border-radius: 12px; font-size: 16px; font-weight: 700;
+    background: linear-gradient(#dfe5ee, #aab4c4); box-shadow: 0 3px 0 #6d788c, inset 0 1px 0 #fff; color: #2a3346; }
+  .nav.up    { top: 4px;    left: 45px; }
+  .nav.down  { bottom: 4px; left: 45px; }
+  .nav.left  { left: 4px;   top: 45px; }
+  .nav.right { right: 4px;  top: 45px; }
+  .nav.ok    { left: 45px;  top: 45px; width: 42px; height: 42px; border-radius: 50%; font-size: 10px;
+    background: radial-gradient(circle at 35% 30%, #f0f3f8, #b9c2cf); }
+  .digits { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px 12px; padding: 0 6px; }
+  .digit { padding: 10px 0 8px; border-radius: 14px; font-size: 15px; font-weight: 700; line-height: 1;
+    background: linear-gradient(#e9edf3, #bcc5d2); box-shadow: 0 3px 0 #7c8698, inset 0 1px 0 #fff; }
+  .digit small { display: block; font-size: 7px; font-weight: 400; letter-spacing: 1px; color: #5a6478; margin-top: 2px; }
+  .hint { color: #8fa0bd; font-size: 12px; text-align: center; line-height: 1.7; max-width: 340px; }
+  .hint b { color: #c9d4e6; }
+</style>
+</head>
+<body>
+
+<div class="phone">
+  <div class="earpiece"></div>
+  <div class="brand">NOKIA</div>
+  <div class="bezel"><canvas id="screen" width="84" height="48"></canvas></div>
+
+  <div class="keys">
+    <div class="row">
+      <button class="soft call" data-key="call">CALL</button>
+      <button class="soft c" data-key="c">C</button>
+      <button class="soft end" data-key="end">END</button>
+    </div>
+
+    <div class="navpad">
+      <button class="nav up" data-key="up">&#9650;</button>
+      <button class="nav left" data-key="left">&#9664;</button>
+      <button class="nav ok" data-key="select">OK</button>
+      <button class="nav right" data-key="right">&#9654;</button>
+      <button class="nav down" data-key="down">&#9660;</button>
+    </div>
+
+    <div class="digits">
+      <button class="digit" data-key="1">1<small>&nbsp;</small></button>
+      <button class="digit" data-key="2">2<small>ABC</small></button>
+      <button class="digit" data-key="3">3<small>DEF</small></button>
+      <button class="digit" data-key="4">4<small>GHI</small></button>
+      <button class="digit" data-key="5">5<small>JKL</small></button>
+      <button class="digit" data-key="6">6<small>MNO</small></button>
+      <button class="digit" data-key="7">7<small>PQRS</small></button>
+      <button class="digit" data-key="8">8<small>TUV</small></button>
+      <button class="digit" data-key="9">9<small>WXYZ</small></button>
+      <button class="digit" data-key="*">*<small>+</small></button>
+      <button class="digit" data-key="0">0<small>&nbsp;</small></button>
+      <button class="digit" data-key="#">#<small>&nbsp;</small></button>
+    </div>
+  </div>
+</div>
+
+<div class="hint">
+  Клавиатура: <b>стрелки</b> — навигация, <b>Enter</b> — OK, <b>Backspace/Esc</b> — C,
+  <b>буквы</b> — ввод текста в SMS, <b>0–9</b> — цифры.
+</div>
+
+<script>
+"use strict";
+/* ================= экранный мир: 84x48 пикселей ================= */
+const cvs = document.getElementById("screen");
+const ctx = cvs.getContext("2d");
+const W = 84, H = 48;
+const BG = "#a9c25a", FG = "#20300c";
+
+/* ---- пиксельный шрифт 3x5 ---- */
+const FONT = {
+  A:"010101111101101", B:"110101110101110", C:"011100100100011", D:"110101101101110",
+  E:"111100110100111", F:"111100110100100", G:"011100101101011", H:"101101111101101",
+  I:"111010010010111", J:"001001001101010", K:"101110100110101", L:"100100100100111",
+  M:"101111101101101", N:"110101101101101", O:"010101101101010", P:"110101110100100",
+  Q:"010101101010001", R:"110101110101101", S:"011100010001110", T:"111010010010010",
+  U:"101101101101011", V:"101101101101010", W:"101101111111101", X:"101101010101101",
+  Y:"101101010010010", Z:"111001010100111",
+  "0":"111101101101111", "1":"010110010010111", "2":"111001111100111", "3":"111001011001111",
+  "4":"101101111001001", "5":"111100111001111", "6":"111100111101111", "7":"111001001010010",
+  "8":"111101111101111", "9":"111101111001111",
+  " ":"000000000000000", ".":"000000000000010", ",":"000000000010100", "!":"010010010000010",
+  "?":"110001010000010", ":":"000010000010000", "-":"000000111000000", "_":"000000000000111",
+  "(":"001010010010001", ")":"100010010010100", ">":"100010001010100", "<":"001010100010001",
+  "+":"000010111010000", "/":"001001010100100", "*":"101010111010101", "#":"101111101111101"
+};
+function drawText(str, x, y, s = 1) {
+  ctx.fillStyle = FG;
+  str = String(str).toUpperCase();
+  for (let i = 0; i < str.length; i++) {
+    const g = FONT[str[i]] || FONT[" "];
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++)
+      if (g[r * 3 + c] === "1") ctx.fillRect(x + (i * 4 + c) * s, y + r * s, s, s);
+  }
+}
+function textW(str, s = 1) { return str.length * 4 * s - s; }
+function drawTextC(str, y, s = 1) { drawText(str, Math.floor((W - textW(str, s)) / 2), y, s); }
+function clear() { ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H); }
+function invertBox(x, y, w, h) { ctx.fillStyle = FG; ctx.fillRect(x, y, w, h); }
+function drawBattery(x, y) {
+  ctx.fillStyle = FG;
+  ctx.fillRect(x, y, 9, 5); ctx.fillStyle = BG; ctx.fillRect(x + 1, y + 1, 7, 3);
+  ctx.fillStyle = FG; ctx.fillRect(x + 1, y + 1, 5, 3); ctx.fillRect(x + 9, y + 1, 1, 3);
+}
+
+/* ================= звук ================= */
+let actx = null, master = null, analyser = null;
+function ensureAudio() {
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  master = actx.createGain(); master.gain.value = 0.4;
+  analyser = actx.createAnalyser(); analyser.fftSize = 64; analyser.smoothingTimeConstant = 0.72;
+  master.connect(analyser); analyser.connect(actx.destination);
+}
+function beep(freq, dur = 0.06, type = "square", vol = 0.25, when = 0) {
+  if (!actx) return;
+  const t = actx.currentTime + when;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+/* ================= состояния ================= */
+let state = "boot";           // boot | menu | snake | sms | ring
+const bootStart = performance.now();
+const MENU = ["SNAKE", "MESSAGES", "RINGTONE"];
+let menuIndex = 0;
+
+/* ---- змейка ---- */
+const S = { cells: [], dir: {x:1,y:0}, queue: [], food: null, score: 0, alive: false, acc: 0, step: 150 };
+const COLS = 21, ROWS = 10, FY = 7; // поле: 21x10 ячеек по 4px, под строкой счёта
+function foodFree(x, y) { return !S.cells.some(c => c.x === x && c.y === y); }
+function placeFood() {
+  let x, y;
+  do { x = (Math.random() * COLS) | 0; y = (Math.random() * ROWS) | 0; } while (!foodFree(x, y));
+  S.food = { x, y };
+}
+function startSnake() {
+  S.cells = [{x:10,y:5},{x:9,y:5},{x:8,y:5}];
+  S.dir = {x:1,y:0}; S.queue = []; S.score = 0; S.alive = true; S.acc = 0; S.step = 150;
+  placeFood();
+}
+function snakeDir(k) {
+  const d = { up:{x:0,y:-1}, down:{x:0,y:1}, left:{x:-1,y:0}, right:{x:1,y:0} }[k];
+  if (!d || S.queue.length >= 2) return;
+  const last = S.queue.length ? S.queue[S.queue.length - 1] : S.dir;
+  if (d.x === -last.x && d.y === -last.y) return;
+  S.queue.push(d);
+}
+function snakeTick() {
+  if (S.queue.length) S.dir = S.queue.shift();
+  const h = S.cells[0], nx = h.x + S.dir.x, ny = h.y + S.dir.y;
+  if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || S.cells.some(c => c.x === nx && c.y === ny)) {
+    S.alive = false; beep(120, 0.35, "sawtooth", 0.3); return;
+  }
+  S.cells.unshift({ x: nx, y: ny });
+  if (nx === S.food.x && ny === S.food.y) {
+    S.score++; S.step = Math.max(70, S.step - 4);
+    beep(880, 0.05); beep(1320, 0.06, "square", 0.25, 0.05);
+    placeFood();
+  } else S.cells.pop();
+}
+function drawSnake(t) {
+  clear();
+  drawText("SNAKE " + S.score, 2, 0);
+  drawBattery(73, 0);
+  ctx.fillStyle = FG; ctx.fillRect(0, 6, W, 1);
+  const px = p => p * 4, py = p => FY + p * 4;
+  ctx.fillStyle = FG;
+  for (const c of S.cells) ctx.fillRect(px(c.x), py(c.y), 4, 4);
+  if (S.food) { ctx.fillRect(px(S.food.x) + 1, py(S.food.y), 2, 2); ctx.fillRect(px(S.food.x) + 1, py(S.food.y) - 1, 1, 1); }
+  if (!S.alive) {
+    invertBox(8, 9, 68, 32);
+    const inv = (str, y, sc) => drawTextInv(str, Math.floor((W - textW(str, sc)) / 2), y, sc);
+    inv("GAME OVER", 12, 1);
+    inv("SCORE:" + S.score, 21, 1);
+    if (Math.floor(t / 500) % 2 === 0) inv("OK:AGAIN", 30, 1);
+    inv("C:MENU", 36, 1);
+  }
+}
+function drawTextInv(str, x, y, s) {
+  ctx.fillStyle = BG;
+  str = String(str).toUpperCase();
+  for (let i = 0; i < str.length; i++) {
+    const g = FONT[str[i]] || FONT[" "];
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++)
+      if (g[r * 3 + c] === "1") ctx.fillRect(x + (i * 4 + c) * s, y + r * s, s, s);
+  }
+}
+
+/* ---- SMS ---- */
+const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,!?-:()";
+const sms = { msg: "", idx: 0, sentUntil: 0 };
+function wrap(s, n) { const l = []; for (let i = 0; i < s.length; i += n) l.push(s.slice(i, i + n)); return l; }
+function smsAppend(ch) {
+  if (sms.msg.length >= 60) return;
+  sms.msg += ch; beep(1500, 0.03, "square", 0.12);
+}
+function drawSms(t) {
+  clear();
+  if (sms.sentUntil) {
+    if (performance.now() < sms.sentUntil) {
+      invertBox(6, 12, 72, 24);
+      const inv = (str, y) => drawTextInv(str, Math.floor((W - textW(str)) / 2), y, 1);
+      inv("MESSAGE", 16); inv("SENT!", 25);
+      return;
+    }
+    sms.sentUntil = 0; sms.msg = ""; state = "menu"; return;
+  }
+  drawText("WRITE:", 2, 0);
+  drawBattery(73, 0);
+  const lines = wrap(sms.msg + (Math.floor(t / 400) % 2 ? "_" : " "), 21);
+  const show = lines.slice(-2);
+  drawText(show[0] || "", 2, 7);
+  drawText(show[1] || "", 2, 13);
+  // большая текущая буква
+  const g = FONT[ALPHA[sms.idx]] || FONT[" "];
+  ctx.fillStyle = FG;
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++)
+    if (g[r * 3 + c] === "1") ctx.fillRect(37 + c * 3, 19 + r * 3, 3, 3);
+  drawText((sms.idx + 1) + "/" + ALPHA.length, 2, 36);
+  drawText("OK:ADD", 34, 36);
+  drawText("C:DEL CALL:SEND", 2, 42);
+}
+
+/* ---- рингтон: Nokia Tune (Gran Vals) ---- */
+const NOTE = { E5:659.25, D5:587.33, FS4:369.99, G4:392.00, C5:523.25, B4:493.88, A4:440.00 };
+const TUNE = [
+  ["E5",1],["D5",1],["FS4",2],["G4",1],
+  ["C5",1],["B4",1],["A4",1],["B4",3]
+];
+const ring = { playing: false, endTimer: null };
+function playTune() {
+  ensureAudio();
+  if (ring.playing) return;
+  ring.playing = true;
+  const beat = 0.17; let t = actx.currentTime + 0.06;
+  for (const [n, d] of TUNE) {
+    const dur = d * beat;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = "square"; o.frequency.value = NOTE[n];
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.3, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+    t += dur;
+  }
+  clearTimeout(ring.endTimer);
+  ring.endTimer = setTimeout(() => { ring.playing = false; }, (t - actx.currentTime + 0.2) * 1000);
+}
+function stopTune() {
+  clearTimeout(ring.endTimer);
+  ring.playing = false;
+  if (actx) { // быстро глушим всё, что звучит
+    master.gain.cancelScheduledValues(actx.currentTime);
+    master.gain.setValueAtTime(0.0001, actx.currentTime);
+    master.gain.setValueAtTime(0.4, actx.currentTime + 0.05);
+  }
+}
+const freqData = new Uint8Array(32);
+function drawRing(t) {
+  clear();
+  drawText("NOKIA TUNE", 2, 0);
+  drawBattery(73, 0);
+  ctx.fillStyle = FG; ctx.fillRect(0, 6, W, 1);
+  if (ring.playing) {
+    analyser.getByteFrequencyData(freqData);
+    for (let i = 0; i < 12; i++) {
+      const v = freqData[i * 2] / 255;
+      const h = Math.max(2, Math.round(v * 28));
+      ctx.fillRect(1 + i * 7, 44 - h, 5, h);
+    }
+    ctx.fillRect(0, 45, W, 1);
+    if (Math.floor(t / 400) % 2 === 0) drawTextC("PLAYING...", 9);
+  } else {
+    drawText("F.TARREGA", 2, 12);
+    drawText("GRAN VALS", 2, 19);
+    drawText("1902", 2, 26);
+    if (Math.floor(t / 500) % 2 === 0) drawTextC("OK:PLAY", 38);
+    drawText("END:MENU", 2, 43);
+  }
+}
+
+/* ---- меню и загрузка ---- */
+function drawMenu() {
+  clear();
+  drawText("MENU", 2, 0);
+  drawBattery(73, 0);
+  ctx.fillStyle = FG; ctx.fillRect(0, 6, W, 1);
+  MENU.forEach((item, i) => {
+    const y = 10 + i * 11;
+    if (i === menuIndex) { invertBox(0, y - 2, W, 9); drawTextInv(item, 4, y, 1); }
+    else drawText(item, 4, y);
+  });
+  drawText(menuIndex + 1 + "/" + MENU.length, 60, 42);
+}
+function drawBoot(t) {
+  clear();
+  const w = textW("NOKIA", 3);
+  drawText("NOKIA", Math.floor((W - w) / 2), 12, 3);
+  drawTextC("CONNECTING PEOPLE", 32);
+  // «волна» сигнала
+  const ph = Math.floor(t / 120);
+  for (let i = 0; i < 21; i++) {
+    const h = 1 + Math.abs(Math.sin((i + ph) * 0.6)) * 4;
+    ctx.fillRect(i * 4, 44 - h, 2, h);
+  }
+}
+
+/* ================= главный цикл ================= */
+let last = performance.now();
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = t - last; last = t;
+
+  if (state === "boot") {
+    if (t - bootStart > 2000) { state = "menu"; menuIndex = 0; }
+    drawBoot(t); return;
+  }
+  if (state === "menu") { drawMenu(); return; }
+  if (state === "sms")  { drawSms(t); return; }
+  if (state === "ring") { drawRing(t); return; }
+  if (state === "snake") {
+    if (S.alive) {
+      S.acc += dt;
+      while (S.acc >= S.step) { S.acc -= S.step; snakeTick(); }
+    }
+    drawSnake(t);
+  }
+}
+requestAnimationFrame(frame);
+
+/* ================= ввод ================= */
+function press(key) {
+  ensureAudio();
+  if (state === "boot") { state = "menu"; return; }
+
+  switch (state) {
+    case "menu":
+      if (key === "up")   { menuIndex = (menuIndex + MENU.length - 1) % MENU.length; beep(1200, .04); }
+      if (key === "down") { menuIndex = (menuIndex + 1) % MENU.length; beep(1200, .04); }
+      if (key === "select") {
+        beep(1600, .06);
+        if (menuIndex === 0) { startSnake(); state = "snake"; }
+        if (menuIndex === 1) { sms.msg = ""; sms.idx = 0; state = "sms"; }
+        if (menuIndex === 2) { state = "ring"; }
+      }
+      break;
+
+    case "snake":
+      if (S.alive) {
+        if (["up","down","left","right"].includes(key)) { snakeDir(key); beep(900, .02, "square", .08); }
+        if (key === "c" || key === "end") { state = "menu"; beep(600, .05); }
+      } else {
+        if (key === "select") { startSnake(); beep(1600, .06); }
+        if (key === "c" || key === "end") { state = "menu"; beep(600, .05); }
+      }
+      break;
+
+    case "sms":
+      if (sms.sentUntil) break;
+      if (key === "left" || key === "up")   { sms.idx = (sms.idx + ALPHA.length - 1) % ALPHA.length; beep(1200, .03); }
+      if (key === "right" || key === "down"){ sms.idx = (sms.idx + 1) % ALPHA.length; beep(1200, .03); }
+      if (key === "select") smsAppend(ALPHA[sms.idx]);
+      if (key === "c") { sms.msg = sms.msg.slice(0, -1); beep(500, .04); }
+      if (key === "call" && sms.msg.length) {
+        sms.sentUntil = performance.now() + 1500;
+        beep(1046, .09); beep(1318, .09, "square", .25, .1); beep(1568, .16, "square", .25, .2);
+      }
+      if (key === "end") { state = "menu"; beep(600, .05); }
+      if (/^[0-9*#]$/.test(key)) smsAppend(key);
+      break;
+
+    case "ring":
+      if (key === "select" && !ring.playing) playTune();
+      if ((key === "c" || key === "end") && ring.playing) { stopTune(); beep(600, .05); }
+      if (key === "end") { stopTune(); state = "menu"; }
+      break;
+  }
+}
+
+/* кнопки корпуса */
+document.querySelectorAll("[data-key]").forEach(btn => {
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    btn.classList.add("active");
+    setTimeout(() => btn.classList.remove("active"), 120);
+    press(btn.dataset.key);
+  });
+});
+
+/* клавиатура */
+const KEYMAP = {
+  ArrowUp:"up", ArrowDown:"down", ArrowLeft:"left", ArrowRight:"right",
+  Enter:"select", Escape:"c", Backspace:"c"
+};
+window.addEventListener("keydown", e => {
+  if (KEYMAP[e.key]) { e.preventDefault(); press(KEYMAP[e.key]); return; }
+  if (/^[0-9*#]$/.test(e.key)) { press(e.key); return; }
+  if (state === "sms" && !sms.sentUntil && /^[a-zA-Z]$/.test(e.key)) {
+    ensureAudio(); smsAppend(e.key.toUpperCase()); return;
+  }
+  if (state === "boot") { state = "menu"; }
+});
+</script>
+</body>
+</html>

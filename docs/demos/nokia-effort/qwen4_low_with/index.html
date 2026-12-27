@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nokia 3310 — Змейка, SMS и рингтон</title>
+<meta name="description" content="Интерактивный Nokia 3310: пиксельный монохромный экран, игра Змейка, составление SMS мультиплеком и визуализатор фирменного рингтона Nokia.">
+<meta name="theme-color" content="#0b1118">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <section class="hero" aria-label="Телефон Nokia 3310">
+    <div class="phone">
+      <div class="phone__inner">
+
+        <div class="phone__top">
+          <div class="earpiece" aria-hidden="true"><i></i></div>
+          <div class="brand" aria-hidden="true">NOKIA</div>
+        </div>
+
+        <div class="screenbox" id="screen">
+          <canvas id="lcd" width="240" height="144" role="img" aria-label="Пиксельный экран телефона"></canvas>
+        </div>
+
+        <div class="navrow">
+          <button class="key key--soft key--soft-l" type="button" data-key="left" aria-label="Левая мягкая клавиша"></button>
+          <div class="rocker">
+            <button class="key key--rock" type="button" data-key="up" aria-label="Клавиша прокрутки: вверх">
+              <svg viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M6 0 12 8H0z" fill="currentColor"/></svg>
+            </button>
+            <button class="key key--rock key--mid" type="button" data-key="ok" aria-label="Клавиша прокрутки: выбрать"></button>
+            <button class="key key--rock" type="button" data-key="down" aria-label="Клавиша прокрутки: вниз">
+              <svg viewBox="0 0 12 8" aria-hidden="true" focusable="false"><path d="M6 8 0 0h12z" fill="currentColor"/></svg>
+            </button>
+          </div>
+          <button class="key key--soft key--soft-r" type="button" data-key="right" aria-label="Правая мягкая клавиша"></button>
+        </div>
+
+        <div class="callrow">
+          <button class="key key--call" type="button" data-key="call" aria-label="Зелёная клавиша: старт, выбрать, отправить">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+          </button>
+          <button class="key key--end" type="button" data-key="end" aria-label="Красная клавиша: отбой, выход">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g transform="rotate(180 12 12)"><path fill="currentColor" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></g></svg>
+          </button>
+        </div>
+
+        <div class="keypad" id="keypad"></div>
+
+      </div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <h1>Nokia 3310</h1>
+    <p class="lead">Стрелки — навигация, Enter — выбрать, Esc — назад, пробел — пауза или старт, цифры 0–9 — клавиши телефона, Backspace — стереть символ.</p>
+
+    <div class="group">
+      <span>Экраны</span>
+      <div class="row">
+        <button class="btn" type="button" data-mode="menu" aria-label="Открыть меню телефона">Меню</button>
+        <button class="btn" type="button" data-mode="snake" aria-label="Запустить игру Змейка">Змейка</button>
+        <button class="btn" type="button" data-mode="sms" aria-label="Составить SMS-сообщение">Сообщение</button>
+        <button class="btn" type="button" data-mode="ring" aria-label="Открыть визуализатор рингтона">Рингтон</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <span>Управление</span>
+      <div class="dpad">
+        <button class="btn d-up" type="button" data-key="up" aria-label="Вверх">&#8593;</button>
+        <button class="btn d-left" type="button" data-key="left" aria-label="Влево">&#8592;</button>
+        <button class="btn d-ok" type="button" data-key="ok" aria-label="Выбрать">OK</button>
+        <button class="btn d-right" type="button" data-key="right" aria-label="Вправо">&#8594;</button>
+        <button class="btn d-down" type="button" data-key="down" aria-label="Вниз">&#8595;</button>
+      </div>
+      <div class="row row--tight">
+        <button class="btn" type="button" data-key="call" aria-label="Зелёная клавиша: старт, выбрать, отправить">Зелёная</button>
+        <button class="btn" type="button" data-key="back" aria-label="Красная клавиша: назад, выход">Красная</button>
+        <button class="btn" type="button" data-key="clear" aria-label="Стереть последний символ">Стереть</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <span>Рингтон и звук</span>
+      <div class="row">
+        <button class="btn" type="button" data-act="ring-toggle" aria-label="Играть или остановить рингтон Nokia">Пуск / стоп</button>
+        <button class="btn" type="button" data-act="ring-pause" aria-label="Приостановить или продолжить рингтон">Пауза</button>
+        <button class="btn" type="button" data-act="sound" aria-pressed="true" aria-label="Включить или выключить звук клавиш">Звук: вкл</button>
+      </div>
+    </div>
+
+    <p class="status" id="status" role="status" aria-live="polite">Телефон включён. Экран ожидания.</p>
+  </aside>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>

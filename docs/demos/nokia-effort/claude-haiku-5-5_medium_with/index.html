@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang='ru'>
+<head>
+<meta charset='utf-8'><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Nokia 3310: Змейка, SMS и мелодия</title>
+<meta name='description' content='Браузерная Nokia 3310 с пиксельным экраном: игра Змейка, составление SMS и визуализатор классического рингтона.'>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<header class='page-head'>
+<h1>Nokia 3310</h1>
+<p>Клавиатура: стрелки, Enter — OK, Esc — отбой, цифры и буквы — ввод</p>
+</header>
+<main class='phone' aria-label='Телефон Nokia 3310'>
+<div class='earpiece' aria-hidden='true'></div>
+<div class='bezel'>
+<canvas id='screen' width='168' height='120' role='img' aria-label='Пиксельный экран телефона'></canvas>
+</div>
+<p class='hint' id='hint' aria-live='off'></p>
+<div class='keys' role='group' aria-label='Клавиатура телефона'>
+<div class='row-top'>
+<button type='button' class='soft' data-key='soft-l' aria-label='Левая софт-клавиша'></button>
+<button type='button' class='call' data-key='call' aria-label='Вызов, OK'><span aria-hidden='true'>✆</span></button>
+<button type='button' class='soft' data-key='soft-r' aria-label='Правая софт-клавиша'></button>
+</div>
+<div class='nav'>
+<button type='button' class='n-up' data-key='up' aria-label='Вверх'>▲</button>
+<button type='button' class='n-left' data-key='left' aria-label='Влево'>◀</button>
+<button type='button' class='n-ok' data-key='ok' aria-label='OK'>OK</button>
+<button type='button' class='n-right' data-key='right' aria-label='Вправо'>▶</button>
+<button type='button' class='n-down' data-key='down' aria-label='Вниз'>▼</button>
+</div>
+<div class='digits'>
+<button type='button' data-key='1' aria-label='1'><strong>1</strong><small>.,?!</small></button>
+<button type='button' data-key='2' aria-label='2, буквы АБВГ'><strong>2</strong><small>АБВГ</small></button>
+<button type='button' data-key='3' aria-label='3, буквы ДЕЖЗ'><strong>3</strong><small>ДЕЖЗ</small></button>
+<button type='button' data-key='4' aria-label='4, буквы ИЙКЛ'><strong>4</strong><small>ИЙКЛ</small></button>
+<button type='button' data-key='5' aria-label='5, буквы МНОП'><strong>5</strong><small>МНОП</small></button>
+<button type='button' data-key='6' aria-label='6, буквы РСТУФ'><strong>6</strong><small>РСТУФ</small></button>
+<button type='button' data-key='7' aria-label='7, буквы ХЦЧШ'><strong>7</strong><small>ХЦЧШ</small></button>
+<button type='button' data-key='8' aria-label='8, буквы ЩЪЫЬ'><strong>8</strong><small>ЩЪЫЬ</small></button>
+<button type='button' data-key='9' aria-label='9, буквы ЭЮЯ'><strong>9</strong><small>ЭЮЯ</small></button>
+<button type='button' data-key='*' aria-label='Звёздочка, смена регистра'><strong>*</strong><small>Aa</small></button>
+<button type='button' data-key='0' aria-label='0, пробел'><strong>0</strong><small>␣</small></button>
+<button type='button' data-key='#' aria-label='Решётка'><strong>#</strong><small>#</small></button>
+</div>
+<div class='row-end'>
+<button type='button' class='end' data-key='end' aria-label='Отбой, выход'><span aria-hidden='true'>✆</span></button>
+</div>
+</div>
+</main>
+<script src='app.js'></script>
+</body>
+</html>

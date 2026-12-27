@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang='ru'>
+<head>
+<meta charset='utf-8'><script>const memoryStore={v:new Map(),getItem(k){return this.v.get(String(k))??null},setItem(k,x){this.v.set(String(k),String(x))}};</script>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Nokia 3310 онлайн: Змейка, SMS и рингтон Nokia Tune</title>
+<meta name='description' content='Интерактивный Nokia 3310 в браузере: пиксельный экран, игра Змейка, набор SMS многократным нажатием и визуализатор рингтона Nokia Tune.'>
+<meta property='og:title' content='Nokia 3310 в браузере'>
+<meta property='og:description' content='Змейка, SMS и Nokia Tune на пиксельном экране.'>
+<meta name='theme-color' content='#e8e1d3'>
+<link rel='stylesheet' href='style.css'>
+</head>
+<body>
+<header class='title'><h1>Nokia 3310</h1></header>
+<main class='stage' id='stage'>
+<div class='scaler' id='scaler'>
+<div class='phone' id='phone' role='group' aria-label='Телефон Nokia 3310'>
+<svg class='shell' viewBox='0 0 284 648' aria-hidden='true'>
+<defs>
+<linearGradient id='body' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#0e1730'/><stop offset='.12' stop-color='#2b3f70'/><stop offset='.38' stop-color='#3d558d'/><stop offset='.72' stop-color='#283a69'/><stop offset='1' stop-color='#0c142b'/></linearGradient>
+<linearGradient id='shade' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#fff' stop-opacity='.22'/><stop offset='.3' stop-color='#fff' stop-opacity='0'/><stop offset='1' stop-color='#000' stop-opacity='.35'/></linearGradient>
+<linearGradient id='silver' x1='0' y1='0' x2='.6' y2='1'><stop offset='0' stop-color='#f6f7f9'/><stop offset='.45' stop-color='#c3c8d2'/><stop offset='.75' stop-color='#dde0e6'/><stop offset='1' stop-color='#8d94a3'/></linearGradient>
+<linearGradient id='glass' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#05070d'/><stop offset='1' stop-color='#252b3a'/></linearGradient>
+</defs>
+<path fill='url(#body)' d='M142 10C215 10 263 22 273 66C283 108 278 174 272 252C268 312 271 362 270 422C269 502 266 560 252 603C238 637 195 645 142 645S46 637 32 603C18 560 15 502 14 422C13 362 16 312 12 252C6 174 1 108 11 66C21 22 69 10 142 10Z'/>
+<path fill='url(#shade)' d='M142 10C215 10 263 22 273 66C283 108 278 174 272 252C268 312 271 362 270 422C269 502 266 560 252 603C238 637 195 645 142 645S46 637 32 603C18 560 15 502 14 422C13 362 16 312 12 252C6 174 1 108 11 66C21 22 69 10 142 10Z'/>
+<path fill='none' stroke='#8fa4d6' stroke-opacity='.35' stroke-width='1.5' d='M142 17C208 17 255 28 265 68C275 110 270 174 264 252C260 312 263 362 262 422C261 500 258 556 245 598C232 629 193 637 142 637S52 629 39 598C26 556 23 500 22 422C21 362 24 312 20 252C14 174 9 110 19 68C29 28 76 17 142 17Z'/>
+<path fill='none' stroke='#fff' stroke-opacity='.16' stroke-width='5' stroke-linecap='round' d='M25 90C17 150 30 250 27 330S27 510 43 581'/>
+<g fill='#050914' stroke='#6d80b0' stroke-width='.8'><rect x='127' y='26' width='30' height='5' rx='2.5'/><rect x='121' y='36' width='42' height='5' rx='2.5'/><rect x='131' y='46' width='22' height='4' rx='2'/></g>
+<path fill='url(#silver)' stroke='#111b38' stroke-width='3' d='M142 56C205 56 253 68 256 110C259 162 256 214 243 249C229 278 185 285 142 285S55 278 41 249C28 214 25 162 28 110C31 68 79 56 142 56Z'/>
+<path fill='none' stroke='#fff' stroke-opacity='.8' stroke-width='1.5' d='M39 108C44 76 84 62 142 62S240 76 245 108'/>
+<text x='142' y='87' text-anchor='middle' font-family='Arial Black, Arial, sans-serif' font-weight='900' font-size='19' letter-spacing='3' fill='#17254d'>NOKIA</text>
+<path fill='url(#glass)' stroke='#6c7385' stroke-width='1.5' d='M54 100Q142 92 230 100Q247 101 246 119L244 236Q243 253 227 254Q142 267 57 254Q41 253 40 236L38 119Q37 101 54 100Z'/>
+<path fill='none' stroke='url(#silver)' stroke-width='2.5' stroke-linecap='round' d='M38 349Q64 352 88 334Q112 340 142 340T196 334Q220 364 248 350'/>
+<g fill='#050914'><ellipse cx='142' cy='612' rx='4' ry='3'/><ellipse cx='130' cy='610' rx='2' ry='1.5'/><ellipse cx='154' cy='610' rx='2' ry='1.5'/></g>
+</svg>
+<canvas id='lcd' width='96' height='64' role='img' aria-label='Экран телефона'></canvas>
+<button class='power' data-key='power' aria-label='Кнопка питания'></button>
+<button class='key navi' data-key='navi' aria-label='Средняя клавиша: выбрать (Enter)'><i></i></button>
+<button class='key clear' data-key='c' aria-label='Клавиша C: стереть или назад (Backspace)'>C</button>
+<div class='rocker'>
+<button class='key up' data-key='up' aria-label='Вверх'>▲</button>
+<button class='key down' data-key='down' aria-label='Вниз'>▼</button>
+</div>
+<button class='key num l' style='--x:39px;--y:366px' data-key='1' aria-label='1, знаки препинания'><b>1</b><svg width='20' height='10' viewBox='0 0 20 10' aria-hidden='true'><path fill='none' stroke='currentColor' stroke-width='1.6' d='M5 8a3 3 0 1 1 .1 0H15a3 3 0 1 1 .1 0'/></svg></button>
+<button class='key num m' style='--x:111px;--y:375px' data-key='2' aria-label='2, абвг, abc'><b>2</b><span>abc<br>абвг</span></button>
+<button class='key num r' style='--x:183px;--y:366px' data-key='3' aria-label='3, дежз, def'><b>3</b><span>def<br>дежз</span></button>
+<button class='key num l' style='--x:39px;--y:418px' data-key='4' aria-label='4, ийкл, ghi'><b>4</b><span>ghi<br>ийкл</span></button>
+<button class='key num m' style='--x:111px;--y:427px' data-key='5' aria-label='5, мноп, jkl'><b>5</b><span>jkl<br>мноп</span></button>
+<button class='key num r' style='--x:183px;--y:418px' data-key='6' aria-label='6, рсту, mno'><b>6</b><span>mno<br>рсту</span></button>
+<button class='key num l' style='--x:39px;--y:470px' data-key='7' aria-label='7, фхцч, pqrs'><b>7</b><span>pqrs<br>фхцч</span></button>
+<button class='key num m' style='--x:111px;--y:479px' data-key='8' aria-label='8, шщъы, tuv'><b>8</b><span>tuv<br>шщъы</span></button>
+<button class='key num r' style='--x:183px;--y:470px' data-key='9' aria-label='9, ьэюя, wxyz'><b>9</b><span>wxyz<br>ьэюя</span></button>
+<button class='key num l' style='--x:39px;--y:522px' data-key='*' aria-label='Звёздочка: язык ввода, плюс'><b>✱</b><span>+ ru/en</span></button>
+<button class='key num m' style='--x:111px;--y:531px' data-key='0' aria-label='0, пробел'><b>0</b><span>⎵</span></button>
+<button class='key num r' style='--x:183px;--y:522px' data-key='#' aria-label='Решётка: регистр и цифры'><b>#</b><span>⇧ 123</span></button>
+</div>
+</div>
+</main>
+<footer class='hint'><p>Стрелки, Enter, Backspace, Esc и 0–9 · долгое нажатие C — очистить, цифры — ввести цифру</p></footer>
+<p class='sr' id='status' aria-live='polite'></p>
+<noscript><p>Для работы телефона включите JavaScript.</p></noscript>
+<script src='app.js'></script>
+</body>
+</html>
