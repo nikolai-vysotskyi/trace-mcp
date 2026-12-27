@@ -2514,8 +2514,8 @@ updated: 2026-12-27
           We haven&rsquo;t retested the <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">new context format</a>.
         </p>
         <p class="metrics-boundary">
-          By default, trace-mcp only changes settings you can edit. It leaves client files, binaries and traffic alone.
-          On Max, you can decline the <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">third-party tweakcc patcher</a>.
+          trace-mcp changes settings you could edit yourself and leaves client files, binaries and traffic alone.
+          One exception you can decline: Max, the default Claude Code tier, runs the <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">third-party tweakcc patcher</a> on Claude Code&rsquo;s system prompts, and <code>trace init --yes</code> does so without asking. Base, Standard or <code>--skip-hooks</code> avoids it.
         </p>
       </div>
         <!-- TRA-2265: the first screen stays one claim and one action. The measured

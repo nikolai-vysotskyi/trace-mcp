@@ -51,7 +51,7 @@
 </p>
 
 <p align="center">
-  <sub>We change configuration you could change yourself. We do not patch your client's binary, intercept its traffic, or rewrite its files. One declinable exception: the Max tier's <a href="https://trace-mcp.com/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc pairing</a> runs a third-party patcher for you.</sub>
+  <sub>We change configuration you could change yourself. We do not patch your client's binary, intercept its traffic, or rewrite its files. One exception you can decline: Max, the default Claude Code tier, runs the <a href="https://trace-mcp.com/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">third-party tweakcc patcher</a> on Claude Code's system prompts, and <code>trace init --yes</code> does so without asking. Base, Standard or <code>--skip-hooks</code> avoids it.</sub>
 </p>
 
 <p align="center">
