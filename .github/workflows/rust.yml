@@ -1,7 +1,8 @@
 name: Rust
 
 # Rust rewrite workspace (rust/). Kept separate from the TypeScript CI so the
-# existing pipeline is untouched; path-filtered to rust/** changes.
+# existing pipeline is untouched. The test job also checks changes to the
+# Node daemon/proxy against the Rust CLI.
 #
 # Job graph (all jobs share the pinned actions/cache SHA used by ci.yml):
 #   changes prelude  path filter (`rust/**`); the merge_queue trigger cannot
@@ -28,10 +29,20 @@ on:
     branches: [master]
     paths:
       - 'rust/**'
+      - 'src/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tsup.config.ts'
+      - 'scripts/test-proxy-daemon-parity.mjs'
       - '.github/workflows/rust.yml'
   pull_request:
     paths:
       - 'rust/**'
+      - 'src/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tsup.config.ts'
+      - 'scripts/test-proxy-daemon-parity.mjs'
       - '.github/workflows/rust.yml'
   merge_group:
   workflow_dispatch:
@@ -56,6 +67,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      proxy-parity: ${{ steps.filter.outputs.proxy-parity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
@@ -66,6 +78,12 @@ jobs:
             rust:
               - 'rust/**'
               - '.github/workflows/rust.yml'
+            proxy-parity:
+              - 'src/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'tsup.config.ts'
+              - 'scripts/test-proxy-daemon-parity.mjs'
 
   fmt:
     name: rust (fmt)
@@ -164,7 +182,7 @@ jobs:
   test:
     name: rust (test)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.proxy-parity == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -215,16 +233,39 @@ jobs:
       # action (taiki-e/install-action ships prebuilt binaries). Doctests are
       # not nextest's job — the separate step below keeps them covered.
       - name: Install cargo-nextest
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: nextest
 
       - name: Build
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         run: cargo build --workspace
+      - name: Build Rust CLI for proxy parity
+        if: github.event_name != 'workflow_dispatch' && needs.changes.outputs.rust != 'true'
+        run: cargo build --locked -p trace-cli --bin trace
       - name: Test
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         run: cargo nextest run --workspace --status-level fail --final-status-level fail
       - name: Test (doctests)
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
         run: cargo test --workspace --doc
+      - uses: ./.github/actions/setup-pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build Node daemon and stdio proxy
+        working-directory: .
+        env:
+          TRACE_MCP_NO_POSTINSTALL: '1'
+          TRACE_MCP_NO_AUTO_UPDATE: '1'
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm run build
+      - name: Test Node and Rust proxy/daemon compatibility
+        working-directory: .
+        run: node --test scripts/test-proxy-daemon-parity.mjs
 
   bench:
     name: rust (bench compile)

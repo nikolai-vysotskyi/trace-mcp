@@ -113,8 +113,8 @@ function stageFakePkg(fakePkg: string): void {
 describe('postinstall-control-plane', () => {
   let home: string;
 
-  /** Run the staged script against the fake home, with the real default paths. */
-  function runFakePkg(fakePkg: string): void {
+  /** Run the staged script against the fake home. */
+  function runFakePkg(fakePkg: string, overrides: Record<string, string | undefined> = {}): void {
     execFileSync(
       process.execPath,
       [path.join(fakePkg, 'scripts', 'postinstall-control-plane.mjs')],
@@ -125,6 +125,7 @@ describe('postinstall-control-plane', () => {
           CI: 'true',
           TRACE_MCP_DATA_DIR: undefined,
           TRACE_MCP_HOME: undefined,
+          ...overrides,
         }),
         stdio: ['ignore', 'pipe', 'pipe'],
         encoding: 'utf-8',
@@ -238,6 +239,51 @@ describe('postinstall-control-plane', () => {
       expect(Buffer.compare(shim1, shim2)).toBe(0);
       // Suppress unused-variable lint for result1; the assertion above already ran.
       void result1;
+    } finally {
+      fs.rmSync(fakePkg, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a usable desktop Rust CLI when the npm package ships no Rust binary', () => {
+    const fakePkg = mkStableTmp('trace-mcp-fakepkg-');
+    try {
+      stageFakePkg(fakePkg);
+      const desktopBin = path.join(home, 'Desktop Payload', 'bin');
+      fs.mkdirSync(desktopBin, { recursive: true });
+      const binary = path.join(
+        desktopBin,
+        process.platform === 'win32' ? 'trace-mcp.exe' : 'trace-mcp',
+      );
+      fs.writeFileSync(binary, 'desktop binary fixture', { mode: 0o755 });
+      const portableBinary = binary.replaceAll('\\', '/');
+      const launcherEnv = path.join(home, 'launcher.env');
+      fs.writeFileSync(
+        launcherEnv,
+        [
+          'TRACE_MCP_VERSION="4.1.0"',
+          'TRACE_MCP_ENGINE="rust"',
+          `TRACE_MCP_RUST_CLI="${portableBinary}"`,
+          'TRACE_MCP_RUST_VERSION="4.1.0"',
+          '',
+        ].join('\n'),
+      );
+
+      const overrides = {
+        TRACE_MCP_DATA_DIR: home,
+        TRACE_MCP_ENGINE: undefined,
+        TRACE_ENGINE: undefined,
+        TRACE_MCP_NO_RUST: undefined,
+      };
+      runFakePkg(fakePkg, overrides);
+      const updated = fs.readFileSync(launcherEnv, 'utf-8');
+      expect(updated).toContain('TRACE_MCP_VERSION="9.9.9-test"');
+      expect(updated).toContain('TRACE_MCP_ENGINE="rust"');
+      expect(updated).toContain(`TRACE_MCP_RUST_CLI="${portableBinary}"`);
+      expect(updated).toContain('TRACE_MCP_RUST_VERSION="4.1.0"');
+
+      fs.unlinkSync(binary);
+      runFakePkg(fakePkg, overrides);
+      expect(fs.readFileSync(launcherEnv, 'utf-8')).not.toContain('TRACE_MCP_RUST_CLI=');
     } finally {
       fs.rmSync(fakePkg, { recursive: true, force: true });
     }

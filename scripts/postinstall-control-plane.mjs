@@ -318,8 +318,8 @@ function readCurrentVersion() {
 //     to rust on their next install/update while explicit persisted `ts`
 //     opt-outs are preserved and never auto-migrated;
 //   - `auto`/`rust` append TRACE_MCP_ENGINE plus TRACE_MCP_RUST_CLI/VERSION
-//     when the binary resolves; a missing/invalid binary falls back to `ts`
-//     instead of writing an engine key with no executable behind it;
+//     when the binary resolves, including a persisted desktop binary when
+//     npm has none; missing/invalid binaries fall back to `ts`;
 //   - default-rust detection also requires the executable bit on POSIX so an
 //     unextracted/corrupt optional package cannot silently arm the engine;
 //   - a verified native launcher (sha256 matching the ownership sidecar) is
@@ -447,6 +447,13 @@ function resolveOptionalRustBinary(fallbackVersion, opts = {}) {
   return null;
 }
 
+function resolvePersistedRustBinary(raw) {
+  const cliPath = raw.match(/^TRACE_MCP_RUST_CLI="([^"\r\n]+)"\r?$/m)?.[1];
+  if (!cliPath || !path.isAbsolute(cliPath) || !usableRustBinary(cliPath, true)) return null;
+  const version = raw.match(/^TRACE_MCP_RUST_VERSION="([^"\r\n]+)"\r?$/m)?.[1];
+  return { cliPath, version };
+}
+
 function resolveOptionalLauncherBinary(opts = {}) {
   const requireExecutable = opts.requireExecutable === true;
   const override = (process.env.TRACE_MCP_LAUNCHER_BIN || '').trim();
@@ -499,7 +506,9 @@ function resolveEngineSelection(raw = readLauncherEnvRaw(), version = readPackag
   // legacy WP-K "present and non-empty" contract (the launcher still validates
   // health).
   const requireExecutable = configured.engine === 'auto' || configured.source !== 'env';
-  const rust = resolveOptionalRustBinary(version, { requireExecutable });
+  const rust =
+    resolveOptionalRustBinary(version, { requireExecutable }) ??
+    (configured.source === 'launcher.env' ? resolvePersistedRustBinary(raw) : null);
   if (!rust) {
     return {
       configured: configured.engine,
@@ -598,7 +607,9 @@ function writeLauncherEnv(nodePath, cliPath, version, selection) {
     const rustPath = resolved.rust.cliPath.replaceAll('\\', '/');
     lines.push(`TRACE_MCP_ENGINE=${quoteEnvValue(resolved.engine)}`);
     lines.push(`TRACE_MCP_RUST_CLI=${quoteEnvValue(rustPath)}`);
-    lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(resolved.rust.version)}`);
+    if (resolved.rust.version) {
+      lines.push(`TRACE_MCP_RUST_VERSION=${quoteEnvValue(resolved.rust.version)}`);
+    }
     if (resolved.launcher) {
       // A foreign file at the canonical path blocks the native install; don't
       // claim the launcher version for a binary this run refused to install.
@@ -609,7 +620,7 @@ function writeLauncherEnv(nodePath, cliPath, version, selection) {
     }
     log(
       'engine',
-      `${resolved.engine} selected (source=${resolved.source}) rust_cli=${rustPath} version=${resolved.rust.version}`,
+      `${resolved.engine} selected (source=${resolved.source}) rust_cli=${rustPath} version=${resolved.rust.version ?? 'unknown'}`,
     );
   } else if (resolved.configured === 'ts' && resolved.source === 'launcher.env') {
     // A persisted ts opt-out must survive the rewrite. Dropping the key made

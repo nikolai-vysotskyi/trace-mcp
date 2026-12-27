@@ -175,11 +175,11 @@ impl ProxyBackend {
     /// per-session state immediately instead of waiting for stale expiry).
     pub fn stop(&self) {
         if let Some(session_id) = &self.session_id {
-            let headers = vec![("mcp-session-id".to_string(), session_id.clone())];
+            let headers = self.mcp_headers(Some(session_id));
             let _ = client::request(
                 self.port,
                 "DELETE",
-                "/mcp",
+                &self.mcp_path(),
                 &headers,
                 None,
                 Duration::from_millis(REGISTER_TIMEOUT_MS),
@@ -645,15 +645,7 @@ impl ProxyBackend {
     }
 
     fn mcp_headers(&self, session_id: Option<&str>) -> Vec<(String, String)> {
-        let mut headers = vec![
-            ("Content-Type".to_string(), "application/json".to_string()),
-            ("Accept".to_string(), "application/json".to_string()),
-            ("X-Trace-Project".to_string(), self.project_root.clone()),
-        ];
-        if let Some(session_id) = session_id {
-            headers.push(("mcp-session-id".to_string(), session_id.to_string()));
-        }
-        headers
+        mcp_headers(&self.project_root, session_id)
     }
 
     fn post_raw(
@@ -754,6 +746,21 @@ impl ProxyBackend {
 }
 
 // ── Pure helpers ────────────────────────────────────────────────────────
+
+fn mcp_headers(project_root: &str, session_id: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("Content-Type".to_string(), "application/json".to_string()),
+        (
+            "Accept".to_string(),
+            "application/json, text/event-stream".to_string(),
+        ),
+        ("X-Trace-Project".to_string(), project_root.to_string()),
+    ];
+    if let Some(session_id) = session_id {
+        headers.push(("mcp-session-id".to_string(), session_id.to_string()));
+    }
+    headers
+}
 
 pub fn is_initialize_request(msg: &Value) -> bool {
     message_method(msg) == Some("initialize") && msg.get("id").is_some_and(|id| !id.is_null())
@@ -1090,11 +1097,7 @@ pub fn resolve_proxy_project_root(paths: &Paths, requested: &str) -> ResolvedPro
 /// wedged daemon): true when `/mcp` answered `initialize` with a result.
 pub fn probe_mcp_handshake(port: u16, project_root: &str) -> bool {
     let path = format!("/mcp?project={}", client::url_encode(project_root));
-    let headers = vec![
-        ("Content-Type".to_string(), "application/json".to_string()),
-        ("Accept".to_string(), "application/json".to_string()),
-        ("X-Trace-Project".to_string(), project_root.to_string()),
-    ];
+    let headers = mcp_headers(project_root, None);
     let body = json!({
         "jsonrpc": "2.0",
         "id": "readopt-probe",
@@ -1119,8 +1122,7 @@ pub fn probe_mcp_handshake(port: u16, project_root: &str) -> bool {
     let session_id = res.header("mcp-session-id").map(str::to_string);
     let ok = res.is_success() && res.text().contains("\"result\"");
     if let Some(session_id) = session_id {
-        let mut delete_headers = headers;
-        delete_headers.push(("mcp-session-id".to_string(), session_id));
+        let delete_headers = mcp_headers(project_root, Some(&session_id));
         let _ = client::request(
             port,
             "DELETE",
