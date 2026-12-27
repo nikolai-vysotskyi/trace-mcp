@@ -621,11 +621,23 @@ describe('postinstall-app.mjs daemon stop', () => {
   });
 
   /** Run a copy of the script from `scriptPath` and return what it appended to daemon.log. */
-  function runAndReadLog(scriptPath: string): Promise<string> {
+  function runAndReadLog(scriptPath: string, dataDir?: string): Promise<string> {
+    const preload = path.join(tmp, 'fake-login-home.cjs');
+    fs.writeFileSync(
+      preload,
+      `require('node:os').userInfo = () => ({ homedir: ${JSON.stringify(tmp)} });`,
+    );
     const child = spawn(process.execPath, [scriptPath], {
       env: {
         ...process.env,
-        TRACE_HOME: path.join(tmp, '.trace'),
+        HOME: tmp,
+        USERPROFILE: tmp,
+        NODE_OPTIONS: `--require="${preload.replaceAll('\\', '/')}"`,
+        TRACE_HOME: undefined,
+        TRACE_MCP_HOME: undefined,
+        TRACE_MCP_DATA_DIR: dataDir,
+        TRACE_MCP_DAEMON_PORT: undefined,
+        TRACE_MCP_NO_DAEMON: undefined,
         // Never touch the real launchd daemon or the real /Applications.
         TRACE_MCP_LAUNCHCTL_BIN: '/usr/bin/true',
         TRACE_MCP_APP_DIRS: path.join(tmp, 'Applications'),
@@ -639,7 +651,7 @@ describe('postinstall-app.mjs daemon stop', () => {
     return new Promise((resolve, reject) => {
       child.on('error', reject);
       child.on('close', () => {
-        const log = path.join(tmp, '.trace', 'daemon.log');
+        const log = path.join(dataDir ?? path.join(tmp, '.trace'), 'daemon.log');
         resolve(fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '');
       });
     });
@@ -653,6 +665,13 @@ describe('postinstall-app.mjs daemon stop', () => {
     const log = await runAndReadLog(path.join(pkg, 'scripts', 'postinstall-app.mjs'));
 
     expect(log).toContain('Daemon stop requested');
+    expect(
+      await runAndReadLog(
+        path.join(pkg, 'scripts', 'postinstall-app.mjs'),
+        path.join(tmp, 'isolated'),
+      ),
+    ).toBe('');
+    expect(fs.readFileSync(path.join(tmp, '.trace', 'daemon.log'), 'utf-8')).toBe(log);
   });
 
   it('leaves the daemon alone when run from a source checkout', async () => {

@@ -613,6 +613,10 @@ pub fn run_stats(paths: &Paths, since: &str, json_output: bool, port_raw: &str) 
 
 pub fn run_start(paths: &Paths, port_raw: &str) -> Result<i32> {
     let port = parse_port(port_raw, paths.default_daemon_port);
+    if let Some(error) = lifecycle::daemon_management_error(paths, port) {
+        eprintln!("Failed to start daemon: {error}");
+        return Ok(1);
+    }
     if health(port).is_some() {
         println!("Daemon is already running on port {port}.");
         return Ok(0);
@@ -666,7 +670,13 @@ pub fn run_start(paths: &Paths, port_raw: &str) -> Result<i32> {
 
 pub fn run_stop(paths: &Paths) -> Result<i32> {
     let _ = ensure_global_dirs(paths);
-    let swept = lifecycle::stop_daemon(paths);
+    let swept = match lifecycle::stop_daemon(paths) {
+        Ok(swept) => swept,
+        Err(error) => {
+            eprintln!("Failed to stop daemon: {error}");
+            return Ok(1);
+        }
+    };
     if !swept.is_empty() {
         let pids: Vec<String> = swept.iter().map(ToString::to_string).collect();
         println!(

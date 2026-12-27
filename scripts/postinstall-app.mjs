@@ -139,8 +139,26 @@ function stopRunningDaemon() {
   const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   if (isNpxCachePath(pkgDir)) return;
   try {
+    const loginHome = os.userInfo().homedir;
+    const daemonHome =
+      process.env.TRACE_MCP_DATA_DIR ||
+      process.env.TRACE_MCP_HOME ||
+      process.env.TRACE_HOME ||
+      traceHomeDir();
+    const stateHome = daemonHome.startsWith('~')
+      ? path.join(os.homedir(), daemonHome.slice(1))
+      : path.resolve(daemonHome);
+    if (
+      !loginHome ||
+      path.resolve(os.homedir()) !== path.resolve(loginHome) ||
+      stateHome !== path.resolve(traceHomeDir(loginHome)) ||
+      Number(process.env.TRACE_MCP_DAEMON_PORT || 3741) !== 3741 ||
+      process.env.TRACE_MCP_NO_DAEMON === '1'
+    ) {
+      return;
+    }
     logDaemonStopAttribution(
-      path.join(traceHomeDir(), 'daemon.log'),
+      path.join(stateHome, 'daemon.log'),
       'stop',
       'postinstall-app: respawn with new binary',
       { requesterArgs: process.argv.slice(2, 6), candidateVersion: readCandidateVersion() },
@@ -149,7 +167,7 @@ function stopRunningDaemon() {
       execFileSync(LAUNCHCTL_BIN, ['stop', 'com.trace-mcp.server'], { stdio: 'ignore' });
       return;
     }
-    const pidFile = path.join(traceHomeDir(), 'daemon.pid');
+    const pidFile = path.join(stateHome, 'daemon.pid');
     if (!fs.existsSync(pidFile)) return;
     const pid = parseInt(fs.readFileSync(pidFile, 'utf-8').trim(), 10);
     if (!Number.isInteger(pid) || pid <= 0) return;

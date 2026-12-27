@@ -17,8 +17,8 @@ use serde_json::{json, Map, Value};
 
 use super::http;
 use super::paths::{
-    atomic_write_string, ensure_global_dirs, file_mtime_ms, format_iso_ms, now_iso8601,
-    parse_iso_ms, resolve_user_home, Paths,
+    atomic_write_string, canonical_compare_path, ensure_global_dirs, file_mtime_ms, format_iso_ms,
+    now_iso8601, parse_iso_ms, passwd_home_dir, resolve_user_home, Paths,
 };
 
 pub const PLIST_LABEL: &str = "com.trace-mcp.server";
@@ -26,6 +26,9 @@ pub const PLIST_VERSION: u32 = 5;
 pub const PLIST_EXIT_TIMEOUT_SEC: u32 = 30;
 pub const PLIST_MAX_FILES: u32 = 4096;
 pub const PLIST_MARKER: &str = "trace-mcp plist v5";
+const SERVICE_PORT: u16 = 3741;
+const ISOLATED_SERVICE_ERROR: &str =
+    "Use a separate TRACE_MCP_DATA_DIR to manage an isolated daemon";
 /// Minimum cooldown between live daemon restarts (TRA-1954).
 pub const RESTART_COOLDOWN_MS: i64 = 10 * 60 * 1000;
 /// Wait window for a provably-alive-but-unresponsive daemon (TRA-237).
@@ -544,6 +547,48 @@ pub fn log_launchd_action(paths: &Paths, action: &str, via: &str) {
 
 // ── launchd LaunchAgent (macOS) ─────────────────────────────────────────
 
+fn service_login_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("USERPROFILE")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from);
+    }
+    passwd_home_dir()
+}
+
+// The launchd label is scoped to the login user. A detached daemon also needs
+// separate state because the PID file and opt-out are shared across ports.
+fn uses_shared_state(paths: &Paths) -> bool {
+    let home = service_login_home().unwrap_or_else(resolve_user_home);
+    let state = canonical_compare_path(&paths.home);
+    [".trace", ".trace-mcp"]
+        .iter()
+        .any(|name| canonical_compare_path(&home.join(name)) == state)
+}
+
+fn can_manage_service(paths: &Paths, port: u16) -> bool {
+    if port != SERVICE_PORT
+        || paths.default_daemon_port != SERVICE_PORT
+        || std::env::var("TRACE_MCP_NO_DAEMON").as_deref() == Ok("1")
+    {
+        return false;
+    }
+    let home = if cfg!(target_os = "macos") {
+        let Some(home) = service_login_home() else {
+            return false;
+        };
+        home
+    } else {
+        service_login_home().unwrap_or_else(resolve_user_home)
+    };
+    canonical_compare_path(&resolve_user_home()) == canonical_compare_path(&home)
+        && paths.home == trace_core::normalize_abs(&home.join(".trace"))
+}
+
+pub fn daemon_management_error(paths: &Paths, port: u16) -> Option<&'static str> {
+    (!can_manage_service(paths, port) && uses_shared_state(paths)).then_some(ISOLATED_SERVICE_ERROR)
+}
+
 pub fn launchd_plist_path() -> PathBuf {
     resolve_user_home()
         .join("Library")
@@ -845,6 +890,8 @@ fn ensure_daemon_generic(paths: &Paths, port: u16) -> EnsureResult {
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err))
         .current_dir(&paths.home)
+        .env("TRACE_MCP_DATA_DIR", &paths.home)
+        .env("TRACE_MCP_HOME", &paths.home)
         .env("TRACE_MCP_MANAGED_BY", "spawn");
     #[cfg(unix)]
     {
@@ -869,17 +916,9 @@ fn ensure_daemon_generic(paths: &Paths, port: u16) -> EnsureResult {
     EnsureResult::success("detached")
 }
 
-fn ensure_daemon_generic_path(paths: &Paths, port: u16) -> EnsureResult {
-    if cfg!(target_os = "macos") {
-        ensure_daemon_mac(paths, port)
-    } else {
-        ensure_daemon_generic(paths, port)
-    }
-}
-
 fn restart_daemon_generic(paths: &Paths, port: u16) -> EnsureResult {
     stop_daemon_by_pid(paths);
-    ensure_daemon_generic_path(paths, port)
+    ensure_daemon_generic(paths, port)
 }
 
 // ── Public API ──────────────────────────────────────────────────────────
@@ -902,22 +941,26 @@ pub fn ensure_daemon(paths: &Paths, port: u16) -> EnsureResult {
             ..Default::default()
         };
     }
+    let manage_service = can_manage_service(paths, port);
+    if !manage_service && uses_shared_state(paths) {
+        return EnsureResult::failure(ISOLATED_SERVICE_ERROR.to_string());
+    }
     let _ = ensure_global_dirs(paths);
-    #[cfg(target_os = "macos")]
-    {
-        ensure_daemon_mac(paths, port)
+    if cfg!(target_os = "macos") && manage_service {
+        return ensure_daemon_mac(paths, port);
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        ensure_daemon_generic(paths, port)
-    }
+    ensure_daemon_generic(paths, port)
 }
 
-/// Stop the daemon and sweep stray `serve-http` processes.
-pub fn stop_daemon(paths: &Paths) -> Vec<i64> {
+/// Stop the daemon and sweep stray `serve-http` processes for the default installation.
+pub fn stop_daemon(paths: &Paths) -> Result<Vec<i64>, &'static str> {
+    let manage_service = can_manage_service(paths, paths.default_daemon_port);
+    if !manage_service && uses_shared_state(paths) {
+        return Err(ISOLATED_SERVICE_ERROR);
+    }
     disable_daemon(paths, "trace-mcp daemon stop");
     log_lifecycle_request(paths, "stop");
-    if cfg!(target_os = "macos") && launchd_plist_path().exists() {
+    if cfg!(target_os = "macos") && manage_service && launchd_plist_path().exists() {
         stop_daemon_mac(paths);
         // Verify/unlink the registration so a stale or reused PID file does
         // not outlive the stop.
@@ -925,12 +968,19 @@ pub fn stop_daemon(paths: &Paths) -> Vec<i64> {
     } else {
         stop_daemon_by_pid(paths);
     }
-    super::daemon_inventory::signal_daemons(libc::SIGTERM)
+    if manage_service {
+        return Ok(super::daemon_inventory::signal_daemons(libc::SIGTERM));
+    }
+    Ok(Vec::new())
 }
 
 /// Restart the daemon, throttled when alive and recently restarted unless
 /// `force` is set (TRA-1954).
 pub fn restart_daemon(paths: &Paths, port: u16, force: bool) -> EnsureResult {
+    let manage_service = can_manage_service(paths, port);
+    if !manage_service && uses_shared_state(paths) {
+        return EnsureResult::failure(ISOLATED_SERVICE_ERROR.to_string());
+    }
     enable_daemon(paths);
     let is_alive = is_daemon_process_alive(paths);
     let last = read_restart_marker(paths);
@@ -944,7 +994,7 @@ pub fn restart_daemon(paths: &Paths, port: u16, force: bool) -> EnsureResult {
         };
     }
     log_lifecycle_request(paths, "restart");
-    let result = if cfg!(target_os = "macos") {
+    let result = if cfg!(target_os = "macos") && manage_service {
         restart_daemon_mac(paths, port)
     } else {
         restart_daemon_generic(paths, port)

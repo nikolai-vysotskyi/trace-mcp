@@ -131,14 +131,22 @@ const { home: TRACE_MCP_HOME_RESOLVED, migrated: TRACE_MCP_HOME_MIGRATED_RESOLVE
     return { home: path.resolve(expanded), migrated: false };
   }
   const homedir = resolveUserHome();
-  const target = path.join(homedir, '.trace');
-  const legacy = path.join(homedir, '.trace-mcp');
+  const target = defaultTraceHome(homedir);
+  const legacy = legacyTraceHome(homedir);
   return { home: target, migrated: migrateLegacyHomeDir(target, legacy) };
 })();
 
 export const TRACE_MCP_HOME = TRACE_MCP_HOME_RESOLVED;
 
-export const LEGACY_TRACE_MCP_HOME = path.join(resolveUserHome(), '.trace-mcp');
+export function defaultTraceHome(userHome: string): string {
+  return path.join(userHome, '.trace');
+}
+
+export function legacyTraceHome(userHome: string): string {
+  return path.join(userHome, '.trace-mcp');
+}
+
+export const LEGACY_TRACE_MCP_HOME = legacyTraceHome(resolveUserHome());
 
 /**
  * True only for the single run that performed the `~/.trace-mcp` -> `~/.trace`
