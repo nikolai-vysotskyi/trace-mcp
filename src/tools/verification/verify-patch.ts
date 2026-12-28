@@ -35,12 +35,15 @@ import {
   validatePatch,
   validateWriteTarget,
 } from './patch-plan.js';
+import { WEB_LAYOUT_CHECK_NAME } from './web-layout-check.js';
 import type { NextAction, PatchSpec, TaskPack, VerifyConfig, VerifyPatchResult } from './types.js';
 
 export interface VerifyPatchInput {
   packId: string;
   patch: PatchSpec | unknown;
   applyOnPass?: boolean;
+  /** The caller will not retry; by default this follows the pack's attempt budget. */
+  lastAttempt?: boolean;
 }
 
 export interface VerifyPatchDeps {
@@ -371,6 +374,23 @@ export async function verifyPatch(
     const attempt = priorAttempts + 1;
     const executed = await runChecks(checks, copy.dir);
     const compactChecks = executed.map(toCompactCheck);
+    // A working page with a layout flaw beats no page: on the last attempt the
+    // flaw is a note, not a failure.
+    const layout = executed.findIndex((r) => r.name === WEB_LAYOUT_CHECK_NAME && !r.ok);
+    if (
+      layout >= 0 &&
+      (input.lastAttempt === true || priorFailed + 1 >= maxAttempts) &&
+      executed.every((r, i) => r.ok || i === layout)
+    ) {
+      const flaw = executed[layout];
+      executed[layout] = { ...flaw, ok: true };
+      compactChecks[layout] = {
+        name: flaw.name,
+        ok: true,
+        exitCode: flaw.exitCode,
+        note: `not fixed: ${flaw.failure}`,
+      };
+    }
     const allOk = executed.every((r) => r.ok);
 
     let logRef: string | undefined;

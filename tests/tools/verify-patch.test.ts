@@ -707,6 +707,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
       'node-check-app.js',
       'web-quality',
       'web-load',
+      'web-layout',
     ]);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
