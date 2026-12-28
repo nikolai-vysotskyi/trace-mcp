@@ -16,7 +16,12 @@ import {
   getTaskPack,
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
-import { allowedPathsFor, normalizeRelPath, planPatch } from '../tools/verification/patch-plan.js';
+import {
+  allowedPathsFor,
+  normalizeRelPath,
+  planPatch,
+  validatePatch,
+} from '../tools/verification/patch-plan.js';
 import { resolveChecks, runChecks } from '../tools/verification/checks.js';
 import { createIsolatedCopy } from '../tools/verification/isolated-copy.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
@@ -507,6 +512,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     // New files of the last failed attempt: they exist nowhere on disk, so the
     // reply's edits to them are merged here into one complete patch.
     let draft: Map<string, string> | undefined;
+    const patchRules = {
+      root: project.absRoot,
+      allowed: allowedPathsFor(pack as unknown as TaskPack),
+    };
     const mergeDraft = (patch: PatchSpec): ReturnType<typeof parsePatchResponse> => {
       if (!draft) return { ok: true, patch };
       const edits = patch.edits ?? [];
@@ -515,11 +524,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         ...Object.keys(patch.files ?? {}).map((file) => normalizeRelPath(file) ?? file),
       ]);
       const own = edits.filter((edit) => known.has(normalizeRelPath(edit.file) ?? edit.file));
-      const merged = planPatch(
-        draft,
-        { files: patch.files, edits: own },
-        { root: project.absRoot, allowed: allowedPathsFor(pack as unknown as TaskPack) },
-      );
+      const merged = planPatch(draft, { files: patch.files, edits: own }, patchRules);
       if (!merged.ok) return merged;
       return {
         ok: true,
@@ -675,10 +680,14 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
       if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
       if (state.attempts >= maxAttempts) break;
-      draft =
-        pack.mode === 'create' && patch.files && !patch.edits?.length
-          ? new Map(Object.entries(patch.files).map(([k, v]) => [normalizeRelPath(k) ?? k, v]))
-          : undefined;
+      draft = undefined;
+      if (pack.mode === 'create' && !patch.edits?.length) {
+        // The retry cannot drop a file, so one the pack forbids must not get in.
+        const kept = Object.entries(patch.files ?? {}).filter(
+          ([file, content]) => validatePatch({ files: { [file]: content } }, patchRules).ok,
+        );
+        if (kept.length > 0) draft = new Map(kept.map(([k, v]) => [normalizeRelPath(k) ?? k, v]));
+      }
       feedback = compactVerifyFeedback(verifyResult, {
         attempt: state.attempts,
         maxAttempts,

@@ -161,6 +161,7 @@ describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () =
     const result = await inBrowser(
       '<div class="glow"></div><span class="sr">Screen reader only text</span>' +
         '<div class="card"><p>Readable text</p><i class="glass"></i></div>' +
+        '<button class="shine">Send</button>' +
         '<div class="ellipsis">A long title that is shortened on purpose</div>' +
         '<div class="scroller"><button style="width:900px">Wide table</button></div>' +
         '<canvas id="t" width="84" height="20"></canvas>' +
@@ -168,6 +169,7 @@ describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () =
       'body{overflow-x:hidden}.glow{position:absolute;left:-60px;width:520px;height:90px;pointer-events:none}' +
         '.sr{position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap}.card{position:relative;padding:20px}' +
         '.glass{position:absolute;inset:0;background:linear-gradient(rgba(255,255,255,.3),transparent)}' +
+        '.shine{position:relative;overflow:hidden}.shine::after{content:"";position:absolute;inset:0;transform:translateX(100%)}' +
         '.ellipsis{width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.scroller{overflow-x:auto}',
     );
     expect(result).toEqual(PASS);

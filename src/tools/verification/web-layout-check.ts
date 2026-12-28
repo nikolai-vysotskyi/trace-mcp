@@ -105,7 +105,7 @@ function measure() {
     if (b.width < 3 || b.height < 3 || own.clip !== 'auto' || own.clipPath !== 'none') continue; // visually hidden
     var moving = false;
     for (var a = e; a; a = a.parentElement) if (a.getAnimations && a.getAnimations().length) moving = true;
-    if (!clipped && !moving && /hidden|clip/.test(own.overflowX) && own.textOverflow !== 'ellipsis' && e.scrollWidth > e.clientWidth + 2 && e.clientWidth > 0) clipped = 'text ' + quote(n.data) + ' is cut off by ' + name(e);
+    if (!clipped && !moving && /hidden|clip/.test(own.overflowX) && own.textOverflow !== 'ellipsis' && rects.some(function (r) { return r.right > b.right - parseFloat(own.borderRightWidth) + 2 || r.left < b.left + parseFloat(own.borderLeftWidth) - 2; })) clipped = 'text ' + quote(n.data) + ' is cut off by ' + name(e);
     if (covered || moving) continue;
     var hits = 0;
     var points = 0;

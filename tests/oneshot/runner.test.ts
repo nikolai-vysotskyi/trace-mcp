@@ -414,8 +414,12 @@ describe('oneshot runner — create mode', () => {
     );
   });
 
-  async function createPage(replies: unknown[], maxAttempts = 3) {
-    const root = repo();
+  async function createPage(
+    replies: unknown[],
+    maxAttempts = 3,
+    existing: Record<string, string> = {},
+  ) {
+    const root = repo(existing);
     seedIndex(root, []);
     const server = await mockServer(...replies.map((r) => ({ content: chatContent(r) })));
     const result = await runOneshot({
@@ -453,6 +457,17 @@ describe('oneshot runner — create mode', () => {
     expect(result).toMatchObject({ ok: true, modelCalls: 2 });
     expect(read('app.js')).toContain('document.title');
     expect(read('index.html')).toBe(rest['index.html']);
+  });
+
+  it('does not carry a forbidden file into the retry', async () => {
+    const readme = { 'README.md': 'Existing notes\n' };
+    const extra = { files: { ...VALID_CREATE_PATCH.files, 'README.md': 'Overwritten\n' } };
+    const { result, server, read } = await createPage([extra, VALID_CREATE_PATCH], 3, readme);
+    expect(requestUser(server, 1)).toContain('path not allowed: README.md');
+    expect(requestUser(server, 1)).not.toContain('Previous file: README.md');
+    expect(requestUser(server, 1)).toContain('Previous file: index.html');
+    expect(result).toMatchObject({ ok: true, modelCalls: 2, attempts: 2 });
+    expect(read('README.md')).toBe(readme['README.md']);
   });
 
   it('starts afresh when the model cannot edit its previous files', async () => {
