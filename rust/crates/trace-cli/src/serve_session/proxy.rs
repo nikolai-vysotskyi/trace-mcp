@@ -626,7 +626,7 @@ impl ProxyBackend {
         if let Some(worktree) = &self.worktree_hint {
             path.push_str(&format!("&worktree={}", client::url_encode(worktree)));
         }
-        path.push_str("&surface=full");
+        path.push_str(&format!("&surface=full&pid={}", std::process::id()));
         if !self.preset_name.is_empty() {
             path.push_str(&format!(
                 "&preset={}",
@@ -732,6 +732,7 @@ impl ProxyBackend {
             "id": self.client_id,
             "project": self.project_root,
             "transport": "stdio-proxy",
+            "pid": std::process::id(),
         })
         .to_string();
         let _ = client::request(

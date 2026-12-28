@@ -597,7 +597,9 @@ Body `{repoPath, project}`.
   daemon returns empty allocator pages to the OS
   (`malloc_zone_pressure_relief(NULL, 0)` on macOS, `malloc_trim(0)` on
   Linux; no-op elsewhere) — on the profiled 8-project workload RSS was
-  971 MB while live malloc was 61 MB and `phys_footprint` 171 MB. Crossing
+  971 MB while live malloc was 61 MB and `phys_footprint` 171 MB. On macOS the
+  relief lowers `phys_footprint`, not RSS: returned pages stay in RSS as clean
+  reusable memory until the kernel needs them. Crossing
   restart requests graceful shutdown (`heap-pressure`), which records
   resident roots as `heap_pressure` quarantine cooldowns. With no clients,
   sessions, SSE subscribers or in-flight requests for
@@ -1302,8 +1304,13 @@ stdio proxy in `serve_session/` routes to it).
   derived at startup from `project_idle_unload_minutes` (default 30 → half =
   15 min; env `TRACE_MCP_PROJECT_IDLE_UNLOAD_MINUTES` overrides), clamped to
   `[5 min, 1 h]`; sessions are reaped when `now - lastSeen >= idleMs` (a
-  non-positive TTL disables the sweep), waking any `GET /mcp` stream and
+  non-positive TTL disables the TTL sweep), waking any `GET /mcp` stream and
   closing it.
+- **Dead proxies**: the stdio proxy sends its process ID (`/mcp?pid=`, and
+  `pid` in the `POST /api/clients` body). The same sweep (every 5 min) closes
+  the session and client rows of a proxy whose process is gone, for example
+  after `SIGKILL`, without waiting for the idle TTL. A PID the daemon cannot see
+  at registration is ignored. `pid` is never returned by `GET /api/clients`.
 - **Stale clients**: the periodic sweep reaps `/api/clients` rows whose
   `lastSeen` is older than 1 h and broadcasts `client_disconnect`. `/mcp`
   traffic does not touch client `lastSeen` (only client PATCH does), matching
