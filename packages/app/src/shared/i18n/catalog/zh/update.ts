@@ -20,7 +20,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} 已就绪',
   cardReadySubtitle: '重启以安装 · v{{current}}',
-  cardRestart: '重启以安装',
+  cardRestart: '重启 trace-mcp 应用',
   cardAvailableTitle: '有新版本 v{{version}}',
   cardAvailableSubtitle: '当前 v{{current}} · {{when}}检查过',
   cardUpdate: '更新',
@@ -44,7 +44,7 @@ export const update = {
   errorNoNpm: '找不到 `npm`。请安装 Node/npm, 或将其添加到登录 shell 的 PATH 中。',
   errorNoNpmLooked: '找不到 `npm`。已在以下位置查找: SHELL 配置文件、/opt/homebrew、/usr/local、nvm、Herd。请安装 Node/npm, 或将其添加到登录 shell 的 PATH 中。',
   errorDaemonNotNpm: '正在运行的守护进程不是 npm 安装 — 本应用无法自动更新它。',
-  errorInstalledRestartFailed: '已安装 v{{version}}, 但守护进程重启失败: {{error}}。它将在下次重启时采用新版本。',
+  errorInstalledRestartFailed: '已安装 v{{version}}, 但守护进程重启失败: {{error}}。重启 trace-mcp 守护进程以应用更新。',
   versionLatest: '最新版',
 
 } as const;

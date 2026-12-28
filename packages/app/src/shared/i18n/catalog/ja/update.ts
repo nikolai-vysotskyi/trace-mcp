@@ -20,7 +20,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} の準備ができました',
   cardReadySubtitle: '再起動でインストール · v{{current}}',
-  cardRestart: '再起動してインストール',
+  cardRestart: 'trace-mcp アプリを再起動',
   cardAvailableTitle: 'v{{version}} が利用できます',
   cardAvailableSubtitle: '現在は v{{current}} · {{when}}に確認',
   cardUpdate: 'アップデート',
@@ -44,7 +44,7 @@ export const update = {
   errorNoNpm: '`npm` が見つかりませんでした。Node/npm をインストールするか、ログインシェルの PATH に追加してください。',
   errorNoNpmLooked: '`npm` が見つかりませんでした。検索先: SHELL プロファイル、/opt/homebrew、/usr/local、nvm、Herd。Node/npm をインストールするか、ログインシェルの PATH に追加してください。',
   errorDaemonNotNpm: '実行中のデーモンは npm インストールではありません — このアプリは自動的に更新できません。',
-  errorInstalledRestartFailed: 'v{{version}} をインストールしましたが、デーモンの再起動に失敗しました: {{error}}。次回の再起動時に新しいバージョンが反映されます。',
+  errorInstalledRestartFailed: 'v{{version}} をインストールしましたが、デーモンの再起動に失敗しました: {{error}}。更新を適用するには trace-mcp デーモンを再起動してください。',
   versionLatest: '最新版',
 
 } as const;

@@ -504,6 +504,9 @@ export const installAppCommand = new Command('install-app')
 
     if (result.installed) {
       console.log(`✓ ${already ? 'Updated' : 'Installed'} → ${result.path}`);
+      if (already) {
+        console.log('If it is open, restart the trace-mcp desktop app to use the update.');
+      }
     } else {
       console.error(`✗ ${result.error}`);
       process.exit(1);

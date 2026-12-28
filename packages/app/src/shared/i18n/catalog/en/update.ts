@@ -36,8 +36,8 @@ export const update = {
 
   // ── The update card in the sidebar (App.tsx) ────────────────────────────
   cardReadyTitle: 'v{{version}} ready',
-  cardReadySubtitle: 'Restart to install · v{{current}}',
-  cardRestart: 'Restart to install',
+  cardReadySubtitle: 'Restart the app to install · v{{current}}',
+  cardRestart: 'Restart the trace-mcp app',
   cardAvailableTitle: 'v{{version}} available',
   cardAvailableSubtitle: 'Currently v{{current}} · checked {{when}}',
   cardUpdate: 'Update',
@@ -62,7 +62,7 @@ export const update = {
   errorNoNpm: 'Could not locate `npm`. Install Node/npm or add it to your login shell PATH.',
   errorNoNpmLooked: 'Could not locate `npm`. Looked in: SHELL profile, /opt/homebrew, /usr/local, nvm, Herd. Install Node/npm or add it to your login shell PATH.',
   errorDaemonNotNpm: 'The running daemon is not an npm install — this app cannot update it automatically.',
-  errorInstalledRestartFailed: 'Installed v{{version}}, but restarting the daemon failed: {{error}}. It will pick up the new version on its next restart.',
+  errorInstalledRestartFailed: 'Installed v{{version}}, but restarting the daemon failed: {{error}}. Restart the trace-mcp daemon to use the new version.',
   versionLatest: 'latest',
 
 } as const;

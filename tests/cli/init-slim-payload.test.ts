@@ -128,6 +128,8 @@ const { initCommand } = await import('../../src/cli/init.js');
 const { listProjects } = await import('../../src/registry.js');
 const { initializeDatabase } = await import('../../src/db/schema.js');
 const { setupProject } = await import('../../src/project-setup.js');
+const { configureMcpClients } = await import('../../src/init/mcp-client.js');
+const { readGlobalConfigText } = await import('../../src/config-jsonc.js');
 
 const tempDirs: string[] = [];
 beforeEach(() => {
@@ -191,3 +193,45 @@ describe('trace-mcp init in a slim Rust payload', () => {
     }
   });
 });
+
+it.each(['created', 'already_configured'] as const)(
+  'reports pickup for client action %s without opening registered project databases',
+  async (action) => {
+    if (action === 'already_configured') {
+      vi.mocked(readGlobalConfigText).mockReturnValueOnce('{"tools":{"agent_behavior":"strict"}}');
+    }
+    vi.mocked(configureMcpClients).mockReturnValueOnce([
+      {
+        target: '.claude.json',
+        action,
+        detail: action === 'already_configured' ? 'claude-code' : 'claude-code (global)',
+      },
+    ]);
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await initCommand.parseAsync([
+        'node',
+        'trace-mcp',
+        '--json',
+        '--mcp-client',
+        'claude-code',
+        '--skip-hooks',
+        '--skip-app',
+        '--skip-upgrade',
+      ]);
+      expect(configureMcpClients).toHaveBeenCalledWith(
+        ['claude-code'],
+        expect.any(String),
+        expect.any(Object),
+      );
+      expect(listProjects).not.toHaveBeenCalled();
+      expect(initializeDatabase).not.toHaveBeenCalled();
+      expect(indexAllMock).not.toHaveBeenCalled();
+      expect(JSON.parse(logSpy.mock.calls.at(-1)![0]).clientActions).toEqual([
+        { client: 'claude-code', pickup: 'restart-session' },
+      ]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  },
+);

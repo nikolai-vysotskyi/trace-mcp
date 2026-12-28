@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use trace_core::{normalize_abs, Result, TraceError};
 
+use crate::clients::{cli::pickup_hint, status::pickup_for, ClientId, McpClientPickup};
+
 use super::add::{run_add_indexing, setup_project_for_init};
 use super::clients;
 use super::config::{load_config, migrate_global_config};
@@ -349,6 +351,7 @@ pub fn run(
     skip_mcp_client: bool,
     skip_claude_md: bool,
     skip_app: bool,
+    skip_upgrade: bool,
     mcp_client: Option<String>,
     scope: &str,
     force: bool,
@@ -465,7 +468,9 @@ pub fn run(
     }
 
     // 7. Upgrade existing registered projects (automatic in non-interactive mode).
-    upgrade_existing_projects(paths, dry_run, &mut steps);
+    if !skip_upgrade {
+        upgrade_existing_projects(paths, dry_run, &mut steps);
+    }
 
     // 8. Version stamp (pure side-effect; TS emits no step row for it).
     if !dry_run {
@@ -476,8 +481,28 @@ pub fn run(
         );
     }
 
+    let client_actions: Vec<_> = selected_clients
+        .iter()
+        .filter_map(|name| {
+            let id = name.parse::<ClientId>().ok()?;
+            let pickup = pickup_for(id)?;
+            let prefix = format!("{name} (");
+            let wrote = steps.iter().any(|step| {
+                matches!(step["action"].as_str(), Some("created" | "updated"))
+                    && step["detail"]
+                        .as_str()
+                        .is_some_and(|detail| detail.starts_with(&prefix))
+            });
+            (!dry_run && wrote && pickup != McpClientPickup::HotReload).then_some((name, pickup))
+        })
+        .collect();
+
     if json_output {
-        let payload = json!({ "steps": steps });
+        let client_actions: Vec<_> = client_actions
+            .iter()
+            .map(|(client, pickup)| json!({ "client": client, "pickup": pickup }))
+            .collect();
+        let payload = json!({ "steps": steps, "clientActions": client_actions });
         println!(
             "{}",
             serde_json::to_string_pretty(&payload).map_err(|e| TraceError::Parse(e.to_string()))?
@@ -499,6 +524,9 @@ pub fn run(
         );
     }
     if !dry_run {
+        for (client, pickup) in client_actions {
+            println!("  {}", pickup_hint(client, pickup, false));
+        }
         println!(
             "\n  Next: run `trace-mcp add` in a project directory to register it for indexing,\n  then ask your agent to call `get_project_map` to confirm it works.\n  If anything looks off, run `trace-mcp doctor`."
         );

@@ -20,7 +20,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} तैयार',
   cardReadySubtitle: 'इंस्टॉल के लिए रीस्टार्ट करें · v{{current}}',
-  cardRestart: 'इंस्टॉल के लिए रीस्टार्ट करें',
+  cardRestart: 'trace-mcp ऐप फिर से शुरू करें',
   cardAvailableTitle: 'v{{version}} उपलब्ध',
   cardAvailableSubtitle: 'अभी v{{current}} · {{when}} जाँचा गया',
   cardUpdate: 'अपडेट',
@@ -44,7 +44,7 @@ export const update = {
   errorNoNpm: '`npm` नहीं मिला। Node/npm इंस्टॉल करें या उसे अपनी लॉगिन शेल PATH में जोड़ें।',
   errorNoNpmLooked: '`npm` नहीं मिला। इनमें खोजा गया: SHELL प्रोफ़ाइल, /opt/homebrew, /usr/local, nvm, Herd। Node/npm इंस्टॉल करें या उसे अपनी लॉगिन शेल PATH में जोड़ें।',
   errorDaemonNotNpm: 'चल रहा डेमन npm इंस्टॉल नहीं है — यह ऐप उसे अपने आप अपडेट नहीं कर सकता।',
-  errorInstalledRestartFailed: 'v{{version}} इंस्टॉल हुआ, लेकिन डेमन फिर चालू करने में विफल रहा: {{error}}। यह अगले पुनरारंभ पर नई वर्शन अपना लेगा।',
+  errorInstalledRestartFailed: 'v{{version}} इंस्टॉल हुआ, लेकिन डेमन फिर चालू करने में विफल रहा: {{error}}। अपडेट लागू करने के लिए trace-mcp डेमन फिर से शुरू करें।',
   versionLatest: 'नवीनतम',
 
 } as const;

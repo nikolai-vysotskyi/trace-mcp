@@ -330,6 +330,9 @@ struct InitArgs {
     /// Do not install or update the menu bar app
     #[arg(long)]
     skip_app: bool,
+    /// Do not migrate or reindex registered projects
+    #[arg(long)]
+    skip_upgrade: bool,
     /// Force MCP client
     #[arg(long)]
     mcp_client: Option<String>,
@@ -658,6 +661,7 @@ fn run(cli: Cli) -> Result<i32> {
             args.skip_mcp_client,
             args.skip_claude_md,
             args.skip_app,
+            args.skip_upgrade,
             args.mcp_client,
             &args.scope,
             args.force,
