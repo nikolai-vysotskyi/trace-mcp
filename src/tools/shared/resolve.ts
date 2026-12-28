@@ -10,9 +10,7 @@ export interface ResolvedSymbol {
 }
 
 export type FlexibleResolvedVia =
-  | ResolvedSymbol['resolved_via']
-  | 'symbol_id_path_normalized'
-  | 'symbol_id_kind_inferred';
+  ResolvedSymbol['resolved_via'] | 'symbol_id_path_normalized' | 'symbol_id_kind_inferred';
 
 /**
  * Rich symbol resolution (TRA-1660): exact id, then the two natural input

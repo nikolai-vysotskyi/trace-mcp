@@ -72,11 +72,7 @@ export class WorkProfileValidationError extends Error {
 }
 
 export type WorkPacketErrorCode =
-  | 'EMPTY_GOAL'
-  | 'GOAL_TOO_LARGE'
-  | 'PROMPT_TOO_LARGE'
-  | 'INVALID_SELECTION'
-  | 'INVALID_OPTION';
+  'EMPTY_GOAL' | 'GOAL_TOO_LARGE' | 'PROMPT_TOO_LARGE' | 'INVALID_SELECTION' | 'INVALID_OPTION';
 
 /** Thrown when a focused work packet cannot be built within its limits. */
 export class WorkPacketError extends Error {

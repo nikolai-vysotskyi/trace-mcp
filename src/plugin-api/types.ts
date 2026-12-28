@@ -61,11 +61,7 @@ export type SymbolKind =
  * cross-file precision) ranks above `lsp_resolved`.
  */
 export type EdgeResolution =
-  | 'scip_resolved'
-  | 'lsp_resolved'
-  | 'ast_resolved'
-  | 'ast_inferred'
-  | 'text_matched';
+  'scip_resolved' | 'lsp_resolved' | 'ast_resolved' | 'ast_inferred' | 'text_matched';
 
 export interface RawEdge {
   sourceSymbolId?: string;

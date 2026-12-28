@@ -109,11 +109,11 @@
     "picomatch": "^4.0.4"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/picomatch": "^4.0.3",
-    "@types/vscode": "^1.146.0",
+    "@types/vscode": "^1.150.0",
     "typescript": "^7.0.2",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vitest": "^5.1.2"
   }
 }
