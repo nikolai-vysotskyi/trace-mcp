@@ -1189,6 +1189,12 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(result.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'npm-check']);
   });
 
+  it('checks Go syntax with gofmt, which ships with Go', () => {
+    expect(detectSyntaxChecks(['pkg/a.go'], undefined, 'php')).toMatchObject([
+      { name: 'gofmt-pkg/a.go', command: ['gofmt', '-e', '-l', 'pkg/a.go'] },
+    ]);
+  });
+
   it('fails verification when no checks resolve instead of passing vacuously', async () => {
     const root = tmp();
     writeFile(root, 'app.ts', 'export const value = 1;\n');

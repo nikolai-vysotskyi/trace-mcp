@@ -1,0 +1,20 @@
+diff --git a/app/Helpers/SyncedLyricsConverter.php b/app/Helpers/SyncedLyricsConverter.php
+index ddc7d4c..ea442e4 100644
+--- a/app/Helpers/SyncedLyricsConverter.php
++++ b/app/Helpers/SyncedLyricsConverter.php
+@@ -62,10 +62,13 @@ class SyncedLyricsConverter
+                 continue;
+             }
+ 
+-            $lines[] = self::formatTimestamp((int) $timestamp) . $text;
++            $lines[] = [(int) $timestamp, self::formatTimestamp((int) $timestamp) . $text];
+         }
+ 
+-        return $lines;
++        // PHP sorts are stable, so lines with the same time keep their order.
++        usort($lines, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
++
++        return array_column($lines, 1);
+     }
+ 
+     private static function formatTimestamp(int $milliseconds): string

@@ -1,0 +1,32 @@
+diff --git a/utils.go b/utils.go
+index 372c700..1e4e8f6 100644
+--- a/utils.go
++++ b/utils.go
+@@ -112,6 +112,9 @@ func parseAccept(acceptHeader string) []string {
+ 	out := make([]string, 0, strings.Count(acceptHeader, ",")+1)
+ 	for part := range strings.SplitSeq(acceptHeader, ",") {
+ 		if i := strings.IndexByte(part, ';'); i > 0 {
++			if refused(part[i+1:]) {
++				continue
++			}
+ 			part = part[:i]
+ 		}
+ 		if part = strings.TrimSpace(part); part != "" {
+@@ -121,6 +124,17 @@ func parseAccept(acceptHeader string) []string {
+ 	return out
+ }
+ 
++// refused reports whether media type parameters carry a zero quality value.
++func refused(params string) bool {
++	for param := range strings.SplitSeq(params, ";") {
++		name, value, _ := strings.Cut(strings.TrimSpace(param), "=")
++		if strings.EqualFold(name, "q") {
++			return value != "" && strings.Trim(value, "0.") == ""
++		}
++	}
++	return false
++}
++
+ func lastChar(str string) uint8 {
+ 	if str == "" {
+ 		panic("The length of the string can't be 0")

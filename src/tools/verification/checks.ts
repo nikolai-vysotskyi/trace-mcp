@@ -61,6 +61,8 @@ const SYNTAX_CHECKS: Array<{
     namePrefix: 'python-compile',
     argv: (file) => ['python3', '-m', 'py_compile', file],
   },
+  // Exits 2 on a syntax error; `-l` keeps it from printing the whole file.
+  { extensions: ['.go'], namePrefix: 'gofmt', argv: (file) => ['gofmt', '-e', '-l', file] },
 ];
 
 type PhpVersion = [number, number, number];
