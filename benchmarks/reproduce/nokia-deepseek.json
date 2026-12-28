@@ -1,0 +1,44 @@
+{
+  "tasks": [
+    {
+      "id": "nokia",
+      "kind": "page",
+      "prompt": "Создайте Nokia 3310 с пиксельным экраном, игрой Змейка, составлением SMS и визуализатором классического рингтона.\n\nСделайте игру «Змейка» собственной реализацией с оригинальной графикой, управлением и подачей; не копируйте существующую игру Nokia Snake, её ассеты или оформление. Визуализатор рингтона может быть беззвучным или использовать только оригинальные нераспознаваемые процедурные тона; не воспроизводите узнаваемые или защищённые авторским правом мелодии и рингтоны.",
+      "prompt_en": "Create a Nokia 3310 with a pixel screen, a Snake game, SMS composing and a visualiser of the classic ringtone.\n\nMake the Snake game your own implementation with original visuals, controls and presentation; do not recreate the existing Nokia Snake game, its assets or its design. The ringtone visualiser may be silent or use only original, unrecognisable procedural tones; do not reproduce any iconic or copyrighted melodies or ringtones.",
+      "features": {
+        "snake": ["snake|змей"],
+        "sms": ["sms|сообщени"],
+        "ringtone": ["рингтон|ringtone|nokia tune|мелоди|melody|визуализатор|visuali[sz]er"]
+      }
+    }
+  ],
+  "arms": ["without", "with"],
+  "cells": [
+    {
+      "model": "deepseek-v4.1-flash",
+      "model_id": "deepseek-v4.1-flash",
+      "cli": "opencode",
+      "provider": "opencode-go",
+      "remote": true,
+      "base_url": "https://opencode.ai/inference/go/openai/v1",
+      "efforts": ["low", "high", "max"],
+      "priced": true,
+      "price": {
+        "input": 0.15,
+        "cached": 0.003,
+        "output": 0.6
+      },
+      "limit": {
+        "context": 1000000,
+        "output": 384000
+      }
+    }
+  ],
+  "cohort": "nokia-deepseek-2026-12-28",
+  "brief": "Original 198-byte Russian prompt plus the shared originality constraint, applied verbatim to both arms.",
+  "constraint": {
+    "ru": "Сделайте игру «Змейка» собственной реализацией с оригинальной графикой, управлением и подачей; не копируйте существующую игру Nokia Snake, её ассеты или оформление. Визуализатор рингтона может быть беззвучным или использовать только оригинальные нераспознаваемые процедурные тона; не воспроизводите узнаваемые или защищённые авторским правом мелодии и рингтоны.",
+    "en": "Make the Snake game your own implementation with original visuals, controls and presentation; do not recreate the existing Nokia Snake game, its assets or its design. The ringtone visualiser may be silent or use only original, unrecognisable procedural tones; do not reproduce any iconic or copyrighted melodies or ringtones."
+  },
+  "price_source": "OpenCode Go /models catalog (https://opencode.ai/inference/go/openai/v1/models) read 2026-12-28: deepseek-v4.1-flash input $0.15/M, cache read $0.003/M, output $0.6/M; catalog notes a 2x weekday multiplier 01:00-04:00 and 06:00-10:00 UTC. Calls record the gateway list_cost as cost_usd."
+}

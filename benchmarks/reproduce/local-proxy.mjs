@@ -4,9 +4,28 @@
 import http from 'node:http';
 import { jsonLines } from './lib.mjs';
 
+/** A request whose client disconnected before a response arrived. No usage or cost is known. */
+export function abortedLocalRecord(sent, { started_at, elapsed }) {
+  return {
+    ...record(sent, 0, ''),
+    aborted: true,
+    started_at,
+    elapsed,
+    input_tokens: null,
+    cached_input_tokens: null,
+    cache_write_tokens: null,
+    output_tokens: null,
+    usage_known: false,
+    cost_usd: null,
+    error: 'client disconnected before the response completed',
+  };
+}
+
 export async function startProxy(baseUrl, effort) {
   const target = new URL(baseUrl);
   const calls = [];
+  /** Abort handlers of requests that have not finished; `stop()` closes them out as aborted. */
+  const active = new Set();
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (d) => chunks.push(d));
@@ -20,6 +39,28 @@ export async function startProxy(baseUrl, effort) {
         body = Buffer.from(JSON.stringify(sent));
       }
       const { 'content-length': _l, host: _h, ...headers } = req.headers;
+      const started_at = new Date().toISOString();
+      const startedMs = performance.now();
+      let done = false;
+      function complete(status, text) {
+        if (done) return;
+        done = true;
+        active.delete(abort);
+        if (sent) calls.push(record(sent, status, text, headers['user-agent']));
+      }
+      function abort() {
+        if (done) return;
+        done = true;
+        active.delete(abort);
+        if (sent)
+          calls.push(
+            abortedLocalRecord(sent, {
+              started_at,
+              elapsed: Math.round((performance.now() - startedMs) / 100) / 10,
+            }),
+          );
+      }
+      active.add(abort);
       const upstream = http.request(
         {
           hostname: target.hostname,
@@ -38,7 +79,7 @@ export async function startProxy(baseUrl, effort) {
           const save = () => {
             if (saved) return;
             saved = true;
-            calls.push(record(sent, up.statusCode, text, headers['user-agent']));
+            complete(up.statusCode, text);
           };
           up.setEncoding('utf8').on('data', (d) => {
             text += d;
@@ -54,10 +95,16 @@ export async function startProxy(baseUrl, effort) {
         },
       );
       upstream.on('error', (e) => {
-        res.writeHead(502).end(String(e));
-        if (sent) calls.push(record(sent, 502, String(e), headers['user-agent']));
+        if (done) return;
+        const text = String(e);
+        if (!res.headersSent) res.writeHead(502);
+        res.end(text);
+        complete(502, text);
       });
-      res.on('close', () => upstream.destroy());
+      res.on('close', () => {
+        if (!done && !res.writableEnded) abort();
+        upstream.destroy();
+      });
       upstream.end(body);
     });
   });
@@ -65,6 +112,7 @@ export async function startProxy(baseUrl, effort) {
   return {
     url: `http://127.0.0.1:${server.address().port}${target.pathname.replace(/\/$/, '')}`,
     stop: () => {
+      for (const abort of [...active]) abort();
       server.closeAllConnections();
       return new Promise((resolve) => server.close(() => resolve(calls)));
     },

@@ -21,7 +21,9 @@ import {
   sumCalls,
   toolCounts,
 } from './lib.mjs';
+import { startGatewayProxy } from './gateway-proxy.mjs';
 import { startProxy } from './local-proxy.mjs';
+import { acquireRunnerLock, releaseRunnerLock } from './runner-lock.mjs';
 
 const HERE = import.meta.dirname;
 const { values: opt, positionals } = parseArgs({
@@ -42,10 +44,10 @@ if (table === 'table') {
   console.log(markdownTable(JSON.parse(fs.readFileSync(file, 'utf8')).runs));
   process.exit(0);
 }
-const TABLES = ['nokia', 'nokia-local', 'repos'];
+const TABLES = ['nokia', 'nokia-deepseek', 'nokia-local', 'repos'];
 if (!TABLES.includes(table) || !(opt.trace || opt['dry-run'])) {
   console.error(
-    'usage: run.mjs <nokia|nokia-local|repos> --trace <version|path/to/cli.js> [--runs 3] [--only <regex>] [--out <dir>] [--dry-run]',
+    'usage: run.mjs <nokia|nokia-deepseek|nokia-local|repos> --trace <version|path/to/cli.js> [--runs 3] [--only <regex>] [--out <dir>] [--dry-run]',
   );
   process.exit(2);
 }
@@ -79,6 +81,29 @@ const tools = path.join(out, 'tools');
 const runsDir = path.join(out, 'runs');
 fs.mkdirSync(runsDir, { recursive: true });
 fs.mkdirSync(tools, { recursive: true });
+
+/** One runner per result directory: a second live runner is refused before any work starts. */
+const runnerLock = (() => {
+  try {
+    return acquireRunnerLock(out);
+  } catch (err) {
+    if (err.code !== 'ELOCKED') throw err;
+    console.error(err.message);
+    process.exit(2);
+  }
+})();
+process.on('exit', () => releaseRunnerLock(runnerLock));
+for (const [signal, code] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+  ['SIGHUP', 129],
+]) {
+  process.on(signal, () => {
+    releaseRunnerLock(runnerLock);
+    // While a run is active, exec() has its own handler that stops the child process group first.
+    if (process.listenerCount(signal) <= 1) process.exit(code);
+  });
+}
 
 const sh = (bin, args, options = {}) => {
   const r = spawnSync(bin, args, { encoding: 'utf8', ...options });
@@ -167,14 +192,21 @@ function exec(argv, { cwd, env, dir }) {
       timedOut = true;
       stop();
     }, Number(opt['timeout-min']) * 60_000);
-    const interrupt = () => {
-      stop();
-      process.exit(130);
-    };
-    process.once('SIGINT', interrupt);
+    const interrupts = [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ].map(([signal, code]) => {
+      const handler = () => {
+        stop();
+        process.exit(code);
+      };
+      process.once(signal, handler);
+      return [signal, handler];
+    });
     const done = (code) => {
       clearTimeout(timer);
-      process.off('SIGINT', interrupt);
+      for (const [signal, handler] of interrupts) process.off(signal, handler);
       const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
       const seconds = Math.round((performance.now() - started) / 100) / 10;
       resolve({ code, timedOut, seconds, stdout: read('stdout.txt'), stderr: read('stderr.txt') });
@@ -254,7 +286,7 @@ function agentArgv({ cell, effort, task, arm }, dir) {
     '--format',
     'json',
     '-m',
-    `local/${cell.model}#${effort}`,
+    `${cell.provider ?? 'local'}/${cell.model}#${effort}`,
     prompt,
   ];
 }
@@ -305,6 +337,25 @@ function prepare(task, proj, env) {
   git('init', '-q');
   git('add', '-A');
   git('commit', '-q', '--allow-empty', '-m', 'baseline');
+}
+
+/** The same active OpenCode credential the CLI reads, so both arms use one account. Never printed. */
+function activeOpencodeCredential(db) {
+  const rows = sh('sqlite3', [
+    db,
+    "select value from credential where integration_id='opencode' and active=1",
+  ]);
+  for (const row of rows.split('\n')) {
+    try {
+      const value = JSON.parse(row);
+      const token =
+        value.type === 'key' ? value.key : value.type === 'oauth' ? value.access : undefined;
+      if (typeof token === 'string' && token) return token;
+    } catch {
+      // Try the next active row.
+    }
+  }
+  throw new Error('no active OpenCode credential in the copied database');
 }
 
 function findPage(proj) {
@@ -425,7 +476,37 @@ async function runOne(p) {
   prepare(task, proj, env);
 
   let proxy;
-  if (cell.cli === 'opencode') {
+  if (cell.cli === 'opencode' && cell.remote) {
+    if (cell.provider !== 'opencode-go')
+      throw new Error(
+        `${p.id}: no credential/config template for remote provider ${cell.provider}`,
+      );
+    const authDb = process.env.BENCH_OPENCODE_AUTH_DB;
+    if (!authDb || !fs.existsSync(authDb))
+      throw new Error(
+        'BENCH_OPENCODE_AUTH_DB must point to an isolated opencode credential database',
+      );
+    proxy = await startGatewayProxy(cell.base_url);
+    const config = path.join(dir, 'xdg', 'opencode');
+    fs.mkdirSync(config, { recursive: true });
+    for (const suffix of ['', '-wal', '-shm'])
+      if (fs.existsSync(`${authDb}${suffix}`))
+        fs.copyFileSync(`${authDb}${suffix}`, path.join(config, `opencode.db${suffix}`));
+    fs.writeFileSync(
+      path.join(config, 'opencode.json'),
+      JSON.stringify({ providers: { [cell.provider]: { settings: { baseURL: proxy.url } } } }),
+    );
+    for (const v of ['CONFIG', 'DATA', 'STATE', 'CACHE'])
+      env[`XDG_${v}_HOME`] = path.join(dir, 'xdg');
+    // Both the CLI and the pinned oneshot use the active OpenCode credential from the copied
+    // database (oneshot auto-key only applies to opencode.ai base URLs, the recording proxy is local).
+    Object.assign(env, {
+      OPENCODE_DISABLE_CLAUDE_CODE: '1',
+      TRACE_MCP_ONESHOT_BASE_URL: proxy.url,
+    });
+    if (arm === 'with')
+      env.TRACE_MCP_ONESHOT_API_KEY = activeOpencodeCredential(path.join(config, 'opencode.db'));
+  } else if (cell.cli === 'opencode') {
     proxy = await startProxy(process.env.BENCH_LOCAL_BASE_URL ?? cell.base_url, effort);
     const config = path.join(dir, 'xdg', 'opencode');
     fs.mkdirSync(config, { recursive: true });
@@ -531,7 +612,7 @@ async function runOne(p) {
     limit,
     ...base,
     ...usage,
-    priced: cell.cli !== 'opencode',
+    priced: cell.priced ?? cell.cli !== 'opencode',
     cli_version: versions[cell.cli],
     completed,
     ...verdict,
