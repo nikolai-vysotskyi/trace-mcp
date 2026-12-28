@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-27T06:26:48.680Z"
+updated: "2026-12-28T06:37:24.255Z"
 active_users:
-  day: 63
-  week: 195
-  month: 317
+  day: 65
+  week: 197
+  month: 321
   first_ping_date: "2026-08-29"
-  days_observed: 121
+  days_observed: 122
   month_window_full: true
-events_28d: 3048
+events_28d: 3061
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -50,15 +50,15 @@ events_28d: 3048
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 364863900
-  tokens_saved_raw: 757436150
-  usd_saved: 182.43
+  tokens_saved: 369471931
+  tokens_saved_raw: 761650345
+  usd_saved: 184.74
   price_model: "claude-haiku-5-5"
   price_usd_per_mtok: 0.50
   since: "2026-09-05"
-  days: 113
+  days: 114
   capped_days: 5
-  raw_ratio: 2.08
+  raw_ratio: 2.06
   inflation_suspected: true
 
 # The funnel (TRA-645) — four numbers, one per stage, so a week's distribution,
@@ -85,7 +85,7 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 180
+  new_installs_28d: 193
   activated_pct: null
   used_pct: null
   retention_dau_mau_pct: 20
@@ -159,41 +159,41 @@ usage:
 # against `the internal arrivals ledger` in the private repository before adding another directory.
 acquisition:
   views_uniques_14d: null
-  error: "views: HTTP 403"
+  error: "popular/referrers: HTTP 403"
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 2311
-  "upgrade": 496
-  "new": 180
-  "(not set)": 39
+  "active": 2321
+  "upgrade": 488
+  "new": 193
+  "(not set)": 38
   "downgrade": 21
 by_version:
   "3.45.4": 116
   "3.45.2": 110
-  "3.48.1": 86
-  "3.45.0": 63
+  "3.48.1": 88
+  "3.45.0": 62
   "3.45.3": 58
   "3.45.1": 46
   "3.46.0": 42
-  "3.44.15": 22
-  "3.38.0": 16
-  "3.42.11": 13
-  "3.44.11": 13
+  "3.38.0": 15
+  "3.42.11": 15
+  "3.44.15": 12
   "3.44.3": 12
-  "3.44.0": 9
-  "3.44.10": 9
-  "3.44.12": 9
-  "3.44.14": 9
+  "4.0.0": 12
+  "3.44.11": 9
+  "4.3.0": 9
+  "3.44.0": 8
+  "3.44.10": 6
+  "3.44.14": 6
   "3.47.0": 6
-  "3.48.0": 5
-  "4.0.0": 5
+  "3.48.0": 6
   "3.25.0": 4
   "3.27.1": 4
   "3.34.6": 4
   "3.42.7": 4
+  "4.1.0": 4
   "3.43.1": 3
-  "3.44.6": 3
 
 # Whether `by_client` below — and `by_client_used_pct` above — can be read at
 # all yet (TRA-748). Derived from `by_version`, not sent by the client.
@@ -211,7 +211,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 671
+  at_or_above: 661
   below: 0
   unknown: 0
   pct: 100
@@ -259,22 +259,22 @@ daemon:
 by_country:
   "(not set)": 95
   "Brazil": 27
-  "Russia": 27
+  "Russia": 26
   "United States": 26
-  "China": 15
-  "United Arab Emirates": 11
+  "China": 14
+  "United Arab Emirates": 14
   "Australia": 10
   "Thailand": 10
-  "Germany": 7
   "Indonesia": 7
+  "Germany": 6
   "Netherlands": 6
   "South Korea": 6
   "France": 5
   "Türkiye": 5
   "Canada": 4
   "Chile": 4
+  "Egypt": 4
   "Poland": 4
-  "Egypt": 3
   "Italy": 3
   "Morocco": 3
   "Sweden": 3
@@ -282,28 +282,28 @@ by_country:
   "Austria": 2
   "Belarus": 2
 by_client:
-  "unknown": 156
-  "claude-code": 88
+  "unknown": 165
+  "claude-code": 87
   "antigravity-client": 45
   "codex-mcp-client": 40
-  "opencode": 32
-  "hermes-agent": 8
-  "rmcp": 8
+  "opencode": 31
+  "hermes-agent": 9
+  "rmcp": 6
+  "pi": 5
+  "probe": 5
+  "Cursor": 4
   "claude-ai": 4
   "mcp": 4
-  "pi": 4
-  "probe": 4
-  "Cursor": 3
   "bb-plugin-trace-mcp": 3
   "codex": 3
   "cursor-vscode": 3
   "grok-shell-trace": 3
-  "grok-shell-trace-mcp": 3
   "local-agent-mode-trace-mcp": 3
   "vscode-agent-host": 3
   "Cline": 2
   "Copilot MCP Gateway": 2
-  "Trae": 2
   "checkout": 2
   "gemini-cli-mcp-client": 2
+  "grok-shell-trace-mcp": 2
   "local-agent-mode-plugin:integracoes-dev-e-produtividade:trace-mcp": 2
+  "local-agent-mode-trace": 2
