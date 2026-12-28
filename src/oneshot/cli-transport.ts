@@ -31,7 +31,17 @@ export function cliFromBaseUrl(baseUrl: string): OneshotCli | undefined {
   return baseUrl === 'cli:claude' ? 'claude' : baseUrl === 'cli:codex' ? 'codex' : undefined;
 }
 
-export function cliArgs(req: CliCompletionRequest, systemFile: string): string[] {
+// Drop context a one-shot call cannot use (agent tools, permission, environment
+// and skill text): about 4.5k fewer input tokens per codex call. Codex's base
+// instructions stay: replacing them lost features in the generated output.
+const CODEX_LEAN = [
+  'agents.enabled=false',
+  'include_permissions_instructions=false',
+  'include_environment_context=false',
+  'skills.include_instructions=false',
+].flatMap((setting) => ['-c', setting]);
+
+export function cliArgs(req: CliCompletionRequest, systemFile: string, lean = true): string[] {
   if (req.cli === 'claude') {
     return [
       '-p',
@@ -60,6 +70,7 @@ export function cliArgs(req: CliCompletionRequest, systemFile: string): string[]
     '-s',
     'read-only',
     ...off.flatMap((feature) => ['--disable', feature]),
+    ...(lean ? CODEX_LEAN : []),
     ...(req.model ? ['-m', req.model] : []),
     ...(req.effort ? ['-c', `model_reasoning_effort=${req.effort}`] : []),
     '-',
@@ -133,42 +144,47 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
     fs.writeFileSync(systemFile, req.system);
     const bin =
       env[req.cli === 'claude' ? 'TRACE_MCP_CLAUDE_BIN' : 'TRACE_MCP_CODEX_BIN'] ?? req.cli;
-    const args = cliArgs(req, systemFile);
     const input = req.cli === 'claude' ? req.user : `${req.system}\n\n${req.user}`;
-    const stdout = await new Promise<string>((resolve, reject) => {
-      const script = /\.[cm]?js$/i.test(bin);
-      // Windows installs these CLIs as .cmd files, which need a shell.
-      const shell = process.platform === 'win32' && !script;
-      const quote = (arg: string) => (shell && (arg === '' || /\s/.test(arg)) ? `"${arg}"` : arg);
-      const child = spawn(
-        script ? process.execPath : quote(bin),
-        script ? [bin, ...args] : args.map(quote),
-        { cwd, env, shell, stdio: ['pipe', 'pipe', 'pipe'] },
-      );
-      let out = '';
-      let err = '';
-      const timer = setTimeout(() => {
-        child.kill('SIGKILL');
-        reject(new Error(`model request timed out after ${req.timeoutMs}ms`));
-      }, req.timeoutMs);
-      child.stdout.setEncoding('utf8').on('data', (d: string) => {
-        out += d;
+    const run = (args: string[]) =>
+      new Promise<string>((resolve, reject) => {
+        const script = /\.[cm]?js$/i.test(bin);
+        // Windows installs these CLIs as .cmd files, which need a shell.
+        const shell = process.platform === 'win32' && !script;
+        const quote = (arg: string) => (shell && (arg === '' || /\s/.test(arg)) ? `"${arg}"` : arg);
+        const child = spawn(
+          script ? process.execPath : quote(bin),
+          script ? [bin, ...args] : args.map(quote),
+          { cwd, env, shell, stdio: ['pipe', 'pipe', 'pipe'] },
+        );
+        let out = '';
+        let err = '';
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          reject(new Error(`model request timed out after ${req.timeoutMs}ms`));
+        }, req.timeoutMs);
+        child.stdout.setEncoding('utf8').on('data', (d: string) => {
+          out += d;
+        });
+        child.stderr.setEncoding('utf8').on('data', (d: string) => {
+          err += d;
+        });
+        child.on('error', (e) => {
+          clearTimeout(timer);
+          reject(new Error(`cannot run ${req.cli}: ${e.message}`));
+        });
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          // Both CLIs report API errors in their JSON with a non-zero exit.
+          if (out.trim()) resolve(out);
+          else reject(new Error(`${req.cli} exited ${code}: ${err.trim().slice(-400)}`));
+        });
+        child.stdin.on('error', () => {});
+        child.stdin.end(input);
       });
-      child.stderr.setEncoding('utf8').on('data', (d: string) => {
-        err += d;
-      });
-      child.on('error', (e) => {
-        clearTimeout(timer);
-        reject(new Error(`cannot run ${req.cli}: ${e.message}`));
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        // Both CLIs report API errors in their JSON with a non-zero exit.
-        if (out.trim()) resolve(out);
-        else reject(new Error(`${req.cli} exited ${code}: ${err.trim().slice(-400)}`));
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end(input);
+    const stdout = await run(cliArgs(req, systemFile)).catch((e: Error) => {
+      // A codex version without one of the lean settings rejects it before any model call.
+      if (req.cli !== 'codex' || !/unknown configuration field/i.test(e.message)) throw e;
+      return run(cliArgs(req, systemFile, false));
     });
     return parseCliOutput(req.cli, stdout);
   } finally {
