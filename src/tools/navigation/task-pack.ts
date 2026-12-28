@@ -3302,7 +3302,10 @@ export async function getTaskPack(
   if (mode !== 'create' && !opts.forPatch) {
     const full = states.filter((s) => s.status === 'existing' && s.fullEligible);
     const named = full.filter((s) => priorityPaths.has(s.path));
-    const source = states.filter((s) => s.status === 'existing' && !isTestFilePath(s.path));
+    // Neither tests nor type declarations hold the behaviour a question is about.
+    const source = states.filter(
+      (s) => s.status === 'existing' && !isTestFilePath(s.path) && !s.path.endsWith('.d.ts'),
+    );
     const best = (source.length > 0 ? source : full).slice(0, PACK_AGENT_CORE_FILES);
     const core = named.length > 0 ? named : best;
     for (const state of core) state.fullEligible = true;
