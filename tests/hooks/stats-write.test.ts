@@ -42,6 +42,12 @@ function runHook(opts: {
   // sanitizePath drops node_modules / system bin dirs that might have a real
   // trace-mcp installed, so the hook only sees the stubs we provide.
   const basePath = opts.sanitizePath ? '/usr/bin:/bin' : (process.env.PATH ?? '');
+  // The hook needs jq and exits silently without it. Older macOS images have it
+  // only under Homebrew, so the sanitized PATH must bring it along.
+  const jqLink = path.join(opts.stubDir, 'jq');
+  if (opts.sanitizePath && !fs.existsSync(jqLink)) {
+    fs.symlinkSync(execSync('command -v jq', { encoding: 'utf-8' }).trim(), jqLink);
+  }
   const stubPath = `${opts.stubDir}:${basePath}`;
   try {
     const stdout = execSync(`bash ${HOOK}`, {

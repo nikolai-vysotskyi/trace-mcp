@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PROJECT_LOCAL_DIRNAME } from '../../shared/paths.js';
 import { isRestrictedPackPath } from './pack-path-policy.js';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
@@ -164,7 +165,7 @@ function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boo
   const parts = norm.toLowerCase().split('/');
   if (parts.includes('.git')) return false;
   if (opts.allowed.has(norm)) return true;
-  if (isRestrictedPackPath(norm) || parts.includes('.trace-mcp')) return false;
+  if (isRestrictedPackPath(norm) || parts.includes(PROJECT_LOCAL_DIRNAME)) return false;
   // An exact edit proves the caller has seen the text it replaces.
   if (opts.anyProjectFile && isEdit) return true;
   if (!opts.allowed.has('*') && !opts.anyProjectFile) return false;
