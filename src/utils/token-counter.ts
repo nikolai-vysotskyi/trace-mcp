@@ -51,9 +51,6 @@ const PUNCT_C: readonly number[] = [
 ];
 const PUNCT_TAIL = 0.875;
 
-/** Safety margin applied on top of the conservative weights for budget checks. */
-const CONSERVATIVE_MARGIN = 1.08;
-
 function lookupCurve(curve: readonly number[], tail: number, len: number): number {
   if (len <= 0) return 0;
   if (len < curve.length) return curve[len];
@@ -308,7 +305,7 @@ export function estimateTokensCalibrated(
 ): number {
   if (text.length === 0) return 0;
   const raw = rawPhysicalTokens(text, mode === 'conservative');
-  return Math.ceil(mode === 'conservative' ? raw * CONSERVATIVE_MARGIN : raw);
+  return Math.ceil(raw);
 }
 
 /** Calibrated mean estimate (accurate mode). */

@@ -233,7 +233,8 @@ export const PACK_TASKS: PackTaskSpec[] = [
     category: 'edit',
     language: 'en',
     hint: 'hinted',
-    tokenBudget: 2000,
+    // Was 2000. Every selected file now fits in that, so it forced nothing.
+    tokenBudget: 1300,
     budgetBound: true,
     expectedPackMode: 'edit',
     expectedFiles: ['src/token.ts', 'tests/auth.test.ts'],

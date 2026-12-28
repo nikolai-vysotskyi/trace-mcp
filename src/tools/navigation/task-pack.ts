@@ -69,6 +69,10 @@ export const PACK_MAX_FILES = 20;
 const PACK_MAX_EXTRA_FILES = 4;
 /** Per-file cap for supporting context when an agent, which can look code up, gets the pack. */
 const PACK_AGENT_CONTEXT_MAX_CHARS = 800;
+/** A caller that asks for less than this has sized the pack itself: use all of it. */
+const PACK_AGENT_FOCUS_MIN_BUDGET = 4000;
+/** Tests covering a named file that an edit pack carries, within the extra-file limit. */
+const PACK_LINKED_TESTS_MAX = 2;
 /** Full bodies in that pack when the task names no file, symbol or route. */
 const PACK_AGENT_CORE_FILES = 3;
 /** A core file longer than this gives way to the symbols the task names in it. */
@@ -1250,6 +1254,45 @@ function behaviorLinkedTestPaths(
   return [...linked].sort(compareStrings);
 }
 
+/**
+ * Tests that cover the named files: by call graph or type name, by importing the
+ * module, or by requesting a route the file handles.
+ */
+function testsCovering(
+  root: string,
+  store: Store,
+  pool: FileRow[],
+  named: readonly string[],
+): string[] {
+  const targets = new Set(named.filter((p) => store.getFile(p) && !isTestFilePath(p)));
+  if (targets.size === 0) return [];
+  const score = new Map<string, number>();
+  const bump = (p: string, by: number): void => {
+    score.set(p, (score.get(p) ?? 0) + by);
+  };
+  for (const p of behaviorLinkedTestPaths(root, store, pool, targets)) bump(p, 2);
+  const stems = new Set([...targets].map((p) => fileStemLower(p)));
+  const uris = (store.getAllRoutes() as RouteLike[])
+    .filter((route) => routeHandlerTargets(store, route).some((t) => targets.has(t.filePath)))
+    .map((route) => route.uri.split('{')[0]!.replace(/^\/+|\/+$/g, ''))
+    .filter((uri) => uri.length >= 4);
+  for (const row of pool) {
+    if (!isTestFilePath(row.path)) continue;
+    if (stems.has(testTargetStem(row.path))) bump(row.path, 4);
+    const abs = packReadableExistingAbs(root, row.path, row);
+    const content = abs ? fs.readFileSync(abs, 'utf8').toLowerCase() : '';
+    const imports = [...stems].some((stem) =>
+      ["'", '"', '.'].some((end) => content.includes(`/${stem}${end}`)),
+    );
+    if (imports) bump(row.path, 2);
+    if (uris.some((uri) => content.includes(uri.toLowerCase()))) bump(row.path, 1);
+  }
+  return [...score.entries()]
+    .sort((a, b) => b[1] - a[1] || compareStrings(a[0], b[0]))
+    .slice(0, PACK_LINKED_TESTS_MAX)
+    .map(([p]) => p);
+}
+
 function isGatePolicyMiddlewarePath(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   if (
@@ -1315,7 +1358,11 @@ function rankCandidates(
     }
   }
 
+  // Changing a file without seeing the test that pins it invites a wrong edit.
+  const linkedTests = editMode ? testsCovering(root, store, indexed, hints) : [];
+
   let pool = indexed.filter((row) => {
+    if (linkedTests.includes(row.path)) return true;
     const mentioned = taskExplicitlyNamedFile(row.path, taskLower, hints);
     return !shouldDropLowValuePath(
       row.path,
@@ -1392,6 +1439,8 @@ function rankCandidates(
       }
     }
   }
+
+  for (const testPath of linkedTests) add(testPath, PACK_BEHAVIOR_TEST_SCORE);
 
   const gatePolicyMatches = new Map<string, number>();
   for (const entry of pool) {
@@ -1590,10 +1639,12 @@ function rankCandidates(
   const selected: RankedCandidate[] = [];
   const seenHashes = new Set<string>();
   const hasTargets = poolRanked.some((c) => c.priority);
-  let extras = 0;
+  // Covering tests take the extra-file slots first, whatever else scored higher.
+  const isLinkedTest = (c: RankedCandidate): boolean => linkedTests.includes(c.path);
+  let extras = poolRanked.filter((c) => isLinkedTest(c) && !c.priority && !c.hinted).length;
   for (const candidate of poolRanked) {
     if (selected.length >= PACK_MAX_FILES) break;
-    if (hasTargets && !candidate.priority && !candidate.hinted) {
+    if (hasTargets && !candidate.priority && !candidate.hinted && !isLinkedTest(candidate)) {
       if (extras >= PACK_MAX_EXTRA_FILES) continue;
       extras += 1;
     }
@@ -3054,7 +3105,11 @@ export async function getTaskPack(
     const named = full.filter((s) => priorityPaths.has(s.path));
     const core = named.length > 0 ? named : full.slice(0, PACK_AGENT_CORE_FILES);
     const pointers = core.length > 0 ? states.filter((s) => !core.includes(s)) : [];
-    for (const state of pointers) {
+    for (const state of tokenBudget < PACK_AGENT_FOCUS_MIN_BUDGET ? [] : pointers) {
+      if (state.fullContent.length <= PACK_AGENT_CONTEXT_MAX_CHARS) {
+        state.summary = '';
+        continue;
+      }
       state.fullEligible = false;
       state.summary = snippetPrefix(
         state.summary || state.fullContent,

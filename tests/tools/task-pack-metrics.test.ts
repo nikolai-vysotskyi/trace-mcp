@@ -225,10 +225,8 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
     expect(packs.p2_16k.estimatedTokens).toBeLessThanOrEqual(
       Math.round(BASELINE.p2Estimated16000 * 0.7),
     );
-    // 0.96, not 0.95: `related` (routes, ~55 tokens here) is in the pack on
-    // purpose, because looking it up costs an agent a whole extra turn.
     expect(accurateTokens(packs.p1_16k)).toBeLessThanOrEqual(
-      Math.round(BASELINE.p1Accurate16000 * 0.96),
+      Math.round(BASELINE.p1Accurate16000 * 0.95),
     );
 
     // Quality coverage: key files full even at the tighter 8k budget.
