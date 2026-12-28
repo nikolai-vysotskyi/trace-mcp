@@ -58,8 +58,7 @@ export interface GraphProjectResolutionFailure {
 }
 
 export type GraphProjectResolution =
-  | { ok: true; managed: { store: Store } }
-  | GraphProjectResolutionFailure;
+  { ok: true; managed: { store: Store } } | GraphProjectResolutionFailure;
 
 export interface GraphSmellsRouteDeps {
   resolveProject: (root: string) => GraphProjectResolution;

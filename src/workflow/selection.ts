@@ -36,27 +36,14 @@ import {
 import type { ValidatedWorkProfile } from './profile-validator.js';
 
 export type SelectionStrategy =
-  | 'index+goal'
-  | 'goal-scan'
-  | 'whole-file-fallback'
-  | 'whole-profile'
-  | 'empty';
+  'index+goal' | 'goal-scan' | 'whole-file-fallback' | 'whole-profile' | 'empty';
 
 export type SelectionFallbackReason =
-  | 'no-relevant-spans'
-  | 'low-confidence'
-  | 'budget'
-  | 'missing-files'
-  | 'no-spans';
+  'no-relevant-spans' | 'low-confidence' | 'budget' | 'missing-files' | 'no-spans';
 
 export type ChunkReason = 'index-symbol' | 'goal-match' | 'whole-file';
 export type OmittedReason =
-  | 'not-relevant'
-  | 'max-files'
-  | 'budget'
-  | 'missing'
-  | 'empty'
-  | 'unsafe';
+  'not-relevant' | 'max-files' | 'budget' | 'missing' | 'empty' | 'unsafe';
 
 export interface SelectedChunk {
   path: string;

@@ -89,11 +89,7 @@ function cap(text: string): string {
 }
 
 export type EmptyResultCaveatReason =
-  | 'not_indexed'
-  | 'index_stale'
-  | 'no_call_edges'
-  | 'sparse_call_edges'
-  | 'low_edge_resolution';
+  'not_indexed' | 'index_stale' | 'no_call_edges' | 'sparse_call_edges' | 'low_edge_resolution';
 
 export interface EmptyResultCaveat {
   note: string;
