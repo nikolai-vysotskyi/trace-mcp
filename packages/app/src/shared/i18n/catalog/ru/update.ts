@@ -24,7 +24,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} готова',
   cardReadySubtitle: 'Перезапустите, чтобы установить · v{{current}}',
-  cardRestart: 'Перезапустить и установить',
+  cardRestart: 'Перезапустите приложение trace-mcp',
   cardAvailableTitle: 'Доступна v{{version}}',
   cardAvailableSubtitle: 'Сейчас v{{current}} · проверено {{when}}',
   cardUpdate: 'Обновить',
@@ -48,7 +48,7 @@ export const update = {
   errorNoNpm: 'Не удалось найти `npm`. Установите Node/npm или добавьте его в PATH своей оболочки входа.',
   errorNoNpmLooked: 'Не удалось найти `npm`. Поиск выполнялся в: профиль SHELL, /opt/homebrew, /usr/local, nvm, Herd. Установите Node/npm или добавьте его в PATH своей оболочки входа.',
   errorDaemonNotNpm: 'Запущенный демон — не установка из npm: это приложение не может обновить его автоматически.',
-  errorInstalledRestartFailed: 'Установлена v{{version}}, но перезапуск демона не удался: {{error}}. Новая версия применится при следующем перезапуске.',
+  errorInstalledRestartFailed: 'Установлена v{{version}}, но перезапуск демона не удался: {{error}}. Перезапустите демон trace-mcp, чтобы применить обновление.',
   versionLatest: 'последняя',
 
 } as const;

@@ -29,6 +29,8 @@ import {
 import { detectMcpClients } from '../shared/mcp-detector';
 import { guessFirstProject } from '../shared/project-guess';
 import { getMulticaAgentWirings } from './multica-agents';
+import { describeCliFailure, readCliReport } from './cli-failure';
+import type { McpClientPickup } from '../shared/mcp-detector-registry';
 
 // One update mechanism, or none — see update-channel.ts. Every update code path
 // below branches on this constant and nothing else.
@@ -534,7 +536,7 @@ ipcMain.handle(
     // `--mcp-client cursor` string is one unknown option and commander exits 1
     // before doing anything. That shipped with this screen (2026-04) and left
     // every Connect and Update button on it silently inert (TRA-497).
-    const flags = ['--mcp-client', clientName, '--yes'];
+    const flags = ['--mcp-client', clientName, '--json', '--skip-upgrade', '--skip-app'];
 
     // 'standard' and 'max' both install hooks (no --skip-hooks)
     // 'max' also installs tweakcc, but that's handled automatically by init
@@ -545,32 +547,28 @@ ipcMain.handle(
       flags.push('--skip-hooks');
     }
 
-    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
-      // Use execFile to avoid shell interpretation: flags like project paths
-      // could contain whitespace or special chars and must not be evaluated.
+    return new Promise<{ ok: boolean; error?: string; pickup?: McpClientPickup }>((resolve) => {
       execCli(
         ['init', ...flags],
-        {
-          timeout: 30_000,
-        },
+        // Max setup can invoke tweakcc, which has its own 60-second timeout.
+        { timeout: 90_000 },
         (error, stdout, stderr) => {
           if (error) {
-            resolve({ ok: false, error: error.message });
+            resolve({ ok: false, error: describeCliFailure(error, stdout, stderr) });
             return;
           }
-          // `init` exits 0 with a refused client write filed as a "Needs
-          // attention" warning by design — but this call configures ONE
-          // client, so a refusal is the whole result, not a footnote. Without
-          // this the Connect button for a running Claude.app spins and stays
-          // Connect with nothing said anywhere (TRA-1645). The same applies
-          // to any other refused client write (e.g. Orchestrator's missing
-          // `ao` CLI), which carries the same `Error:` marker.
-          const refusal = `${stdout ?? ''}\n${stderr ?? ''}`.match(/Error:[^\r\n]*/);
+          const report = readCliReport(stdout);
+          const refusal = report.steps?.find((step) => step.detail?.startsWith('Error:'));
           if (refusal) {
-            resolve({ ok: false, error: refusal[0].trim() });
+            resolve({ ok: false, error: refusal.detail });
             return;
           }
-          resolve({ ok: true });
+          if (!report.steps) {
+            resolve({ ok: false, error: 'The trace-mcp CLI returned an invalid setup result.' });
+            return;
+          }
+          const pickup = report.clientActions?.find((action) => action.client === clientName)?.pickup;
+          resolve({ ok: true, pickup });
         },
       );
     });
@@ -609,7 +607,7 @@ ipcMain.handle(
         { timeout: 60_000, maxBuffer: 1024 * 1024 },
         (error, stdout, stderr) => {
           if (error) {
-            resolve({ ok: false, error: describeCliFailure(error.message, stdout, stderr) });
+            resolve({ ok: false, error: describeCliFailure(error, stdout, stderr) });
             return;
           }
           resolve({ ok: true });
@@ -634,7 +632,7 @@ ipcMain.handle(
         { timeout: 60_000, maxBuffer: 1024 * 1024 },
         (error, stdout, stderr) => {
           if (error) {
-            resolve({ ok: false, error: describeCliFailure(error.message, stdout, stderr) });
+            resolve({ ok: false, error: describeCliFailure(error, stdout, stderr) });
             return;
           }
           resolve({ ok: true });
@@ -703,7 +701,7 @@ ipcMain.handle('install-redirect-hook', async () => {
       { timeout: 30_000 },
       (error, stdout, stderr) => {
         if (error) {
-          resolve({ ok: false, error: describeCliFailure(error.message, stdout, stderr) });
+          resolve({ ok: false, error: describeCliFailure(error, stdout, stderr) });
           return;
         }
         // Verify: re-run the probe through `clients status` so success means
@@ -739,31 +737,6 @@ ipcMain.handle('install-redirect-hook', async () => {
     );
   });
 });
-
-/**
- * The one write that failed, rather than the exit code that followed it.
- *
- * The app can self-update ahead of the CLI it shells out to (TRA-180), so
- * "this CLI predates the command" is a state a user can reach, and
- * `unknown command 'update'` is not a sentence to show them.
- *
- * Deliberately not in the catalogue: it lands in the row's caption slot beside
- * the CLI's own error text, which is English wherever it comes from. Half a
- * translated sentence next to an untranslated one reads worse than neither.
- */
-function describeCliFailure(message: string, stdout: string, stderr: string): string {
-  if (/unknown command|unknown option/.test(stderr + message)) {
-    return 'The installed trace-mcp CLI is older than this app. Run `npm i -g trace-mcp` to update it.';
-  }
-  try {
-    const steps: { action: string; detail?: string }[] = JSON.parse(stdout).steps ?? [];
-    const failed = steps.find((s) => s.detail?.startsWith('Error:'));
-    if (failed?.detail) return failed.detail;
-  } catch {
-    /* not JSON — fall through to the raw message */
-  }
-  return message;
-}
 
 // IPC: check for app update.
 // Primary source is the npm registry (no auth, no practical rate limit — the package

@@ -111,8 +111,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   configureMcpClient: (
     clientName: string,
     level: string,
-  ): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('configure-mcp-client', clientName, level),
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    pickup?: import('../shared/mcp-detector-registry').McpClientPickup;
+  }> => ipcRenderer.invoke('configure-mcp-client', clientName, level),
   /** Repair drifted entries. Setup asks for an enforcement level; this never does. */
   updateMcpClients: (
     clientNames: string[],

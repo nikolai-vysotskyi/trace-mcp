@@ -9,6 +9,7 @@ import {
   MCP_CLIENT_DISPLAY_NAMES,
 } from '../../shared/mcp-detector-types';
 import { addRecentProject } from '../recent-projects';
+import type { McpClientPickup } from '../../shared/mcp-detector-registry';
 
 export type WizardStep = 'daemon' | 'clients' | 'project' | 'complete';
 
@@ -33,7 +34,14 @@ interface ClientRowState {
   connected: boolean;
   /** Why the last Connect attempt failed for this client, if it did. */
   error?: string;
+  pickup?: McpClientPickup;
 }
+
+const pickupKeys = {
+  'reload-window': 'pickupReloadWindow',
+  'restart-session': 'pickupRestartSession',
+  'restart-app': 'pickupRestartApp',
+} as const;
 
 /** The app's own local daemon, same address every other screen uses. */
 const BASE = 'http://127.0.0.1:3741';
@@ -52,6 +60,10 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
   const [clients, setClients] = useState<ClientRowState[]>([]);
   const [clientsLoading, setClientsLoading] = useState(false);
   const [clientsConnecting, setClientsConnecting] = useState(false);
+  const pickupHint = (row: ClientRowState) =>
+    row.pickup && row.pickup !== 'hot-reload'
+      ? tClients(pickupKeys[row.pickup], { client: MCP_CLIENT_DISPLAY_NAMES[row.client.name] })
+      : null;
   /**
    * TRA-1698: the wizard used to finish with every row "Connected" while the
    * value loop stayed open (no redirect hook — installable only by terminal).
@@ -293,7 +305,7 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
     // Per-client outcome. A client the CLI could not configure has to say so
     // and keep the user on this step — reporting a write that never happened
     // as "Connected" is the one thing this screen must never do.
-    const outcome = new Map<string, string | undefined>();
+    const outcome = new Map<string, { error?: string; pickup?: McpClientPickup }>();
     try {
       for (const row of selectedClients) {
         // Skip manual-only clients (warp, jetbrains-ai) from auto-write
@@ -301,24 +313,23 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
         const level = row.client.name.startsWith('claude') ? 'max' : 'base';
         try {
           const result = await window.electronAPI?.configureMcpClient(row.client.name, level);
-          outcome.set(
-            row.client.name,
-            result?.ok ? undefined : (result?.error ?? t('guard:unknownError')),
-          );
+          outcome.set(row.client.name, result?.ok
+            ? { pickup: result.pickup }
+            : { error: result?.error ?? t('guard:unknownError') });
         } catch (err) {
-          outcome.set(row.client.name, String(err));
+          outcome.set(row.client.name, { error: String(err) });
         }
       }
     } finally {
       setClients((prev) =>
         prev.map((r) => {
-          if (!outcome.has(r.client.name)) return r;
-          const error = outcome.get(r.client.name);
-          return { ...r, connected: !error, error };
+          const result = outcome.get(r.client.name);
+          if (!result) return r;
+          return { ...r, connected: !result.error, error: result.error, pickup: result.pickup ?? r.pickup };
         }),
       );
       setClientsConnecting(false);
-      if (![...outcome.values()].some(Boolean)) setStep('project');
+      if (![...outcome.values()].some((result) => result.error)) setStep('project');
     }
   };
 
@@ -554,6 +565,11 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
                           {row.error}
                         </div>
                       )}
+                      {row.pickup && (
+                        <span className="text-[11px] leading-[14px]" style={{ color: 'var(--label-secondary)' }}>
+                          {pickupHint(row)}
+                        </span>
+                      )}
                     </div>
                   </label>
                 );
@@ -625,6 +641,10 @@ export function SetupWizard({ onClose, initialStep }: SetupWizardProps) {
         <p className="lx-sheet-text" style={{ margin: 0 }}>
           {t('guard:wizard.project.subtitle')}
         </p>
+        {clients.map((row) => {
+          const hint = pickupHint(row);
+          return hint ? <p key={row.client.name} className="lx-sheet-text" style={{ margin: 0 }}>{hint}</p> : null;
+        })}
 
         {guessedProject ? (
           <Card>

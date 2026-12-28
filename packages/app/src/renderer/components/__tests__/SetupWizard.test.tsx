@@ -199,16 +199,34 @@ it('reports a failed client configuration instead of claiming it connected', asy
     window as unknown as { electronAPI: { configureMcpClient: ReturnType<typeof vi.fn> } }
   ).electronAPI;
   api.configureMcpClient.mockImplementation(async (name: string) =>
-    name === 'cursor' ? { ok: false, error: 'spawn trace-mcp ENOENT' } : { ok: true },
+    name === 'cursor'
+      ? { ok: false, error: 'Could not write the client configuration.' }
+      : { ok: true, pickup: 'restart-session' },
   );
   render(<SetupWizard onClose={() => {}} initialStep="clients" />);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Connect selected' }));
 
-  await screen.findByText('spawn trace-mcp ENOENT');
+  await screen.findByText('Could not write the client configuration.');
+  expect(screen.getByText('Restart the Claude Code session to apply the update')).toBeTruthy();
   // Still on the clients step — the project step never rendered.
   expect(screen.queryByText('Index your first project')).toBeNull();
   expect(screen.getAllByText('Connected')).toHaveLength(1);
+});
+
+it('keeps the named restart instruction visible after connecting a client', async () => {
+  stubElectronApi();
+  const api = (
+    window as unknown as { electronAPI: { configureMcpClient: ReturnType<typeof vi.fn> } }
+  ).electronAPI;
+  api.configureMcpClient.mockImplementation(async (name: string) => ({
+    ok: true,
+    pickup: name === 'claude-code' ? 'restart-session' : undefined,
+  }));
+  render(<SetupWizard onClose={() => {}} initialStep="clients" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect selected' }));
+  await screen.findByText('Index your first project');
+  expect(screen.getByText('Restart the Claude Code session to apply the update')).toBeTruthy();
 });
 
 it('returns focus to whatever opened it', async () => {

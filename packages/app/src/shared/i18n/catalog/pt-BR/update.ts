@@ -20,7 +20,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} pronta',
   cardReadySubtitle: 'Reinicie para instalar · v{{current}}',
-  cardRestart: 'Reiniciar para instalar',
+  cardRestart: 'Reiniciar o aplicativo trace-mcp',
   cardAvailableTitle: 'v{{version}} disponível',
   cardAvailableSubtitle: 'Você está na v{{current}} · verificado {{when}}',
   cardUpdate: 'Atualizar',
@@ -44,7 +44,7 @@ export const update = {
   errorNoNpm: 'Não foi possível localizar o `npm`. Instale o Node/npm ou adicione-o ao PATH do seu shell de login.',
   errorNoNpmLooked: 'Não foi possível localizar o `npm`. Procurado em: perfil do SHELL, /opt/homebrew, /usr/local, nvm, Herd. Instale o Node/npm ou adicione-o ao PATH do seu shell de login.',
   errorDaemonNotNpm: 'O daemon em execução não é uma instalação npm — este app não pode atualizá-lo automaticamente.',
-  errorInstalledRestartFailed: 'Instalado o v{{version}}, mas a reinicialização do daemon falhou: {{error}}. Ele aplicará a nova versão na próxima reinicialização.',
+  errorInstalledRestartFailed: 'Instalado o v{{version}}, mas a reinicialização do daemon falhou: {{error}}. Reinicie o daemon do trace-mcp para aplicar a atualização.',
   versionLatest: 'mais recente',
 
 } as const;

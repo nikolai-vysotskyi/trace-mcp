@@ -422,7 +422,7 @@ fn print_disconnect_report(targets: &[String], steps: &[InitStepResult]) {
     }
 }
 
-fn pickup_hint(name: &str, pickup: McpClientPickup, disconnect: bool) -> String {
+pub(crate) fn pickup_hint(name: &str, pickup: McpClientPickup, disconnect: bool) -> String {
     let label = display_label(name);
     match (pickup, disconnect) {
         (McpClientPickup::RestartApp, false) => format!("Restart {label} to apply the update."),
