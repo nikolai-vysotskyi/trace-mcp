@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.5.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.2...v4.5.0) (2026-12-28)
+
+
+### Features
+
+* **docs:** add DeepSeek reasoning-effort benchmark to homepage ([#2265](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2265)) ([3185774](https://github.com/nikolai-vysotskyi/trace-mcp/commit/3185774049f58d6411ba1907b23445c7a4e1ff2e))
+* **docs:** redesign homepage around measured token savings ([#2263](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2263)) ([83bd50f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/83bd50f23e229351b1c765070d87dc5924a15e1f))
+
 ## [4.4.2](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.1...v4.4.2) (2026-12-28)
 
 
