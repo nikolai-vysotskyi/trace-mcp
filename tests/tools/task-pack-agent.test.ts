@@ -145,6 +145,54 @@ describe('task pack for an agent', () => {
     expect(huge?.content.length).toBeLessThan(2500);
   });
 
+  it('pulls in the files that reference a type declared in a named source file', async () => {
+    const localRoot = createTmpFixture({
+      'app/Enums/Period.php': php(
+        'App\\Enums',
+        `enum Period: string\n{\n    case WEEK = 'week';\n}`,
+      ),
+      'app/Tools/Report.php': php(
+        'App\\Tools',
+        `use App\\Enums\\Period;\n\nclass Report\n{\n    public function periods(): array\n    {\n        return Period::cases();\n    }\n}`,
+      ),
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          `app/Services/PeriodService${i}.php`,
+          php(
+            'App\\Services',
+            `class PeriodService${i}\n{\n    public function period(): string { return 'period'; }\n}`,
+          ),
+        ]),
+      ),
+    });
+    const localStore = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+    const config = {
+      root: localRoot,
+      include: ['app/**/*.php'],
+      exclude: [],
+      plugins: [],
+    } as unknown as TraceMcpConfig;
+    try {
+      await new IndexingPipeline(localStore, registry, config, localRoot).indexAll();
+      const oneShot = await getTaskPack(localStore, localRoot, {
+        task:
+          'Add a quarter period to the listening periods and make sure every place in the ' +
+          'backend that lists them is up to date. Add a unit test in ' +
+          'tests/Unit/Enums/PeriodTest.php.',
+        verifyConfig: { checks: [] },
+        forPatch: true,
+      });
+      const paths = oneShot.files.map((f) => f.path);
+      expect(paths).toContain('app/Enums/Period.php');
+      expect(paths).toContain('app/Tools/Report.php');
+    } finally {
+      removeTmpDir(localRoot);
+    }
+  });
+
   it('offers the real file when a caller guesses its directory', async () => {
     const guess = 'app/PriceHelper.php';
     const p = await pack('Fix the negative price', { files: [guess] });

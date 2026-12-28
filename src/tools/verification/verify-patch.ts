@@ -20,10 +20,12 @@ import {
   formatAttemptLog,
   isPhpLintOnlyPlan,
   resolveChecks,
+  resolvePhpInterpreter,
   runChecks,
   toCompactCheck,
 } from './checks.js';
 import { type IsolatedCopy, createIsolatedCopy, createPhpLintCopy } from './isolated-copy.js';
+import { isProvingCheck, testChecksByName } from './test-checks.js';
 import { isValidPackId, packFilePath, readPack, writePack, writeVerifyLog } from './pack-store.js';
 import {
   allowedPathsFor,
@@ -62,6 +64,11 @@ export interface VerifyPatchDeps {
    * found itself. One-shot leaves this off, because it sees only the pack.
    */
   anyProjectFile?: boolean;
+  /**
+   * One-shot: a patch judged only by syntax/lint checks is not verified. It
+   * must not apply or report ok; the caller hands the task to an agent instead.
+   */
+  requireProvingCheck?: boolean;
 }
 
 /**
@@ -76,9 +83,16 @@ export async function checksFailingWithoutPatch(
 ): Promise<string[]> {
   const copy = createIsolatedCopy(root);
   try {
-    const checks = resolveChecks(pack, verifyConfig, [], copy.dir).filter((check) =>
-      failed.has(check.name),
-    );
+    const testOptions = {
+      projectRoot: root,
+      phpInterpreter: () => resolvePhpInterpreter(copy.dir),
+    };
+    // Test checks are resolved at verification time from the changed files,
+    // which the unpatched baseline does not have: rebuild them by name.
+    const checks = [
+      ...resolveChecks(pack, verifyConfig, [], copy.dir, { projectRoot: root }),
+      ...testChecksByName(failed, copy.dir, testOptions),
+    ].filter((check) => failed.has(check.name));
     return (await runChecks(checks, copy.dir)).filter((r) => !r.ok).map((r) => r.name);
   } finally {
     copy.cleanup();
@@ -398,10 +412,10 @@ export async function verifyPatch(
     if (copyWriteError)
       return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
 
-    const skipped = new Set(deps.skipFailingBaseline ? pack.skippedChecks : undefined);
-    const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir).filter(
-      (check) => !skipped.has(check.name),
-    );
+    const skipped = new Set(pack.skippedChecks ?? []);
+    const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir, {
+      projectRoot: root,
+    }).filter((check) => !skipped.has(check.name));
     const noChecks = (): VerifyPatchResult => ({
       ...validationFailure(packId, 'no_checks', priorAttempts, maxAttempts),
       ...(skipped.size > 0 ? { skippedChecks: [...skipped] } : {}),
@@ -460,6 +474,34 @@ export async function verifyPatch(
       ...(logRef ? { logRef } : {}),
       ...(skipped.size > 0 ? { skippedChecks: [...skipped] } : {}),
     };
+
+    // Syntax/lint alone only shows the patch parses or compiles, not that it
+    // does the job. Report it as unverified and leave the workspace untouched
+    // so an agent (which can look the code up) does the task instead.
+    if (
+      deps.requireProvingCheck === true &&
+      allOk &&
+      !executed.some((r) => isProvingCheck(r.name))
+    ) {
+      const failedAttempts = priorFailed + 1;
+      const isExhausted = failedAttempts >= maxAttempts;
+      const result: VerifyPatchResult = {
+        ok: false,
+        ...base,
+        applied: false,
+        error:
+          `unverified: only syntax/lint checks ran (${executed.map((r) => r.name).join(', ')}); ` +
+          'no test or configured check judged the change',
+        next: 'agent',
+        ...(isExhausted ? { exhausted: true } : {}),
+      };
+      pack.attempts = attempt;
+      pack.failedAttempts = failedAttempts;
+      pack.exhausted = isExhausted;
+      pack.lastResult = result;
+      persistPack(packId, pack);
+      return result;
+    }
 
     if (!allOk) {
       const failedAttempts = priorFailed + 1;

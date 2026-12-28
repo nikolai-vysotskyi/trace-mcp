@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeRelPath } from './patch-plan.js';
+import { detectTestChecks } from './test-checks.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
 import { detectWebQualityChecks } from './web-checks.js';
 import { NOT_JUDGED_PREFIX } from './web-load-check.js';
@@ -26,6 +27,13 @@ export interface ResolvedCheck {
   name: string;
   command: string | string[];
   timeoutMs: number;
+  /** Extra environment for this check, merged over the process environment. */
+  env?: Record<string, string>;
+}
+
+export interface ResolveChecksOptions {
+  /** The real project root, for locating a virtualenv a throwaway copy cannot use. */
+  projectRoot?: string;
 }
 
 export interface ExecutedCheck extends CheckResult {
@@ -522,6 +530,19 @@ export function isPhpLintOnlyPlan(
   );
 }
 
+const PHP_SUITE_CHECK_NAMES = new Set(['php-artisan-test', 'php-pest', 'php-phpunit']);
+
+/**
+ * A targeted related test judges the change, and unlike the whole-suite PHP
+ * run (hundreds of files on a large app) it finishes inside the check timeout.
+ */
+function dropPhpSuiteWhenTargeted(out: ResolvedCheck[]): ResolvedCheck[] {
+  const hasTargeted = out.some(
+    (check) => check.name.startsWith('test:') && check.name.endsWith('.php'),
+  );
+  return hasTargeted ? out.filter((check) => !PHP_SUITE_CHECK_NAMES.has(check.name)) : out;
+}
+
 /**
  * Resolve the checks to run for this patch:
  *  1. the pack's own checks when it carries any: configured/custom checks
@@ -537,12 +558,28 @@ export function resolveChecks(
   verifyConfig: PartialVerifyConfig,
   changedFiles: string[],
   treeDir?: string,
+  options?: ResolveChecksOptions,
 ): ResolvedCheck[] {
   const cfg = verifyConfig ?? {};
   const defaultTimeout = clampTimeoutMs(cfg.timeout_ms ?? DEFAULT_CHECK_TIMEOUT_MS);
   const packChecks = Array.isArray(pack.checks) ? pack.checks : [];
   const changed = changedFiles.map((file) => normalizeCheckTarget(file));
   const changedSet = new Set(changed);
+  // The project's own tests for what this patch changes. They are resolved
+  // here, not stored in the pack, because the changed files are only known at
+  // verification time.
+  const addTestChecks = (out: ResolvedCheck[], seen: Set<string>): void => {
+    if (!treeDir) return;
+    const detected = detectTestChecks(changedFiles, treeDir, {
+      projectRoot: options?.projectRoot ?? treeDir,
+      phpInterpreter: () => resolvePhpInterpreter(treeDir),
+    });
+    for (const check of detected) {
+      if (seen.has(check.name)) continue;
+      seen.add(check.name);
+      out.push(check);
+    }
+  };
   if (packChecks.length > 0) {
     const resolvedPack = packChecks
       .map((c, i) => normalizePackCheck(c, i, defaultTimeout))
@@ -603,8 +640,9 @@ export function resolveChecks(
           out.push(detected);
         }
       }
+      addTestChecks(out, seen);
     }
-    return out;
+    return dropPhpSuiteWhenTargeted(out);
   }
 
   const out: ResolvedCheck[] = [];
@@ -650,8 +688,9 @@ export function resolveChecks(
       seen.add(resolved.name);
       out.push(resolved);
     }
+    addTestChecks(out, seen);
   }
-  return out;
+  return dropPhpSuiteWhenTargeted(out);
 }
 
 const FAILURE_HINT =
@@ -720,7 +759,7 @@ export function runCheck(check: ResolvedCheck, cwd: string): Promise<ExecutedChe
   // Read the fields once up front; property reads on the first parameter
   // next to the timer below make Semgrep's njsscan `eval_node` rule mistake
   // it for a request object feeding `setTimeout` (false positive).
-  const { name, command, timeoutMs: configuredTimeoutMs } = check;
+  const { name, command, timeoutMs: configuredTimeoutMs, env: extraEnv } = check;
   return new Promise<ExecutedCheck>((resolve) => {
     const started = Date.now();
     const stdout = { text: '', bytes: 0 };
@@ -761,7 +800,7 @@ export function runCheck(check: ResolvedCheck, cwd: string): Promise<ExecutedChe
     try {
       const spawnOpts = {
         cwd,
-        env: { ...process.env },
+        env: { ...process.env, ...(extraEnv ?? {}) },
         stdio: ['ignore', 'pipe', 'pipe'] as Array<'ignore' | 'pipe'>,
         detached: process.platform !== 'win32',
         windowsHide: true,

@@ -11,6 +11,7 @@ import type { TraceMcpConfig } from '../config.js';
 import type { Store } from '../db/store.js';
 import { extractTaskHints } from '../tools/navigation/task-context.js';
 import { resolveChecks } from '../tools/verification/checks.js';
+import { isProvingCheck } from '../tools/verification/test-checks.js';
 import type { TaskPack } from '../tools/verification/types.js';
 
 export interface OneshotRoute {
@@ -209,11 +210,18 @@ export function decideOneshotRoute(
   }
 
   const verify = project.config.verify;
-  if (
-    verify?.enabled === false ||
-    resolveChecks({ checks: [] } as unknown as TaskPack, verify, files, project.absRoot).length ===
-      0
-  ) {
+  if (verify?.enabled === false) {
+    return agent('the project has no check that could verify the patch');
+  }
+  const checks = resolveChecks(
+    { checks: [] } as unknown as TaskPack,
+    verify,
+    files,
+    project.absRoot,
+  );
+  // Syntax/lint only shows the patch parses; a one-shot call has no tools to
+  // recover when the change needs more, so leave it to an agent.
+  if (!checks.some((check) => isProvingCheck(check.name))) {
     return agent('the project has no check that could verify the patch');
   }
   return { route: 'oneshot', reason: `bounded edit in ${files.slice(0, 3).join(', ')}` };

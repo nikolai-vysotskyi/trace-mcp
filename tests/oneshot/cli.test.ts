@@ -226,7 +226,12 @@ describe('trace-mcp oneshot CLI', () => {
 
   it('accepts --effort medium and sends it as reasoning_effort', async () => {
     const source = 'const answer = 41;\n';
-    const root = repo({ 'app.js': source });
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({
+        verify: { checks: [{ name: 'project-check', command: 'node app.js' }] },
+      }),
+    });
     seedIndex(root, [{ path: 'app.js', content: source }]);
     const server = await startMockChatServer(() => ({
       content: JSON.stringify({

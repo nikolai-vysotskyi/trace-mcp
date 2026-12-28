@@ -46,6 +46,11 @@ function repo(files: Record<string, string> = {}): string {
   return root;
 }
 
+/** A project-configured check, so a one-shot patch has a real check to pass. */
+function checkConfig(command: string): string {
+  return JSON.stringify({ verify: { checks: [{ name: 'project-check', command }] } });
+}
+
 async function mockServer(...replies: MockReply[]): Promise<MockChatServer> {
   let call = 0;
   const server = await startMockChatServer(() => {
@@ -128,7 +133,7 @@ describe('oneshot runner — checks that fail without the patch', () => {
   });
 
   it('builds an edit pack for a bug report that never says "fix"', async () => {
-    const root = repo({ 'app.js': source });
+    const root = repo({ 'app.js': source, '.trace-mcp.json': checkConfig('node app.js') });
     seedIndex(root, [{ path: 'app.js', content: source }]);
     const server = await mockServer({ content: chatContent(fix) });
     const result = await runOneshot({
@@ -183,6 +188,34 @@ describe('oneshot runner — checks that fail without the patch', () => {
     const { result } = await run([{ name: 'green', command: 'node app.js' }], broken, fix);
     expect(result).toMatchObject({ ok: true, modelCalls: 2, attempts: 2 });
     expect(result.skippedChecks).toBeUndefined();
+  });
+});
+
+describe('oneshot runner — unverified edits', () => {
+  it('reports ok:false without retrying when only syntax checks ran', async () => {
+    const source = 'const answer = 41;\n';
+    const root = repo({ 'app.js': source });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer({
+      content: chatContent({
+        edits: [{ file: 'app.js', old: 'const answer = 41;', new: 'const answer = 42;' }],
+      }),
+    });
+
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 42',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+
+    expect(result.ok).toBe(false);
+    expect(result.modelCalls).toBe(1);
+    expect(result.attempts).toBe(1);
+    expect(result.error).toContain('unverified');
+    expect(result.verify).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
   });
 });
 
@@ -554,7 +587,7 @@ describe('oneshot runner — create mode', () => {
   });
 
   it('honors files override, effort, and TRACE_MCP_ONESHOT_MODEL/BASE_URL defaults', async () => {
-    const root = repo();
+    const root = repo({ '.trace-mcp.json': checkConfig('node lib/main.js') });
     seedIndex(root, []);
     const patch = { files: { 'lib/main.js': 'console.log(1);\n' } };
     const server = await mockServer({ content: chatContent(patch) });
@@ -606,7 +639,7 @@ describe('oneshot runner — create mode', () => {
 
   it('accepts medium effort and maps it to reasoning_effort', async () => {
     const source = 'const answer = 41;\n';
-    const root = repo({ 'app.js': source });
+    const root = repo({ 'app.js': source, '.trace-mcp.json': checkConfig('node app.js') });
     seedIndex(root, [{ path: 'app.js', content: source }]);
     const server = await mockServer({
       content: chatContent({
@@ -747,7 +780,7 @@ describe('oneshot runner — invalid JSON repair', () => {
 describe('oneshot runner — edit mode and errors', () => {
   it('packs an existing file, applies an edits patch, and updates the file', async () => {
     const source = 'const answer = 41;\nconsole.log(answer);\n';
-    const root = repo({ 'app.js': source });
+    const root = repo({ 'app.js': source, '.trace-mcp.json': checkConfig('node app.js') });
     seedIndex(root, [{ path: 'app.js', content: source }]);
     const server = await mockServer({
       content: chatContent({
@@ -1150,7 +1183,7 @@ describe('oneshot runner — truncated pack entries', () => {
   const bigSource = `${bigLines.join('\n')}\n`;
 
   function bigRepo(): string {
-    const root = repo({ 'big.js': bigSource });
+    const root = repo({ 'big.js': bigSource, '.trace-mcp.json': checkConfig('node big.js') });
     seedIndex(root, [{ path: 'big.js', content: bigSource }]);
     return root;
   }

@@ -49,11 +49,25 @@ describe('one-shot routing: project', () => {
     expect((await routeOneshotTask('fix app.js', root)).reason).toContain('not indexed');
     seedIndex(root, [{ path: 'app.js' }, { path: 'main.rs', language: 'rust' }]);
 
+    // A syntax check cannot judge a change, so it does not make the task
+    // one-shot material.
+    expect((await routeOneshotTask('fix the crash in app.js', root)).reason).toContain('no check');
+    expect((await routeOneshotTask('fix the crash on startup', root)).reason).toContain('names no');
+    expect((await routeOneshotTask('fix the crash in main.rs', root)).reason).toContain('no check');
+  });
+
+  it('routes a bounded edit to one-shot when a configured check can verify it', async () => {
+    const root = makeRepo({
+      'app.js': 'const a = 1;\n',
+      '.trace-mcp.json': JSON.stringify({
+        verify: { checks: [{ name: 'project-check', command: 'node app.js' }] },
+      }),
+    });
+    dirs.push(root);
+    seedIndex(root, [{ path: 'app.js' }]);
     expect(await routeOneshotTask('fix the crash in app.js', root)).toEqual({
       route: 'oneshot',
       reason: 'bounded edit in app.js',
     });
-    expect((await routeOneshotTask('fix the crash on startup', root)).reason).toContain('names no');
-    expect((await routeOneshotTask('fix the crash in main.rs', root)).reason).toContain('no check');
   });
 });

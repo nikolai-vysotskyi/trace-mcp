@@ -96,6 +96,8 @@ const PACK_QUOTE_MAX_FILES = 4;
 const PACK_QUOTE_CONTEXT_LINES = 12;
 /** Files in an agent's question pack; the tail past this is lexical noise. */
 const PACK_AGENT_QUESTION_FILES = 10;
+/** Files in a one-shot answer pack: it cannot look code up, so keep more. */
+const PACK_ANSWER_FILES = 14;
 /** Called symbols and routes attached to the core files of that pack. */
 const PACK_RELATED_MAX_CALLS = 6;
 /** A function called from more places than this is a utility, not part of the answer. */
@@ -131,6 +133,10 @@ const PACK_MAX_RANK_FILE_BYTES = 300_000;
 const PACK_OVERVIEW_CONTEXT_WEIGHT = 0.25;
 /** Weight for a file mentioned by a task word that collides with its stem. */
 const PACK_STEM_MENTION_SCORE = 120;
+/** Weight for each word of a file's basename found in the task (one-shot recall). */
+const PACK_PATH_WORD_MATCH_SCORE = 60;
+/** Generic route segments that say nothing about which route a task means. */
+const ROUTE_MATCH_SKIP_SEGMENTS = new Set(['api', 'web', 'admin', 'v1', 'v2', 'v3', 'index']);
 /** Route handlers outrank the route-definition file that points at them. */
 const PACK_ROUTE_HANDLER_SCORE = 450;
 /** Route-definition files stay visible as summaries, not full-content slots. */
@@ -369,6 +375,8 @@ export interface TaskPackOutput {
   estimatedTokens: number;
   allowedPaths: string[];
   attempts: number;
+  /** Checks found to fail without any patch; not run again for this pack. */
+  skippedChecks?: string[];
   /** What the core files call elsewhere and which routes reach them (agent packs). */
   related?: PackRelated;
 }
@@ -390,6 +398,11 @@ export interface GetTaskPackOptions {
   ai?: { vectorStore: VectorStore | null; embeddingService: EmbeddingService | null } | null;
   /** The caller will apply a patch: a bug report without an edit verb is still an edit. */
   forPatch?: boolean;
+  /**
+   * A headless answer caller: keep the wide one-shot pack (it cannot look code
+   * up) while leaving the pack in the understand mode its question asks for.
+   */
+  forAnswer?: boolean;
 }
 
 /** Normalize a pack path to a forward-slash relative path, or null when unsafe. */
@@ -518,7 +531,7 @@ const TASK_CONTROLLER_MENTION_RE = /\bcontrollers?\b|контроллер/iu;
 const TASK_SERVICE_MENTION_RE = /\bservices?\b|сервис/iu;
 const TASK_ROUTE_MENTION_RE = /\broutes?\b|\bendpoints?\b|маршрут/iu;
 const TASK_GATE_MENTION_RE =
-  /\b(?:gate|gates|guard|guards|middleware|polic(?:y|ies)|authoriz(?:e|ation)|permissions?|access\s+control)\b|гейт|политик|огранич/iu;
+  /\b(?:gate|gates|guard|guards|middleware|polic(?:y|ies)|authoriz(?:e|ation)|permissions?|access\s+control|allows?|allowed|lets?)\b|гейт|политик|огранич/iu;
 
 function taskMentionFlags(task: string): TaskMentionFlags {
   return {
@@ -622,6 +635,26 @@ function testTargetStem(relPath: string): string {
   const base = packPathBaseLower(relPath);
   const noExt = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
   return noExt.replace(/(?:[._-](?:test|spec|tests|specs)|(?:test|spec))$/, '');
+}
+
+/**
+ * The source stem a named test file tests (`tests/FooTest.php` -> `foo`), or
+ * null when the name is not a test file. Case-aware so `attest.js` is not one.
+ */
+function testFileSubjectStem(relPath: string): string | null {
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1);
+  const noExt = base.replace(/\.[^.]+$/, '');
+  let stripped = noExt;
+  if (/^(?:test|spec)_/i.test(noExt)) {
+    stripped = noExt.replace(/^(?:test|spec)_/i, '');
+  } else {
+    stripped = noExt.replace(
+      /(?:[._-](?:test|spec|tests|specs)|(?:Test|Tests|Spec|Specs|TEST|SPECS?))$/,
+      '',
+    );
+  }
+  if (stripped === noExt || stripped.length === 0) return null;
+  return stripped.toLowerCase();
 }
 
 function fileStemLower(relPath: string): string {
@@ -1124,6 +1157,82 @@ function routesMatchingRouteHints(
   return selected;
 }
 
+/**
+ * Task words weighted by how early they appear: the question's subject ("play
+ * a song") comes before incidental context ("podcast episodes").
+ */
+function taskTermImportance(task: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const terms = lexicalTerms(task);
+  for (let i = 0; i < terms.length; i++) {
+    const weight = Math.max(1, 10 - Math.floor(i / 2));
+    for (const variant of lexicalTokenVariants(terms[i]!)) {
+      out.set(variant, Math.max(out.get(variant) ?? 0, weight));
+    }
+  }
+  return out;
+}
+
+/**
+ * How well a route's static URI, name and handler class match the task terms.
+ * Bare "follow a play request from its route" has no URL to key on, but the
+ * route's own words (`play`, `song.play`) still name it.
+ */
+function routeTaskMatchScore(route: RouteLike, taskTerms: ReadonlyMap<string, number>): number {
+  const matched = new Map<string, number>();
+  const consider = (text: string, factor: number): void => {
+    for (const token of structuredTokens(text)) {
+      for (const variant of lexicalTokenVariants(token)) {
+        const importance = taskTerms.get(variant);
+        if (importance === undefined) continue;
+        matched.set(variant, Math.max(matched.get(variant) ?? 0, importance * factor));
+      }
+    }
+  };
+  for (const segment of route.uri.split('/')) {
+    const clean = segment.trim();
+    if (!clean || clean.startsWith('{')) continue;
+    if (ROUTE_MATCH_SKIP_SEGMENTS.has(clean.toLowerCase())) continue;
+    consider(clean, 3);
+  }
+  if (route.name) consider(route.name.replace(/[._-]+/g, ' '), 2);
+  consider(routeControllerClass(route), 1);
+  let score = 0;
+  for (const weight of matched.values()) score += weight;
+  return score;
+}
+
+const HTTP_ROUTE_METHODS = new Set([
+  'GET',
+  'POST',
+  'PUT',
+  'PATCH',
+  'DELETE',
+  'OPTIONS',
+  'HEAD',
+  'ANY',
+]);
+
+/** HTTP routes whose own words overlap the task, when the task names no URL. */
+function routesMatchingTaskTerms(
+  allRoutes: readonly RouteLike[],
+  taskTerms: ReadonlyMap<string, number>,
+): RouteLike[] {
+  if (taskTerms.size === 0) return [];
+  return allRoutes
+    .filter((route) => HTTP_ROUTE_METHODS.has(route.method.trim().toUpperCase()))
+    .map((route) => ({ route, score: routeTaskMatchScore(route, taskTerms) }))
+    .filter((entry) => entry.score > 0)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        compareStrings(a.route.uri, b.route.uri) ||
+        compareStrings(a.route.method, b.route.method),
+    )
+    .slice(0, 4)
+    .map((entry) => entry.route);
+}
+
 function isSourceIdentChar(ch: string): boolean {
   return /[A-Za-z0-9_$]/.test(ch);
 }
@@ -1310,6 +1419,80 @@ function testsCovering(
     .map(([p]) => p);
 }
 
+/**
+ * Files that call or reference a type declared in one of the task-named source
+ * files. Editing "every place that lists the periods" means the usages of the
+ * enum, which the call graph already knows even when the words differ.
+ */
+function filesReferencingNamedTypes(
+  store: Store,
+  namedSourcePaths: readonly string[],
+): Map<string, number> {
+  const symbolFile = new Map<number, string>();
+  for (const relPath of namedSourcePaths) {
+    if (isTestFilePath(relPath)) continue;
+    const row = store.getFile(relPath);
+    if (!row) continue;
+    for (const sym of store.getSymbolsByFile(row.id)) {
+      if (sym.parent_id != null) continue;
+      if (!['class', 'interface', 'trait', 'enum'].includes(sym.kind.toLowerCase())) continue;
+      symbolFile.set(sym.id, row.path);
+    }
+  }
+  const counts = new Map<string, number>();
+  if (symbolFile.size === 0) return counts;
+  const nodeIds = store.getNodeIdsBatch('symbol', [...symbolFile.keys()]);
+  const targetNodeToPath = new Map<number, string>();
+  for (const [symId, nodeId] of nodeIds) {
+    const path = symbolFile.get(symId);
+    if (path) targetNodeToPath.set(nodeId, path);
+  }
+  if (targetNodeToPath.size === 0) return counts;
+  const edges = store
+    .getEdgesForNodesBatch([...targetNodeToPath.keys()])
+    .filter((edge) => targetNodeToPath.has(edge.target_node_id));
+  const sourceNodeIds = [
+    ...new Set(
+      edges.map((edge) => edge.source_node_id).filter((nodeId) => !targetNodeToPath.has(nodeId)),
+    ),
+  ];
+  if (sourceNodeIds.length === 0) return counts;
+  const refs = store.getNodeRefsBatch(sourceNodeIds);
+  const refSymbols: Array<{ nodeId: number; symbolId: number }> = [];
+  for (const [nodeId, ref] of refs) {
+    if (ref.nodeType === 'symbol') refSymbols.push({ nodeId, symbolId: ref.refId });
+  }
+  const symbols = store.getSymbolsByIds(refSymbols.map((ref) => ref.symbolId));
+  const files = store.getFilesByIds([...new Set([...symbols.values()].map((sym) => sym.file_id))]);
+  const nodeToFile = new Map<number, string>();
+  for (const ref of refSymbols) {
+    const sym = symbols.get(ref.symbolId);
+    const file = sym ? files.get(sym.file_id) : undefined;
+    if (file) nodeToFile.set(ref.nodeId, file.path);
+  }
+  const seen = new Set<string>();
+  for (const edge of edges) {
+    const source = nodeToFile.get(edge.source_node_id);
+    if (!source || isTestFilePath(source)) continue;
+    const target = targetNodeToPath.get(edge.target_node_id)!;
+    if (source === target) continue;
+    const key = `${target}\0${source}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    counts.set(source, (counts.get(source) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Authorization policy files (`policies/`, `SongPolicy.php`, ...). */
+function isPolicyPackPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  if (lower.split('/').some((s) => ['policies', 'policy'].includes(s))) {
+    return true;
+  }
+  return /polic(?:y|ies)(?:\.[^.]+)?$/.test(packPathBaseLower(relPath));
+}
+
 function isGatePolicyMiddlewarePath(relPath: string): boolean {
   const lower = relPath.toLowerCase();
   if (
@@ -1340,6 +1523,21 @@ function pathTaskMatchCount(relPath: string, taskTerms: ReadonlySet<string>): nu
   return matched.size;
 }
 
+function pathTaskMatchWeight(relPath: string, termWeights: ReadonlyMap<string, number>): number {
+  const matched = new Set<string>();
+  let score = 0;
+  for (const token of pathMentionTokens(relPath)) {
+    for (const variant of lexicalTokenVariants(token)) {
+      if (matched.has(variant)) continue;
+      const weight = termWeights.get(variant);
+      if (weight === undefined) continue;
+      matched.add(variant);
+      score += weight;
+    }
+  }
+  return score;
+}
+
 function rankCandidates(
   root: string,
   store: Store,
@@ -1348,6 +1546,8 @@ function rankCandidates(
   contextResult: Awaited<ReturnType<typeof getTaskContext>> | null,
   routeHints: ReadonlyArray<PackRouteHint> = [],
   mode: PackMode = 'edit',
+  wide = false,
+  oneShot = false,
 ): RankedCandidate[] {
   const allIndexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
   const indexed = allIndexed.filter((f) => !isRejectedPackPath(f.path, f));
@@ -1358,6 +1558,7 @@ function rankCandidates(
   const taskMentionTerms = new Set(
     lexicalTerms(task).flatMap((term) => lexicalTokenVariants(term)),
   );
+  const taskImportance = wide ? taskTermImportance(task) : new Map<string, number>();
   const behaviorQuestion = mode === 'understand' && flags.behavior;
   // Route/gate recall boosts are for edit packs; understand questions must
   // not pull route/gate context into the pack (keeps p1 overview unchanged).
@@ -1420,6 +1621,15 @@ function rankCandidates(
     add(hint, packReadableExistingAbs(root, hint, hintRow) ? 1000 : 800);
   }
 
+  // A one-shot edit cannot search for the other places a named type is used;
+  // pull the files that reference it into the candidate pool.
+  if (oneShot && editMode) {
+    const namedSourcePaths = hints.filter((hint) => poolSet.has(hint) && !isTestFilePath(hint));
+    for (const [path, count] of filesReferencingNamedTypes(store, namedSourcePaths)) {
+      if (poolSet.has(path)) add(path, 260 * Math.min(3, count));
+    }
+  }
+
   // Route hints resolve to the handler/controller (full-content priority),
   // not to the route-definition file. The route file only stays visible as a
   // lower-ranked summary candidate; if the handler cannot be resolved (e.g.
@@ -1429,9 +1639,21 @@ function rankCandidates(
   const routeHandlerHintedPaths = new Set<string>();
   const routeHandlerPathsForContext = new Set<string>();
   const routeHintedFilesSeen = new Set<string>();
-  if (routeHints.length > 0) {
-    const allRoutes = store.getAllRoutes() as RouteLike[];
-    const matchingRoutes = routesMatchingRouteHints(allRoutes, routeHints);
+  const keywordRouteFilePaths = new Set<string>();
+  const allRoutes = store.getAllRoutes() as RouteLike[];
+  let effectiveRouteHints = routeHints;
+  if (wide && routeHints.length === 0) {
+    const topicRoutes = routesMatchingTaskTerms(allRoutes, taskTermImportance(task));
+    if (topicRoutes.length > 0) {
+      effectiveRouteHints = topicRoutes.map((route) => ({
+        method: route.method,
+        path: route.uri,
+      }));
+    }
+  }
+  const keywordRouteMatch = wide && routeHints.length === 0 && effectiveRouteHints.length > 0;
+  if (effectiveRouteHints.length > 0) {
+    const matchingRoutes = routesMatchingRouteHints(allRoutes, effectiveRouteHints);
     for (const route of allRoutes) {
       if (!matchingRoutes.has(route)) continue;
       const handlerTargets = routeHandlerTargets(store, route);
@@ -1448,9 +1670,11 @@ function rankCandidates(
         }
         if (routePath && !routeHintedFilesSeen.has(routePath)) {
           routeHintedFilesSeen.add(routePath);
-          add(routePath, PACK_ROUTE_DEFINITION_SCORE);
+          // A keyword-matched route file is context, not a priority target.
+          add(routePath, keywordRouteMatch ? 20 : PACK_ROUTE_DEFINITION_SCORE);
+          if (keywordRouteMatch) keywordRouteFilePaths.add(routePath);
         }
-      } else if (routePath && !routeHintedPaths.has(routePath)) {
+      } else if (!keywordRouteMatch && routePath && !routeHintedPaths.has(routePath)) {
         routeHintedPaths.add(routePath);
         add(routePath, 400);
       }
@@ -1464,7 +1688,10 @@ function rankCandidates(
     const base = path.posix.basename(entry.path).toLowerCase();
     const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
     if (base.length > 0 && taskLower.includes(base)) add(entry.path, 500);
-    else if (stem.length >= 4 && taskTokens.has(stem)) {
+    else if (wide && stem.length >= 4 && taskTokens.has(stem)) {
+      // One-shot recall: the task word names the file (`song` -> Song.php).
+      add(entry.path, PACK_STEM_MENTION_SCORE);
+    } else if (stem.length >= 4 && taskTokens.has(stem)) {
       // "event contacts" does not name Event.php: a capitalized file needs its own spelling.
       const written = path.posix.basename(entry.path).slice(0, stem.length);
       if (written === stem || taskWords.has(written)) add(entry.path, PACK_STEM_MENTION_SCORE);
@@ -1487,12 +1714,25 @@ function rankCandidates(
         add(entry.path, 80 + 30 * matches);
       }
     }
+    if (wide && flags.gate && isPolicyPackPath(entry.path)) {
+      const weight = pathTaskMatchWeight(entry.path, taskImportance);
+      if (weight > 0) {
+        gatePolicyMatches.set(entry.path, weight);
+        add(entry.path, 120 + 30 * Math.min(3, weight));
+      }
+    }
+    if (wide) {
+      // The one-shot caller cannot follow a filename to its file: words in the
+      // basename that the task uses are a direct pointer.
+      const pathWords = pathTaskMatchCount(entry.path, taskMentionTerms);
+      if (pathWords > 0) add(entry.path, PACK_PATH_WORD_MATCH_SCORE * pathWords);
+    }
   }
   const gatePolicyHintedPaths = new Set<string>();
   const gateRanked = [...gatePolicyMatches.entries()]
     .sort((a, b) => b[1] - a[1] || compareStrings(a[0], b[0]))
-    .slice(0, 3);
-  for (const [path] of gateRanked) gatePolicyHintedPaths.add(path);
+    .slice(0, wide ? 1 : 3);
+  for (const [path] of wide ? gateRanked.slice(0, 1) : gateRanked) gatePolicyHintedPaths.add(path);
 
   const explicitPriorityPaths = new Set<string>();
   for (const hint of hints) {
@@ -1502,7 +1742,9 @@ function rankCandidates(
   }
   for (const p of routeHintedPaths) explicitPriorityPaths.add(p);
   for (const p of routeHandlerHintedPaths) explicitPriorityPaths.add(p);
-  for (const p of routeHintedFilesSeen) explicitPriorityPaths.add(p);
+  for (const p of routeHintedFilesSeen) {
+    if (!keywordRouteFilePaths.has(p)) explicitPriorityPaths.add(p);
+  }
   for (const p of gatePolicyHintedPaths) explicitPriorityPaths.add(p);
 
   addLexicalRanking(root, store, pool, task, add);
@@ -1611,7 +1853,6 @@ function rankCandidates(
         b.score - a.score ||
         compareStrings(a.path, b.path),
     );
-
   const hasStrongSignal = ranked.some(
     (c) =>
       c.hinted ||
@@ -1623,7 +1864,7 @@ function rankCandidates(
   // files (repeated comments, boilerplate names) add entry overhead without
   // much signal. Keep a small deterministic set as recall fallback.
   let poolRanked = ranked;
-  if (hasStrongSignal) {
+  if (hasStrongSignal && !wide) {
     let lexicalOnlyKept = 0;
     const limited: RankedCandidate[] = [];
     for (const candidate of ranked) {
@@ -1662,11 +1903,12 @@ function rankCandidates(
   const hasTargets = poolRanked.some((c) => c.priority);
   // Covering tests take the extra-file slots first, whatever else scored higher.
   const isLinkedTest = (c: RankedCandidate): boolean => linkedTests.includes(c.path);
+  const maxExtras = wide ? PACK_ANSWER_FILES : PACK_MAX_EXTRA_FILES;
   let extras = poolRanked.filter((c) => isLinkedTest(c) && !c.priority && !c.hinted).length;
   for (const candidate of poolRanked) {
     if (selected.length >= PACK_MAX_FILES) break;
     if (hasTargets && !candidate.priority && !candidate.hinted && !isLinkedTest(candidate)) {
-      if (extras >= PACK_MAX_EXTRA_FILES) continue;
+      if (extras >= maxExtras) continue;
       extras += 1;
     }
     const hash = existingContentSha(root, store, candidate.path);
@@ -1865,6 +2107,8 @@ interface RouteLike {
   file_id: number | null;
   method: string;
   uri: string;
+  /** Named routes (Laravel `->name('songs.play')`) carry words the URI may omit. */
+  name?: string | null;
   handler: string | null;
   middleware: string | null;
   /** DB rows store an integer symbol id; legacy/ref routes store a string ref. */
@@ -2428,10 +2672,14 @@ interface SummaryTargetContext {
    * `old` string copied from a stripped body never matches the file.
    */
   editMode?: boolean;
+  /** One-shot answer pack: pick method bodies by task-term weight, not context rank only. */
+  wide?: boolean;
   /** Override how many bodies, and how much of each, a target snippet keeps. */
   maxSymbols?: number;
   maxBodyChars?: number;
   queryPrefixes: ReadonlySet<string>;
+  /** Task-term weight per query prefix (earlier terms weigh more). */
+  queryWeights?: ReadonlyMap<string, number>;
   preferredSymbolsByFile: ReadonlyMap<string, readonly string[]>;
   preferredRouteLines: ReadonlySet<string>;
   identifierHints: readonly string[];
@@ -2545,12 +2793,15 @@ function buildTargetSymbolSnippets(
     preferredRank: number;
     identifierRank: number;
     score: number;
+    namePrefixes: Set<string>;
+    allPrefixes: Set<string>;
   }
   const candidates: Candidate[] = [];
   for (const sym of symbols) {
     if (!sym.name || sym.name === '<module>' || sym.name.startsWith('__module__')) continue;
     const kind = sym.kind.toLowerCase();
     if (containerKinds.has(kind) || ['import', 'parameter', 'local'].includes(kind)) continue;
+    if (targetCtx.wide && kind !== 'function' && kind !== 'method') continue;
     const startLine = sym.line_start;
     const endLine = sym.line_end;
     if (
@@ -2578,12 +2829,18 @@ function buildTargetSymbolSnippets(
     for (const term of structuredTokens(`${sym.name} ${sym.signature ?? ''}`)) {
       termPrefixes.add(lexicalPrefix(term));
     }
-    let score = 0;
-    for (const q of targetCtx.queryPrefixes) {
-      if (termPrefixes.has(q)) score += 1;
+    const namePrefixes = new Set<string>();
+    for (const token of structuredTokens(sym.name)) {
+      for (const prefix of lexicalPrefixVariants(token)) namePrefixes.add(prefix);
     }
-    if (pref !== undefined) score += 50;
-    if (identifierRank !== Number.MAX_SAFE_INTEGER) score += 40;
+    let score = 0;
+    if (!targetCtx.wide) {
+      for (const q of targetCtx.queryPrefixes) {
+        if (termPrefixes.has(q)) score += 1;
+      }
+      if (pref !== undefined) score += 50;
+      if (identifierRank !== Number.MAX_SAFE_INTEGER) score += 40;
+    }
     candidates.push({
       sym,
       startLine,
@@ -2591,7 +2848,40 @@ function buildTargetSymbolSnippets(
       preferredRank: pref ?? Number.MAX_SAFE_INTEGER,
       identifierRank,
       score,
+      namePrefixes,
+      allPrefixes: termPrefixes,
     });
+  }
+  if (targetCtx.wide && candidates.length > 0) {
+    // A term that matches most symbols ("value", "parameter", the library's
+    // own name) says little about which one answers the question. Down-weight
+    // it by symbol document frequency; rare task terms carry the signal.
+    const df = new Map<string, number>();
+    for (const c of candidates) {
+      const seen = new Set<string>();
+      for (const q of targetCtx.queryPrefixes) {
+        if (seen.has(q)) continue;
+        if (c.namePrefixes.has(q) || c.allPrefixes.has(q)) {
+          seen.add(q);
+          df.set(q, (df.get(q) ?? 0) + 1);
+        }
+      }
+    }
+    const n = candidates.length;
+    const weights = targetCtx.queryWeights ?? new Map<string, number>();
+    for (const c of candidates) {
+      let score = 4; // callable symbol
+      for (const q of targetCtx.queryPrefixes) {
+        const inName = c.namePrefixes.has(q);
+        if (!inName && !c.allPrefixes.has(q)) continue;
+        const idf = Math.log(1 + n / (1 + (df.get(q) ?? 0)));
+        const base = (weights.get(q) ?? 1) * idf;
+        score += inName ? base * 6 : base;
+      }
+      if (c.preferredRank !== Number.MAX_SAFE_INTEGER) score += 4;
+      if (c.identifierRank !== Number.MAX_SAFE_INTEGER) score += 20;
+      c.score = score;
+    }
   }
   if (candidates.length === 0) {
     if (!fullEligible) return '';
@@ -2612,11 +2902,17 @@ function buildTargetSymbolSnippets(
   );
   if (!hasTaskMatch && !fullEligible) return '';
   const compareCandidates = (a: Candidate, b: Candidate): number =>
-    a.preferredRank - b.preferredRank ||
-    a.identifierRank - b.identifierRank ||
-    b.score - a.score ||
-    a.startLine - b.startLine ||
-    compareStrings(a.sym.symbol_id, b.sym.symbol_id);
+    targetCtx.wide
+      ? b.score - a.score ||
+        a.preferredRank - b.preferredRank ||
+        a.identifierRank - b.identifierRank ||
+        a.startLine - b.startLine ||
+        compareStrings(a.sym.symbol_id, b.sym.symbol_id)
+      : a.preferredRank - b.preferredRank ||
+        a.identifierRank - b.identifierRank ||
+        b.score - a.score ||
+        a.startLine - b.startLine ||
+        compareStrings(a.sym.symbol_id, b.sym.symbol_id);
   candidates.sort(compareCandidates);
   const primary = candidates[0];
   if (primary) {
@@ -2654,6 +2950,48 @@ function buildTargetSymbolSnippets(
         PACK_TARGET_SYMBOL_TAIL_CHARS * bodyScale,
       ),
     );
+  }
+  if (targetCtx.wide) {
+    // A one-shot answer may need a method the body budget could not hold:
+    // list every symbol whose name uses a task word, so its name and signature
+    // are in front of the model rather than buried in the outline tail.
+    const taken = new Set(selected.map((c) => c.sym.symbol_id));
+    const byName: Array<{ sym: SymbolRow; weight: number }> = [];
+    for (const sym of symbols) {
+      if (!sym.name || sym.name === '<module>' || sym.name.startsWith('__module__')) continue;
+      if (
+        ['import', 'parameter', 'local', 'property', 'constant', 'variable', 'field'].includes(
+          sym.kind.toLowerCase(),
+        )
+      ) {
+        continue;
+      }
+      let weight = 0;
+      for (const token of structuredTokens(sym.name)) {
+        for (const prefix of lexicalPrefixVariants(token)) {
+          if (!targetCtx.queryPrefixes.has(prefix)) continue;
+          weight += targetCtx.queryWeights?.get(prefix) ?? 1;
+        }
+      }
+      if (weight > 0) byName.push({ sym, weight });
+    }
+    byName.sort((a, b) => b.weight - a.weight || compareStrings(a.sym.name, b.sym.name));
+    const listed: string[] = [];
+    for (const { sym } of byName) {
+      if (taken.has(sym.symbol_id)) continue;
+      const sig = (sym.signature ?? '').replace(/\s+/g, ' ').trim() || `${sym.kind} ${sym.name}`;
+      const range =
+        typeof sym.line_start === 'number' && sym.line_start > 0
+          ? ` (L${sym.line_start}${
+              typeof sym.line_end === 'number' && sym.line_end > sym.line_start
+                ? `-${sym.line_end}`
+                : ''
+            })`
+          : '';
+      listed.push(`- ${sig.includes(sym.name) ? sig : `${sig} ${sym.name}`}${range}`);
+      if (listed.length >= 48) break;
+    }
+    if (listed.length > 0) bodies.push('[matching symbols]', ...listed);
   }
   return bodies.join('\n');
 }
@@ -3094,6 +3432,7 @@ function buildSummaryTargetContext(
   allRoutes: RouteLike[],
   routeHints: ReadonlyArray<PackRouteHint>,
   identifierHints: readonly string[],
+  wide = false,
 ): SummaryTargetContext {
   const preferredSymbolsByFile = new Map<string, string[]>();
   const preferredRouteLines = new Set<string>();
@@ -3132,8 +3471,17 @@ function buildSummaryTargetContext(
       for (const item of items) addPreferred(item.filePath, item.name);
     }
   }
+  const queryWeights = new Map<string, number>();
+  if (wide) {
+    for (const [token, weight] of taskTermImportance(task)) {
+      const prefix = lexicalPrefix(token);
+      queryWeights.set(prefix, Math.max(queryWeights.get(prefix) ?? 0, weight));
+    }
+  }
   return {
+    ...(wide ? { wide: true, maxSymbols: 8, maxBodyChars: 700 } : {}),
     queryPrefixes: new Set(lexicalTerms(task).flatMap((term) => lexicalPrefixVariants(term))),
+    ...(wide ? { queryWeights } : {}),
     preferredSymbolsByFile,
     preferredRouteLines,
     identifierHints,
@@ -3180,6 +3528,21 @@ export async function getTaskPack(
       const [file] = files;
       if (files.size === 1 && file && !isExternalPath(file) && !hints.includes(file)) {
         hints.push(file);
+      }
+    }
+  }
+  if (mode !== 'create') {
+    // A test file the task names points at the code it tests (`FooTest` ->
+    // `Foo`), even when the test does not exist yet (the task asks to add it).
+    for (const hint of [...hints]) {
+      const subject = testFileSubjectStem(hint);
+      if (!subject || subject.length < 4) continue;
+      const matches = indexed.filter(
+        (row) => !isTestFilePath(row.path) && fileStemLower(row.path) === subject,
+      );
+      if (matches.length === 0 || matches.length > 2) continue;
+      for (const row of matches) {
+        if (!hints.includes(row.path)) hints.push(row.path);
       }
     }
   }
@@ -3258,13 +3621,42 @@ export async function getTaskPack(
         fullEligible: true,
       }));
     } else {
-      candidates = rankCandidates(root, store, task, hints, contextResult, routeHints, mode);
+      candidates = rankCandidates(
+        root,
+        store,
+        task,
+        hints,
+        contextResult,
+        routeHints,
+        mode,
+        opts.forAnswer === true,
+        opts.forAnswer === true || opts.forPatch === true,
+      );
       if (mode === 'understand') {
         // Tests describe behaviour, but the answer is in the source they exercise.
         let tests = 0;
-        candidates = candidates
-          .filter((c) => c.priority || !isTestFilePath(c.path) || ++tests <= PACK_LINKED_TESTS_MAX)
-          .slice(0, PACK_AGENT_QUESTION_FILES);
+        candidates = candidates.filter(
+          (c) => c.priority || !isTestFilePath(c.path) || ++tests <= PACK_LINKED_TESTS_MAX,
+        );
+        if (opts.forAnswer === true) {
+          // A one-shot answer cannot look code up: source files come first and
+          // tests or declaration files only get compact summaries, so a large
+          // test cannot crowd the code the question is about out of the budget.
+          candidates.sort(
+            (a, b) =>
+              Number(isTestFilePath(a.path) && !a.priority && !a.hinted) -
+              Number(isTestFilePath(b.path) && !b.priority && !b.hinted),
+          );
+          candidates = candidates.slice(0, PACK_ANSWER_FILES);
+          for (const candidate of candidates) {
+            if (candidate.priority || candidate.hinted) continue;
+            if (isTestFilePath(candidate.path) || candidate.path.endsWith('.d.ts')) {
+              candidate.fullEligible = false;
+            }
+          }
+        } else {
+          candidates = candidates.slice(0, PACK_AGENT_QUESTION_FILES);
+        }
       }
     }
     for (const candidate of candidates) {
@@ -3296,6 +3688,7 @@ export async function getTaskPack(
     allRoutes,
     routeHints,
     extractedHints.identifiers.map((ident) => ident.text),
+    opts.forAnswer === true,
   );
   summaryTargetCtx.editMode = mode === 'edit';
   for (const state of states) {
@@ -3315,9 +3708,10 @@ export async function getTaskPack(
   }
   // The budget is a ceiling, not a target: every later turn pays for the pack
   // again. The core files keep full bodies, the rest are pointers an agent can
-  // follow. One-shot (`forPatch`) keeps the wide pack: it cannot look code up.
+  // follow. One-shot (`forPatch` / `forAnswer`) keeps the wide pack: it cannot
+  // look code up.
   let related: PackRelated | undefined;
-  if (mode !== 'create' && !opts.forPatch) {
+  if (mode !== 'create' && !opts.forPatch && !opts.forAnswer) {
     const full = states.filter((s) => s.status === 'existing' && s.fullEligible);
     const named = full.filter((s) => priorityPaths.has(s.path));
     // Neither tests nor type declarations hold the behaviour a question is about.
