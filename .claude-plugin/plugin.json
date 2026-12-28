@@ -27,8 +27,7 @@
   "hooks": "./.claude-plugin/hooks/hooks.json",
   "mcpServers": {
     "trace": {
-      "command": "trace-mcp",
-      "alwaysLoad": false
+      "command": "trace-mcp"
     }
   }
 }

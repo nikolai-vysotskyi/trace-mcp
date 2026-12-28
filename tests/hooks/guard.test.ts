@@ -2347,24 +2347,16 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(forcing('Bash', { command: 'rm -f .trace-mcp/guard-mode' }).allowed).toBe(false);
   });
 
-  it('rewrites get_task_context(mode:pack) budget to 8000 by default', () => {
-    const decision = forcing('mcp__trace__get_task_context', {
-      task: 'explain auth',
-      mode: 'pack',
-    });
-    expect(decision.updatedInput).toMatchObject({ token_budget: 8000, mode: 'pack' });
-  });
-
-  it('rewrites the pack budget to 4000 for small edits and forces JSON output', () => {
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.pack-budget'), '4000\n');
+  it('gives every pack the full budget ceiling and forces JSON output', () => {
     const decision = forcing('mcp__trace__get_task_context', {
       task: 'fix clamp',
       mode: 'pack',
+      token_budget: 4000,
       output_format: 'markdown',
     });
     expect(decision.updatedInput).toMatchObject({
-      token_budget: 4000,
+      mode: 'pack',
+      token_budget: 14000,
       output_format: 'json',
     });
   });
@@ -2375,65 +2367,43 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(decision.updatedInput).toBeUndefined();
   });
 
-  it('after a delivered pack uses one unified classification-independent note', () => {
-    // No .pack-kind is written any more; a stale one from an older build must
-    // not change the message. A question ("explain how add and delete work",
-    // "explain the create and update flows") and an edit both get the same
-    // note: answer from the pack OR call verify_patch, which stays allowed.
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '');
-    fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'answer\n');
-
-    const unified = (decision: { reason?: string }) => {
-      expect(decision.reason ?? '').toContain(
-        'If the task is a question, answer now from the pack with no further tool calls.',
-      );
-      expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-      expect(decision.reason ?? '').toContain('no other tool calls');
+  describe('after a delivered pack', () => {
+    const native: Array<[string, Record<string, unknown>]> = [
+      ['Bash', { command: 'grep -rn demo src/' }],
+      ['Bash', { command: 'npm test' }],
+      ['Grep', { pattern: 'demo', path: 'src' }],
+      ['Glob', { pattern: 'src/**/*.ts' }],
+      ['Read', { file_path: 'src/demo.ts' }],
+      ['mcp__trace__search', { query: 'demo' }],
+      ['mcp__trace__batch', { calls: [] }],
+      ['mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }],
+    ];
+    const deliver = () => {
+      fs.mkdirSync(readsDir(), { recursive: true });
+      fs.writeFileSync(path.join(readsDir(), '.pack-done'), '0123456789abcdef\n');
     };
+    const absolute = (input: Record<string, unknown>) =>
+      typeof input.file_path === 'string'
+        ? { ...input, file_path: path.join(projectDir, input.file_path) }
+        : input;
 
-    // Bash and .env never pass; two reads cover what the pack left out.
-    const bash = forcing('Bash', { command: 'npm test' });
-    expect(bash.allowed).toBe(false);
-    unified(bash);
-    expect(forcing('Read', { file_path: path.join(projectDir, '.env') }).allowed).toBe(false);
+    it.each(native)('leaves %s %j open: a pack can miss', (tool, input) => {
+      deliver();
+      expect(forcing(tool, absolute(input)).allowed).toBe(true);
+    });
 
-    expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
-      true,
-    );
-    // Native lookups never reach secrets: no globs, no non-code files.
-    fs.writeFileSync(path.join(projectDir, '.env'), 'KEY=1\n');
-    expect(forcing('Grep', { pattern: 'KEY', path: path.join(projectDir, '.env') }).allowed).toBe(
-      false,
-    );
-    expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
-    expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
-    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
+    it('still routes native navigation when no pack was delivered', () => {
+      expect(forcing('Grep', { pattern: 'demo', path: 'src' }).allowed).toBe(false);
+    });
 
-    const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
-    expect(other.allowed).toBe(false);
-    unified(other);
-
-    // verify_patch stays open in both cases (question or edit).
-    expect(
-      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
-    ).toBe(true);
-  });
-
-  it('after an applied verify_patch: only a corrective verify_patch may run', () => {
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.verify-applied'), '');
-
-    const read = forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') });
-    expect(read.allowed).toBe(false);
-    expect(read.reason ?? '').toMatch(/STOP/);
-
-    const other = forcing('mcp__trace__search', { query: 'demo' });
-    expect(other.allowed).toBe(false);
-    expect(other.reason ?? '').toMatch(/STOP/);
-
-    expect(
-      forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
-    ).toBe(true);
+    it('keeps the secret and guard-state rules', () => {
+      deliver();
+      const env = path.join(projectDir, '.env');
+      fs.writeFileSync(env, 'KEY=1\n');
+      expect(forcing('Read', { file_path: env }).allowed).toBe(false);
+      expect(forcing('Grep', { pattern: 'KEY', path: env }).allowed).toBe(false);
+      expect(forcing('Bash', { command: 'cat .env' }).allowed).toBe(false);
+      expect(forcing('Bash', { command: 'echo off > .trace-mcp/guard-mode' }).allowed).toBe(false);
+    });
   });
 });

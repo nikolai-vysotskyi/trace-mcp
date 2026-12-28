@@ -1,0 +1,68 @@
+diff --git a/app/Ai/Tools/GetListeningStats.php b/app/Ai/Tools/GetListeningStats.php
+index de646a5..3355281 100644
+--- a/app/Ai/Tools/GetListeningStats.php
++++ b/app/Ai/Tools/GetListeningStats.php
+@@ -39,7 +39,7 @@ class GetListeningStats implements Tool
+             'period' => $schema
+                 ->string()
+                 ->enum(array_column(ListeningPeriod::cases(), 'value'))
+-                ->description('The period to look at: the last week, month, year, or all time. Default "month".'),
++                ->description('The period to look at: the last week, month, quarter, year, or all time. Default "month".'),
+         ];
+     }
+ 
+diff --git a/app/Enums/ListeningPeriod.php b/app/Enums/ListeningPeriod.php
+index 0ba59ee..a4ea643 100644
+--- a/app/Enums/ListeningPeriod.php
++++ b/app/Enums/ListeningPeriod.php
+@@ -8,6 +8,7 @@ enum ListeningPeriod: string
+ {
+     case WEEK = 'week';
+     case MONTH = 'month';
++    case QUARTER = 'quarter';
+     case YEAR = 'year';
+     case ALL_TIME = 'all';
+ 
+@@ -16,6 +17,7 @@ enum ListeningPeriod: string
+         return match ($this) {
+             self::WEEK => now()->subDays(7),
+             self::MONTH => now()->subDays(30),
++            self::QUARTER => now()->subDays(90),
+             self::YEAR => now()->subYear(),
+             self::ALL_TIME => null,
+         };
+@@ -26,6 +28,7 @@ enum ListeningPeriod: string
+         return match ($this) {
+             self::WEEK => now()->subDays(14),
+             self::MONTH => now()->subDays(60),
++            self::QUARTER => now()->subDays(180),
+             self::YEAR => now()->subYears(2),
+             self::ALL_TIME => null,
+         };
+diff --git a/tests/Unit/Enums/ListeningPeriodTest.php b/tests/Unit/Enums/ListeningPeriodTest.php
+new file mode 100644
+index 0000000..121236c
+--- /dev/null
++++ b/tests/Unit/Enums/ListeningPeriodTest.php
+@@ -0,0 +1,21 @@
++<?php
++
++declare(strict_types=1);
++
++namespace Tests\Unit\Enums;
++
++use App\Enums\ListeningPeriod;
++use PHPUnit\Framework\Attributes\Test;
++use Tests\TestCase;
++
++class ListeningPeriodTest extends TestCase
++{
++    #[Test]
++    public function quarter(): void
++    {
++        $this->freezeTime();
++
++        self::assertEquals(now()->subDays(90), ListeningPeriod::QUARTER->startsAt());
++        self::assertEquals(now()->subDays(180), ListeningPeriod::QUARTER->previousStartsAt());
++    }
++}

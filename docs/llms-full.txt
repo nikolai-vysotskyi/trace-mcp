@@ -701,7 +701,7 @@ which excludes the framework-specific rows.
 | `get_symbol` | Look up one symbol by symbol_id or FQN and return its source. | always |
 | `get_symbol_complexity_trend` | Single symbol complexity over git history: cyclomatic, nesting, params, lines at past commits. | always |
 | `get_symbol_owners` | Git blame-based symbol ownership: who wrote which lines of a specific symbol. | always |
-| `get_task_context` | All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. | always |
+| `get_task_context` | Everything needed to answer a code question or make an edit, in one call. | always |
 | `get_tech_debt` | Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. | always |
 | `get_tests_for` | Find test files/functions covering a given symbol or file. | always |
 | `get_type_hierarchy` | Walk TypeScript class/interface hierarchy: ancestors (what it extends/implements) and descendants (what extends/implements it). | always |
@@ -762,7 +762,7 @@ which excludes the framework-specific rows.
 | `unpin` | Remove a ranking pin by target. | always |
 | `verify_docs` | Verify a markdown document against the code graph — the reverse of generate_docs, for catching doc drift after a rename. | always |
 | `verify_index` | Read-only structural check of the local SQLite index: SQLite integrity_check, foreign-key violations, required-table presence, FTS5 integrity-check, embeddin… | always |
-| `verify_patch` | Apply a patch in an isolated copy, run detected/configured checks, and return compact results. | always |
+| `verify_patch` | Apply a patch (pack files, or other source files) in an isolated copy, run detected/configured checks, and return compact results. | always |
 | `visualize_graph` | Open interactive HTML graph in browser showing file/symbol dependencies. | always |
 | `visualize_subproject_topology` | Open interactive HTML visualization of the subproject topology: services as nodes, API calls as edges, health/risk indicators per service. | opt-in |
 
@@ -1046,7 +1046,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/comparisons.html">MCP Code-Graph Tools Compared: Serena, Repomix + 20 More</a></h3>
 <p class="article-card-desc">Compare 20+ MCP code-graph tools head-to-head: token costs, 81 languages, 91 frameworks, GitHub stars. Pick the one that fits your stack.</p>
@@ -1239,7 +1239,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/pr-context-benchmark.html">PR Review Context Benchmark — Measured Input-Token Cost on Real Pull Requests</a></h3>
 <p class="article-card-desc">Reproducible measurement of the input tokens trace-mcp context saves over naive file loading when reviewing real merged pull requests in open-source repos.</p>
@@ -1248,7 +1248,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
 <p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos.</p>
@@ -1306,7 +1306,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>
@@ -1413,7 +1413,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/tools-index.html">Tool index — every MCP tool the server registers</a></h3>
 <p class="article-card-desc">Alphabetical index of every trace-mcp MCP tool, generated from the server&#39;s own registrations: what each one does and when it is available.</p>
@@ -5533,7 +5533,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 ### Patch verification (`verify`)
 
-`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied.
+`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied. When a check fails, the tool runs it once more on the unpatched copy. A check that already fails there says nothing about the patch, so it is left out and listed in `skippedChecks`, and the remaining checks decide. If none remain, or none could start (exit 127, tool not installed), the result is `no_checks` and nothing is applied.
 
 ```jsonc
 {
@@ -5553,7 +5553,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 |---|---|---|
 | `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
 | `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
-| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-load` and `web-layout` (see below) |
+| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`, `gofmt -e`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-load` and `web-layout` (see below) |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
 
@@ -5563,7 +5563,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 **Page layout check.** `web-layout` opens a newly created page at 390x844 and 1280x720 in an installed Chrome, Chromium or Edge (Brave on macOS) and fails when the page is wider than the screen, a control or canvas is cut off, or text is cut off or covered by another element. The browser runs headless with a throwaway profile and no network, for at most 20 seconds. It judges the page as it looks a few seconds after load, not later screens. Set `CHROME_BIN` to choose the browser; without one the check passes with a `not judged:` note. On the last attempt a layout problem alone does not reject the page: it is applied and the problem is reported in the check's `note`.
 
-Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
+Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key. Skipping checks that already fail without the patch is TypeScript-only for now.
 
 ### Progressive tool disclosure
 

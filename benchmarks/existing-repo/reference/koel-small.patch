@@ -1,0 +1,13 @@
+diff --git a/app/Helpers/SortTitle.php b/app/Helpers/SortTitle.php
+index 4082644..a6edc84 100644
+--- a/app/Helpers/SortTitle.php
++++ b/app/Helpers/SortTitle.php
+@@ -11,7 +11,7 @@ class SortTitle
+ {
+     public const int MAX_LENGTH = 191;
+ 
+-    public const array ARTICLES = ['The', 'A', 'An', 'El', 'La', 'Los', 'Las', 'Le', 'Les'];
++    public const array ARTICLES = ['The', 'A', 'An', 'El', 'La', 'Los', 'Las', 'Le', 'Les', 'Der', 'Die', 'Das'];
+ 
+     public static function fromTitle(string $title): string
+     {

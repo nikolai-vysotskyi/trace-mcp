@@ -1190,6 +1190,109 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(result.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'npm-check']);
   });
 
+  it('lets an agent edit project files outside the pack, but not one-shot', async () => {
+    const root = tmp();
+    writeFile(root, 'a.js', 'const a = 1;\n');
+    writeFile(root, 'other.js', 'const b = 1;\n');
+    writeFile(root, '.env', 'KEY=1\n');
+    writeFile(root, '.trace-mcp/guard-mode', 'strict\n');
+    for (const f of ['.claude/settings.json', 'package.json']) writeFile(root, f, '{}\n');
+    writeFile(root, '.husky/hook.js', 'x\n');
+    const run = (patch: unknown, anyProjectFile: boolean) =>
+      verifyPatch(
+        {
+          packId: writeTestPack({ files: [{ path: 'a.js' }], checks: [], root }),
+          patch,
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+          anyProjectFile,
+        },
+      );
+    const edit = (file: string, old: string, next: string) => ({
+      edits: [{ file, old, new: next }],
+    });
+    const outside = edit('other.js', 'b = 1', 'b = 2');
+    expect(await run(outside, false)).toMatchObject({ applied: false });
+    expect((await run(outside, false)).error).toContain('path not allowed');
+    expect(await run(outside, true)).toMatchObject({ ok: true, applied: true });
+    expect(await run({ files: { 'new.js': 'const c = 1;\n' } }, true)).toMatchObject({ ok: true });
+    // Replacing an unseen file whole, secrets, guard state and paths outside stay refused.
+    for (const patch of [
+      { files: { 'other.js': '' } },
+      edit('.env', 'KEY=1', 'KEY=2'),
+      edit('.trace-mcp/guard-mode', 'strict', 'off'),
+      // These can run code, so the host's own edit prompt must see them.
+      edit('.claude/settings.json', '{}', '{"hooks":{}}'),
+      edit('.husky/hook.js', 'x', 'y'),
+      edit('package.json', '{}', '{"scripts":{}}'),
+      { files: { '.mcp.json': '{}' } },
+      { files: { '.github/workflows/x.yml': 'on: push' } },
+      edit('../a.js', '1', '2'),
+    ]) {
+      expect(await run(patch, true), JSON.stringify(patch)).toMatchObject({ applied: false });
+    }
+    expect(fs.readFileSync(path.join(root, 'other.js'), 'utf8')).toBe('const b = 2;\n');
+    expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('KEY=1\n');
+  });
+
+  it('keeps the create-mode wildcard for an agent: any safe new file, no overwrite', async () => {
+    const root = tmp();
+    writeFile(root, 'README.md', 'mine\n');
+    const run = (files: Record<string, string>) =>
+      verifyPatch(
+        {
+          packId: writeTestPack({
+            files: [{ path: 'app.js', status: 'new', optional: true }],
+            checks: [],
+            mode: 'create',
+            allowedPaths: ['*', 'app.js', '.claude/settings.json'],
+            root,
+          }),
+          patch: { files },
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+          anyProjectFile: true,
+        },
+      );
+    const app = { 'app.js': 'const a = 1;\n' };
+    expect(await run({ ...app, 'README.md': 'yours\n' })).toMatchObject({ applied: false });
+    expect(await run({ ...app, '.env': 'KEY=1\n' })).toMatchObject({ applied: false });
+    for (const file of [
+      '.claude/settings.json',
+      '.mcp.json',
+      'packages/a/.mcp.json',
+      '.github/workflows/ci.yml',
+      '.husky/pre-commit',
+      '.vscode/tasks.json',
+      '.devcontainer/devcontainer.json',
+      '.eslintrc.js',
+    ]) {
+      expect(await run({ ...app, [file]: '{}\n' }), file).toMatchObject({ applied: false });
+      expect(fs.existsSync(path.join(root, file)), file).toBe(false);
+    }
+    const added = {
+      '.gitignore': 'dist\n',
+      'package.json': '{}\n',
+      'styles/theme.css': 'a{}\n',
+      'docs/about.md': 'x\n',
+    };
+    expect(await run({ ...app, ...added })).toMatchObject({ ok: true, applied: true });
+    expect(fs.readFileSync(path.join(root, 'styles/theme.css'), 'utf8')).toBe('a{}\n');
+    expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it('checks Go syntax with gofmt, which ships with Go', () => {
+    expect(detectSyntaxChecks(['pkg/a.go'], undefined, 'php')).toMatchObject([
+      { name: 'gofmt-pkg/a.go', command: ['gofmt', '-e', '-l', 'pkg/a.go'] },
+    ]);
+  });
+
   it('fails verification when no checks resolve instead of passing vacuously', async () => {
     const root = tmp();
     writeFile(root, 'app.ts', 'export const value = 1;\n');
@@ -1214,6 +1317,77 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(persisted.attempts).toBe(0);
     expect(fs.existsSync(verifyLogPath(packId, 1))).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not judge a patch by checks that already fail without it',
+    async () => {
+      const root = tmp();
+      writeFile(root, 'a.txt', 'one\n');
+      const red = { name: 'red', command: 'exit 1' };
+      const green = { name: 'green', command: 'grep -q two a.txt' };
+      const run = (checks: PackOptions['checks'], next = 'two') => {
+        const packId = writeTestPack({ files: [{ path: 'a.txt' }], checks, root });
+        return verifyPatch(
+          {
+            packId,
+            patch: { edits: [{ file: 'a.txt', old: 'one', new: next }] },
+            applyOnPass: true,
+          },
+          {
+            projectRoot: root,
+            config: { verify: { run_detected: false, checks: [] } },
+            skipFailingBaseline: true,
+          },
+        );
+      };
+      const read = () => fs.readFileSync(path.join(root, 'a.txt'), 'utf8');
+
+      // Nothing left to judge it: never applied, and the caller learns why.
+      expect(await run([red])).toMatchObject({
+        ok: false,
+        applied: false,
+        error: 'no_checks',
+        skippedChecks: ['red'],
+      });
+      expect(read()).toBe('one\n');
+      // A check the patch breaks still fails it (`keep` passes on the original).
+      const keep = { name: 'keep', command: 'grep -q one a.txt' };
+      const broken = await run([red, keep]);
+      expect(broken).toMatchObject({ ok: false, applied: false, next: 'fix' });
+      expect(broken.checks?.map((c) => c.name)).toEqual(['keep']);
+      expect(read()).toBe('one\n');
+      // The healthy check decides.
+      expect(await run([red, green])).toMatchObject({
+        ok: true,
+        applied: true,
+        skippedChecks: ['red'],
+      });
+      expect(read()).toBe('two\n');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reports no_checks when no check could start, and still fails when one did',
+    async () => {
+      const root = tmp();
+      writeFile(root, 'a.txt', 'one\n');
+      const missing = { name: 'missing', command: 'trace-mcp-no-such-tool' };
+      const run = (checks: PackOptions['checks']) =>
+        verifyPatch(
+          {
+            packId: writeTestPack({ files: [{ path: 'a.txt' }], checks, root }),
+            patch: { edits: [{ file: 'a.txt', old: 'one', new: 'two' }] },
+            applyOnPass: true,
+          },
+          { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+        );
+      expect(await run([missing])).toMatchObject({ ok: false, error: 'no_checks', applied: false });
+      const mixed = await run([missing, { name: 'ok', command: 'exit 0' }]);
+      expect(mixed).toMatchObject({ ok: false, next: 'fix', applied: false });
+      expect(mixed.error).toBeUndefined();
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('one\n');
+    },
+  );
 
   it('keeps check writes into dependency dirs inside the copy and away from the workspace', async () => {
     const root = tmp();

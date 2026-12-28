@@ -1,0 +1,33 @@
+package gin
+
+import (
+	"bytes"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestHiddenLoggerSkipStatusCodes(t *testing.T) {
+	buffer := new(bytes.Buffer)
+	router := New()
+	router.Use(LoggerWithConfig(LoggerConfig{
+		Output:          buffer,
+		SkipPaths:       []string{"/quiet"},
+		SkipStatusCodes: []int{http.StatusNoContent, http.StatusNotFound},
+	}))
+	router.GET("/logged", func(c *Context) { c.Status(http.StatusOK) })
+	router.GET("/quiet", func(c *Context) { c.Status(http.StatusOK) })
+	router.GET("/empty", func(c *Context) { c.Status(http.StatusNoContent) })
+	for _, path := range []string{"/logged", "/quiet", "/empty", "/missing"} {
+		PerformRequest(router, http.MethodGet, path)
+	}
+	log := buffer.String()
+	if !strings.Contains(log, "/logged") {
+		t.Errorf("status 200 was not logged: %q", log)
+	}
+	for _, path := range []string{"/quiet", "/empty", "/missing"} {
+		if strings.Contains(log, path) {
+			t.Errorf("%s was logged: %q", path, log)
+		}
+	}
+}

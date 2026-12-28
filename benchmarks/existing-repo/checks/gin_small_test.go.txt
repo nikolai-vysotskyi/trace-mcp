@@ -1,0 +1,19 @@
+package gin
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestHiddenErrorsFirst(t *testing.T) {
+	one, two := errors.New("one"), errors.New("two")
+	if got := (errorMsgs{{Err: one}, {Err: two}}).First(); got == nil || got.Err != one {
+		t.Fatalf("First() = %v", got)
+	}
+	if got := (errorMsgs{}).First(); got != nil {
+		t.Fatalf("First() on an empty list = %v", got)
+	}
+	if got := (errorMsgs{{Err: one}, {Err: two}}).Last(); got.Err != two {
+		t.Fatalf("Last() = %v", got)
+	}
+}

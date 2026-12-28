@@ -363,7 +363,7 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       });
     });
 
-    describe('one-shot pack flow: edit intent, pack budget, latch reset', () => {
+    describe('one-shot pack flow: edit intent, latch reset', () => {
       const readsDir = (sessionId: string) =>
         path.join(process.env.TMPDIR ?? '/tmp', `trace-mcp-reads-${sessionId}`);
 
@@ -387,7 +387,7 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       const read = (name: string) =>
         fs.readFileSync(path.join(readsDir(sessionId), name), 'utf8').trim();
 
-      it('gives an edit-intent prompt the 4000 budget (leading verb or short edit)', () => {
+      it('records edit intent for a leading verb or a short edit', () => {
         for (const prompt of [
           'fix the crash',
           'update the config',
@@ -399,11 +399,10 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('1');
-          expect(read('.pack-budget'), prompt).toBe('4000');
         }
       });
 
-      it('keeps 8000 for test/feature and long multi-part edits', () => {
+      it('records edit intent for test/feature and long multi-part edits', () => {
         for (const prompt of [
           'add tests for X',
           'can you add tests for the parser',
@@ -411,11 +410,10 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('1');
-          expect(read('.pack-budget'), prompt).toBe('8000');
         }
       });
 
-      it('defaults explanation, question and non-edit prompts to 8000', () => {
+      it('records no edit intent for explanation, question and non-edit prompts', () => {
         for (const prompt of [
           'explain how add and delete files work',
           'explain the create and update methods',
@@ -432,15 +430,13 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('0');
-          expect(read('.pack-budget'), prompt).toBe('8000');
         }
         // Short edit window is capped at 140 chars; longer non-leading text
-        // containing an edit verb stays at the default 8000.
+        // containing an edit verb stays at 0.
         const longPrompt = `${'context '.repeat(20)}fix the bug`;
         expect(longPrompt.length).toBeGreaterThan(140);
         submit(longPrompt, sessionId);
         expect(read('.edit-intent')).toBe('0');
-        expect(read('.pack-budget')).toBe('8000');
       });
 
       it('delegates an edit request to one-shot only when opted in', () => {
@@ -473,10 +469,8 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
       it('lets an explicit no-change instruction override an edit verb (EN + RU)', () => {
         submit('add a note, do not change code', sessionId);
         expect(read('.edit-intent')).toBe('0');
-        expect(read('.pack-budget')).toBe('8000');
         submit('ничего не меняй, только объясни, как исправить', sessionId);
         expect(read('.edit-intent')).toBe('0');
-        expect(read('.pack-budget')).toBe('8000');
       });
 
       it('keeps word boundaries: substrings are not edit verbs', () => {
@@ -491,7 +485,6 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
         ]) {
           submit(prompt, sessionId);
           expect(read('.edit-intent'), prompt).toBe('0');
-          expect(read('.pack-budget'), prompt).toBe('8000');
         }
       });
 
@@ -530,7 +523,7 @@ describe.skipIf(process.platform === 'win32')('lifecycle hook scripts (POSIX)', 
           );
           expect(result).toEqual({ status: 0, stdout: '' });
           expect(fs.existsSync(path.join(dir, '.pack-done'))).toBe(false);
-          expect(fs.existsSync(path.join(dir, '.pack-budget'))).toBe(resetOnly);
+          expect(fs.existsSync(path.join(dir, '.edit-intent'))).toBe(resetOnly);
         },
       );
     });

@@ -6,10 +6,7 @@
 #
 #   0. One-shot pack flow state. A new prompt resets the previous task's
 #      pack/verify_patch latches, classifies edit intent (EN + RU edit verbs,
-#      overridden by an explicit "don't change anything"), and writes the pack
-#      token budget (4000 for a small edit, 8000 for comprehension or
-#      test/feature edits) that the PreToolUse guard applies to
-#      get_task_context(mode:"pack").
+#      overridden by an explicit "don't change anything").
 #
 #   1. Guard v2 routing signal (TRA-711). Each new user prompt starts a new
 #      navigation streak, so the counter the PreToolUse guard keeps is reset
@@ -79,16 +76,16 @@ else
   rm -f "$UPS_READS_DIR/.nav-force" 2>/dev/null || true
 fi
 
-# ─── One-shot pack flow: edit intent + soft pack budget ───
-# Edit intent is ONLY a soft pack-budget hint (never a gate — the post-pack
-# guard uses one unified note and always allows verify_patch). Conservative
-# rule, no object/noun whitelist:
+# ─── One-shot pack flow: edit intent ───
+# Edit intent only selects prompts for opt-in delegation below (never a gate —
+# the post-pack guard uses one unified note and always allows verify_patch).
+# Conservative rule, no object/noun whitelist:
 #   editIntent = 1 iff no NO_CHANGE instruction AND the prompt either
 #     (a) starts (after an optional please/polite prefix, anchored ^) with an
 #         imperative edit verb, or
 #     (b) is a short (<=140 chars) non-question prompt (no "?", no leading
 #         question/explain cue) containing an edit verb at word boundaries.
-# Everything else defaults to editIntent = 0 / budget 8000.
+# Everything else defaults to editIntent = 0.
 UPS_NO_CHANGE_RE='(ничего не мен[яи]|не мен[яи] (код|файл|файлы|проект)|без изменений (в )?код|only (explain|answer)|do not (change|modify|edit|touch)|don.t (change|modify|edit|touch)|no (code )?changes)'
 UPS_EDIT_WORD_EN='(fix|fixes|fixed|add|adds|added|update|updates|updated|implement|implements|implemented|create|creates|created|modify|modifies|modified|change|changes|changed|refactor|refactors|refactored|rename|renames|renamed|remove|removes|removed|delete|deletes|deleted|patch|patches|patched|introduce|introduces|introduced|wire|wires|wired|extend|extends|extended|support|supports|supported|replace|replaces|replaced|make|makes|made|set|sets|ensure|ensures|ensured|move|moves|moved|return|returns|returned|allow|allows|allowed|enable|enables|enabled|disable|disables|disabled|extract|extracts|extracted|handle|handles|handled|drop|drops|dropped|register|registers|registered)'
 UPS_EDIT_WORD_RU='(добав|поправ|исправ|расшир|обнов|созда|реализ|удал|переимен|измени|поменя|замени|внедр|настрой|почини|допиш|впиш|сдела|установ|зада|обеспеч|перемест|верн|разреш|включ|отключ|извлеч|выдел|обработ|убер|зарегистр)'
@@ -108,14 +105,6 @@ if ! printf '%s' "$PROMPT" | grep -qiE "$UPS_NO_CHANGE_RE"; then
   fi
 fi
 printf '%s\n' "$UPS_EDIT_INTENT" > "$UPS_READS_DIR/.edit-intent" 2>/dev/null || true
-
-UPS_PACK_BUDGET=8000
-# A long or test/feature prompt spans several files: 4000 tokens starves it.
-if [[ "$UPS_EDIT_INTENT" == "1" ]] && (( ${#PROMPT} <= 200 )) \
-   && ! printf '%s' "$PROMPT" | grep -qiE '(тест|test|feature|специф)'; then
-  UPS_PACK_BUDGET=4000
-fi
-printf '%s\n' "$UPS_PACK_BUDGET" > "$UPS_READS_DIR/.pack-budget" 2>/dev/null || true
 
 # The latch-only registration needs guard signals, but no decision lookup.
 [[ "${0##*/}" == "trace-mcp-pack-reset.sh" ]] && exit 0

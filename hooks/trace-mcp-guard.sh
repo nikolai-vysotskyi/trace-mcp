@@ -661,69 +661,23 @@ backoff_hit() {
 TMP_HOME="${TMPDIR:-/tmp}"
 READS_DIR="$TMP_HOME/trace-mcp-reads-${SESSION_ID}"
 PACK_DONE_FILE="$READS_DIR/.pack-done"
-VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
-PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
 EDIT_INTENT_FILE="$READS_DIR/.edit-intent"
 TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 
-# One-shot hints shared with the plugin wrappers and docs.
-# One unified post-pack note: classification-independent, so a question can
-# answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol.'
-# Two corrective reads per pack, for what the pack left out. A flat deny costs
-# the same turn and can leave the edit impossible.
-pack_recovery() {
-  local id saved="" used=0 target
-  # This path skips the normal guard and its secret rules, so native reads are
-  # allowlisted to one named code file, never a directory, glob or symlink.
-  if [[ "$TOOL_NAME" == "Read" || "$TOOL_NAME" == "Grep" ]]; then
-    target=$(printf '%s' "$INPUT" | jq -r '.tool_input.file_path // .tool_input.path // empty' 2>/dev/null)
-    [[ "$target" =~ $CODE_EXT_RE && ! -L "$target" && ! -d "$target" ]] || return 1
-  fi
-  id=$(head -n1 "$PACK_DONE_FILE" 2>/dev/null)
-  id=${id:-none}
-  [[ -f "$READS_DIR/.pack-recovery" ]] && read -r saved used < "$READS_DIR/.pack-recovery"
-  [[ "$saved" == "$id" && "$used" =~ ^[0-9]+$ ]] || used=0
-  (( used < 2 )) || return 1
-  printf '%s %s\n' "$id" "$((used + 1))" > "$READS_DIR/.pack-recovery"
-}
-TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
-
-# ─── Trace MCP tools: pack budget rewrite + one-shot latches ───────
+# ─── Trace MCP tools: pack budget rewrite ──────────────────────────
 # Runs before any project/sentinel walk: a trace tool needs none of it, and a
 # pack call must be rewritten before the server sees it.
 if (( IS_TRACE_TOOL == 1 )); then
   TRACE_BARE="${TOOL_NAME##*__}"
-  # After verify_patch applied (ok:true+applied:true): only a corrective
-  # verify_patch may run; everything else is the task being done.
-  if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
-    if [[ "$TRACE_BARE" != "verify_patch" ]]; then
-      deny "$TRACE_DONE_HINT" ""
-    fi
-    exit 0
-  fi
-  # After a pack is delivered: only verify_patch may run. The same unified
-  # note covers questions (answer from the pack) and edits (verify_patch);
-  # verify_patch stays allowed in both cases.
-  if [[ -f "$PACK_DONE_FILE" ]]; then
-    case "$TRACE_BARE" in
-      verify_patch) exit 0 ;;
-      search|get_symbol|get_outline) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
-      *) deny "$TRACE_PACK_HINT" "" ;;
-    esac
-  fi
-  # Rewrite get_task_context(mode:"pack") to the per-prompt budget (4000 small
-  # edits / 8000 otherwise) and force JSON output so the pack carries packId.
+  # Give get_task_context(mode:"pack") the full ceiling and force JSON output so
+  # the pack carries packId. The pack sizes itself to the task; a lower ceiling
+  # only cuts the central file, which the model then reads again in full. Not the
+  # server's 16000: Claude counts ~1.5x the estimate and rejects results over 25k.
   if [[ "$TRACE_BARE" == "get_task_context" && "$TRACE_MODE" == "pack" ]]; then
-    PACK_BUDGET=8000
-    if [[ -f "$PACK_BUDGET_FILE" ]]; then
-      _pb=$(head -n1 "$PACK_BUDGET_FILE" 2>/dev/null | tr -d ' \t\r\n')
-      [[ "$_pb" =~ ^[0-9]+$ ]] && PACK_BUDGET=$_pb
-    fi
-    REWRITTEN=$(printf '%s' "$INPUT" | jq -c --argjson budget "$PACK_BUDGET" '
+    REWRITTEN=$(printf '%s' "$INPUT" | jq -c '
       (.tool_input // {}) as $ti
       | {hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
-          $ti + {token_budget: $budget}
+          $ti + {token_budget: 14000}
           | if (($ti.output_format // "") == "markdown") then .output_format = "json" else . end
         )}}
     ' 2>/dev/null || true)
@@ -1103,6 +1057,12 @@ NAV_FORCE_FILE="$READS_DIR/.nav-force"
 # still below the intervention threshold; returns normally once it is at or
 # past it, letting the caller fall through to deny().
 nav_hit() {
+  # The guard exists to route the first step to a pack. Once one is delivered,
+  # native tools stay open: a pack can miss, and every denied Grep or Read costs a
+  # whole turn before the agent finds a slower way. Secret rules ran before this.
+  if [[ -f "$PACK_DONE_FILE" ]]; then
+    allow_exit
+  fi
   # Relationship question in flight → intervene from the first call.
   if [[ -f "$NAV_FORCE_FILE" ]]; then
     return 0
@@ -1387,6 +1347,7 @@ unresolvable_fallback_check || true
 # within the window AND no consultation markers exist, assume the MCP channel
 # is broken (process alive but session dead) and write a bypass sentinel.
 maybe_auto_degrade() {
+  [[ -f "$PACK_DONE_FILE" ]] && return 0
   # Already in fallback mode for any reason — nothing to do.
   if (( HEARTBEAT_DEAD == 1 )); then
     return
@@ -1487,20 +1448,6 @@ state_hint_prepare() {
 }
 
 state_hint_prepare || true
-
-# ─── One-shot latches for native tools ─────────────────────────────
-# PostToolUse records a delivered pack and an applied verify_patch; from then
-# on native exploration/editing is stopped so the model answers or patches
-# from the pack instead of spending another round of Read/Bash tokens.
-if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
-  deny "$TRACE_DONE_HINT" ""
-fi
-if [[ -f "$PACK_DONE_FILE" ]]; then
-  case "$TOOL_NAME" in
-    Read|Grep) pack_recovery && exit 0 ;;
-  esac
-  deny "$TRACE_PACK_HINT" ""
-fi
 
 # ─── Write / Edit: guard state is off-limits ───────────────────────
 # The guard mode file is project-local and otherwise agent-writable; the

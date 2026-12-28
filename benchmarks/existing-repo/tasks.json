@@ -1,0 +1,183 @@
+{
+  "schema": "existing-repo-tasks/v1",
+  "suffix": "Work offline and do not install packages.",
+  "repos": {
+    "click": {
+      "url": "https://github.com/pallets/click",
+      "commit": "fb0a8e1a6283e5267478120a6cc0a01909fff3b0",
+      "language": "Python",
+      "license": "BSD-3-Clause",
+      "setup": []
+    },
+    "gin": {
+      "url": "https://github.com/gin-gonic/gin",
+      "commit": "83c3daf63456e7c05774e27678c345cad2f11a8d",
+      "language": "Go",
+      "license": "MIT",
+      "setup": [["go", "mod", "download"]]
+    },
+    "koel": {
+      "url": "https://github.com/koel/koel",
+      "commit": "a6543064ac9a0595f7740706ad35d85e06155e98",
+      "language": "PHP (Laravel)",
+      "license": "MIT",
+      "setup": []
+    }
+  },
+  "tasks": [
+    {
+      "id": "click-question",
+      "repo": "click",
+      "kind": "answer",
+      "class": "question",
+      "prompt": "Explain how click decides a parameter's value when it is not given on the command line: which sources are tried, in which order, and which functions and files do it. Also say what happens to a plain string from the default map when the option has nargs=2. Do not change any code.",
+      "facts": {
+        "file": "core\\.py",
+        "resolver": "consume_value",
+        "environment": "value_from_envvar",
+        "default map": "lookup_default",
+        "default": "get_default",
+        "source enum": "ParameterSource",
+        "string is split": "split_envvar_value"
+      },
+      "minFacts": 6
+    },
+    {
+      "id": "click-small",
+      "repo": "click",
+      "kind": "edit",
+      "class": "small edit",
+      "prompt": "When a prompt is interrupted, click prints \"Aborted!\". Make it print \"Aborted.\" instead, with a full stop, and update any test that expects the old text.",
+      "check_files": {
+        ".bench-check.py": "checks/click_small.py"
+      },
+      "checks": [["python3", ".bench-check.py", "."]]
+    },
+    {
+      "id": "click-bug",
+      "repo": "click",
+      "kind": "edit",
+      "class": "bug fix",
+      "prompt": "click.unstyle() leaves OSC 8 terminal hyperlinks in the text. click.unstyle('\\x1b]8;;https://example.com\\x1b\\\\link\\x1b]8;;\\x1b\\\\') should return 'link'. The same must work when the sequence ends with BEL (\\x07) instead of ESC backslash. Colour codes must still be removed.",
+      "check_files": {
+        ".bench-check.py": "checks/click_bug.py"
+      },
+      "checks": [["python3", ".bench-check.py", "."]]
+    },
+    {
+      "id": "click-feature",
+      "repo": "click",
+      "kind": "edit",
+      "class": "feature + test",
+      "prompt": "Add an optional keyword argument `step` to click.IntRange. When it is set, a value is valid only if it equals `min` (or 0 when there is no min) plus a multiple of `step`; any other value must fail with a usage error whose message contains the word \"step\". Without `step` nothing changes. Add tests next to the existing IntRange tests.",
+      "check_files": {
+        ".bench-check.py": "checks/click_feature.py"
+      },
+      "checks": [["python3", ".bench-check.py", "."]]
+    },
+    {
+      "id": "gin-question",
+      "repo": "gin",
+      "kind": "answer",
+      "class": "question",
+      "prompt": "Explain how gin turns a panic in a handler into an HTTP response. Name the functions and files, the status code, what is different when the client has already closed the connection, and what gin hides when it logs the request. Do not change any code.",
+      "facts": {
+        "file": "recovery\\.go",
+        "middleware": "CustomRecoveryWithWriter",
+        "default handler": "defaultHandleRecovery",
+        "status": "500|StatusInternalServerError",
+        "closed connection": "EPIPE|ECONNRESET|ErrAbortHandler|broken pipe",
+        "sanitizer": "secureRequestDump",
+        "hidden header": "Authorization"
+      },
+      "minFacts": 6
+    },
+    {
+      "id": "gin-small",
+      "repo": "gin",
+      "kind": "edit",
+      "class": "small edit",
+      "prompt": "gin's errorMsgs type has a Last() method. Add a matching First() method that returns the first error, or nil when there are none.",
+      "check_files": {
+        "zz_hidden_check_test.go": "checks/gin_small_test.go.txt"
+      },
+      "checks": [["go", "test", "-count=1", "."]]
+    },
+    {
+      "id": "gin-bug",
+      "repo": "gin",
+      "kind": "edit",
+      "class": "bug fix",
+      "prompt": "Content negotiation ignores q=0. With the header `Accept: application/json;q=0, application/xml`, c.NegotiateFormat(\"application/json\", \"application/xml\") returns application/json, but q=0 means the client does not accept that type. Media types with q=0 (also written q=0.0 or q=0.000) must be left out. Other q values keep working as they do now.",
+      "check_files": {
+        "zz_hidden_check_test.go": "checks/gin_bug_test.go.txt"
+      },
+      "checks": [["go", "test", "-count=1", "."]]
+    },
+    {
+      "id": "gin-feature",
+      "repo": "gin",
+      "kind": "edit",
+      "class": "feature + test",
+      "prompt": "Add a field `SkipStatusCodes []int` to gin's LoggerConfig. Requests whose response status is in that list must not be logged. The existing skip options keep working. Add a test to logger_test.go.",
+      "check_files": {
+        "zz_hidden_check_test.go": "checks/gin_feature_test.go.txt"
+      },
+      "checks": [
+        ["grep", "-q", "SkipStatusCodes", "logger_test.go"],
+        ["go", "test", "-count=1", "."]
+      ]
+    },
+    {
+      "id": "koel-question",
+      "repo": "koel",
+      "kind": "answer",
+      "class": "question",
+      "prompt": "Who is allowed to play a song in koel? Follow a play request from its route to the decision. Name the files, classes and methods, and give every condition that lets a user through, including podcast episodes and the licence. Do not change any code.",
+      "facts": {
+        "controller": "PlayController",
+        "policy": "SongPolicy",
+        "model method": "accessibleBy",
+        "licence": "isCommunity",
+        "owner": "ownedBy|owner_id",
+        "public": "is_public",
+        "organization": "organization_id",
+        "podcast": "subscribedToPodcast"
+      },
+      "minFacts": 7
+    },
+    {
+      "id": "koel-small",
+      "repo": "koel",
+      "kind": "edit",
+      "class": "small edit",
+      "prompt": "When koel sorts songs by title, it moves a leading article to the end, so \"The Song\" sorts as \"Song, The\". Do the same for the German articles Der, Die and Das.",
+      "check_files": {
+        ".bench-check.php": "checks/koel_small.php"
+      },
+      "checks": [["php", ".bench-check.php", "."]]
+    },
+    {
+      "id": "koel-bug",
+      "repo": "koel",
+      "kind": "edit",
+      "class": "bug fix",
+      "prompt": "SyncedLyricsConverter::fromSyltFrames() writes lyric lines in the order they appear in the tag. Some files store them out of order, and players then show the wrong line. The LRC lines must be sorted by time. Lines with the same time keep their original order.",
+      "check_files": {
+        ".bench-check.php": "checks/koel_bug.php"
+      },
+      "checks": [["php", ".bench-check.php", "."]]
+    },
+    {
+      "id": "koel-feature",
+      "repo": "koel",
+      "kind": "edit",
+      "class": "feature + test",
+      "prompt": "Add a listening period \"quarter\" to the listening statistics in the PHP backend: it covers the last 90 days, and its previous period starts 180 days ago. Make sure every place in the backend that lists the periods is up to date. Add a unit test in tests/Unit/Enums/ListeningPeriodTest.php. Leave the frontend alone.",
+      "check_files": {
+        ".bench-check.php": "checks/koel_feature.php"
+      },
+      "checks": [["php", ".bench-check.php", "."]]
+    }
+  ]
+}

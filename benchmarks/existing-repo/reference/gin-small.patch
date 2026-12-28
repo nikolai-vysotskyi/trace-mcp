@@ -1,0 +1,19 @@
+diff --git a/errors.go b/errors.go
+index 701b3d5..657a5a5 100644
+--- a/errors.go
++++ b/errors.go
+@@ -111,6 +111,14 @@ func (a errorMsgs) ByType(typ ErrorType) errorMsgs {
+ 	return result
+ }
+ 
++// First returns the first error in the slice. It returns nil if the array is empty.
++func (a errorMsgs) First() *Error {
++	if len(a) > 0 {
++		return a[0]
++	}
++	return nil
++}
++
+ // Last returns the last error in the slice. It returns nil if the array is empty.
+ // Shortcut for errors[len(errors)-1].
+ func (a errorMsgs) Last() *Error {

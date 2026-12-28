@@ -1,0 +1,28 @@
+package gin
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHiddenNegotiateQZero(t *testing.T) {
+	const json, xml = "application/json", "application/xml"
+	for accept, want := range map[string]string{
+		"application/json;q=0, application/xml":            xml,
+		"application/json;q=0.0, application/xml":          xml,
+		"application/json; q=0.000 , application/xml":      xml,
+		"application/json;charset=utf-8;q=0,application/xml": xml,
+		"application/json;q=0.5, application/xml":          json,
+		"application/json;q=0.001, application/xml":        json,
+		"application/json, application/xml;q=0":            json,
+		"text/html;q=0.9, application/xml":                 xml,
+	} {
+		c, _ := CreateTestContext(httptest.NewRecorder())
+		c.Request, _ = http.NewRequest(http.MethodGet, "/", nil)
+		c.Request.Header.Set("Accept", accept)
+		if got := c.NegotiateFormat(json, xml); got != want {
+			t.Errorf("Accept %q: got %q, want %q", accept, got, want)
+		}
+	}
+}
