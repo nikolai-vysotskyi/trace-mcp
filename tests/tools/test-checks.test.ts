@@ -32,12 +32,18 @@ const optsFor = (projectRoot: string, php = 'php'): TestCheckOptions => ({
   phpInterpreter: () => php,
 });
 
+const IS_WIN = process.platform === 'win32';
+/** A venv puts Python in Scripts/ and packages in Lib/ on Windows, bin/ and lib/ elsewhere. */
+const VENV_PYTHON_REL = IS_WIN ? 'Scripts/python.exe' : 'bin/python';
+const VENV_SITE_PACKAGES_REL = IS_WIN ? 'Lib/site-packages' : 'lib/python3.13/site-packages';
+const venvPython = (root: string) => path.join(root, '.venv', ...VENV_PYTHON_REL.split('/'));
+
 const PYTHON_FILES = {
   'src/calc.py': 'def add(a, b):\n    return a + b\n',
   'tests/test_calc.py': 'from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n',
   'tests/test_other.py': 'def test_other():\n    pass\n',
-  '.venv/bin/python': '',
-  '.venv/lib/python3.13/site-packages/pytest/__init__.py': '',
+  [`.venv/${VENV_PYTHON_REL}`]: '',
+  [`.venv/${VENV_SITE_PACKAGES_REL}/pytest/__init__.py`]: '',
 };
 
 describe('isProvingCheck', () => {
@@ -78,7 +84,7 @@ describe('detectTestChecks — Python', () => {
     expect(checks.map((c) => c.name)).toEqual(['test:tests/test_calc.py', 'test:suite']);
     const related = checks[0]!;
     expect(related.command).toEqual([
-      path.join(root, '.venv', 'bin', 'python'),
+      venvPython(root),
       '-m',
       'pytest',
       '-q',
@@ -101,8 +107,26 @@ describe('detectTestChecks — Python', () => {
       'tests/test_calc.py': 'from calc import add\n',
     });
     const checks = detectTestChecks(['src/calc.py'], copy, optsFor(root));
-    expect(checks[0]?.command[0]).toBe(path.join(root, '.venv', 'bin', 'python'));
+    expect(checks[0]?.command[0]).toBe(venvPython(root));
     expect(String(checks[0]?.env?.PYTHONPATH)).toContain(copy);
+  });
+
+  it('detects a Windows-layout virtualenv when running on win32', () => {
+    const root = fixture({
+      'src/calc.py': 'def add(a, b):\n    return a + b\n',
+      'tests/test_calc.py': 'from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n',
+      '.venv/Scripts/python.exe': '',
+      '.venv/Lib/site-packages/pytest/__init__.py': '',
+    });
+    const original = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      const checks = detectTestChecks(['src/calc.py'], root, optsFor(root));
+      expect(checks.map((c) => c.name)).toEqual(['test:tests/test_calc.py', 'test:suite']);
+      expect(checks[0]?.command[0]).toBe(path.join(root, '.venv', 'Scripts', 'python.exe'));
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true });
+    }
   });
 
   it('requires pytest: a python without pytest is not a python test check', () => {
@@ -129,8 +153,8 @@ describe('detectTestChecks — Python', () => {
   it('skips the whole suite when more than 200 test files would run', () => {
     const files: Record<string, string> = {
       'src/calc.py': 'def add(a, b):\n    return a + b\n',
-      '.venv/bin/python': '',
-      '.venv/lib/python3.13/site-packages/pytest/__init__.py': '',
+      [`.venv/${VENV_PYTHON_REL}`]: '',
+      [`.venv/${VENV_SITE_PACKAGES_REL}/pytest/__init__.py`]: '',
     };
     for (let i = 0; i < 201; i++) files[`tests/test_case_${i}.py`] = 'def test_case():\n    pass\n';
     const root = fixture(files);
