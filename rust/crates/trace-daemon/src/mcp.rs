@@ -478,6 +478,8 @@ struct SessionModeHints {
     full_surface: bool,
     preset: Option<String>,
     worktree: Option<String>,
+    /// `?pid=<pid>` — stdio proxy process that owns the session.
+    pid: Option<i64>,
 }
 
 fn parse_session_modes(query: &[(String, String)]) -> SessionModeHints {
@@ -492,10 +494,15 @@ fn parse_session_modes(query: &[(String, String)]) -> SessionModeHints {
         .iter()
         .find(|(key, value)| key == "worktree" && !value.is_empty())
         .map(|(_, value)| value.clone());
+    let pid = query
+        .iter()
+        .find(|(key, _)| key == "pid")
+        .and_then(|(_, value)| value.parse().ok());
     SessionModeHints {
         full_surface,
         preset,
         worktree,
+        pid,
     }
 }
 
@@ -972,6 +979,7 @@ fn create_session(
     let session_id = uuid_v4();
     let client_id = uuid_v4();
     let created_ms = now_ms();
+    let pid = crate::daemon::visible_pid(modes.pid);
     let worktree_route = state
         .worktree_index
         .route_for(&project_root, modes.worktree.as_deref());
@@ -987,6 +995,7 @@ fn create_session(
         canonical_db,
         notifier: Arc::new(SessionNotifier::new()),
         last_seen_ms: AtomicU64::new(created_ms),
+        pid,
     });
     state.session_insert(Arc::clone(&session));
     let now = iso8601_now();
@@ -997,6 +1006,7 @@ fn create_session(
         transport: "http".to_string(),
         connected_at: now.clone(),
         last_seen: now,
+        pid,
     });
     state.events.broadcast(&json!({
         "type": "client_connect",
