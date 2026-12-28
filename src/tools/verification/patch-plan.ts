@@ -163,8 +163,7 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
 function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
   if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
   if (opts.allowed.has(norm)) return true;
-  if (opts.anyProjectFile) {
-    if (!isUnlistedPathEditable(norm)) return false;
+  if (opts.anyProjectFile && isUnlistedPathEditable(norm)) {
     // An exact edit proves the caller has seen the text it replaces.
     if (isEdit) return true;
   } else if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;

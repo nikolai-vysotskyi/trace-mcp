@@ -2153,9 +2153,9 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1696,
-      "responseChars": 5802,
-      "responseBytes": 5807,
+      "packEstimatedTokens": 1649,
+      "responseChars": 5631,
+      "responseBytes": 5636,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
@@ -2204,11 +2204,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1644,
+        "totalTokens": 1601,
         "rawContentTokens": 842,
         "jsonEscapingTokens": 165,
         "perFileMetadataTokens": 299,
-        "envelopeTokens": 297,
+        "envelopeTokens": 254,
         "allowedPathsTokens": 41,
         "boundaryTokens": 0,
         "sub": {
@@ -2218,21 +2218,21 @@
           "sha256Tokens": 198
         },
         "sharesPct": {
-          "rawContent": 51.22,
-          "jsonEscaping": 10.04,
-          "perFileMetadata": 18.19,
-          "envelope": 18.07,
-          "allowedPaths": 2.49
+          "rawContent": 52.59,
+          "jsonEscaping": 10.31,
+          "perFileMetadata": 18.68,
+          "envelope": 15.87,
+          "allowedPaths": 2.56
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1696,
-        "exactTokens": 1644,
-        "unusedReportedTokens": 14304,
-        "unusedExactTokens": 14356,
-        "unusedPctExact": 89.73,
-        "usedPctExact": 10.27,
+        "reportedEstimatedTokens": 1649,
+        "exactTokens": 1601,
+        "unusedReportedTokens": 14351,
+        "unusedExactTokens": 14399,
+        "unusedPctExact": 89.99,
+        "usedPctExact": 10.01,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2268,7 +2268,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "2e37fd0b01a0ca878cb29417a85c94f8214f54b10beee484267101c4ea62ee5d",
+        "goldenHash": "fb0737ba3d06bb82f06bcc7d486cbdaaa767af81bec64167441c58b3f9169fe0",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -2293,9 +2293,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1110,
-          "chars": 4559,
-          "bytes": 4564,
+          "tokens": 1071,
+          "chars": 4409,
+          "bytes": 4414,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -2313,9 +2313,9 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1576,
-      "responseChars": 5413,
-      "responseBytes": 5469,
+      "packEstimatedTokens": 1530,
+      "responseChars": 5242,
+      "responseBytes": 5298,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
@@ -2355,11 +2355,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1508,
+        "totalTokens": 1465,
         "rawContentTokens": 785,
         "jsonEscapingTokens": 151,
         "perFileMetadataTokens": 234,
-        "envelopeTokens": 303,
+        "envelopeTokens": 260,
         "allowedPathsTokens": 35,
         "boundaryTokens": 0,
         "sub": {
@@ -2369,21 +2369,21 @@
           "sha256Tokens": 151
         },
         "sharesPct": {
-          "rawContent": 52.06,
-          "jsonEscaping": 10.01,
-          "perFileMetadata": 15.52,
-          "envelope": 20.09,
-          "allowedPaths": 2.32
+          "rawContent": 53.58,
+          "jsonEscaping": 10.31,
+          "perFileMetadata": 15.97,
+          "envelope": 17.75,
+          "allowedPaths": 2.39
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1576,
-        "exactTokens": 1508,
-        "unusedReportedTokens": 14424,
-        "unusedExactTokens": 14492,
-        "unusedPctExact": 90.58,
-        "usedPctExact": 9.43,
+        "reportedEstimatedTokens": 1530,
+        "exactTokens": 1465,
+        "unusedReportedTokens": 14470,
+        "unusedExactTokens": 14535,
+        "unusedPctExact": 90.84,
+        "usedPctExact": 9.16,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2425,7 +2425,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "9e7cb843446b91a26ae721ad422bdfcfe97def6f6751361ee36579b04b357a65",
+        "goldenHash": "54d8a1563de666067bc1b5fb8c5d0e6ad92782a207423944a03edeada6949a41",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -2450,9 +2450,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1046,
-          "chars": 4306,
-          "bytes": 4362,
+          "tokens": 1007,
+          "chars": 4156,
+          "bytes": 4212,
           "ok": true,
           "format": "markdown/text",
           "supported": true

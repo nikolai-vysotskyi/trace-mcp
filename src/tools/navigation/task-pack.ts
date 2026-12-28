@@ -2174,10 +2174,20 @@ function namedSymbolCode(
  * Symbol names in the task: identifiers, the last part of a dotted name
  * (`click.unstyle`, `c.NegotiateFormat`), and calls (`parse()`).
  */
-function symbolNamesIn(task: string, identifiers: readonly string[]): Set<string> {
-  const names = new Set(identifiers.map((text) => text.split('::').pop() ?? text));
-  for (const m of task.matchAll(/(?:\b[A-Za-z_]\w*\.)+([A-Za-z_]\w{2,})/g)) names.add(m[1]!);
-  for (const m of task.matchAll(/\b([A-Za-z_]\w{2,})\(\)/g)) names.add(m[1]!);
+function symbolNamesIn(
+  task: string,
+  identifiers: readonly string[],
+  filePaths: readonly string[],
+): Set<string> {
+  // `OrderController.php` names a file, not a symbol called `php`.
+  let text = task.replace(
+    /[\w./-]+\.(?:toml|txt|xml|ini|lock|scss|less|csv|log|conf|cfg)\b/gi,
+    ' ',
+  );
+  for (const file of filePaths) text = text.replaceAll(file, ' ');
+  const names = new Set(identifiers.map((name) => name.split('::').pop() ?? name));
+  for (const m of text.matchAll(/(?:\b[A-Za-z_]\w*\.)+([A-Za-z_]\w{2,})/g)) names.add(m[1]!);
+  for (const m of text.matchAll(/\b([A-Za-z_]\w{2,})\(\)/g)) names.add(m[1]!);
   return names;
 }
 
@@ -2310,7 +2320,7 @@ function relatedToCore(
   core: readonly PackFileState[],
   pointers: readonly PackFileState[],
   allRoutes: RouteLike[],
-  names: ReadonlySet<string>,
+  taskNames: ReadonlySet<string>,
   tokenLimit: number,
 ): PackRelated | undefined {
   const inCore = core.flatMap((state) => {
@@ -2319,6 +2329,13 @@ function relatedToCore(
   });
   if (inCore.length === 0) return undefined;
   const shown = inCore.filter(({ state }) => state.fullEligible).map(({ row }) => row.id);
+  // A named class or file means all of its calls; a named function only its own.
+  const names = new Set(
+    inCore
+      .flatMap(({ row }) => store.getSymbolsByFile(row.id))
+      .filter((sym) => taskNames.has(sym.name) && /^(?:function|method)$/i.test(sym.kind))
+      .map((sym) => sym.name),
+  );
   // Without a named function, only a file shown whole says which calls matter.
   const from = names.size > 0 ? inCore : inCore.filter(({ state }) => state.fullEligible);
   const fileIds = from.map(({ row }) => row.id);
@@ -3152,6 +3169,7 @@ export async function getTaskPack(
   const namedSymbols = symbolNamesIn(
     task,
     extractedHints.identifiers.map(({ text }) => text),
+    extractedHints.filePaths,
   );
   if (mode === 'edit') {
     // A patch cannot reach code that is not in the pack, and ranking alone can

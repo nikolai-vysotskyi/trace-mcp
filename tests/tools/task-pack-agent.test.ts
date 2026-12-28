@@ -38,6 +38,10 @@ beforeAll(async () => {
       'App\\Models',
       `class Buyer\n{\n${filler('buyerPrice')}\n    public function isCleared(): bool\n    {\n        return $this->settled_at !== null;\n    }\n}`,
     ),
+    'app/Support/Ext.php': php(
+      'App\\Support',
+      `class Ext\n{\n${filler('extension')}\n    public function php() { return 1; }\n    public function toml() { return 2; }\n    public function isCleared() { return 3; }\n}`,
+    ),
     'app/Services/HugeService.php': php(
       'App\\Services',
       `class HugeService\n{\n${filler('first')}\n${filler('second')}\n${filler('third')}\n${filler('fourth')}\n    public function hugeTotal($rows)\n    {\n        // Rows may be refunds.\n        return array_sum($rows);\n    }\n}`,
@@ -107,6 +111,21 @@ describe('task pack for an agent', () => {
       }
     },
   );
+
+  it.each([
+    'Fix the gate in OrderController.php',
+    `Fix the gate in ${CONTROLLER}`,
+    'Fix the gate in OrderController.php and note it in Cargo.toml',
+  ])('does not read a file extension as a named symbol: %s', async (task) => {
+    const p = await pack(task);
+    expect(p.files[0]?.path).toBe(CONTROLLER);
+    // `php` is also a function in the fixture; naming a file must not pull it in.
+    const ext = file(p, 'app/Support/Ext.php');
+    expect(ext === undefined || ext.truncated === true).toBe(true);
+    // The controller's own calls still count, though two classes define isCleared:
+    // the right body is in the pack once.
+    expect(JSON.stringify(p).split('settled_at !== null')).toHaveLength(2);
+  });
 
   it('finds the file that contains a text the task quotes', async () => {
     const p = await pack('The message "Rows may be refunds" is wrong, reword it');

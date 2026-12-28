@@ -1238,6 +1238,37 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('KEY=1\n');
   });
 
+  it('keeps the create-mode wildcard for an agent: any safe new file, no overwrite', async () => {
+    const root = tmp();
+    writeFile(root, 'README.md', 'mine\n');
+    const run = (files: Record<string, string>) =>
+      verifyPatch(
+        {
+          packId: writeTestPack({
+            files: [{ path: 'app.js', status: 'new', optional: true }],
+            checks: [],
+            mode: 'create',
+            allowedPaths: ['*', 'app.js'],
+            root,
+          }),
+          patch: { files },
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+          anyProjectFile: true,
+        },
+      );
+    const app = { 'app.js': 'const a = 1;\n' };
+    expect(await run({ ...app, 'README.md': 'yours\n' })).toMatchObject({ applied: false });
+    expect(await run({ ...app, '.env': 'KEY=1\n' })).toMatchObject({ applied: false });
+    const added = { 'package.json': '{}\n', 'styles/theme.css': 'a{}\n', 'docs/about.md': 'x\n' };
+    expect(await run({ ...app, ...added })).toMatchObject({ ok: true, applied: true });
+    expect(fs.readFileSync(path.join(root, 'styles/theme.css'), 'utf8')).toBe('a{}\n');
+    expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe('mine\n');
+  });
+
   it('checks Go syntax with gofmt, which ships with Go', () => {
     expect(detectSyntaxChecks(['pkg/a.go'], undefined, 'php')).toMatchObject([
       { name: 'gofmt-pkg/a.go', command: ['gofmt', '-e', '-l', 'pkg/a.go'] },
