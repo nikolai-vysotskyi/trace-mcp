@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module without types
@@ -143,6 +145,15 @@ describe('reproducible benchmark accounting', () => {
     expect(lib.markdownTable([run({ priced: false, cost_usd: null })])).toContain(
       '| local |  | local |',
     );
+  });
+
+  it('writes the effort hook to a path with spaces and quotes', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "bench it's ")), 'hook');
+    const { hooks } = JSON.parse(lib.claudeEffortFlags('low', file).at(-1));
+    execFileSync('/bin/sh', ['-c', hooks.Stop[0].hooks[0].command], {
+      input: '{"effort":{"level":"low"}}',
+    });
+    expect(lib.parseClaude('', readFileSync(file, 'utf8')).effort_seen).toEqual(['low']);
   });
 
   it('names what changed between two starts in one directory', () => {

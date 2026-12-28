@@ -294,8 +294,9 @@ function prepare(task, proj, env) {
       at('fetch', '-q', '--depth', '1', task.repo, task.commit);
       at('checkout', '-q', 'FETCH_HEAD');
       fs.rmSync(path.join(cache, '.git'), { recursive: true });
-      for (const c of task.setup ?? [])
-        sh('/bin/sh', ['-c', c.replaceAll('{deps}', `${cache}.deps`)], { cwd: cache, env });
+      // The commands are fixed strings from repos.json; the path reaches the shell only as a variable.
+      const setupEnv = { ...env, BENCH_DEPS: `${cache}.deps` };
+      for (const c of task.setup ?? []) sh('/bin/sh', ['-c', c], { cwd: cache, env: setupEnv });
       fs.writeFileSync(path.join(cache, '.ready'), '');
     }
     fs.cpSync(cache, proj, { recursive: true, verbatimSymlinks: true });

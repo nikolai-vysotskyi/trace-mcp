@@ -59,7 +59,9 @@
       "repo": "https://github.com/django/django.git",
       "commit": "839abf0081a919cce3b73c11830df1a3482f2443",
       "tag": "6.1.4",
-      "setup": ["python3 -m pip install --quiet --target {deps} asgiref==3.10.0 sqlparse==0.5.3"],
+      "setup": [
+        "python3 -m pip install --quiet --target \"$BENCH_DEPS\" asgiref==3.10.0 sqlparse==0.5.3"
+      ],
       "env": { "PYTHONPATH": "{proj}:{deps}", "PYTHONDONTWRITEBYTECODE": "1" },
       "prompt": "Add a built-in template filter named mask. {{ value|mask:4 }} replaces every character of the value with * except the last 4. If the value is not longer than the argument, every character is replaced. An argument of 0 replaces everything. A value that is not a string is converted first. If the argument is not a non-negative integer, the value is returned unchanged. Follow the conventions of the other string filters, including autoescaping of unsafe input and keeping safe input safe. Document the filter in the reference of built-in filters. Keep the existing tests passing.",
       "check_files": {

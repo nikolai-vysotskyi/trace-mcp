@@ -40,7 +40,8 @@ export function jsonLines(text) {
 
 /** The Stop hook writes the effort Claude Code applied; it adds nothing to the conversation. */
 export function claudeEffortFlags(effort, hookFile) {
-  const command = `cat >> '${hookFile}'; echo >> '${hookFile}'`;
+  const quoted = `'${hookFile.replaceAll("'", `'\\''`)}'`;
+  const command = `cat >> ${quoted}; echo >> ${quoted}`;
   const settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } };
   return ['--effort', effort, '--settings', JSON.stringify(settings)];
 }
