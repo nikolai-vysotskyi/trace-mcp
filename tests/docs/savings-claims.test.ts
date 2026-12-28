@@ -31,15 +31,21 @@ describe('savings counter', () => {
   const readme = read('README.md');
   const index = read('docs/index.html');
 
-  it('renders the homepage figure from site.data, never as a literal', () => {
+  it('renders a dated homepage snapshot and prefers the regular refresh when present', () => {
     for (const key of ['tokens_display', 'usd_display', 'price_model', 'refreshed']) {
-      expect(index, `docs/index.html should render site.data.savings.${key}`).toContain(
-        `site.data.savings.${key}`,
-      );
+      expect(index).toContain('field_savings.' + key);
     }
-    // Guarded, so the block disappears instead of rendering blanks when the
-    // refresh has refused to produce a file.
-    expect(index).toContain('{% if site.data.savings %}');
+    expect(index).toContain('site.data.savings | default: site.data.homepage_savings');
+    const fallback = parseYaml(read('docs/_data/homepage_savings.yml'));
+    expect(fallback.tokens_display).toMatch(/^\d{1,3}(,\d{3})+$/);
+    expect(fallback.tokens).toBe(Number(fallback.tokens_display.replaceAll(',', '')));
+    expect(fallback.refreshed).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(fallback.source).toMatch(/\/blob\/[0-9a-f]{40}\/adoption\.yml/);
+    expect(Number(fallback.usd_display.slice(1))).toBeCloseTo(
+      (Number(fallback.tokens_display.replaceAll(',', '')) / 1e6) *
+        Number(fallback.price_usd_per_mtok),
+      2,
+    );
   });
 
   it('never claims the number only grows', () => {

@@ -1,0 +1,9 @@
+# Sanitized GA4 adoption snapshot for 28 December 2026.
+# The regular refresh-savings.mjs output takes precedence when available.
+tokens: 369471931
+tokens_display: "369,471,931"
+usd_display: "$184.74"
+price_model: "Claude Haiku 5.5"
+price_usd_per_mtok: "0.50"
+refreshed: "2026-12-28"
+source: "https://github.com/nikolai-vysotskyi/trace-mcp/blob/252db9625beb63984b5661208e2f83ed61d9d2be/adoption.yml#L51-L59"
