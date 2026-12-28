@@ -144,8 +144,7 @@ export interface BoundaryOptions {
 }
 
 export type BoundaryResult =
-  | { ok: true; appOrigin: boolean }
-  | { ok: false; status: 403; error: string };
+  { ok: true; appOrigin: boolean } | { ok: false; status: 403; error: string };
 
 export const ALLOWED_PREFLIGHT_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 export const ALLOWED_PREFLIGHT_HEADERS = new Set([

@@ -32,8 +32,7 @@ export interface MoveFileParams {
 }
 
 export type MoveParams =
-  | ({ mode: 'symbol' } & MoveSymbolParams)
-  | ({ mode: 'file' } & MoveFileParams);
+  ({ mode: 'symbol' } & MoveSymbolParams) | ({ mode: 'file' } & MoveFileParams);
 
 /**
  * Move a symbol to a different file, or rename/move a file.

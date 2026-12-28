@@ -40,12 +40,7 @@ export interface ChatMessage {
 }
 
 export type FinishReason =
-  | 'stop'
-  | 'length'
-  | 'content_filter'
-  | 'error'
-  | 'unsupported'
-  | 'unknown';
+  'stop' | 'length' | 'content_filter' | 'error' | 'unsupported' | 'unknown';
 
 export interface GenerateResult {
   text: string;

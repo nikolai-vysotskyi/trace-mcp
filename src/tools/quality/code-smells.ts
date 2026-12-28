@@ -19,10 +19,7 @@ import { err, ok, type TraceMcpResult, validationError } from '../../errors.js';
 // ---------------------------------------------------------------------------
 
 export type SmellCategory =
-  | 'todo_comment'
-  | 'empty_function'
-  | 'hardcoded_value'
-  | 'debug_artifact';
+  'todo_comment' | 'empty_function' | 'hardcoded_value' | 'debug_artifact';
 
 const ALL_CATEGORIES: SmellCategory[] = [
   'todo_comment',

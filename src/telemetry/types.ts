@@ -13,14 +13,7 @@
 
 /** JSON-serialisable attribute value. Arrays must be homogeneous per OTel spec. */
 export type AttributeValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | string[]
-  | number[]
-  | boolean[];
+  string | number | boolean | null | undefined | string[] | number[] | boolean[];
 
 /** Bag of attributes attached to a span or event. */
 export type Attributes = Record<string, AttributeValue>;
