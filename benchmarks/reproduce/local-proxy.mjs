@@ -73,6 +73,7 @@ export function record(sent, status, text) {
     cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
     cache_write_tokens: 0,
     output_tokens: usage.completion_tokens ?? 0,
+    usage_known: usage.prompt_tokens !== undefined,
     cost_usd: null,
     ...(title && { title }),
     effort_seen: title ? [] : [String(sent.reasoning_effort)],

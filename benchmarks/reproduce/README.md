@@ -20,7 +20,9 @@ confirmed by the rules below.
 `--trace` takes an npm version (`4.3.0`) or a path to a built `dist/cli.js`.
 Useful options: `--only <regex>` selects runs by id, `--dry-run` lists them,
 `--out <dir>` sets the result directory, `--timeout-min` (default 45) limits one
-run. Repeat the same command to resume: finished runs are never repeated.
+run. Repeat the same command to resume: finished runs are never repeated. If the
+trace-mcp build, the harness files, the prices or the timeout changed, the runner refuses
+to continue in that directory and asks for a new `--out`.
 
 Needs Node 22+, git, Google Chrome (`BENCH_CHROME` for another path), and the
 logged-in CLI of each model you run: `claude`, `codex`, or `opencode` with a
@@ -72,9 +74,11 @@ Tasks:
 4. Every run is reported. Failed and timed-out runs stay in the table. Only runs
    cut off by a subscription limit or by stopping the harness are set aside, and
    they are listed under `excluded` with the reason. Nobody picks runs by looks.
-5. If the cost ranges of the two arms overlap, the table says so. Such a cell is
+5. A run killed at the time limit reports no usage. Its cost is shown as unknown, the
+   cell's cost as a lower bound ("or more"), and no percentage is given for that cell.
+6. If the cost ranges of the two arms overlap, the table says so. Such a cell is
    a tendency, not a result.
-6. Cells where trace-mcp costs more, is slower or fails are published in the same
+7. Cells where trace-mcp costs more, is slower or fails are published in the same
    table as the others.
 
 Repeats are the outer loop and the arm order flips every round. So an
@@ -119,7 +123,7 @@ pages by the number of defects.
 ## Results
 
 The result directory gets `manifest.json` and `table.md` after every run. The manifest holds
-the versions of every tool, the harness commit, the configuration with prices,
+the versions of every tool (the agent CLI's also per run), the harness commit, the configuration with prices,
 and one record per run: model, effort, arm, run number, start time, tokens, cost,
 seconds, exit code, verdict with evidence, and each model call. User name, host name
 and local paths are removed. `runs/<id>/` keeps the produced project, the raw

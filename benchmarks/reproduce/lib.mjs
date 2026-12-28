@@ -69,6 +69,7 @@ export function parseClaude(stdout, hookText) {
     output_tokens: sum('outputTokens'),
     cost_usd: result?.total_cost_usd ?? null,
     effort_seen: [...new Set(jsonLines(hookText).flatMap((e) => e.effort?.level ?? []))],
+    usage_known: usage.length > 0,
     models_seen: Object.keys(result?.modelUsage ?? {}).sort(),
     limit: events.findLast((e) => e.type === 'rate_limit_event')?.rate_limit_info ?? null,
     error: result && !result.is_error ? null : String(result?.result ?? 'no result event'),
@@ -89,6 +90,7 @@ export function parseCodex(stdout, stderr, price) {
   const failure = events.findLast((e) => e.type === 'turn.failed' || e.type === 'error');
   return {
     ...tokens,
+    usage_known: turns.length > 0,
     cost_usd: turns.length ? listPrice(tokens, price) : null,
     effort_seen: unique(stderr, /reasoning_effort="?(\w+)/g),
     models_seen: unique(stderr, /\bmodel=([\w.-]+)/g),
@@ -138,6 +140,7 @@ export function sumCalls(calls, effort) {
     cache_write_tokens: sum('cache_write_tokens'),
     output_tokens: sum('output_tokens'),
     cost_usd: costs.length && !costs.includes(null) ? sum('cost_usd') : null,
+    usage_known: calls.length > 0 && calls.every((c) => c.usage_known),
     model_processes: calls.length,
     effort_seen: [...new Set(calls.flatMap((c) => c.effort_seen))],
     effort_verified:
@@ -173,31 +176,31 @@ export const MIN_RUNS = 3;
 /**
  * One row per cell. Medians use every run, failed ones included, because their tokens were spent too.
  * `cost_per_pass` is what one working result costs: all spending in the cell divided by the passes.
+ * A killed run reports no usage. Its tokens are unknown, not zero, so with `unknown` > 0 the cost is a lower bound.
  */
 export function aggregate(runs) {
   const cells = Map.groupBy(runs, (r) => [r.task, r.model, r.effort, r.arm].join('|'));
   return [...cells.values()].map((rows) => {
-    const { task, model, effort, arm } = rows[0];
+    const { task, model, effort, arm, priced } = rows[0];
     const passed = rows.filter((r) => r.passed).length;
-    const stat = (f) => {
-      const v = rows.map(f);
-      return v.includes(null)
-        ? null
-        : { median: median(v), min: Math.min(...v), max: Math.max(...v) };
-    };
-    const cost = stat((r) => r.cost_usd);
+    const known = rows.filter((r) => r.usage_known);
+    const stat = (v) =>
+      v.length ? { median: median(v), min: Math.min(...v), max: Math.max(...v) } : null;
+    const cost = priced ? stat(known.map((r) => r.cost_usd)) : null;
     return {
       task,
       model,
       effort,
       arm,
+      priced,
       n: rows.length,
       passed,
+      unknown: rows.length - known.length,
       cost,
-      total_tokens: stat((r) => r.input_tokens + r.output_tokens),
-      output_tokens: stat((r) => r.output_tokens),
-      seconds: stat((r) => r.seconds),
-      cost_per_pass: cost && passed ? rows.reduce((n, r) => n + r.cost_usd, 0) / passed : null,
+      total_tokens: stat(known.map((r) => r.input_tokens + r.output_tokens)),
+      output_tokens: stat(known.map((r) => r.output_tokens)),
+      seconds: stat(rows.map((r) => r.seconds)),
+      cost_per_pass: cost && passed ? known.reduce((n, r) => n + r.cost_usd, 0) / passed : null,
     };
   });
 }
@@ -205,17 +208,23 @@ export function aggregate(runs) {
 /** Percentage change of an arm against `without`, or the reason why no number may be quoted. */
 export function compare(base, arm) {
   if (!base) return 'no baseline';
+  if (!arm.priced) return 'no price';
   if (Math.min(base.n, arm.n) < MIN_RUNS) return `unconfirmed, n<${MIN_RUNS}`;
-  if (!base.cost_per_pass || !arm.cost_per_pass)
-    return base.cost && arm.cost ? 'no passing run' : 'no price';
+  if (base.unknown + arm.unknown) return 'not comparable, unknown cost';
+  if (!base.passed || !arm.passed) return 'no passing run';
   const overlap = base.cost.min <= arm.cost.max && arm.cost.min <= base.cost.max;
   const change = Math.round((arm.cost_per_pass / base.cost_per_pass - 1) * 100);
   return `${change > 0 ? '+' : ''}${change}%${overlap ? ' (ranges overlap)' : ''}`;
 }
 
+/** Names the parts of a measurement that differ from an earlier start in the same directory. */
+export function changedParts(before, now) {
+  return Object.keys({ ...before, ...now }).filter((k) => before[k] !== now[k]);
+}
+
 const int = (s) => (s ? `${fmt(s.median)} (${fmt(s.min)}-${fmt(s.max)})` : '-');
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
-const usd = (n) => (n == null ? 'local' : `$${n.toFixed(n < 0.1 ? 4 : 2)}`);
+const usd = (n) => `$${n.toFixed(n < 0.1 ? 4 : 2)}`;
 
 export function markdownTable(runs) {
   const cells = aggregate(runs);
@@ -228,8 +237,11 @@ export function markdownTable(runs) {
       (b) =>
         b.arm === 'without' && b.task === c.task && b.model === c.model && b.effort === c.effort,
     );
-    const cost = c.cost ? `${usd(c.cost.median)} (${usd(c.cost.min)}-${usd(c.cost.max)})` : 'local';
-    const perPass = !c.cost ? 'local' : c.passed ? usd(c.cost_per_pass) : 'none passed';
+    const none = c.priced ? 'unknown' : 'local';
+    const cost = c.cost ? `${usd(c.cost.median)} (${usd(c.cost.min)}-${usd(c.cost.max)})` : none;
+    const bound = c.unknown ? ` or more (cost of ${c.unknown} of ${c.n} runs unknown)` : '';
+    const known = c.passed ? c.cost && `${usd(c.cost_per_pass)}${bound}` : 'none passed';
+    const perPass = (c.priced && known) || none;
     lines.push(
       `| ${[c.task, c.model, c.effort, c.arm, `${c.passed}/${c.n}`, perPass, c.arm === 'without' ? '' : compare(base, c), cost, int(c.total_tokens), int(c.output_tokens), int(c.seconds)].join(' | ')} |`,
     );

@@ -13,6 +13,8 @@ const run = (over: object) => ({
   effort: 'low',
   arm: 'without',
   passed: true,
+  priced: true,
+  usage_known: true,
   cost_usd: 1,
   input_tokens: 10,
   output_tokens: 1,
@@ -110,6 +112,46 @@ describe('reproducible benchmark accounting', () => {
     const none = lib.aggregate([...base, ...arm.map((r) => ({ ...r, passed: false }))]);
     expect(lib.compare(...none)).toBe('no passing run');
     expect(lib.markdownTable([...base, ...arm])).toContain('| 2/3 | $0.75 | -25% |');
+  });
+
+  it('reports the usage of a killed run as unknown instead of zero or local', () => {
+    const killed = lib.sumCalls([lib.parseClaude(lines({ type: 'assistant' }), '')], 'low');
+    expect(killed.usage_known).toBe(false);
+    expect(lib.sumCalls([lib.parseCodex('', '', null)], 'low').usage_known).toBe(false);
+    const lost = run({
+      passed: false,
+      usage_known: false,
+      cost_usd: null,
+      input_tokens: null,
+      output_tokens: null,
+    });
+    const base = [run({}), run({}), lost];
+    const arm = [1, 1, 1].map(() => run({ arm: 'with' }));
+    const [b, a] = lib.aggregate([...base, ...arm]);
+    expect(b).toMatchObject({
+      n: 3,
+      passed: 2,
+      unknown: 1,
+      cost_per_pass: 1,
+      total_tokens: { median: 11 },
+    });
+    expect(lib.compare(b, a)).toBe('not comparable, unknown cost');
+    const table = lib.markdownTable([...base, ...arm]);
+    expect(table).toContain('$1.00 or more (cost of 1 of 3 runs unknown)');
+    expect(table).not.toContain('local');
+    expect(lib.markdownTable([lost])).toContain('| none passed |  | unknown |');
+    expect(lib.markdownTable([run({ priced: false, cost_usd: null })])).toContain(
+      '| local |  | local |',
+    );
+  });
+
+  it('names what changed between two starts in one directory', () => {
+    const before = { trace_mcp: '4.3.0', harness_sha256: 'a' };
+    expect(lib.changedParts(before, { ...before })).toEqual([]);
+    expect(lib.changedParts(before, { trace_mcp: '4.4.0', harness_sha256: 'a' })).toEqual([
+      'trace_mcp',
+    ]);
+    expect(lib.changedParts({}, before)).toEqual(['trace_mcp', 'harness_sha256']);
   });
 
   it('counts the tools an agent used, so an unused MCP server is visible', () => {

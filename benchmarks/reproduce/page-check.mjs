@@ -427,23 +427,40 @@ async function layout(width, states) {
     });
   return defects;
 }
+/** A page that hangs or crashes is a result of the model, so it is reported like any other load error. */
 async function load() {
-  const page = await browser.newPage({
-    viewport: { width: 960, height: 720 },
-    deviceScaleFactor: 4 / 3,
-  });
   const load_errors = [];
-  page.on('pageerror', (e) => load_errors.push(e.message));
-  await page.clock.install({ time: T0 });
-  await page.goto(url.pathToFileURL(file).href);
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: shot });
-  const rendered = await page.evaluate(
-    () =>
-      document.body.innerText.trim().length + document.querySelectorAll('canvas,button').length > 0,
-  );
-  await page.close();
-  return { load_errors, rendered };
+  const visit = async () => {
+    const page = await browser.newPage({
+      viewport: { width: 960, height: 720 },
+      deviceScaleFactor: 4 / 3,
+    });
+    page.on('pageerror', (e) => load_errors.push(e.message));
+    await page.clock.install({ time: T0 });
+    await page.goto(url.pathToFileURL(file).href);
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: shot });
+    return page.evaluate(
+      () =>
+        document.body.innerText.trim().length + document.querySelectorAll('canvas,button').length >
+        0,
+    );
+  };
+  // evaluate() has no timeout of its own and never returns while a script blocks the page.
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('page did not respond within 60 s')), 60_000);
+  });
+  try {
+    return { load_errors, rendered: await Promise.race([visit(), deadline]) };
+  } catch (e) {
+    return {
+      load_errors: [...load_errors, `page check: ${e.message.split('\n')[0]}`],
+      rendered: false,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 browser = await chromium.launch({
   ...(process.env.BENCH_CHROME
@@ -456,10 +473,13 @@ try {
   const save = (more) => fs.writeFileSync(out, JSON.stringify({ ...result, ...more }, null, 1));
   // Saved first: if the behavioural part fails, the load result still counts.
   save({ defects: null, notes: [], check_error: 'behaviour check did not finish' });
-  const { states, defects, notes } = await check(Math.max(...widths));
-  const overflow = (await Promise.all(widths.map((w) => layout(w, states)))).flat();
-  const js = [...errors.keys()].map((text) => ({ rule: 'js-error', text }));
-  save({ defects: [...defects, ...overflow, ...js], notes, check_error: null });
+  if (!result.rendered) save({ defects: null, notes: [], check_error: 'page did not load' });
+  else {
+    const { states, defects, notes } = await check(Math.max(...widths));
+    const overflow = (await Promise.all(widths.map((w) => layout(w, states)))).flat();
+    const js = [...errors.keys()].map((text) => ({ rule: 'js-error', text }));
+    save({ defects: [...defects, ...overflow, ...js], notes, check_error: null });
+  }
 } finally {
   await browser.close();
 }

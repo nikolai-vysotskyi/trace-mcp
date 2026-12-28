@@ -2,12 +2,14 @@
 // node benchmarks/reproduce/run.mjs table <manifest.json>
 // See README.md for the method. Runs are sequential and resumable: a finished run is never repeated or overwritten.
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   CODEX_ISOLATION,
+  changedParts,
   claudeEffortFlags,
   cleanEnv,
   jsonLines,
@@ -112,6 +114,35 @@ const versions = {
   os: `${os.platform()} ${os.release()} ${os.arch()}`,
   ...Object.fromEntries(clis.map((c) => [c, version(c)])),
 };
+
+const sha = (files) => {
+  const hash = createHash('sha256');
+  for (const f of files) hash.update(path.basename(f)).update(fs.readFileSync(f));
+  return hash.digest('hex');
+};
+const harnessFiles = fs.globSync(['*.mjs', '*.json', 'checks/*'], { cwd: HERE }).sort();
+/** Runs may only share a directory, and so a table, if all of this is the same. */
+const measurement = {
+  trace_mcp: versions.trace_mcp,
+  trace_mcp_commit: versions.trace_mcp_commit,
+  trace_mcp_sha256: sha([TRACE]),
+  harness_sha256: sha(harnessFiles.map((f) => path.join(HERE, f))),
+  timeout_min: opt['timeout-min'],
+};
+const manifestFile = path.join(out, 'manifest.json');
+if (fs.existsSync(manifestFile)) {
+  const before = JSON.parse(fs.readFileSync(manifestFile, 'utf8')).measurement ?? {};
+  const changed = changedParts(before, measurement);
+  if (changed.length) {
+    console.error(
+      `${out} holds another measurement (different ${changed.join(', ')}). Use a new --out directory.`,
+    );
+    process.exit(2);
+  }
+} else if (fs.readdirSync(runsDir).length) {
+  console.error(`${out} has runs but no manifest. Use a new --out directory.`);
+  process.exit(2);
+}
 
 /** Runs in its own process group so that a timeout also stops grandchildren. */
 function exec(argv, { cwd, env, dir }) {
@@ -340,9 +371,10 @@ function judge(task, proj, dir, env, answer) {
   );
   if (!fs.existsSync(result)) throw new Error(`page check could not start: ${r.stderr}`);
   const checked = JSON.parse(fs.readFileSync(result, 'utf8'));
+  const screenshot = fs.existsSync(path.join(dir, 'screenshot.png')) ? 'screenshot.png' : null;
   const passed =
     !checked.load_errors.length && checked.rendered && Object.values(features).every(Boolean);
-  return { passed, page, features, ...checked, screenshot: 'screenshot.png' };
+  return { passed, page, features, ...checked, screenshot };
 }
 
 /** opencode exits 1 after a finished answer when it had to cancel a prompt nobody could answer. */
@@ -482,10 +514,24 @@ async function runOne(p) {
   const verdict =
     typeof limit === 'string' ? { passed: false } : judge(task, proj, dir, env, answer);
   const completed = finished(cell.cli, r);
+  const usage = sumCalls(used, effort);
+  if (r.timedOut) usage.usage_known = false;
+  // Partial numbers of a killed run would look like a cheap run. They stay in `calls`.
+  if (!usage.usage_known)
+    for (const k of [
+      'input_tokens',
+      'cached_input_tokens',
+      'cache_write_tokens',
+      'output_tokens',
+      'cost_usd',
+    ])
+      usage[k] = null;
   const { limit: _, ...rest } = {
     limit,
     ...base,
-    ...sumCalls(used, effort),
+    ...usage,
+    priced: cell.cli !== 'opencode',
+    cli_version: versions[cell.cli],
     completed,
     ...verdict,
     passed: completed && verdict.passed,
@@ -530,6 +576,7 @@ function writeManifest() {
     table,
     updated_at: new Date().toISOString(),
     versions,
+    measurement,
     config,
     runs,
     excluded,
@@ -541,13 +588,20 @@ function writeManifest() {
     [os.hostname(), '<host>'],
     [os.userInfo().username, '<user>'],
   ];
-  fs.writeFileSync(
-    path.join(out, 'manifest.json'),
-    `${JSON.stringify(scrub(manifest, places), null, 1)}\n`,
-  );
+  fs.writeFileSync(manifestFile, `${JSON.stringify(scrub(manifest, places), null, 1)}\n`);
   fs.writeFileSync(path.join(out, 'table.md'), `${markdownTable(runs)}\n`);
 }
 
+// Before any model call: a browser that cannot start must not cost a run.
+if (config.tasks.some((t) => t.kind === 'page')) {
+  const dir = path.join(out, 'preflight');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), '<title>ok</title><button>ok</button>');
+  const args = ['index.html', 'page.json', 'screenshot.png'].map((f) => path.join(dir, f));
+  const env = { ...process.env, BENCH_TOOLS: tools };
+  sh(process.execPath, [path.join(HERE, 'page-check.mjs'), ...args], { env });
+}
+writeManifest();
 for (const p of plan) {
   const dir = path.join(runsDir, p.id);
   if (fs.existsSync(path.join(dir, 'result.json'))) continue;
