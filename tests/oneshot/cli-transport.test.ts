@@ -56,6 +56,23 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 7, o
     expect(res.usage.total_tokens).toBe(9);
   });
 
+  it('retries codex without the lean settings when this version rejects one', async () => {
+    const bin = fake(
+      'codex-old',
+      `if (args.includes('agents.enabled=false')) {
+  process.stderr.write('Error: unknown configuration field agents.enabled for -c/--config.');
+  process.exit(1);
+}
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }));`,
+    );
+    const res = await runCliCompletion({
+      ...request,
+      cli: 'codex',
+      env: { ...process.env, TRACE_MCP_CODEX_BIN: bin },
+    });
+    expect(res.content).toBe('ok');
+  });
+
   it('reports CLI errors instead of returning them as an answer', () => {
     expect(() =>
       parseCliOutput('claude', JSON.stringify({ is_error: true, result: 'usage limit' })),
