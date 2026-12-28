@@ -48,6 +48,12 @@ describe('savings counter', () => {
     );
   });
 
+  it('the regular refresh writes the numeric tokens field the homepage counter reads', () => {
+    const script = read('scripts/refresh-savings.mjs');
+    expect(script).toContain("const tokens = Number(field(snapshot, 'tokens_saved'));");
+    expect(script).toMatch(/^tokens: \$\{tokens\}$/m);
+  });
+
   it('never claims the number only grows', () => {
     // The sanitizer recomputes one median across the whole window, so a later
     // day can lower it, retroactively cap earlier days, and pull the total

@@ -19,7 +19,9 @@ uses the latest run for each model, effort level and arm. Each run builds the
 same Nokia 3310 page from an empty project. A pair counts when both arms pass
 their run's page and feature checks. Five of 21 pairs did not pass in both arms
 and are excluded from these savings. See the [effort matrix](/effort.html) for
-the task and example outputs.
+the task and example outputs. That matrix shows the earlier 27 December runs
+for every model, including Codex; the savings above also include the newer
+28 December Codex runs.
 
 - **Prefill:** Median reduction of **99.17%** across 16 passing pairs, ranging from 91.20% to 99.99%. Input across those pairs, including cached input, fell from 19,403,394 to 233,164 tokens, a **98.80%** reduction in the total. The homepage's **up to 99.7%** is the largest combined saving for a priced Claude or GPT model across its passing efforts: Claude Opus 5.6 at 99.73% for low, medium and high effort together. The best priced single pair saved 99.82%; a local Qwen4 pair saved 99.99%.
 - **Cost:** Total reported or list-price-equivalent cost fell from **$11.01 to $5.28** across 14 priced passing pairs, a **52.00%** reduction. Claude Code reported its own costs. Codex costs use API-equivalent pricing. The two unpriced local Qwen pairs count only toward prefill.
