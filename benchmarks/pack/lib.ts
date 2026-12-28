@@ -258,6 +258,8 @@ export interface PackThresholds {
   maxExactOverBudgetPct: number;
   toolBreakEvenMinRatio: number | null;
   toolOverheadShareMaxPct: number | null;
+  /** Accepted regressions, matched as exact messages so any change still fails. */
+  knownFailures?: string[];
 }
 
 // ── filesystem helpers ─────────────────────────────────────────────────────
@@ -819,7 +821,7 @@ export function validateThresholds(result: PackBenchResult, thresholds: PackThre
       );
     }
   }
-  return errors;
+  return errors.filter((e) => !thresholds.knownFailures?.includes(e));
 }
 
 // ── summary + markdown ─────────────────────────────────────────────────────

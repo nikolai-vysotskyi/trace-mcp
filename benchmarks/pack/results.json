@@ -7,22 +7,22 @@
     {
       "id": "sample-repo",
       "relDir": "benchmarks/token-economy/fixtures/sample-repo",
-      "files": 48,
+      "files": 47,
       "sourceFiles": 43,
       "sourceTokens": 2818
     },
     {
       "id": "ticket-gate",
       "relDir": "rust/fixtures/ticket-gate",
-      "files": 10,
+      "files": 9,
       "sourceFiles": 7,
-      "sourceTokens": 1258
+      "sourceTokens": 1256
     }
   ],
   "rustParity": {
     "available": false,
     "match": null,
-    "tsHash": "f208110629b9601543d7c2bac8fc40f8ee324ab489e047f6d6cecf01e318572d",
+    "tsHash": "1e88a17a36e78390d245e0b9dc72b684894b784029b38687a366656ed4d9240a",
     "rustHash": null,
     "note": "Rust binary not built (rust/target/debug/trace); build with: cd rust && cargo build -p trace-cli"
   },
@@ -38,10 +38,37 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 2876,
-      "responseChars": 10002,
-      "responseBytes": 10002,
+      "packEstimatedTokens": 1856,
+      "responseChars": 5835,
+      "responseBytes": 5835,
       "files": [
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 511,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "src/analysis/graph.ts",
           "status": "existing",
@@ -59,242 +86,74 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/auth.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 1451,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer01.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer02.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer15.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer16.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3031,
-        "rawContentTokens": 1344,
-        "jsonEscapingTokens": 237,
-        "perFileMetadataTokens": 1177,
-        "envelopeTokens": 105,
-        "allowedPathsTokens": 168,
+        "totalTokens": 1630,
+        "rawContentTokens": 1028,
+        "jsonEscapingTokens": 182,
+        "perFileMetadataTokens": 281,
+        "envelopeTokens": 110,
+        "allowedPathsTokens": 29,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 17,
-          "sha256Tokens": 765
+          "sha256Tokens": 192
         },
         "sharesPct": {
-          "rawContent": 44.34,
-          "jsonEscaping": 7.82,
-          "perFileMetadata": 38.83,
-          "envelope": 3.46,
-          "allowedPaths": 5.54
+          "rawContent": 63.07,
+          "jsonEscaping": 11.17,
+          "perFileMetadata": 17.24,
+          "envelope": 6.75,
+          "allowedPaths": 1.78
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 2876,
-        "exactTokens": 3031,
-        "unusedReportedTokens": 13124,
-        "unusedExactTokens": 12969,
-        "unusedPctExact": 81.06,
-        "usedPctExact": 18.94,
+        "reportedEstimatedTokens": 1856,
+        "exactTokens": 1630,
+        "unusedReportedTokens": 14144,
+        "unusedExactTokens": 14370,
+        "unusedPctExact": 89.81,
+        "usedPctExact": 10.19,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 20,
+        "fileCount": 5,
+        "fullFileCount": 5,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
-        "expectedFilesEmitted": 2,
-        "fileRecall": 0.5,
-        "filePrecision": 0.1,
-        "mrr": 0.3333,
+        "expectedFilesEmitted": 3,
+        "fileRecall": 0.75,
+        "filePrecision": 0.6,
+        "mrr": 1,
         "evidence": {
           "total": 5,
-          "found": 4,
-          "recall": 0.8,
+          "found": 5,
+          "recall": 1,
           "truncatedTotal": 0,
           "truncatedFound": 0,
           "truncatedRecall": null,
-          "missing": [
-            {
-              "file": "tests/auth.test.ts",
-              "needle": "round-trips a signed token",
-              "reason": "file-not-emitted"
-            }
-          ]
+          "missing": []
         },
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "062e66aa684fb1e446675f5c9929f0ce5371476349914a36685069bc6494f0e4",
+        "goldenHash": "d7716baadab8ab015a4afdde248f001c202d1bab5ecc0c069052ee485e396566",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -319,13 +178,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3031,
-          "chars": 9923,
-          "bytes": 9923,
+          "tokens": 1118,
+          "chars": 4710,
+          "bytes": 4710,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -340,15 +198,42 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 3228,
-      "responseChars": 11227,
-      "responseBytes": 11229,
+      "packEstimatedTokens": 2688,
+      "responseChars": 8204,
+      "responseBytes": 8206,
       "files": [
         {
           "path": "app/Models/User.php",
           "status": "existing",
           "truncated": false,
           "contentChars": 856,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 511,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -372,10 +257,10 @@
           "hasOutline": false
         },
         {
-          "path": "src/auth.ts",
+          "path": "src/utils/format.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1451,
+          "contentChars": 220,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -406,171 +291,54 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/utils/format.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "tests/auth.test.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 511,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3384,
-        "rawContentTokens": 1654,
-        "jsonEscapingTokens": 309,
-        "perFileMetadataTokens": 1162,
-        "envelopeTokens": 101,
-        "allowedPathsTokens": 158,
+        "totalTokens": 2374,
+        "rawContentTokens": 1374,
+        "jsonEscapingTokens": 259,
+        "perFileMetadataTokens": 567,
+        "envelopeTokens": 106,
+        "allowedPathsTokens": 68,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 13,
-          "sha256Tokens": 761
+          "sha256Tokens": 378
         },
         "sharesPct": {
-          "rawContent": 48.88,
-          "jsonEscaping": 9.13,
-          "perFileMetadata": 34.34,
-          "envelope": 2.98,
-          "allowedPaths": 4.67
+          "rawContent": 57.88,
+          "jsonEscaping": 10.91,
+          "perFileMetadata": 23.88,
+          "envelope": 4.47,
+          "allowedPaths": 2.86
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 3228,
-        "exactTokens": 3384,
-        "unusedReportedTokens": 12772,
-        "unusedExactTokens": 12616,
-        "unusedPctExact": 78.85,
-        "usedPctExact": 21.15,
+        "reportedEstimatedTokens": 2688,
+        "exactTokens": 2374,
+        "unusedReportedTokens": 13312,
+        "unusedExactTokens": 13626,
+        "unusedPctExact": 85.16,
+        "usedPctExact": 14.84,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 20,
+        "fileCount": 10,
+        "fullFileCount": 10,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 4,
         "fileRecall": 1,
-        "filePrecision": 0.2,
-        "mrr": 0.3333,
+        "filePrecision": 0.4,
+        "mrr": 0.5,
         "evidence": {
           "total": 4,
           "found": 4,
@@ -583,14 +351,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "99ee07ec369387b04b49865de1088130b4feba00bc0f864b0dd351781d6e4145",
+        "goldenHash": "ebb0459c281b7de9b7f53fe90d5ca7900d140b987db20d4204b4f2c357d89f28",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -615,13 +383,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3384,
-          "chars": 11148,
-          "bytes": 11150,
+          "tokens": 1534,
+          "chars": 6384,
+          "bytes": 6386,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -636,10 +403,28 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 2261,
-      "responseChars": 7862,
-      "responseBytes": 7887,
+      "packEstimatedTokens": 1860,
+      "responseChars": 5822,
+      "responseBytes": 5847,
       "files": [
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 511,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "src/analysis/graph.ts",
           "status": "existing",
@@ -650,249 +435,90 @@
           "hasOutline": false
         },
         {
-          "path": "src/consumers/consumer01.ts",
+          "path": "src/auth.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 122,
+          "contentChars": 1451,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "src/consumers/consumer02.ts",
+          "path": "src/api/routes.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer15.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer16.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer17.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer18.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
+          "contentChars": 899,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 2472,
-        "rawContentTokens": 855,
-        "jsonEscapingTokens": 148,
-        "perFileMetadataTokens": 1187,
-        "envelopeTokens": 105,
-        "allowedPathsTokens": 177,
+        "totalTokens": 1630,
+        "rawContentTokens": 1028,
+        "jsonEscapingTokens": 182,
+        "perFileMetadataTokens": 281,
+        "envelopeTokens": 110,
+        "allowedPathsTokens": 29,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 17,
-          "sha256Tokens": 766
+          "sha256Tokens": 192
         },
         "sharesPct": {
-          "rawContent": 34.59,
-          "jsonEscaping": 5.99,
-          "perFileMetadata": 48.02,
-          "envelope": 4.25,
-          "allowedPaths": 7.16
+          "rawContent": 63.07,
+          "jsonEscaping": 11.17,
+          "perFileMetadata": 17.24,
+          "envelope": 6.75,
+          "allowedPaths": 1.78
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 2261,
-        "exactTokens": 2472,
-        "unusedReportedTokens": 13739,
-        "unusedExactTokens": 13528,
-        "unusedPctExact": 84.55,
-        "usedPctExact": 15.45,
+        "reportedEstimatedTokens": 1860,
+        "exactTokens": 1630,
+        "unusedReportedTokens": 14140,
+        "unusedExactTokens": 14370,
+        "unusedPctExact": 89.81,
+        "usedPctExact": 10.19,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 20,
+        "fileCount": 5,
+        "fullFileCount": 5,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
-        "expectedFilesEmitted": 1,
-        "fileRecall": 0.3333,
-        "filePrecision": 0.05,
-        "mrr": 0.05,
+        "expectedFilesEmitted": 3,
+        "fileRecall": 1,
+        "filePrecision": 0.6,
+        "mrr": 1,
         "evidence": {
           "total": 3,
-          "found": 2,
-          "recall": 0.6667,
+          "found": 3,
+          "recall": 1,
           "truncatedTotal": 0,
           "truncatedFound": 0,
           "truncatedRecall": null,
-          "missing": [
-            {
-              "file": "tests/auth.test.ts",
-              "needle": "decodeToken",
-              "reason": "file-not-emitted"
-            }
-          ]
+          "missing": []
         },
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "cc33ef54ef30a92aa06ddc45f72c2f3206e35aed6798dd21585666b676d2a6e8",
+        "goldenHash": "f38824576376255b1b7b5b7f93a42eab51f6b08c13afe6925d8f0c9871fe7e1f",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -917,13 +543,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 2472,
-          "chars": 7783,
-          "bytes": 7808,
+          "tokens": 1118,
+          "chars": 4697,
+          "bytes": 4722,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -938,10 +563,19 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1206,
-      "responseChars": 4194,
-      "responseBytes": 4244,
+      "packEstimatedTokens": 1381,
+      "responseChars": 4221,
+      "responseBytes": 4271,
       "files": [
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "app/Models/User.php",
           "status": "existing",
@@ -959,23 +593,14 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1196,
+        "totalTokens": 1201,
         "rawContentTokens": 743,
         "jsonEscapingTokens": 160,
         "perFileMetadataTokens": 171,
-        "envelopeTokens": 104,
+        "envelopeTokens": 109,
         "allowedPathsTokens": 18,
         "boundaryTokens": 0,
         "sub": {
@@ -985,21 +610,21 @@
           "sha256Tokens": 117
         },
         "sharesPct": {
-          "rawContent": 62.12,
-          "jsonEscaping": 13.38,
-          "perFileMetadata": 14.3,
-          "envelope": 8.7,
-          "allowedPaths": 1.51
+          "rawContent": 61.87,
+          "jsonEscaping": 13.32,
+          "perFileMetadata": 14.24,
+          "envelope": 9.08,
+          "allowedPaths": 1.5
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1206,
-        "exactTokens": 1196,
-        "unusedReportedTokens": 14794,
-        "unusedExactTokens": 14804,
-        "unusedPctExact": 92.53,
-        "usedPctExact": 7.48,
+        "reportedEstimatedTokens": 1381,
+        "exactTokens": 1201,
+        "unusedReportedTokens": 14619,
+        "unusedExactTokens": 14799,
+        "unusedPctExact": 92.49,
+        "usedPctExact": 7.51,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -1015,7 +640,7 @@
         "expectedFilesEmitted": 2,
         "fileRecall": 0.5,
         "filePrecision": 0.6667,
-        "mrr": 0.5,
+        "mrr": 1,
         "evidence": {
           "total": 3,
           "found": 2,
@@ -1034,14 +659,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "781a7760b8b3154445c5615e568a1318013e1881de52a8893bcceb8bb2e0b599",
+        "goldenHash": "2bfc1fb2bdd37075080c7520ab5984e9958fb5cc6afd166a650fcdad6680650c",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -1066,13 +691,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1196,
-          "chars": 4115,
-          "bytes": 4165,
+          "tokens": 807,
+          "chars": 3332,
+          "bytes": 3382,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -1087,10 +711,19 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 2841,
-      "responseChars": 9880,
-      "responseBytes": 9882,
+      "packEstimatedTokens": 1353,
+      "responseChars": 4081,
+      "responseBytes": 4081,
       "files": [
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "src/auth.ts",
           "status": "existing",
@@ -1126,197 +759,53 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer15.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer16.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/quality/complexity.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 1255,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/utils/format.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3125,
-        "rawContentTokens": 1422,
-        "jsonEscapingTokens": 245,
-        "perFileMetadataTokens": 1181,
-        "envelopeTokens": 107,
-        "allowedPathsTokens": 170,
+        "totalTokens": 1178,
+        "rawContentTokens": 618,
+        "jsonEscapingTokens": 121,
+        "perFileMetadataTokens": 288,
+        "envelopeTokens": 112,
+        "allowedPathsTokens": 39,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 20,
-          "sha256Tokens": 767
+          "sha256Tokens": 188
         },
         "sharesPct": {
-          "rawContent": 45.5,
-          "jsonEscaping": 7.84,
-          "perFileMetadata": 37.79,
-          "envelope": 3.42,
-          "allowedPaths": 5.44
+          "rawContent": 52.46,
+          "jsonEscaping": 10.27,
+          "perFileMetadata": 24.45,
+          "envelope": 9.51,
+          "allowedPaths": 3.31
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 2841,
-        "exactTokens": 3125,
-        "unusedReportedTokens": 13159,
-        "unusedExactTokens": 12875,
-        "unusedPctExact": 80.47,
-        "usedPctExact": 19.53,
+        "reportedEstimatedTokens": 1353,
+        "exactTokens": 1178,
+        "unusedReportedTokens": 14647,
+        "unusedExactTokens": 14822,
+        "unusedPctExact": 92.64,
+        "usedPctExact": 7.36,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 20,
+        "fileCount": 5,
+        "fullFileCount": 5,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 0.6667,
-        "filePrecision": 0.1,
+        "filePrecision": 0.4,
         "mrr": 1,
         "evidence": {
           "total": 3,
@@ -1336,14 +825,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "20e7609d8dc1d681d8e88ba178fa2312b67045b923401247272dba6f9ec3445b",
+        "goldenHash": "02602d25b179390a8cd32c6d09d89eb2c245f80f482fdda030fc640ce22bf4d8",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -1368,13 +857,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3125,
-          "chars": 9801,
-          "bytes": 9803,
+          "tokens": 721,
+          "chars": 2970,
+          "bytes": 2970,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -1389,24 +877,15 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 3231,
-      "responseChars": 11236,
-      "responseBytes": 11238,
+      "packEstimatedTokens": 4424,
+      "responseChars": 13516,
+      "responseBytes": 13518,
       "files": [
         {
-          "path": "src/analysis/graph.ts",
+          "path": "src/token.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 728,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/api/routes.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 899,
+          "contentChars": 798,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -1421,145 +900,19 @@
           "hasOutline": false
         },
         {
-          "path": "src/consumers/consumer01.ts",
+          "path": "src/api/routes.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 122,
+          "contentChars": 899,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "src/consumers/consumer02.ts",
+          "path": "src/analysis/graph.ts",
           "status": "existing",
           "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/quality/complexity.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 1255,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
+          "contentChars": 728,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -1572,38 +925,173 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer01.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer02.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer15.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3448,
-        "rawContentTokens": 1728,
-        "jsonEscapingTokens": 286,
-        "perFileMetadataTokens": 1170,
-        "envelopeTokens": 100,
-        "allowedPathsTokens": 164,
+        "totalTokens": 4039,
+        "rawContentTokens": 2164,
+        "jsonEscapingTokens": 390,
+        "perFileMetadataTokens": 1215,
+        "envelopeTokens": 105,
+        "allowedPathsTokens": 165,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 13,
-          "sha256Tokens": 763
+          "sha256Tokens": 761
         },
         "sharesPct": {
-          "rawContent": 50.12,
-          "jsonEscaping": 8.29,
-          "perFileMetadata": 33.93,
-          "envelope": 2.9,
-          "allowedPaths": 4.76
+          "rawContent": 53.58,
+          "jsonEscaping": 9.66,
+          "perFileMetadata": 30.08,
+          "envelope": 2.6,
+          "allowedPaths": 4.09
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 3231,
-        "exactTokens": 3448,
-        "unusedReportedTokens": 12769,
-        "unusedExactTokens": 12552,
-        "unusedPctExact": 78.45,
-        "usedPctExact": 21.55,
+        "reportedEstimatedTokens": 4424,
+        "exactTokens": 4039,
+        "unusedReportedTokens": 11576,
+        "unusedExactTokens": 11961,
+        "unusedPctExact": 74.76,
+        "usedPctExact": 25.24,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -1611,15 +1099,15 @@
       },
       "metrics": {
         "fileCount": 20,
-        "fullFileCount": 20,
-        "truncatedFileCount": 0,
-        "truncatedSharePct": 0,
+        "fullFileCount": 5,
+        "truncatedFileCount": 15,
+        "truncatedSharePct": 75,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 0.6667,
         "filePrecision": 0.1,
-        "mrr": 0.3333,
+        "mrr": 1,
         "evidence": {
           "total": 3,
           "found": 2,
@@ -1638,14 +1126,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "e8fdbaa785ce8bfbc6bedbaaf622c81d6d3cc3d0e04a80fdfaeca6e1b645a389",
+        "goldenHash": "1f357ba5a3422d6ef9006cce89d562f073a6855ce5184548a5d522f5b9e76083",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -1670,13 +1158,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3448,
-          "chars": 11157,
-          "bytes": 11159,
+          "tokens": 2521,
+          "chars": 10239,
+          "bytes": 10241,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -1691,10 +1178,37 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 3484,
-      "responseChars": 12116,
-      "responseBytes": 12134,
+      "packEstimatedTokens": 1678,
+      "responseChars": 5123,
+      "responseBytes": 5141,
       "files": [
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 220,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "app/Models/User.php",
           "status": "existing",
@@ -1712,216 +1226,54 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/analysis/graph.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 728,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/api/routes.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 899,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/auth.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 1451,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer01.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer02.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/quality/complexity.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 1255,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/utils/format.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3705,
-        "rawContentTokens": 1936,
-        "jsonEscapingTokens": 342,
-        "perFileMetadataTokens": 1163,
-        "envelopeTokens": 106,
-        "allowedPathsTokens": 158,
+        "totalTokens": 1454,
+        "rawContentTokens": 862,
+        "jsonEscapingTokens": 173,
+        "perFileMetadataTokens": 277,
+        "envelopeTokens": 111,
+        "allowedPathsTokens": 31,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 19,
-          "sha256Tokens": 762
+          "sha256Tokens": 186
         },
         "sharesPct": {
-          "rawContent": 52.25,
-          "jsonEscaping": 9.23,
-          "perFileMetadata": 31.39,
-          "envelope": 2.86,
-          "allowedPaths": 4.26
+          "rawContent": 59.28,
+          "jsonEscaping": 11.9,
+          "perFileMetadata": 19.05,
+          "envelope": 7.63,
+          "allowedPaths": 2.13
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 3484,
-        "exactTokens": 3705,
-        "unusedReportedTokens": 12516,
-        "unusedExactTokens": 12295,
-        "unusedPctExact": 76.84,
-        "usedPctExact": 23.16,
+        "reportedEstimatedTokens": 1678,
+        "exactTokens": 1454,
+        "unusedReportedTokens": 14322,
+        "unusedExactTokens": 14546,
+        "unusedPctExact": 90.91,
+        "usedPctExact": 9.09,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 20,
+        "fileCount": 5,
+        "fullFileCount": 5,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 0.6667,
-        "filePrecision": 0.1,
-        "mrr": 0.2,
+        "filePrecision": 0.4,
+        "mrr": 1,
         "evidence": {
           "total": 3,
           "found": 2,
@@ -1940,14 +1292,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "b4e8d58741ccad92292e0114da1bd7793f75aa96e1a75e01208da3649835767b",
+        "goldenHash": "56e8d5dad94d7444b84b4d0ee6eded48ebb713fa9cfc63267627a1718f7e5cf5",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -1972,13 +1324,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3705,
-          "chars": 12037,
-          "bytes": 12055,
+          "tokens": 955,
+          "chars": 3975,
+          "bytes": 3993,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -1993,10 +1344,28 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 3237,
-      "responseChars": 11258,
-      "responseBytes": 11316,
+      "packEstimatedTokens": 5246,
+      "responseChars": 15920,
+      "responseBytes": 15978,
       "files": [
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 798,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/auth.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
         {
           "path": "src/analysis/graph.ts",
           "status": "existing",
@@ -2016,136 +1385,10 @@
           "hasOutline": false
         },
         {
-          "path": "src/auth.ts",
+          "path": "src/utils/format.ts",
           "status": "existing",
-          "truncated": false,
-          "contentChars": 1451,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer01.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer02.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
+          "truncated": true,
+          "contentChars": 463,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2153,37 +1396,145 @@
         {
           "path": "src/quality/complexity.ts",
           "status": "existing",
-          "truncated": false,
-          "contentChars": 1255,
+          "truncated": true,
+          "contentChars": 2385,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "src/token.ts",
+          "path": "src/consumers/consumer01.ts",
           "status": "existing",
-          "truncated": false,
-          "contentChars": 798,
+          "truncated": true,
+          "contentChars": 327,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "src/utils/format.ts",
+          "path": "src/consumers/consumer02.ts",
           "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer03.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer04.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer05.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer06.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer07.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer08.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer09.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer10.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer11.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer12.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer13.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/consumers/consumer14.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 327,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 3453,
-        "rawContentTokens": 1728,
-        "jsonEscapingTokens": 286,
-        "perFileMetadataTokens": 1170,
-        "envelopeTokens": 105,
+        "totalTokens": 4847,
+        "rawContentTokens": 2881,
+        "jsonEscapingTokens": 474,
+        "perFileMetadataTokens": 1218,
+        "envelopeTokens": 110,
         "allowedPathsTokens": 164,
         "boundaryTokens": 0,
         "sub": {
@@ -2193,21 +1544,21 @@
           "sha256Tokens": 763
         },
         "sharesPct": {
-          "rawContent": 50.04,
-          "jsonEscaping": 8.28,
-          "perFileMetadata": 33.88,
-          "envelope": 3.04,
-          "allowedPaths": 4.75
+          "rawContent": 59.44,
+          "jsonEscaping": 9.78,
+          "perFileMetadata": 25.13,
+          "envelope": 2.27,
+          "allowedPaths": 3.38
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 3237,
-        "exactTokens": 3453,
-        "unusedReportedTokens": 12763,
-        "unusedExactTokens": 12547,
-        "unusedPctExact": 78.42,
-        "usedPctExact": 21.58,
+        "reportedEstimatedTokens": 5246,
+        "exactTokens": 4847,
+        "unusedReportedTokens": 10754,
+        "unusedExactTokens": 11153,
+        "unusedPctExact": 69.71,
+        "usedPctExact": 30.29,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2215,15 +1566,15 @@
       },
       "metrics": {
         "fileCount": 20,
-        "fullFileCount": 20,
-        "truncatedFileCount": 0,
-        "truncatedSharePct": 0,
+        "fullFileCount": 4,
+        "truncatedFileCount": 16,
+        "truncatedSharePct": 80,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 0.6667,
         "filePrecision": 0.1,
-        "mrr": 0.3333,
+        "mrr": 1,
         "evidence": {
           "total": 3,
           "found": 3,
@@ -2236,14 +1587,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "aad06d14b16c6706119fc318fcf97d18c14631c531a8198bc63b50138b2a21b0",
+        "goldenHash": "c0236a9a56fbdabebb352febe4c40d6702d0ed3a243b80039e63a26031e7e311",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -2268,13 +1619,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 3453,
-          "chars": 11179,
-          "bytes": 11237,
+          "tokens": 3244,
+          "chars": 12571,
+          "bytes": 12629,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -2289,15 +1639,15 @@
       "budgetBound": true,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1919,
-      "responseChars": 6673,
-      "responseBytes": 6675,
+      "packEstimatedTokens": 1726,
+      "responseChars": 5421,
+      "responseBytes": 5421,
       "files": [
         {
-          "path": "src/analysis/graph.ts",
+          "path": "src/token.ts",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 118,
+          "truncated": false,
+          "contentChars": 798,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2305,8 +1655,26 @@
         {
           "path": "src/auth.ts",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 158,
+          "truncated": false,
+          "contentChars": 1451,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 728,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 899,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2319,243 +1687,74 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer02.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer03.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer14.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer15.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/quality/complexity.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 160,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 95,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/utils/format.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 2155,
-        "rawContentTokens": 596,
-        "jsonEscapingTokens": 103,
-        "perFileMetadataTokens": 1189,
-        "envelopeTokens": 99,
-        "allowedPathsTokens": 168,
+        "totalTokens": 1507,
+        "rawContentTokens": 924,
+        "jsonEscapingTokens": 162,
+        "perFileMetadataTokens": 284,
+        "envelopeTokens": 104,
+        "allowedPathsTokens": 33,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 12,
-          "sha256Tokens": 765
+          "sha256Tokens": 191
         },
         "sharesPct": {
-          "rawContent": 27.66,
-          "jsonEscaping": 4.78,
-          "perFileMetadata": 55.17,
-          "envelope": 4.59,
-          "allowedPaths": 7.8
+          "rawContent": 61.31,
+          "jsonEscaping": 10.75,
+          "perFileMetadata": 18.85,
+          "envelope": 6.9,
+          "allowedPaths": 2.19
         }
       },
       "budget": {
         "budget": 2000,
-        "reportedEstimatedTokens": 1919,
-        "exactTokens": 2155,
-        "unusedReportedTokens": 81,
-        "unusedExactTokens": -155,
-        "unusedPctExact": -7.75,
-        "usedPctExact": 107.75,
+        "reportedEstimatedTokens": 1726,
+        "exactTokens": 1507,
+        "unusedReportedTokens": 274,
+        "unusedExactTokens": 493,
+        "unusedPctExact": 24.65,
+        "usedPctExact": 75.35,
         "withinBudgetReported": true,
-        "withinBudgetExact": false,
-        "overBudgetExactTokens": 155,
-        "overBudgetExactPct": 7.75
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 16,
-        "truncatedFileCount": 4,
-        "truncatedSharePct": 20,
+        "fileCount": 5,
+        "fullFileCount": 5,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 1,
         "fileRecall": 0.5,
-        "filePrecision": 0.05,
-        "mrr": 0.0526,
+        "filePrecision": 0.2,
+        "mrr": 1,
         "evidence": {
           "total": 3,
-          "found": 0,
-          "recall": 0,
-          "truncatedTotal": 3,
+          "found": 3,
+          "recall": 1,
+          "truncatedTotal": 0,
           "truncatedFound": 0,
-          "truncatedRecall": 0,
-          "missing": [
-            {
-              "file": "src/token.ts",
-              "needle": "export function signToken",
-              "reason": "truncated"
-            },
-            {
-              "file": "src/token.ts",
-              "needle": "function createDigest",
-              "reason": "truncated"
-            },
-            {
-              "file": "src/token.ts",
-              "needle": "return `tok_${value}.${4_102_444_800}`",
-              "reason": "truncated"
-            }
-          ]
+          "truncatedRecall": null,
+          "missing": []
         },
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "af4433fba7a11e81e6c33085a749d3546cb31ad36eafe446569eaf5f8faed164",
+        "goldenHash": "74a43ce762dc3192a67272f32939913795b2ad3407a3dcf51e271424c8c4d7ae",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -2580,13 +1779,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 2155,
-          "chars": 6594,
-          "bytes": 6596,
+          "tokens": 1013,
+          "chars": 4298,
+          "bytes": 4298,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -2601,33 +1799,15 @@
       "budgetBound": true,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1946,
-      "responseChars": 6767,
-      "responseBytes": 6769,
+      "packEstimatedTokens": 1991,
+      "responseChars": 5866,
+      "responseBytes": 5866,
       "files": [
         {
           "path": "app/Models/User.php",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 140,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/analysis/graph.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 143,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/api/routes.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 152,
+          "truncated": false,
+          "contentChars": 856,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2636,7 +1816,52 @@
           "path": "src/auth.ts",
           "status": "existing",
           "truncated": true,
-          "contentChars": 125,
+          "contentChars": 565,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/auth.test.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 446,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/token.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 394,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/analysis/graph.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 381,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/api/routes.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 303,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "src/utils/format.ts",
+          "status": "existing",
+          "truncated": true,
+          "contentChars": 179,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2667,171 +1892,54 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer04.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer05.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer06.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer07.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer08.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer09.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer10.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer11.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer12.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/consumers/consumer13.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 122,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/token.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 142,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "src/utils/format.ts",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 220,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "tests/auth.test.ts",
-          "status": "existing",
-          "truncated": true,
-          "contentChars": 160,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 2162,
-        "rawContentTokens": 616,
-        "jsonEscapingTokens": 107,
-        "perFileMetadataTokens": 1180,
-        "envelopeTokens": 101,
-        "allowedPathsTokens": 158,
+        "totalTokens": 1749,
+        "rawContentTokens": 832,
+        "jsonEscapingTokens": 158,
+        "perFileMetadataTokens": 585,
+        "envelopeTokens": 106,
+        "allowedPathsTokens": 68,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 13,
-          "sha256Tokens": 761
+          "sha256Tokens": 378
         },
         "sharesPct": {
-          "rawContent": 28.49,
-          "jsonEscaping": 4.95,
-          "perFileMetadata": 54.58,
-          "envelope": 4.67,
-          "allowedPaths": 7.31
+          "rawContent": 47.57,
+          "jsonEscaping": 9.03,
+          "perFileMetadata": 33.45,
+          "envelope": 6.06,
+          "allowedPaths": 3.89
         }
       },
       "budget": {
         "budget": 2000,
-        "reportedEstimatedTokens": 1946,
-        "exactTokens": 2162,
-        "unusedReportedTokens": 54,
-        "unusedExactTokens": -162,
-        "unusedPctExact": -8.1,
-        "usedPctExact": 108.1,
+        "reportedEstimatedTokens": 1991,
+        "exactTokens": 1749,
+        "unusedReportedTokens": 9,
+        "unusedExactTokens": 251,
+        "unusedPctExact": 12.55,
+        "usedPctExact": 87.45,
         "withinBudgetReported": true,
-        "withinBudgetExact": false,
-        "overBudgetExactTokens": 162,
-        "overBudgetExactPct": 8.1
+        "withinBudgetExact": true,
+        "overBudgetExactTokens": 0,
+        "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 20,
-        "fullFileCount": 14,
+        "fileCount": 10,
+        "fullFileCount": 4,
         "truncatedFileCount": 6,
-        "truncatedSharePct": 30,
+        "truncatedSharePct": 60,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 3,
         "fileRecall": 1,
-        "filePrecision": 0.15,
-        "mrr": 0.3333,
+        "filePrecision": 0.3,
+        "mrr": 0.5,
         "evidence": {
           "total": 3,
           "found": 1,
@@ -2842,7 +1950,7 @@
           "missing": [
             {
               "file": "src/auth.ts",
-              "needle": "signToken(user.id)",
+              "needle": "class AuthService",
               "reason": "truncated"
             },
             {
@@ -2855,14 +1963,14 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "bb016e96051b25d13cdffe5721bd15e65faa5dec4eed89d373155eb80587bf1c",
+        "goldenHash": "e95f4e9c28e7cbdb84588af9b26f19f804f443c22303199da8fe0aa586daf3dc",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -2887,13 +1995,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 2162,
-          "chars": 6688,
-          "bytes": 6690,
+          "tokens": 1004,
+          "chars": 4116,
+          "bytes": 4116,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -2908,9 +2015,9 @@
       "budgetBound": false,
       "expectedPackMode": "create",
       "actualMode": "create",
-      "packEstimatedTokens": 162,
-      "responseChars": 563,
-      "responseBytes": 563,
+      "packEstimatedTokens": 208,
+      "responseChars": 594,
+      "responseBytes": 594,
       "files": [
         {
           "path": "src/session.ts",
@@ -2923,12 +2030,12 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 128,
+        "totalTokens": 135,
         "rawContentTokens": 0,
         "jsonEscapingTokens": 0,
         "perFileMetadataTokens": 18,
-        "envelopeTokens": 102,
-        "allowedPathsTokens": 8,
+        "envelopeTokens": 107,
+        "allowedPathsTokens": 10,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
@@ -2939,19 +2046,19 @@
         "sharesPct": {
           "rawContent": 0,
           "jsonEscaping": 0,
-          "perFileMetadata": 14.06,
-          "envelope": 79.69,
-          "allowedPaths": 6.25
+          "perFileMetadata": 13.33,
+          "envelope": 79.26,
+          "allowedPaths": 7.41
         }
       },
       "budget": {
         "budget": 3000,
-        "reportedEstimatedTokens": 162,
-        "exactTokens": 128,
-        "unusedReportedTokens": 2838,
-        "unusedExactTokens": 2872,
-        "unusedPctExact": 95.73,
-        "usedPctExact": 4.27,
+        "reportedEstimatedTokens": 208,
+        "exactTokens": 135,
+        "unusedReportedTokens": 2792,
+        "unusedExactTokens": 2865,
+        "unusedPctExact": 95.5,
+        "usedPctExact": 4.5,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2987,7 +2094,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "f04daabf11ccff69e612020022b54a89032e12943e3f85bc4bb913db8b49437b",
+        "goldenHash": "e770ee37c3333cf1893142faddc0232a18c524f4daef9931341e2ba3454ed914",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -3012,13 +2119,12 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 128,
-          "chars": 484,
-          "bytes": 484,
+          "tokens": 57,
+          "chars": 250,
+          "bytes": 250,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -3033,15 +2139,24 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1445,
-      "responseChars": 5024,
-      "responseBytes": 5029,
+      "packEstimatedTokens": 1646,
+      "responseChars": 5151,
+      "responseBytes": 5156,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
+          "contentChars": 1943,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "tests/Feature/TicketContactGateTest.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 841,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -3050,7 +2165,7 @@
           "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 223,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -3068,51 +2183,42 @@
           "path": "routes/api.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "tests/Feature/TicketContactGateTest.php",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 827,
+          "contentChars": 323,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1457,
-        "rawContentTokens": 844,
+        "totalTokens": 1454,
+        "rawContentTokens": 842,
         "jsonEscapingTokens": 165,
-        "perFileMetadataTokens": 305,
-        "envelopeTokens": 102,
+        "perFileMetadataTokens": 299,
+        "envelopeTokens": 107,
         "allowedPathsTokens": 41,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 14,
-          "sha256Tokens": 204
+          "sha256Tokens": 198
         },
         "sharesPct": {
-          "rawContent": 57.93,
-          "jsonEscaping": 11.32,
-          "perFileMetadata": 20.93,
-          "envelope": 7,
-          "allowedPaths": 2.81
+          "rawContent": 57.91,
+          "jsonEscaping": 11.35,
+          "perFileMetadata": 20.56,
+          "envelope": 7.36,
+          "allowedPaths": 2.82
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1445,
-        "exactTokens": 1457,
-        "unusedReportedTokens": 14555,
-        "unusedExactTokens": 14543,
-        "unusedPctExact": 90.89,
-        "usedPctExact": 9.11,
+        "reportedEstimatedTokens": 1646,
+        "exactTokens": 1454,
+        "unusedReportedTokens": 14354,
+        "unusedExactTokens": 14546,
+        "unusedPctExact": 90.91,
+        "usedPctExact": 9.09,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -3141,45 +2247,44 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "1a29e2ee6d01d5f9b6f145b8d809e5c6316774987eda23cd3a019f254ab60dee",
+        "goldenHash": "f8be3f64a02ee9e3df25fa83ecb9dfdd547c1fb0b69346d4eb00de103bdc06a3",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 1731,
-          "chars": 6398,
-          "bytes": 6400,
+          "tokens": 1717,
+          "chars": 6536,
+          "bytes": 6538,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1343,
-          "chars": 4859,
-          "bytes": 4877,
+          "tokens": 1329,
+          "chars": 4957,
+          "bytes": 4975,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1457,
-          "chars": 4945,
-          "bytes": 4950,
+          "tokens": 941,
+          "chars": 3952,
+          "bytes": 3957,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -3194,24 +2299,15 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1440,
-      "responseChars": 5006,
-      "responseBytes": 5011,
+      "packEstimatedTokens": 1327,
+      "responseChars": 4054,
+      "responseBytes": 4059,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "app/Models/EventTicket.php",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 223,
+          "contentChars": 1943,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -3226,121 +2322,126 @@
           "hasOutline": false
         },
         {
-          "path": "routes/api.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/TicketContactGateTest.php",
+          "path": "routes/api.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 827,
+          "contentChars": 323,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1454,
-        "rawContentTokens": 844,
-        "jsonEscapingTokens": 165,
-        "perFileMetadataTokens": 305,
-        "envelopeTokens": 99,
-        "allowedPathsTokens": 41,
+        "totalTokens": 1147,
+        "rawContentTokens": 648,
+        "jsonEscapingTokens": 129,
+        "perFileMetadataTokens": 235,
+        "envelopeTokens": 104,
+        "allowedPathsTokens": 31,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 12,
-          "sha256Tokens": 204
+          "sha256Tokens": 156
         },
         "sharesPct": {
-          "rawContent": 58.05,
-          "jsonEscaping": 11.35,
-          "perFileMetadata": 20.98,
-          "envelope": 6.81,
-          "allowedPaths": 2.82
+          "rawContent": 56.5,
+          "jsonEscaping": 11.25,
+          "perFileMetadata": 20.49,
+          "envelope": 9.07,
+          "allowedPaths": 2.7
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1440,
-        "exactTokens": 1454,
-        "unusedReportedTokens": 14560,
-        "unusedExactTokens": 14546,
-        "unusedPctExact": 90.91,
-        "usedPctExact": 9.09,
+        "reportedEstimatedTokens": 1327,
+        "exactTokens": 1147,
+        "unusedReportedTokens": 14673,
+        "unusedExactTokens": 14853,
+        "unusedPctExact": 92.83,
+        "usedPctExact": 7.17,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 5,
-        "fullFileCount": 5,
+        "fileCount": 4,
+        "fullFileCount": 4,
         "truncatedFileCount": 0,
         "truncatedSharePct": 0,
-        "requiredFilesPresent": true,
-        "missingRequired": [],
-        "expectedFilesEmitted": 3,
-        "fileRecall": 1,
-        "filePrecision": 0.6,
+        "requiredFilesPresent": false,
+        "missingRequired": ["tests/Feature/TicketContactGateTest.php"],
+        "expectedFilesEmitted": 2,
+        "fileRecall": 0.6667,
+        "filePrecision": 0.5,
         "mrr": 1,
         "evidence": {
           "total": 3,
-          "found": 3,
-          "recall": 1,
+          "found": 2,
+          "recall": 0.6667,
           "truncatedTotal": 0,
           "truncatedFound": 0,
           "truncatedRecall": null,
-          "missing": []
+          "missing": [
+            {
+              "file": "tests/Feature/TicketContactGateTest.php",
+              "needle": "testAdminOpensTicketContactsWithAdminReason",
+              "reason": "file-not-emitted"
+            }
+          ]
         },
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "2c046217a0f3abc83f4cfe217749b17b6d13708b88c8bd9060c386746bfc1f7a",
+        "goldenHash": "845e50b5f1c8e7fe78d7586ef5dae85c6fbfe31cc5da3961d1f7c09f0d8fdd2a",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 2186,
-          "chars": 8143,
-          "bytes": 8150,
+          "tokens": 2172,
+          "chars": 8313,
+          "bytes": 8320,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1619,
-          "chars": 5817,
-          "bytes": 5846,
+          "tokens": 1605,
+          "chars": 5935,
+          "bytes": 5964,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1454,
-          "chars": 4927,
-          "bytes": 4932,
+          "tokens": 728,
+          "chars": 3028,
+          "bytes": 3033,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -3355,15 +2456,15 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1209,
-      "responseChars": 4203,
-      "responseBytes": 4257,
+      "packEstimatedTokens": 1198,
+      "responseChars": 3665,
+      "responseBytes": 3721,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
+          "contentChars": 1943,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -3372,51 +2473,51 @@
           "path": "routes/api.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
+          "contentChars": 323,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/TicketContactGateTest.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 827,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1186,
-        "rawContentTokens": 734,
-        "jsonEscapingTokens": 138,
-        "perFileMetadataTokens": 181,
-        "envelopeTokens": 105,
-        "allowedPathsTokens": 28,
+        "totalTokens": 1011,
+        "rawContentTokens": 591,
+        "jsonEscapingTokens": 115,
+        "perFileMetadataTokens": 170,
+        "envelopeTokens": 110,
+        "allowedPathsTokens": 25,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 18,
-          "sha256Tokens": 117
+          "sha256Tokens": 109
         },
         "sharesPct": {
-          "rawContent": 61.89,
-          "jsonEscaping": 11.64,
-          "perFileMetadata": 15.26,
-          "envelope": 8.85,
-          "allowedPaths": 2.36
+          "rawContent": 58.46,
+          "jsonEscaping": 11.37,
+          "perFileMetadata": 16.82,
+          "envelope": 10.88,
+          "allowedPaths": 2.47
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1209,
-        "exactTokens": 1186,
-        "unusedReportedTokens": 14791,
-        "unusedExactTokens": 14814,
-        "unusedPctExact": 92.59,
-        "usedPctExact": 7.41,
+        "reportedEstimatedTokens": 1198,
+        "exactTokens": 1011,
+        "unusedReportedTokens": 14802,
+        "unusedExactTokens": 14989,
+        "unusedPctExact": 93.68,
+        "usedPctExact": 6.32,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -3429,9 +2530,9 @@
         "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
-        "expectedFilesEmitted": 2,
-        "fileRecall": 0.6667,
-        "filePrecision": 0.6667,
+        "expectedFilesEmitted": 1,
+        "fileRecall": 0.3333,
+        "filePrecision": 0.3333,
         "mrr": 1,
         "evidence": {
           "total": 3,
@@ -3451,45 +2552,44 @@
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "9a088ec3249812fc0e37ee823b83484e5ac6c1b5d7814de3e270c68a5ff6dd30",
+        "goldenHash": "6da4f7588b4a0e4bc339fabd1a27fab400aeff0bc621bd44cd051557d359f671",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 614,
-          "chars": 2322,
-          "bytes": 2373,
+          "tokens": 602,
+          "chars": 2348,
+          "bytes": 2401,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 507,
-          "chars": 1899,
-          "bytes": 1952,
+          "tokens": 495,
+          "chars": 1919,
+          "bytes": 1974,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1186,
-          "chars": 4124,
-          "bytes": 4178,
+          "tokens": 664,
+          "chars": 2775,
+          "bytes": 2831,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     },
@@ -3504,24 +2604,15 @@
       "budgetBound": true,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 866,
-      "responseChars": 3010,
-      "responseBytes": 3010,
+      "packEstimatedTokens": 882,
+      "responseChars": 2564,
+      "responseBytes": 2564,
       "files": [
         {
           "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": true,
-          "contentChars": 410,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "app/Models/EventTicket.php",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 223,
+          "contentChars": 496,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -3536,127 +2627,120 @@
           "hasOutline": false
         },
         {
-          "path": "routes/api.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/TicketContactGateTest.php",
+          "path": "routes/api.php",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 351,
+          "truncated": false,
+          "contentChars": 323,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 896,
-        "rawContentTokens": 362,
-        "jsonEscapingTokens": 86,
-        "perFileMetadataTokens": 311,
-        "envelopeTokens": 96,
-        "allowedPathsTokens": 41,
+        "totalTokens": 741,
+        "rawContentTokens": 301,
+        "jsonEscapingTokens": 70,
+        "perFileMetadataTokens": 238,
+        "envelopeTokens": 101,
+        "allowedPathsTokens": 31,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 11,
-          "sha256Tokens": 204
+          "sha256Tokens": 156
         },
         "sharesPct": {
-          "rawContent": 40.4,
-          "jsonEscaping": 9.6,
-          "perFileMetadata": 34.71,
-          "envelope": 10.71,
-          "allowedPaths": 4.58
+          "rawContent": 40.62,
+          "jsonEscaping": 9.45,
+          "perFileMetadata": 32.12,
+          "envelope": 13.63,
+          "allowedPaths": 4.18
         }
       },
       "budget": {
         "budget": 900,
-        "reportedEstimatedTokens": 866,
-        "exactTokens": 896,
-        "unusedReportedTokens": 34,
-        "unusedExactTokens": 4,
-        "unusedPctExact": 0.44,
-        "usedPctExact": 99.56,
+        "reportedEstimatedTokens": 882,
+        "exactTokens": 741,
+        "unusedReportedTokens": 18,
+        "unusedExactTokens": 159,
+        "unusedPctExact": 17.67,
+        "usedPctExact": 82.33,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 5,
+        "fileCount": 4,
         "fullFileCount": 3,
-        "truncatedFileCount": 2,
-        "truncatedSharePct": 40,
+        "truncatedFileCount": 1,
+        "truncatedSharePct": 25,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 1,
-        "filePrecision": 0.4,
+        "filePrecision": 0.5,
         "mrr": 1,
         "evidence": {
           "total": 2,
-          "found": 1,
-          "recall": 0.5,
+          "found": 2,
+          "recall": 1,
           "truncatedTotal": 1,
-          "truncatedFound": 0,
-          "truncatedRecall": 0,
-          "missing": [
-            {
-              "file": "app/Http/Controllers/TicketController.php",
-              "needle": "public function accessSource",
-              "reason": "truncated"
-            }
-          ]
+          "truncatedFound": 1,
+          "truncatedRecall": 1,
+          "missing": []
         },
         "rankOrder": {
           "supported": false,
           "emittedMatchesRank": null,
-          "emittedAlphabetical": true,
+          "emittedAlphabetical": false,
           "mrrSource": "emitted-order"
         },
         "deterministic": {
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "083c5f9718475c2eace52d7a6eb2e033c7826c4cc07f84f1e01509e26cabc64b",
+        "goldenHash": "c249949cc7ab9e812c34a6247474d93bf74ef51f8a6d6587c3dadd626525e0a3",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 2146,
-          "chars": 7932,
-          "bytes": 7939,
+          "tokens": 2132,
+          "chars": 8102,
+          "bytes": 8109,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1618,
-          "chars": 5808,
-          "bytes": 5837,
+          "tokens": 1604,
+          "chars": 5926,
+          "bytes": 5955,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 896,
-          "chars": 2931,
-          "bytes": 2931,
+          "tokens": 382,
+          "chars": 1589,
+          "bytes": 1589,
           "ok": true,
-          "format": "json-pack",
-          "supported": false,
-          "note": "old shape: output_format ignored for pack (JSON pack returned)"
+          "format": "markdown/text",
+          "supported": true
         }
       }
     }
@@ -3672,11 +2756,11 @@
         "token_budget": 16000
       },
       "status": "ok",
-      "tokens": 3136,
-      "chars": 10266,
-      "bytes": 10266,
-      "contentTokens": 1448,
-      "overheadSharePct": 53.83,
+      "tokens": 2024,
+      "chars": 6938,
+      "bytes": 6938,
+      "contentTokens": 1140,
+      "overheadSharePct": 43.68,
       "rawBaseline": {
         "files": [
           "app/Models/User.php",
@@ -3726,8 +2810,8 @@
         "tokens": 2818
       },
       "breakEven": {
-        "ratio": 0.9,
-        "savedPct": -11.28
+        "ratio": 1.39,
+        "savedPct": 28.18
       },
       "trimmed": false
     },
@@ -3742,9 +2826,9 @@
         "files": ["index.html", "style.css", "app.js"]
       },
       "status": "ok",
-      "tokens": 153,
-      "chars": 560,
-      "bytes": 560,
+      "tokens": 160,
+      "chars": 591,
+      "bytes": 591,
       "contentTokens": 0,
       "overheadSharePct": 100,
       "rawBaseline": null,
@@ -3901,12 +2985,12 @@
         "token_budget": 16000,
         "output_format": "markdown"
       },
-      "status": "unsupported",
-      "tokens": 3136,
-      "chars": 10266,
-      "bytes": 10266,
-      "contentTokens": 1448,
-      "overheadSharePct": 53.83,
+      "status": "ok",
+      "tokens": 1284,
+      "chars": 5364,
+      "bytes": 5364,
+      "contentTokens": null,
+      "overheadSharePct": null,
       "rawBaseline": {
         "files": [
           "app/Models/User.php",
@@ -3956,11 +3040,10 @@
         "tokens": 2818
       },
       "breakEven": {
-        "ratio": 0.9,
-        "savedPct": -11.28
+        "ratio": 2.19,
+        "savedPct": 54.44
       },
-      "trimmed": false,
-      "note": "old shape: output_format ignored for pack (JSON pack returned)"
+      "trimmed": false
     },
     {
       "id": "verify_patch:pass",
@@ -4036,9 +3119,9 @@
         "symbol_id": "src/token.ts::signToken#function"
       },
       "status": "ok",
-      "tokens": 2757,
-      "chars": 11001,
-      "bytes": 11001,
+      "tokens": 2783,
+      "chars": 11099,
+      "bytes": 11099,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4082,8 +3165,8 @@
         "tokens": 1868
       },
       "breakEven": {
-        "ratio": 0.68,
-        "savedPct": -47.59
+        "ratio": 0.67,
+        "savedPct": -48.98
       },
       "trimmed": false
     },
@@ -4096,9 +3179,9 @@
         "detail_level": "minimal"
       },
       "status": "ok",
-      "tokens": 796,
-      "chars": 2749,
-      "bytes": 2749,
+      "tokens": 809,
+      "chars": 2790,
+      "bytes": 2790,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4142,8 +3225,8 @@
         "tokens": 1868
       },
       "breakEven": {
-        "ratio": 2.35,
-        "savedPct": 57.39
+        "ratio": 2.31,
+        "savedPct": 56.69
       },
       "trimmed": false
     },
@@ -4156,9 +3239,9 @@
         "detail_level": "full"
       },
       "status": "ok",
-      "tokens": 2757,
-      "chars": 11001,
-      "bytes": 11001,
+      "tokens": 2783,
+      "chars": 11099,
+      "bytes": 11099,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4202,8 +3285,8 @@
         "tokens": 1868
       },
       "breakEven": {
-        "ratio": 0.68,
-        "savedPct": -47.59
+        "ratio": 0.67,
+        "savedPct": -48.98
       },
       "trimmed": false
     },
@@ -4215,18 +3298,18 @@
         "symbol_id": "src/utils/format.ts::formatEmail#function"
       },
       "status": "ok",
-      "tokens": 86,
-      "chars": 344,
-      "bytes": 344,
+      "tokens": 116,
+      "chars": 452,
+      "bytes": 452,
       "contentTokens": 20,
-      "overheadSharePct": 76.74,
+      "overheadSharePct": 82.76,
       "rawBaseline": {
         "files": ["src/utils/format.ts"],
         "tokens": 53
       },
       "breakEven": {
-        "ratio": 0.62,
-        "savedPct": -62.26
+        "ratio": 0.46,
+        "savedPct": -118.87
       },
       "trimmed": false
     },
@@ -4238,18 +3321,18 @@
         "symbol_id": "src/auth.ts::AuthService#class"
       },
       "status": "ok",
-      "tokens": 281,
-      "chars": 1068,
-      "bytes": 1068,
+      "tokens": 311,
+      "chars": 1176,
+      "bytes": 1176,
       "contentTokens": 194,
-      "overheadSharePct": 30.96,
+      "overheadSharePct": 37.62,
       "rawBaseline": {
         "files": ["src/auth.ts"],
         "tokens": 341
       },
       "breakEven": {
-        "ratio": 1.21,
-        "savedPct": 17.6
+        "ratio": 1.1,
+        "savedPct": 8.8
       },
       "trimmed": false
     },
@@ -4261,9 +3344,9 @@
         "path": "src/auth.ts"
       },
       "status": "ok",
-      "tokens": 592,
-      "chars": 2327,
-      "bytes": 2327,
+      "tokens": 622,
+      "chars": 2435,
+      "bytes": 2435,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4271,8 +3354,8 @@
         "tokens": 341
       },
       "breakEven": {
-        "ratio": 0.58,
-        "savedPct": -73.61
+        "ratio": 0.55,
+        "savedPct": -82.4
       },
       "trimmed": false
     },
@@ -4387,9 +3470,9 @@
         "query": "signToken"
       },
       "status": "ok",
-      "tokens": 204,
-      "chars": 740,
-      "bytes": 740,
+      "tokens": 230,
+      "chars": 838,
+      "bytes": 838,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4397,8 +3480,8 @@
         "tokens": 193
       },
       "breakEven": {
-        "ratio": 0.95,
-        "savedPct": -5.7
+        "ratio": 0.84,
+        "savedPct": -19.17
       },
       "trimmed": false
     },
@@ -4411,9 +3494,9 @@
         "detail_level": "minimal"
       },
       "status": "ok",
-      "tokens": 110,
-      "chars": 373,
-      "bytes": 373,
+      "tokens": 118,
+      "chars": 404,
+      "bytes": 404,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4421,8 +3504,8 @@
         "tokens": 193
       },
       "breakEven": {
-        "ratio": 1.75,
-        "savedPct": 43.01
+        "ratio": 1.64,
+        "savedPct": 38.86
       },
       "trimmed": false
     },
@@ -4435,9 +3518,9 @@
         "output_format": "toon"
       },
       "status": "ok",
-      "tokens": 153,
-      "chars": 480,
-      "bytes": 480,
+      "tokens": 184,
+      "chars": 586,
+      "bytes": 586,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4445,8 +3528,8 @@
         "tokens": 193
       },
       "breakEven": {
-        "ratio": 1.26,
-        "savedPct": 20.73
+        "ratio": 1.05,
+        "savedPct": 4.66
       },
       "trimmed": false
     },
@@ -4673,9 +3756,9 @@
         "symbol_id": "src/token.ts::signToken#function"
       },
       "status": "ok",
-      "tokens": 1924,
-      "chars": 7590,
-      "bytes": 7592,
+      "tokens": 1570,
+      "chars": 6163,
+      "bytes": 6165,
       "contentTokens": null,
       "overheadSharePct": null,
       "rawBaseline": {
@@ -4696,18 +3779,13 @@
           "src/consumers/consumer11.ts",
           "src/consumers/consumer12.ts",
           "src/consumers/consumer13.ts",
-          "src/consumers/consumer14.ts",
-          "src/consumers/consumer15.ts",
-          "src/consumers/consumer16.ts",
-          "src/consumers/consumer17.ts",
-          "src/consumers/consumer18.ts",
           "src/token.ts"
         ],
-        "tokens": 1400
+        "tokens": 1260
       },
       "breakEven": {
-        "ratio": 0.73,
-        "savedPct": -37.43
+        "ratio": 0.8,
+        "savedPct": -24.6
       },
       "trimmed": true
     }
@@ -4715,7 +3793,7 @@
   "rawReads": {
     "task": "change token signing behavior",
     "budget": 16000,
-    "packTokens": 3136,
+    "packTokens": 2024,
     "rawTaskFiles": {
       "files": [
         "src/api/routes.ts",
@@ -4730,26 +3808,26 @@
       "files": 43,
       "tokens": 2818
     },
-    "savedVsTaskPct": -239.76,
-    "savedVsAllSourcePct": -11.28
+    "savedVsTaskPct": -119.28,
+    "savedVsAllSourcePct": 28.18
   },
   "summary": {
     "taskCount": 15,
     "fixtureCount": 2,
     "budgetBoundTasks": 3,
-    "maxBudgetBoundUnusedPct": 0.44,
-    "maxExactOverBudgetTokens": 162,
-    "maxExactOverBudgetPct": 8.1,
-    "truncatedTaskCount": 3,
-    "truncatedFileCount": 12,
+    "maxBudgetBoundUnusedPct": 24.65,
+    "maxExactOverBudgetTokens": 0,
+    "maxExactOverBudgetPct": 0,
+    "truncatedTaskCount": 4,
+    "truncatedFileCount": 38,
     "evidenceTotal": 45,
-    "evidenceFound": 32,
-    "evidenceRecall": 0.7111,
-    "truncatedEvidenceTotal": 7,
-    "truncatedEvidenceFound": 1,
-    "truncatedEvidenceRecall": 0.1429,
+    "evidenceFound": 37,
+    "evidenceRecall": 0.8222,
+    "truncatedEvidenceTotal": 4,
+    "truncatedEvidenceFound": 2,
+    "truncatedEvidenceRecall": 0.5,
     "rankOrderSupported": false,
     "schemaVariants": ["json-classic"],
-    "packMarkdownSupported": false
+    "packMarkdownSupported": true
   }
 }
