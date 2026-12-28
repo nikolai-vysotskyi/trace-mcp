@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.4.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.3.0...v4.4.0) (2026-12-28)
+
+
+### Features
+
+* **benchmarks:** add a reproducible harness for the model benchmarks ([#2253](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2253)) ([20a781e](https://github.com/nikolai-vysotskyi/trace-mcp/commit/20a781edc545ba7f43051680eb7a5a73850742a6))
+* **oneshot:** check page layout in a browser and repair failed pages instead of rewriting them ([#2245](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2245)) ([fa2380c](https://github.com/nikolai-vysotskyi/trace-mcp/commit/fa2380c3eadc1864df0b01c140d8307fb9ab3224))
+* **verification:** run a new page's scripts and reject errors at load ([#2240](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2240)) ([bef1a0a](https://github.com/nikolai-vysotskyi/trace-mcp/commit/bef1a0a78006d61e884585e0c75d56170e3d79a9))
+
+
+### Bug Fixes
+
+* **daemon:** reap sessions of stdio proxies that were killed ([#2244](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2244)) ([ecf9967](https://github.com/nikolai-vysotskyi/trace-mcp/commit/ecf9967d0e06fd35a1b91a237f12283b04aa1acb))
+* **init:** stop framework presets from hiding source files ([#2252](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2252)) ([1d98853](https://github.com/nikolai-vysotskyi/trace-mcp/commit/1d9885362e76033be3d16163071c7bf88600ae1e))
+* **pack:** stop the pack flow from blocking agents, and measure it on public repos ([#2254](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2254)) ([7927dcf](https://github.com/nikolai-vysotskyi/trace-mcp/commit/7927dcfaea022b3f2490ffb699830bc8f16d396b))
+
+
+### Performance
+
+* **oneshot:** send less Codex context in one-shot calls ([#2255](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2255)) ([e868dfd](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e868dfd79a11b5d807f951ae9c10b25ee21c5b1b))
+
+
+### Documentation
+
+* state the tweakcc version init actually runs (4.4.0) ([#2243](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2243)) ([cac973b](https://github.com/nikolai-vysotskyi/trace-mcp/commit/cac973b9ae664a2dec05d96f016bb93b47a7eca7))
+
+
+### Chores
+
+* **deps:** combine pending dependency and action updates ([#2232](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2232)) ([b2af32d](https://github.com/nikolai-vysotskyi/trace-mcp/commit/b2af32d459674764f23cbf32d69f5d240344d744))
+
 ## [4.3.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.2.1...v4.3.0) (2026-12-27)
 
 

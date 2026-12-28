@@ -1,6 +1,6 @@
 {
   "name": "trace-mcp",
-  "version": "4.3.0",
+  "version": "4.4.0",
   "mcpName": "io.github.nikolai-vysotskyi/trace-mcp",
   "description": "Framework-aware code intelligence MCP server with 91 framework integrations and 81 languages. Run trace-mcp oneshot for a locally verified patch, with Claude Code or Codex CLI login support.",
   "type": "module",
