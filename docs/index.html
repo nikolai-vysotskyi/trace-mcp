@@ -2533,7 +2533,7 @@ updated: 2026-12-27
         <div class="metrics-strip-item">
           <span class="metrics-strip-value">{{ field_millions }}M+</span>
           <p class="metrics-strip-label">Tokens saved (estimate)</p>
-          <p class="metrics-method"><a href="{{ field_savings.source | default: '/telemetry.html' }}">Anonymous pings · vs. file reads</a></p>
+          <p class="metrics-method"><a href="{{ field_savings.source | default: '/privacy.html#the-daily-ping' }}">Anonymous pings · vs. file reads</a></p>
         </div>
       </div>
     </div>
@@ -2666,7 +2666,7 @@ updated: 2026-12-27
       {% assign field_savings = site.data.savings | default: site.data.homepage_savings %}
       <details class="metrics-strip-foot metrics-strip-proof">
         <summary>Earlier measurements and install details</summary>
-        <p>{{ field_savings.tokens_display }} estimated tokens saved against an estimated file-reading baseline as of {{ field_savings.refreshed | date: "%-d %B %Y" }}. Estimated value at the {{ field_savings.price_model }} input rate (&#36;{{ field_savings.price_usd_per_mtok }} per million) is {{ field_savings.usd_display }}. <a href="/telemetry.html">How the daily ping works</a> and <a href="/privacy.html">how to opt out</a>.</p>
+        <p>{{ field_savings.tokens_display }} estimated tokens saved against an estimated file-reading baseline as of {{ field_savings.refreshed | date: "%-d %B %Y" }}. Estimated value at the {{ field_savings.price_model }} input rate (&#36;{{ field_savings.price_usd_per_mtok }} per million) is {{ field_savings.usd_display }}. <a href="/privacy.html#the-daily-ping">How the daily ping works</a> and <a href="/privacy.html">how to opt out</a>.</p>
         <p><a href="/perf/prereg-pr-context/">PR-review test plan</a> &middot; build {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}. See <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">review quality scores and the context format they tested</a>.</p>
         <p><a href="/perf/prereg-response-tokens/">Tool-response test plan</a> &middot; build {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
         <p>Max, the default Claude Code tier, can patch system prompts with <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc</a>. <code>trace init --yes</code> does this without prompting. Base, Standard or <code>--skip-hooks</code> avoids it.</p>

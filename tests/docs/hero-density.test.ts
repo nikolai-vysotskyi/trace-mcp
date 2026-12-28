@@ -30,6 +30,9 @@ describe('landing page benchmark placement', () => {
     for (const metric of metrics ?? []) {
       expect(metric.querySelector('.metrics-method a[href]')).not.toBeNull();
     }
+    expect(metrics?.[2]?.querySelector('.metrics-method a')?.getAttribute('href')).toContain(
+      "'/privacy.html#the-daily-ping'",
+    );
     expect(metrics?.[0]?.querySelector('.metrics-strip-up')?.textContent).toBe('Up to');
     expect(metrics?.[0]?.querySelector('.metrics-strip-value')?.textContent).toContain(
       '{{ nokia.prefill_up_to_pct }}%',
@@ -43,6 +46,9 @@ describe('landing page benchmark placement', () => {
     expect(savings?.textContent).not.toContain('12% more tokens');
     expect(proof?.querySelector('a[href*="pr-context-benchmark.html"]')).not.toBeNull();
     expect(proof?.querySelector('a[href*="what-trace-init-installs.html"]')).not.toBeNull();
+    expect(proof?.querySelector('a[href="/privacy.html#the-daily-ping"]')?.textContent).toBe(
+      'How the daily ping works',
+    );
   });
 
   it('derives the homepage benchmark from the latest paired-run data', () => {
