@@ -1270,6 +1270,8 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
       '.github/workflows/ci.yml',
       '.husky/pre-commit',
       '.vscode/tasks.json',
+      '.devcontainer/devcontainer.json',
+      '.eslintrc.js',
     ]) {
       expect(await run({ ...app, [file]: '{}\n' }), file).toMatchObject({ applied: false });
       expect(fs.existsSync(path.join(root, file)), file).toBe(false);

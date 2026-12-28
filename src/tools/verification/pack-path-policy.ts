@@ -25,21 +25,32 @@ export function isSourcePath(relPath: string): boolean {
  * code, and editing them has to go through the host's own permission prompt.
  */
 export function isUnlistedPathEditable(relPath: string): boolean {
-  return (
-    isSourcePath(relPath) &&
-    !isRestrictedPackPath(relPath) &&
-    !relPath.split('/').some((part) => part.startsWith('.'))
-  );
+  return isSourcePath(relPath) && !isRestrictedPackPath(relPath) && !isAutomationPath(relPath);
 }
 
+/** Dotfiles that only describe the project and cannot make a tool run anything. */
+const INERT_DOTFILES = new Set([
+  '.gitignore',
+  '.gitattributes',
+  '.gitkeep',
+  '.dockerignore',
+  '.npmignore',
+  '.editorconfig',
+  '.nvmrc',
+  '.prettierignore',
+]);
+
 /**
- * Agent, editor, hook and CI configuration: a new file here can run code later, so
- * an agent has to create it through the host's own prompt. Plain dotfiles such as
- * `.gitignore` are fine.
+ * Agent, editor, hook and CI configuration lives in dot-paths and can run code
+ * later, so an agent has to change it through the host's own prompt. Everything
+ * dotted counts, because a list of the dangerous ones is never complete.
  */
 export function isAutomationPath(relPath: string): boolean {
-  return /(?:^|\/)(?:\.(?:claude|codex|cursor|opencode|trace-mcp|husky|githooks|github|gitlab|circleci|vscode|idea)\/|\.mcp\.json$|\.gitlab-ci\.yml$)/i.test(
-    relPath,
+  const parts = relPath.toLowerCase().split('/');
+  const base = parts.pop() ?? '';
+  return (
+    parts.some((part) => part.startsWith('.')) ||
+    (base.startsWith('.') && !INERT_DOTFILES.has(base))
   );
 }
 
