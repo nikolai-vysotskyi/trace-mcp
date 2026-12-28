@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Existing-repo benchmark: Claude Code alone vs Claude Code + the trace-mcp plugin.
+"""Existing-repo benchmark: Claude Code alone vs the trace-mcp plugin or `trace-mcp oneshot`.
 
   run.py self-test                 every check fails on the untouched repo and passes on a
                                    reference patch (no model calls)
   run.py run --trace DIR [...]     paired runs; every run is appended to a JSONL file
-  run.py report FILE [...]         tables from those files
+  run.py report FILE [...]         plugin tables from those files
+  run.py savings FILE [...]        prefill and cost saved by the oneshot arm
 
 DIR is a trace-mcp checkout with a build (`pnpm install && pnpm run build`).
 Needs: git, node 22+, a logged-in `claude` CLI, and python3 / go / php for the checks.
@@ -26,7 +27,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 SPEC = json.loads((HERE / "tasks.json").read_text("utf-8"))
 TASKS = {task["id"]: task for task in SPEC["tasks"]}
-WORK = pathlib.Path(os.environ.get("BENCH_WORK", pathlib.Path.home() / ".cache/trace-existing-repo"))
+WORK = pathlib.Path(os.environ.get("BENCH_WORK", pathlib.Path.home() / ".cache/trace-existing-repo")).resolve()
 TOKEN_KEYS = ("inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens", "outputTokens")
 
 
@@ -83,9 +84,11 @@ def evaluate(task, project, answer):
         return found >= task["minFacts"] and not changed, detail
     for target, origin in task["check_files"].items():
         shutil.copyfile(HERE / origin, project / target)
+    # Never read cached bytecode: an edit of equal length in the same second looks unchanged to it.
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": str(project.parent / "no-pycache")}
     try:
         for command in task["checks"]:
-            done = sh(command, cwd=project)
+            done = sh(command, cwd=project, env=env)
             if done.returncode != 0:
                 return False, f"{' '.join(command)}: {(done.stdout + done.stderr).strip()[-600:]}"
     finally:
@@ -103,6 +106,14 @@ def scrub(text, project):
 
 def self_test(_args):
     bad = 0
+    fake = [{"arm": arm, "task": "t", "model": "m", "at": at, "run": 1, "infraError": error, "totalTokens": 10}
+            for arm, at, error in (("oneshot", "2", None), ("without", "1", "refused"), ("without", "2", None),
+                                   ("without", "3", None), ("oneshot", "1", None))]
+    assert [(a["at"], b["at"]) for a, b in savings_rows(fake, "m")[1]] == [("2", "1"), ("3", "2")]
+    (WORK / "guard").mkdir(parents=True, exist_ok=True)
+    (WORK / "guard/CLAUDE.md").write_text("x")
+    assert str(WORK / "guard/CLAUDE.md") in leaked_instructions(WORK / "guard/below")
+    shutil.rmtree(WORK / "guard")
     for task in SPEC["tasks"]:
         if task["kind"] != "edit":
             continue
@@ -154,7 +165,80 @@ def add_trace(trace, base, project, env):
     return ["--plugin-dir", str(trace), "--mcp-config", json.dumps(servers)], indexed
 
 
+def oneshot_command(trace, base, env, task, model, effort):
+    """`trace-mcp oneshot` through the same CLI login. It reports no cost, so a shim keeps
+    the CLI's own usage record of every model call. It also puts a run id in front of the
+    system prompt: without it, repeats of one task read the previous run's prompt cache and
+    look several times cheaper than a first use."""
+    calls = base / "calls"
+    calls.mkdir()
+    shim = base / "bin/claude-shim"
+    shim.write_text(f'#!/bin/sh\nfor a; do [ "$last" = --system-prompt-file ] && f=$a; last=$a; done\n'
+                    f'{{ echo "Run {base.name}."; cat "$f"; }} > "{calls}/$$.txt" && mv "{calls}/$$.txt" "$f"\n'
+                    f'"{shutil.which("claude")}" "$@" > "{calls}/$$.json"\n'
+                    f'code=$?\ncat "{calls}/$$.json"\nexit $code\n')
+    shim.chmod(0o755)
+    env["TRACE_MCP_CLAUDE_BIN"] = str(shim)
+    return ["node", str(trace / "dist/cli.js"), "oneshot", "--via", "claude", "--model", model,
+            "--effort", effort, "--mode", "answer" if task["kind"] == "answer" else "patch",
+            "--json", "--task", f"{task['prompt']}\n\n{SPEC['suffix']}"]
+
+
+def parse_json(text):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return {}
+
+
+def oneshot_run(task, model, args, number, stamp):
+    base = WORK / "runs" / f"{stamp}-{task['id']}-{model}-oneshot-{number}"
+    project = fresh_copy(task["repo"], base)
+    env = base_env(base)
+    _, indexed = add_trace(args.trace, base, project, env)
+    command = oneshot_command(args.trace, base, env, task, model, args.effort)
+    command += ["--budget", str(args.budget)] if args.budget else []
+    # What the product itself would do with this task (`--auto`); no model call.
+    route = parse_json(sh([*command, "--decide"], cwd=project, env=env).stdout)
+    started = time.time()
+    try:
+        done = sh(command, cwd=project, env=env, timeout=args.timeout)
+        out, code = done.stdout, done.returncode
+    except subprocess.TimeoutExpired:
+        out, code = "", "timeout"
+    result = parse_json(out)
+    calls = [parse_json(f.read_text("utf-8")) for f in sorted((base / "calls").glob("*.json"))]
+    usage = [u for call in calls for u in call.get("modelUsage", {}).values()]
+    # One call without a usage record makes the whole run unknown, not cheaper.
+    known = all(call.get("modelUsage") for call in calls) and code != "timeout"
+    tokens = {key: sum(u.get(key, 0) for u in usage) if known else None for key in TOKEN_KEYS}
+    refused = next((c for c in calls if c.get("is_error")), None)
+    answer = result.get("answer") or ""
+    passed, detail = evaluate(task, project, answer)
+    packs = [parse_json(f.read_text("utf-8")) for f in (base / "trace/task_packs").glob("*.json")]
+    record = {
+        "task": task["id"], "arm": "oneshot", "model": model, "effort": args.effort, "run": number,
+        "at": stamp, "traceVersion": args.version, "exit": code,
+        "infraError": str(refused.get("result") or "refused")[:300] if refused else None,
+        "passed": passed, "detail": scrub(detail, project),
+        "totalTokens": sum(tokens.values()) if known else None, **tokens,
+        "costUsd": round(sum(c["total_cost_usd"] for c in calls), 4) if known else None,
+        "steps": len(calls), "tools": [], "traceCalls": 0, "indexedFiles": indexed,
+        "seconds": round(time.time() - started, 1), "answer": scrub(answer, project),
+        "diff": scrub(must(["git", "diff", "HEAD"], cwd=project)[:20000], project),
+        "packFiles": [{"path": f["path"], "chars": len(f.get("content") or ""),
+                       "truncated": bool(f.get("truncated"))} for p in packs for f in p.get("files", [])],
+        "budget": args.budget, "route": route, "oneshot": json.loads(scrub(json.dumps(
+            {k: v for k, v in result.items() if k != "answer"}), project)),
+    }
+    if not args.keep:
+        shutil.rmtree(base, ignore_errors=True)
+    return record
+
+
 def one_run(task, arm, model, args, number, stamp):
+    if arm == "oneshot":
+        return oneshot_run(task, model, args, number, stamp)
     base = WORK / "runs" / f"{stamp}-{task['id']}-{model}-{arm}-{number}"
     project = fresh_copy(task["repo"], base)
     env = base_env(base)
@@ -202,7 +286,17 @@ def one_run(task, arm, model, args, number, stamp):
     return record
 
 
+def leaked_instructions(folder):
+    """Claude Code reads CLAUDE.md of every parent folder, so a work folder under the home
+    directory puts the user's own ~/.claude/CLAUDE.md into both arms."""
+    return [str(up / name) for up in (folder, *folder.parents)
+            for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md") if (up / name).exists()]
+
+
 def run(args):
+    if leaked := leaked_instructions(WORK):
+        sys.exit(f"{WORK} is below {', '.join(leaked)}, which both arms would read. "
+                 "Set BENCH_WORK to a folder outside it (macOS: /Users/Shared/trace-existing-repo)")
     args.trace = args.trace.resolve()
     if not (args.trace / "dist/cli.js").exists():
         sys.exit(f"no build in {args.trace}: run `pnpm install && pnpm run build` there")
@@ -258,6 +352,81 @@ def report(args):
           f"{unknown} killed by the timeout have no token count and are left out.")
 
 
+def prefill(record):
+    """All input the model read, cached or not."""
+    return record["totalTokens"] - record["outputTokens"]
+
+
+def saved(before, after):
+    return f"{(1 - after / before) * 100:.1f}%"
+
+
+def savings_rows(records, model):
+    """Pairs of the Nth run of both arms, in time order, and every record behind them."""
+    runs, seen = {}, {}
+    for r in sorted(records, key=lambda r: (r["at"], r["run"])):
+        if r["model"] == model and not r["infraError"] and r["totalTokens"] is not None:
+            key = r["arm"], r["task"]
+            seen[key] = seen.get(key, 0) + 1
+            runs[(*key, seen[key])] = r
+    pairs = [(runs["without", t, n], r) for (arm, t, n), r in runs.items()
+             if arm == "oneshot" and ("without", t, n) in runs]
+    return runs, pairs
+
+
+def savings(args):
+    records = [json.loads(line) for path in args.files for line in path.read_text("utf-8").splitlines()]
+    kinds = {t["id"]: t["class"] for t in SPEC["tasks"]}
+    for model in sorted({r["model"] for r in records if r["arm"] == "oneshot"}):
+        runs, pairs = savings_rows(records, model)
+        good = [(a, b) for a, b in pairs if a["passed"] and b["passed"]]
+        print(f"\n### {model}\n")
+        print("| Task | Prefill without | Prefill oneshot | Prefill saved | Output without | Output oneshot "
+              "| Cost without | Cost oneshot | Passed without | Passed oneshot |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for task in kinds:
+            both = [(a, b) for a, b in pairs if a["task"] == task]
+            if not both:
+                continue
+            middle = [[statistics.median(f(p[i]) for p in both) for i in (0, 1)] for f in (
+                prefill, lambda r: r["outputTokens"], lambda r: r["costUsd"])]
+            passed = [f"{sum(p[i]['passed'] for p in both)}/{len(both)}" for i in (0, 1)]
+            print(f"| {task} | {middle[0][0]:,.0f} | {middle[0][1]:,.0f} | {saved(*middle[0])} "
+                  f"| {middle[1][0]:,.0f} | {middle[1][1]:,.0f} | ${middle[2][0]:.4f} | ${middle[2][1]:.4f} "
+                  f"| {passed[0]} | {passed[1]} |")
+        print("\n| Pairs | Count | Median prefill saved | Total prefill saved | Median cost saved | Total cost saved |")
+        print("| --- | ---: | ---: | ---: | ---: | ---: |")
+        edits = [(a, b) for a, b in good if kinds[a["task"]] != "question"]
+        for name, chosen in (("Both passed, all tasks", good), ("Both passed, edits only", edits),
+                             ("All pairs, failures included", pairs)):
+            if chosen:
+                cells = [text for f in (prefill, lambda r: r["costUsd"]) for text in (
+                    f"{statistics.median((1 - f(b) / f(a)) * 100 for a, b in chosen):.1f}%",
+                    saved(sum(f(a) for a, _ in chosen), sum(f(b) for _, b in chosen)))]
+                print(f"| {name} | {len(chosen)} | {' | '.join(cells)} |")
+        if pairs:
+            # A failed one-shot still leaves the task to do: add the agent run that follows.
+            cells = [saved(sum(f(a) for a, _ in pairs),
+                           sum(f(b) + (0 if b["passed"] else f(a)) for a, b in pairs))
+                     for f in (prefill, lambda r: r["costUsd"])]
+            print(f"| All pairs, failed one-shots redone by the agent | {len(pairs)} | | {cells[0]} | | {cells[1]} |")
+            routed = [(a, b) for a, b in pairs if b["route"].get("route") == "oneshot"]
+            left = [saved(sum(f(a) for a, _ in pairs),
+                          sum(f(a) for a, b in pairs if b["route"].get("route") != "oneshot")
+                          + sum(f(b) + (0 if b["passed"] else f(a)) for a, b in routed))
+                    for f in (prefill, lambda r: r["costUsd"])]
+            print(f"| All pairs, one-shot only where `--auto` picks it ({len(routed)}), failures redone "
+                  f"| {len(pairs)} | | {left[0]} | | {left[1]} |")
+            best = max((1 - prefill(b) / prefill(a)) * 100 for a, b in pairs)
+            over = sum(prefill(b) <= prefill(a) * 0.01 for a, b in good)
+            print(f"\nPassed pairs that saved 99% or more prefill: {over}/{len(good)}. Best pair: {best:.1f}%.")
+        for arm in ("without", "oneshot"):
+            mine = [r for r in runs.values() if r["arm"] == arm]
+            print(f"{arm}: {sum(r['passed'] for r in mine)}/{len(mine)} passed.")
+    lost = [r for r in records if r["infraError"] or r["totalTokens"] is None]
+    print(f"\n{len(lost)} runs without a token count (refused or timed out) are left out.")
+
+
 def row(name, mean, passed):
     change = [f"{(b / a - 1) * 100:+.0f}%".replace("-", "−") if a else "n/a"
               for a, b in zip(mean["without"], mean["with"])]
@@ -275,7 +444,8 @@ def main():
     go.add_argument("--effort", default="low")
     go.add_argument("--runs", type=int, default=3)
     go.add_argument("--tasks", nargs="*", help="task ids or repo names; default all")
-    go.add_argument("--arms", nargs="+", choices=["without", "with"], default=["without", "with"])
+    go.add_argument("--arms", nargs="+", choices=["without", "with", "oneshot"], default=["without", "with"])
+    go.add_argument("--budget", type=int, help="pack token budget of the oneshot arm; default: the product's own")
     go.add_argument("--timeout", type=int, default=900)
     go.add_argument("--keep", action="store_true", help="keep each run's working copy")
     go.add_argument("--out", type=pathlib.Path, default=HERE / "results/local.jsonl")
@@ -283,6 +453,9 @@ def main():
     show = commands.add_parser("report")
     show.add_argument("files", nargs="+", type=pathlib.Path)
     show.set_defaults(do=report)
+    save = commands.add_parser("savings")
+    save.add_argument("files", nargs="+", type=pathlib.Path)
+    save.set_defaults(do=savings)
     args = parser.parse_args()
     args.do(args)
 
