@@ -45,7 +45,7 @@ UPS_SESSION_ID=$(printf '%s' "$INPUT" | jq -er '.session_id // "default"' 2>/dev
 UPS_SESSION_ID="${UPS_SESSION_ID:-default}"
 UPS_READS_DIR="${TMPDIR:-/tmp}/trace-mcp-reads-${UPS_SESSION_ID}"
 rm -f "$UPS_READS_DIR/.pack-done" "$UPS_READS_DIR/.pack-kind" \
-  "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
+  "$UPS_READS_DIR/.latch-reminded" "$UPS_READS_DIR/.verify-applied" 2>/dev/null || true
 
 if [[ "${TRACE_MCP_USER_PROMPT_OFF:-0}" == "1" ]]; then
   exit 0

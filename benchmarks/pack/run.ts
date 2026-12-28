@@ -931,7 +931,7 @@ async function measureAll(): Promise<PackBenchResult> {
   let tsCanonicalHash: string | null = null;
 
   for (const fixture of FIXTURES) {
-    const probeQuery = fixture.id === 'sample-repo' ? 'signToken' : 'LeadController';
+    const probeQuery = fixture.id === 'sample-repo' ? 'signToken' : 'TicketController';
     const server = await startServer(fixture, probeQuery);
     try {
       const fixtureTasks = PACK_TASKS.filter((task) => task.fixture === fixture.id);

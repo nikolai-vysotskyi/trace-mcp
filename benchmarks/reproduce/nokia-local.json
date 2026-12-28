@@ -1,0 +1,15 @@
+{
+  "tasks": "nokia.json",
+  "arms": ["without", "with"],
+  "cells": [
+    {
+      "model": "qwen4",
+      "model_id": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+      "cli": "opencode",
+      "base_url": "http://127.0.0.1:11234/v1",
+      "limit": { "context": 1048576, "output": 65536 },
+      "efforts": ["low", "high", "xhigh"],
+      "oneshot_effort": { "xhigh": "max" }
+    }
+  ]
+}

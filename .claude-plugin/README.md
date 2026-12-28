@@ -14,9 +14,9 @@ the one-shot task-pack hooks for Claude Code.
   projects to `strict`, and after `get_task_context(mode:"pack")` stops the
   model with one unified note (answer from the pack, or call `verify_patch`
   for edits — `verify_patch` always stays open). After `verify_patch` applies,
-  it stops again. Up to three lookups stay open for code the pack lacks. The
-  pack sizes itself to the task under a fixed ceiling, and the lock is skipped
-  when no check could verify the edit.
+  it reminds the model to stop if the request is done. Both are reminders, given
+  once: the next call goes through, because a pack can miss the right code. The
+  pack sizes itself to the task under a fixed ceiling.
 - **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
   carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
   merges into Claude settings: code-extension and source-dir `Read` denies and

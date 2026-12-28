@@ -17,6 +17,7 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -49,8 +50,8 @@ def source(name):
         must(["git", "init", "-q"], cwd=path)
         must(["git", "fetch", "-q", "--depth", "1", repo["url"], repo["commit"]], cwd=path)
         must(["git", "checkout", "-q", "FETCH_HEAD"], cwd=path)
-        if repo.get("prepare"):
-            must(repo["prepare"], cwd=path)
+        for command in repo["setup"]:
+            must(command, cwd=path)
     head = must(["git", "rev-parse", "HEAD"], cwd=path)
     if head != repo["commit"]:
         sys.exit(f"{path} is at {head}, expected {repo['commit']}")
@@ -71,7 +72,8 @@ def fresh_copy(name, base):
 
 def evaluate(task, project, answer):
     """(passed, detail). Deterministic; the agent never sees it."""
-    changed = must(["git", "status", "--porcelain"], cwd=project).splitlines()
+    # trace-mcp keeps its own state in .trace-mcp/; that is not a change to the code.
+    changed = must(["git", "status", "--porcelain", "--", ".", ":!.trace-mcp"], cwd=project)
     if "facts" in task:
         missing = [k for k, rx in task["facts"].items() if not re.search(rx, answer, re.IGNORECASE)]
         found = len(task["facts"]) - len(missing)
@@ -79,15 +81,30 @@ def evaluate(task, project, answer):
         detail += f", missing: {', '.join(missing)}" if missing else ""
         detail += ", changed files" if changed else ""
         return found >= task["minFacts"] and not changed, detail
-    values = {"checks": str(HERE / "checks"), "repo": str(project)}
-    done = sh([arg.format(**values) for arg in task["check"]], cwd=project)
-    return done.returncode == 0, (done.stdout + done.stderr).strip()[-600:]
+    for target, origin in task["check_files"].items():
+        shutil.copyfile(HERE / origin, project / target)
+    try:
+        for command in task["checks"]:
+            done = sh(command, cwd=project)
+            if done.returncode != 0:
+                return False, f"{' '.join(command)}: {(done.stdout + done.stderr).strip()[-600:]}"
+    finally:
+        for target in task["check_files"]:
+            (project / target).unlink()
+    return True, ""
+
+
+def scrub(text, project):
+    """Results are published: no local paths."""
+    for private, public in ((str(project), "<repo>"), (str(WORK), "<work>"), (str(pathlib.Path.home()), "~")):
+        text = text.replace(private, public)
+    return text
 
 
 def self_test(_args):
     bad = 0
     for task in SPEC["tasks"]:
-        if "check" not in task:
+        if task["kind"] != "edit":
             continue
         project = fresh_copy(task["repo"], WORK / "self-test" / task["id"])
         before, _ = evaluate(task, project, "")
@@ -125,10 +142,16 @@ def add_trace(trace, base, project, env):
                TRACE_MCP_DAEMON_PORT="39999", PATH=f"{bin_dir}{os.pathsep}{env['PATH']}")
     for command in ("add", "index"):
         must([str(launcher), command, str(project)], cwd=project, env=env)
+    indexed = 0
+    for db in (data / "index").glob("*.db"):
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as connection:
+            indexed += connection.execute("select count(*) from files").fetchone()[0]
+    if indexed == 0:
+        sys.exit(f"trace-mcp indexed no files in {project}")
     # --strict-mcp-config also drops the plugin's own server entry, so repeat it here.
     server = json.loads((trace / ".claude-plugin/plugin.json").read_text("utf-8"))["mcpServers"]["trace"]
     servers = {"mcpServers": {"trace": {**server, "command": str(launcher), "args": ["serve"]}}}
-    return ["--plugin-dir", str(trace), "--mcp-config", json.dumps(servers)]
+    return ["--plugin-dir", str(trace), "--mcp-config", json.dumps(servers)], indexed
 
 
 def one_run(task, arm, model, args, number, stamp):
@@ -139,8 +162,10 @@ def one_run(task, arm, model, args, number, stamp):
                "--setting-sources", "project,local", "--strict-mcp-config", "--no-session-persistence",
                "--output-format", "stream-json", "--verbose",
                "--allowedTools", "Bash,Read,Edit,Write,Grep,Glob,mcp__trace"]
+    indexed = None
     if arm == "with":
-        command += add_trace(args.trace, base, project, env)
+        extra, indexed = add_trace(args.trace, base, project, env)
+        command += extra
     started = time.time()
     try:
         done = subprocess.run(command, input=f"{task['prompt']}\n\n{SPEC['suffix']}", cwd=project,
@@ -152,20 +177,23 @@ def one_run(task, arm, model, args, number, stamp):
     events = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
     result = next((e for e in events if e["type"] == "result"), {})
     messages = [e["message"] for e in events if e["type"] == "assistant"]
-    usage = result.get("modelUsage", {}).values()
-    tokens = {key: sum(u.get(key, 0) for u in usage) for key in TOKEN_KEYS}
+    usage = list(result.get("modelUsage", {}).values())
+    # A killed run reports no usage. That is unknown, not zero.
+    tokens = {key: sum(u.get(key, 0) for u in usage) if usage else None for key in TOKEN_KEYS}
     answer = result.get("result") or ""
     passed, detail = evaluate(task, project, answer)
+    calls = [c["name"] for m in messages for c in m["content"] if c["type"] == "tool_use"]
     record = {
         "task": task["id"], "arm": arm, "model": model, "effort": args.effort, "run": number,
         "at": stamp, "traceVersion": args.version if arm == "with" else None, "exit": code,
         # A run the API refused says nothing about either arm: kept, but not averaged.
         "infraError": (result.get("api_error") or None) if result.get("is_error") else None,
-        "passed": passed, "detail": detail, "totalTokens": sum(tokens.values()), **tokens,
-        "costUsd": round(result.get("total_cost_usd", 0), 4), "steps": len({m["id"] for m in messages}),
-        "tools": [c["name"] for m in messages for c in m["content"] if c["type"] == "tool_use"],
-        "seconds": round(time.time() - started, 1), "answer": answer,
-        "diff": must(["git", "diff", "HEAD"], cwd=project)[:20000],
+        "passed": passed, "detail": scrub(detail, project),
+        "totalTokens": sum(tokens.values()) if usage else None, **tokens,
+        "costUsd": round(result["total_cost_usd"], 4) if usage else None, "steps": len({m["id"] for m in messages}),
+        "tools": calls, "traceCalls": sum(c.startswith("mcp__trace") for c in calls), "indexedFiles": indexed,
+        "seconds": round(time.time() - started, 1), "answer": scrub(answer, project),
+        "diff": scrub(must(["git", "diff", "HEAD"], cwd=project)[:20000], project),
     }
     if not args.keep:
         shutil.rmtree(base, ignore_errors=True)
@@ -182,6 +210,10 @@ def run(args):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     chosen = [t for t in SPEC["tasks"] if not args.tasks or t["id"] in args.tasks or t["repo"] in args.tasks]
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    if args.out.exists():
+        earlier = {json.loads(line)["traceVersion"] for line in args.out.read_text("utf-8").splitlines()}
+        if earlier - {None, args.version}:
+            sys.exit(f"{args.out} holds runs of another build {earlier - {None}}: use a new --out")
     # Arms alternate, so a slow or busy period hits both.
     for number in range(1, args.runs + 1):
         for task in chosen:
@@ -191,8 +223,9 @@ def run(args):
                     with args.out.open("a", encoding="utf-8") as file:
                         file.write(json.dumps(record, ensure_ascii=False) + "\n")
                     state = record["infraError"] or ("pass" if record["passed"] else "FAIL")
-                    print(f"{task['id']:15} {model:18} {arm:8} #{number} {record['totalTokens']:>9,} tokens "
-                          f"${record['costUsd']:.4f} {record['steps']:>2} steps {state}", flush=True)
+                    print(f"{task['id']:15} {model:18} {arm:8} #{number} {record['totalTokens'] or 0:>9,} tokens "
+                          f"${record['costUsd'] or 0:.4f} {record['steps']:>2} steps "
+                          f"{record['traceCalls']} trace calls {state}", flush=True)
                     if record["infraError"]:
                         sys.exit(f"stopped: the API refused the run ({record['infraError']})")
 
@@ -200,7 +233,8 @@ def run(args):
 def report(args):
     records = [json.loads(line) for path in args.files for line in path.read_text("utf-8").splitlines()]
     refused = sum(bool(r["infraError"]) for r in records)
-    records = [r for r in records if not r["infraError"]]
+    unknown = sum(r["totalTokens"] is None and not r["infraError"] for r in records)
+    records = [r for r in records if not r["infraError"] and r["totalTokens"] is not None]
     for model in sorted({r["model"] for r in records}):
         print(f"\n### {model}\n")
         print("| Task | Tokens without | Tokens with | Change | Cost change | Passed without | Passed with |")
@@ -218,7 +252,8 @@ def report(args):
             passed = {arm: f"{sum(r['passed'] for r in rows)}/{len(rows)}" for arm, rows in arms.items()}
             print(row(task["id"], mean, passed))
         print(row("**All tasks**", totals, {"without": "", "with": ""}))
-    print(f"\n{len(records)} runs, failed runs included. {refused} refused by the API and left out.")
+    print(f"\n{len(records)} runs, failed runs included. {refused} refused by the API and "
+          f"{unknown} killed by the timeout have no token count and are left out.")
 
 
 def row(name, mean, passed):

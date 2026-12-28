@@ -183,11 +183,13 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       expect(fs.existsSync(path.join(readsDir, '.pack-done')), String(mode)).toBe(true);
       expect(fs.existsSync(path.join(readsDir, '.pack-kind')), String(mode)).toBe(false);
       // One note covers both outcomes and keeps verify_patch available.
-      expect(res.stdout, String(mode)).toContain('Question: answer it now from the pack');
+      expect(res.stdout, String(mode)).toContain(
+        'Question: if the pack holds the code that answers it, answer now',
+      );
       expect(res.stdout, String(mode)).toContain(
         'verify_patch({pack_id, patch, apply_on_pass:true})',
       );
-      expect(res.stdout, String(mode)).toContain('up to three lookups');
+      expect(res.stdout, String(mode)).toContain('it may edit any project file');
     }
   });
 
@@ -432,9 +434,11 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
     expect(res.status, res.stderr).toBe(0);
     expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(true);
     expect(fs.existsSync(path.join(readsDir, '.pack-kind'))).toBe(false);
-    expect(res.stdout).toContain('Question: answer it now from the pack');
+    expect(res.stdout).toContain(
+      'Question: if the pack holds the code that answers it, answer now',
+    );
     expect(res.stdout).toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-    expect(res.stdout).toContain('up to three lookups');
+    expect(res.stdout).toContain('it may edit any project file');
   });
 
   it('latches verify_patch only when ok:true and applied:true', { retry: WIN_RETRY }, () => {

@@ -74,7 +74,7 @@
     <article class="bench-mini">
       <header class="bench-mini-head">
         <div>
-          <span class="label">Example 02 &middot; existing Laravel app</span>
+          <span class="label">Example 02 &middot; private existing app</span>
           <h3 class="bench-mini-title">Understand the code</h3>
         </div>
         <span class="bench-mini-save">86.30% fewer</span>
@@ -97,13 +97,13 @@
           <span class="bench-mini-unit">mean tokens &middot; 16k, n=3</span>
         </div>
       </div>
-      <p class="bench-mini-foot">626-file app &middot; static eval 3/3 pass (mean 10.33/11) &middot; 8k pack: 7,458.00 (92.40% saved). No hosted demo for this task.</p>
+      <p class="bench-mini-foot">static eval 3/3 pass (mean 10.33/11) &middot; 8k pack: 7,458.00 (92.40% saved). No hosted demo for this task.</p>
     </article>
 
     <article class="bench-mini">
       <header class="bench-mini-head">
         <div>
-          <span class="label">Example 03 &middot; existing Laravel app</span>
+          <span class="label">Example 03 &middot; private existing app</span>
           <h3 class="bench-mini-title">Edit + verify</h3>
         </div>
         <span class="bench-mini-save">90.70% fewer</span>
@@ -126,12 +126,12 @@
           <span class="bench-mini-unit">mean tokens &middot; 16k, n=3</span>
         </div>
       </div>
-      <p class="bench-mini-foot">Same 626-file snapshot &middot; static eval 3/3 pass (11/11 &times;3), <code>php -l</code> pass &middot; 8k pack: 18,686.67 (88.78% saved). No hosted demo for this task.</p>
+      <p class="bench-mini-foot">Same snapshot &middot; static eval 3/3 pass (11/11 &times;3), syntax check pass &middot; 8k pack: 18,686.67 (88.78% saved). No hosted demo for this task.</p>
     </article>
   </div>
 
   <p class="bench-showcase-foot">
-    <span>The DeepSeek examples use deepseek-v4.1-flash at low effort. WITHOUT is the agentic rc.6 baseline on OpenCode v2.6.7; WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10. Static checks only (<code>node --check</code> / <code>php -l</code>), no browser or PHPUnit run.</span>
+    <span>The DeepSeek examples use deepseek-v4.1-flash at low effort. WITHOUT is the agentic rc.6 baseline on OpenCode v2.6.7; WITH is <code>trace-mcp oneshot</code> 4.0.0-rc.10. Static checks only (<code>node --check</code> / a syntax check), no browser or test-suite run.</span>
     <a href="/benchmarks.html#headline-results">All examples, per-run data and caveats &rarr;</a>
   </p>
 </div>

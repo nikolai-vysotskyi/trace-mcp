@@ -24,11 +24,12 @@
  *
  * It explicitly does NOT prove rendered layout/viewport fit, visual quality,
  * interaction/behaviour, audio, canvas output or accessibility beyond the
- * static label heuristic — those need a real browser probe. The companion
- * check in `web-load-check.ts` runs the page's scripts and fails on an
- * uncaught error at load.
+ * static label heuristic. Two companion checks cover part of that:
+ * `web-load-check.ts` runs the page's scripts and fails on an uncaught error at
+ * load, and `web-layout-check.ts` lays the page out in an installed browser.
  */
 import { normalizeRelPath } from './patch-plan.js';
+import { WEB_LAYOUT_CHECK_NAME, webLayoutCommand } from './web-layout-check.js';
 import { WEB_LOAD_CHECK_NAME, webLoadCommand } from './web-load-check.js';
 
 export const WEB_QUALITY_CHECK_NAME = 'web-quality';
@@ -348,7 +349,7 @@ export interface WebQualityCheck {
 }
 
 /**
- * Build the greenfield web checks (static quality, then page load) for a patch's changed web files.
+ * Build the greenfield web checks (static quality, page load, then layout) for a patch's changed web files.
  * Returns no check unless a changed file is HTML, or the pack offered
  * index.html and the patch changes a script or stylesheet without any page.
  */
@@ -369,6 +370,7 @@ export function detectWebQualityChecks(
     changed.some((file) => file === 'app.js' || file === 'style.css');
   if (!hasPage && !pageOwed) return [];
   const targets = [...new Set(changed)];
+  const pages = hasPage ? targets.filter((file) => HTML_FILE_RE.test(file)) : ['index.html'];
   return [
     {
       name: WEB_QUALITY_CHECK_NAME,
@@ -385,10 +387,12 @@ export function detectWebQualityChecks(
     },
     {
       name: WEB_LOAD_CHECK_NAME,
-      command: webLoadCommand(
-        hasPage ? targets.filter((file) => HTML_FILE_RE.test(file)) : ['index.html'],
-        defaultTimeout,
-      ),
+      command: webLoadCommand(pages, defaultTimeout),
+      timeoutMs: defaultTimeout,
+    },
+    {
+      name: WEB_LAYOUT_CHECK_NAME,
+      command: webLayoutCommand(pages, defaultTimeout),
       timeoutMs: defaultTimeout,
     },
   ];

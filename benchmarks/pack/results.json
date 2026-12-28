@@ -12,11 +12,11 @@
       "sourceTokens": 2818
     },
     {
-      "id": "lead-gate",
-      "relDir": "rust/fixtures/lead-gate",
+      "id": "ticket-gate",
+      "relDir": "rust/fixtures/ticket-gate",
       "files": 9,
       "sourceFiles": 7,
-      "sourceTokens": 1258
+      "sourceTokens": 1256
     }
   ],
   "rustParity": {
@@ -38,9 +38,9 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1458,
-      "responseChars": 4937,
-      "responseBytes": 4937,
+      "packEstimatedTokens": 1513,
+      "responseChars": 5127,
+      "responseBytes": 5127,
       "files": [
         {
           "path": "src/token.ts",
@@ -89,11 +89,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1398,
+        "totalTokens": 1448,
         "rawContentTokens": 841,
         "jsonEscapingTokens": 131,
         "perFileMetadataTokens": 287,
-        "envelopeTokens": 110,
+        "envelopeTokens": 160,
         "allowedPathsTokens": 29,
         "boundaryTokens": 0,
         "sub": {
@@ -103,21 +103,21 @@
           "sha256Tokens": 192
         },
         "sharesPct": {
-          "rawContent": 60.16,
-          "jsonEscaping": 9.37,
-          "perFileMetadata": 20.53,
-          "envelope": 7.87,
-          "allowedPaths": 2.07
+          "rawContent": 58.08,
+          "jsonEscaping": 9.05,
+          "perFileMetadata": 19.82,
+          "envelope": 11.05,
+          "allowedPaths": 2
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1458,
-        "exactTokens": 1398,
-        "unusedReportedTokens": 14542,
-        "unusedExactTokens": 14602,
-        "unusedPctExact": 91.26,
-        "usedPctExact": 8.74,
+        "reportedEstimatedTokens": 1513,
+        "exactTokens": 1448,
+        "unusedReportedTokens": 14487,
+        "unusedExactTokens": 14552,
+        "unusedPctExact": 90.95,
+        "usedPctExact": 9.05,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -153,7 +153,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "b37a0231a7494c98a0a1ad2373c5627f45fb1632c9d20cdce14a09d625e13329",
+        "goldenHash": "bd2d107824e91a1958d8f1de351f63ef712d35596c516b6b2f1624e30399369b",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -178,9 +178,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 935,
-          "chars": 3896,
-          "bytes": 3896,
+          "tokens": 973,
+          "chars": 4044,
+          "bytes": 4044,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -198,9 +198,9 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 2449,
-      "responseChars": 8122,
-      "responseBytes": 8124,
+      "packEstimatedTokens": 2475,
+      "responseChars": 8193,
+      "responseBytes": 8195,
       "files": [
         {
           "path": "src/auth.ts",
@@ -232,8 +232,8 @@
         {
           "path": "app/Models/User.php",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 792,
+          "truncated": false,
+          "contentChars": 856,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -294,10 +294,10 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 2369,
-        "rawContentTokens": 1337,
-        "jsonEscapingTokens": 235,
-        "perFileMetadataTokens": 573,
+        "totalTokens": 2386,
+        "rawContentTokens": 1336,
+        "jsonEscapingTokens": 256,
+        "perFileMetadataTokens": 570,
         "envelopeTokens": 156,
         "allowedPathsTokens": 68,
         "boundaryTokens": 0,
@@ -308,21 +308,21 @@
           "sha256Tokens": 378
         },
         "sharesPct": {
-          "rawContent": 56.44,
-          "jsonEscaping": 9.92,
-          "perFileMetadata": 24.19,
-          "envelope": 6.59,
-          "allowedPaths": 2.87
+          "rawContent": 55.99,
+          "jsonEscaping": 10.73,
+          "perFileMetadata": 23.89,
+          "envelope": 6.54,
+          "allowedPaths": 2.85
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 2449,
-        "exactTokens": 2369,
-        "unusedReportedTokens": 13551,
-        "unusedExactTokens": 13631,
-        "unusedPctExact": 85.19,
-        "usedPctExact": 14.81,
+        "reportedEstimatedTokens": 2475,
+        "exactTokens": 2386,
+        "unusedReportedTokens": 13525,
+        "unusedExactTokens": 13614,
+        "unusedPctExact": 85.09,
+        "usedPctExact": 14.91,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -330,9 +330,9 @@
       },
       "metrics": {
         "fileCount": 10,
-        "fullFileCount": 8,
-        "truncatedFileCount": 2,
-        "truncatedSharePct": 20,
+        "fullFileCount": 9,
+        "truncatedFileCount": 1,
+        "truncatedSharePct": 10,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 4,
@@ -358,7 +358,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "ce9fc8ed83dcfa60e30c1adc2f2acf1b52ed294a0c12f7e512c6913310c47b47",
+        "goldenHash": "5febbbd616af200245ff9973a16bd7f73522d07876fec4cbcd8fc55f8213cf72",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -383,9 +383,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1539,
-          "chars": 6322,
-          "bytes": 6324,
+          "tokens": 1536,
+          "chars": 6374,
+          "bytes": 6376,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -403,9 +403,9 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1463,
-      "responseChars": 4924,
-      "responseBytes": 4949,
+      "packEstimatedTokens": 1518,
+      "responseChars": 5114,
+      "responseBytes": 5139,
       "files": [
         {
           "path": "src/token.ts",
@@ -454,11 +454,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1398,
+        "totalTokens": 1448,
         "rawContentTokens": 841,
         "jsonEscapingTokens": 131,
         "perFileMetadataTokens": 287,
-        "envelopeTokens": 110,
+        "envelopeTokens": 160,
         "allowedPathsTokens": 29,
         "boundaryTokens": 0,
         "sub": {
@@ -468,21 +468,21 @@
           "sha256Tokens": 192
         },
         "sharesPct": {
-          "rawContent": 60.16,
-          "jsonEscaping": 9.37,
-          "perFileMetadata": 20.53,
-          "envelope": 7.87,
-          "allowedPaths": 2.07
+          "rawContent": 58.08,
+          "jsonEscaping": 9.05,
+          "perFileMetadata": 19.82,
+          "envelope": 11.05,
+          "allowedPaths": 2
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1463,
-        "exactTokens": 1398,
-        "unusedReportedTokens": 14537,
-        "unusedExactTokens": 14602,
-        "unusedPctExact": 91.26,
-        "usedPctExact": 8.74,
+        "reportedEstimatedTokens": 1518,
+        "exactTokens": 1448,
+        "unusedReportedTokens": 14482,
+        "unusedExactTokens": 14552,
+        "unusedPctExact": 90.95,
+        "usedPctExact": 9.05,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -518,7 +518,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "55b2a0d8a9c6bb34377da451723b110b01e5c6134437627de546de695b59b68f",
+        "goldenHash": "04aad7985d4dca4394a281fdedf90d17119bc7f457c6cc9e135bc94a9459c3cf",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -543,9 +543,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 935,
-          "chars": 3883,
-          "bytes": 3908,
+          "tokens": 973,
+          "chars": 4031,
+          "bytes": 4056,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -711,9 +711,9 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1143,
-      "responseChars": 3685,
-      "responseBytes": 3685,
+      "packEstimatedTokens": 1365,
+      "responseChars": 4460,
+      "responseBytes": 4460,
       "files": [
         {
           "path": "src/token.ts",
@@ -762,11 +762,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1104,
+        "totalTokens": 1306,
         "rawContentTokens": 574,
         "jsonEscapingTokens": 94,
         "perFileMetadataTokens": 289,
-        "envelopeTokens": 112,
+        "envelopeTokens": 314,
         "allowedPathsTokens": 35,
         "boundaryTokens": 0,
         "sub": {
@@ -776,21 +776,21 @@
           "sha256Tokens": 191
         },
         "sharesPct": {
-          "rawContent": 51.99,
-          "jsonEscaping": 8.51,
-          "perFileMetadata": 26.18,
-          "envelope": 10.14,
-          "allowedPaths": 3.17
+          "rawContent": 43.95,
+          "jsonEscaping": 7.2,
+          "perFileMetadata": 22.13,
+          "envelope": 24.04,
+          "allowedPaths": 2.68
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1143,
-        "exactTokens": 1104,
-        "unusedReportedTokens": 14857,
-        "unusedExactTokens": 14896,
-        "unusedPctExact": 93.1,
-        "usedPctExact": 6.9,
+        "reportedEstimatedTokens": 1365,
+        "exactTokens": 1306,
+        "unusedReportedTokens": 14635,
+        "unusedExactTokens": 14694,
+        "unusedPctExact": 91.84,
+        "usedPctExact": 8.16,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -826,7 +826,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "e31ac5b7f9863816d1fbd07e4304a9847d7bca5f7177097654c1fae956f68678",
+        "goldenHash": "2e3f0b8136efa7f7d76ed1f494d3dfc0433a573d28dddb71be6b3b43ee4380d6",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -851,9 +851,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 675,
-          "chars": 2655,
-          "bytes": 2655,
+          "tokens": 850,
+          "chars": 3342,
+          "bytes": 3342,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -1338,9 +1338,9 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1486,
-      "responseChars": 4977,
-      "responseBytes": 5033,
+      "packEstimatedTokens": 1761,
+      "responseChars": 5928,
+      "responseBytes": 5984,
       "files": [
         {
           "path": "src/token.ts",
@@ -1389,11 +1389,11 @@
         }
       ],
       "decomposition": {
-        "totalTokens": 1418,
+        "totalTokens": 1667,
         "rawContentTokens": 864,
         "jsonEscapingTokens": 128,
         "perFileMetadataTokens": 287,
-        "envelopeTokens": 110,
+        "envelopeTokens": 359,
         "allowedPathsTokens": 29,
         "boundaryTokens": 0,
         "sub": {
@@ -1403,21 +1403,21 @@
           "sha256Tokens": 192
         },
         "sharesPct": {
-          "rawContent": 60.93,
-          "jsonEscaping": 9.03,
-          "perFileMetadata": 20.24,
-          "envelope": 7.76,
-          "allowedPaths": 2.05
+          "rawContent": 51.83,
+          "jsonEscaping": 7.68,
+          "perFileMetadata": 17.22,
+          "envelope": 21.54,
+          "allowedPaths": 1.74
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1486,
-        "exactTokens": 1418,
-        "unusedReportedTokens": 14514,
-        "unusedExactTokens": 14582,
-        "unusedPctExact": 91.14,
-        "usedPctExact": 8.86,
+        "reportedEstimatedTokens": 1761,
+        "exactTokens": 1667,
+        "unusedReportedTokens": 14239,
+        "unusedExactTokens": 14333,
+        "unusedPctExact": 89.58,
+        "usedPctExact": 10.42,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -1453,7 +1453,7 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "e3606d6368fdf9c1ddffad25324d348bfcb4fc7d0629217203f2a985153dabd2",
+        "goldenHash": "9ca0dd79ca70b896fd3a30459df88f2d768130295bf06e06b9c5c470425b3204",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
@@ -1478,9 +1478,9 @@
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 959,
-          "chars": 3938,
-          "bytes": 3994,
+          "tokens": 1177,
+          "chars": 4781,
+          "bytes": 4837,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -1983,9 +1983,9 @@
       }
     },
     {
-      "id": "lead-understand-en",
-      "fixture": "lead-gate",
-      "task": "explain how LeadController gates access to lead contact details",
+      "id": "ticket-understand-en",
+      "fixture": "ticket-gate",
+      "task": "explain how TicketController gates access to ticket contact details",
       "category": "understand",
       "language": "en",
       "hint": "natural",
@@ -1993,42 +1993,33 @@
       "budgetBound": false,
       "expectedPackMode": "understand",
       "actualMode": "understand",
-      "packEstimatedTokens": 1639,
-      "responseChars": 5539,
-      "responseBytes": 5544,
+      "packEstimatedTokens": 1549,
+      "responseChars": 5304,
+      "responseBytes": 5309,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
+          "contentChars": 1943,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 827,
+          "contentChars": 841,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 223,
-          "rank": null,
-          "lines": null,
-          "hasOutline": false
-        },
-        {
-          "path": "routes/api.php",
-          "status": "existing",
-          "truncated": false,
-          "contentChars": 309,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2041,38 +2032,47 @@
           "rank": null,
           "lines": null,
           "hasOutline": false
+        },
+        {
+          "path": "routes/api.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 323,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1612,
-        "rawContentTokens": 844,
+        "totalTokens": 1509,
+        "rawContentTokens": 842,
         "jsonEscapingTokens": 165,
-        "perFileMetadataTokens": 305,
-        "envelopeTokens": 257,
+        "perFileMetadataTokens": 299,
+        "envelopeTokens": 162,
         "allowedPathsTokens": 41,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 14,
-          "sha256Tokens": 204
+          "sha256Tokens": 198
         },
         "sharesPct": {
-          "rawContent": 52.36,
-          "jsonEscaping": 10.24,
-          "perFileMetadata": 18.92,
-          "envelope": 15.94,
-          "allowedPaths": 2.54
+          "rawContent": 55.8,
+          "jsonEscaping": 10.93,
+          "perFileMetadata": 19.81,
+          "envelope": 10.74,
+          "allowedPaths": 2.72
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1639,
-        "exactTokens": 1612,
-        "unusedReportedTokens": 14361,
-        "unusedExactTokens": 14388,
-        "unusedPctExact": 89.93,
-        "usedPctExact": 10.08,
+        "reportedEstimatedTokens": 1549,
+        "exactTokens": 1509,
+        "unusedReportedTokens": 14451,
+        "unusedExactTokens": 14491,
+        "unusedPctExact": 90.57,
+        "usedPctExact": 9.43,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2108,34 +2108,34 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "14022e43cacaf096e761e5c32688ea8667ec31bc321fa60775c43b698bd9a70a",
+        "goldenHash": "8da6862be73a37eefeee7972d75aa003a19e795b6b557318bfa88a378750d0ba",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 1731,
-          "chars": 6398,
-          "bytes": 6400,
+          "tokens": 1717,
+          "chars": 6536,
+          "bytes": 6538,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1343,
-          "chars": 4859,
-          "bytes": 4877,
+          "tokens": 1329,
+          "chars": 4957,
+          "bytes": 4975,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1075,
-          "chars": 4325,
-          "bytes": 4330,
+          "tokens": 992,
+          "chars": 4134,
+          "bytes": 4139,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -2143,9 +2143,9 @@
       }
     },
     {
-      "id": "lead-edit-en-admin-reason",
-      "fixture": "lead-gate",
-      "task": "add an access_reason admin branch to LeadController",
+      "id": "ticket-edit-en-admin-reason",
+      "fixture": "ticket-gate",
+      "task": "add an access_source admin branch to TicketController",
       "category": "edit",
       "language": "en",
       "hint": "natural",
@@ -2153,24 +2153,24 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1620,
-      "responseChars": 5462,
-      "responseBytes": 5467,
+      "packEstimatedTokens": 1696,
+      "responseChars": 5802,
+      "responseBytes": 5807,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
+          "contentChars": 1943,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 755,
+          "truncated": false,
+          "contentChars": 841,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2185,10 +2185,10 @@
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 223,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2197,42 +2197,42 @@
           "path": "routes/api.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
+          "contentChars": 323,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1590,
-        "rawContentTokens": 826,
-        "jsonEscapingTokens": 161,
-        "perFileMetadataTokens": 308,
-        "envelopeTokens": 254,
+        "totalTokens": 1644,
+        "rawContentTokens": 842,
+        "jsonEscapingTokens": 165,
+        "perFileMetadataTokens": 299,
+        "envelopeTokens": 297,
         "allowedPathsTokens": 41,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 12,
-          "sha256Tokens": 204
+          "sha256Tokens": 198
         },
         "sharesPct": {
-          "rawContent": 51.95,
-          "jsonEscaping": 10.13,
-          "perFileMetadata": 19.37,
-          "envelope": 15.97,
-          "allowedPaths": 2.58
+          "rawContent": 51.22,
+          "jsonEscaping": 10.04,
+          "perFileMetadata": 18.19,
+          "envelope": 18.07,
+          "allowedPaths": 2.49
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1620,
-        "exactTokens": 1590,
-        "unusedReportedTokens": 14380,
-        "unusedExactTokens": 14410,
-        "unusedPctExact": 90.06,
-        "usedPctExact": 9.94,
+        "reportedEstimatedTokens": 1696,
+        "exactTokens": 1644,
+        "unusedReportedTokens": 14304,
+        "unusedExactTokens": 14356,
+        "unusedPctExact": 89.73,
+        "usedPctExact": 10.27,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2240,9 +2240,9 @@
       },
       "metrics": {
         "fileCount": 5,
-        "fullFileCount": 4,
-        "truncatedFileCount": 1,
-        "truncatedSharePct": 20,
+        "fullFileCount": 5,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 3,
@@ -2253,9 +2253,9 @@
           "total": 3,
           "found": 3,
           "recall": 1,
-          "truncatedTotal": 1,
-          "truncatedFound": 1,
-          "truncatedRecall": 1,
+          "truncatedTotal": 0,
+          "truncatedFound": 0,
+          "truncatedRecall": null,
           "missing": []
         },
         "rankOrder": {
@@ -2268,34 +2268,34 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "f54539b2757aacf7bff677133834d3f144b61af1a3636b8300e39348e9070f5b",
+        "goldenHash": "2e37fd0b01a0ca878cb29417a85c94f8214f54b10beee484267101c4ea62ee5d",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 2186,
-          "chars": 8143,
-          "bytes": 8150,
+          "tokens": 2172,
+          "chars": 8313,
+          "bytes": 8320,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1619,
-          "chars": 5817,
-          "bytes": 5846,
+          "tokens": 1605,
+          "chars": 5935,
+          "bytes": 5964,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 1057,
-          "chars": 4247,
-          "bytes": 4252,
+          "tokens": 1110,
+          "chars": 4559,
+          "bytes": 4564,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -2303,9 +2303,9 @@
       }
     },
     {
-      "id": "lead-edit-ru-subscription",
-      "fixture": "lead-gate",
-      "task": "fix доступ к контактам лидов для пользователей без подписки в LeadController",
+      "id": "ticket-edit-ru-subscription",
+      "fixture": "ticket-gate",
+      "task": "fix доступ к контактам тикетов для пользователей без подписки в TicketController",
       "category": "edit",
       "language": "ru",
       "hint": "natural",
@@ -2313,24 +2313,24 @@
       "budgetBound": false,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 1365,
-      "responseChars": 4659,
-      "responseBytes": 4713,
+      "packEstimatedTokens": 1576,
+      "responseChars": 5413,
+      "responseBytes": 5469,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 1889,
+          "contentChars": 1943,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
-          "truncated": true,
-          "contentChars": 755,
+          "truncated": false,
+          "contentChars": 841,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2339,57 +2339,66 @@
           "path": "routes/api.php",
           "status": "existing",
           "truncated": false,
-          "contentChars": 309,
+          "contentChars": 323,
+          "rank": null,
+          "lines": null,
+          "hasOutline": false
+        },
+        {
+          "path": "app/Models/EventTicket.php",
+          "status": "existing",
+          "truncated": false,
+          "contentChars": 225,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 1322,
-        "rawContentTokens": 716,
-        "jsonEscapingTokens": 134,
-        "perFileMetadataTokens": 184,
-        "envelopeTokens": 260,
-        "allowedPathsTokens": 28,
+        "totalTokens": 1508,
+        "rawContentTokens": 785,
+        "jsonEscapingTokens": 151,
+        "perFileMetadataTokens": 234,
+        "envelopeTokens": 303,
+        "allowedPathsTokens": 35,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 18,
-          "sha256Tokens": 117
+          "sha256Tokens": 151
         },
         "sharesPct": {
-          "rawContent": 54.16,
-          "jsonEscaping": 10.14,
-          "perFileMetadata": 13.92,
-          "envelope": 19.67,
-          "allowedPaths": 2.12
+          "rawContent": 52.06,
+          "jsonEscaping": 10.01,
+          "perFileMetadata": 15.52,
+          "envelope": 20.09,
+          "allowedPaths": 2.32
         }
       },
       "budget": {
         "budget": 16000,
-        "reportedEstimatedTokens": 1365,
-        "exactTokens": 1322,
-        "unusedReportedTokens": 14635,
-        "unusedExactTokens": 14678,
-        "unusedPctExact": 91.74,
-        "usedPctExact": 8.26,
+        "reportedEstimatedTokens": 1576,
+        "exactTokens": 1508,
+        "unusedReportedTokens": 14424,
+        "unusedExactTokens": 14492,
+        "unusedPctExact": 90.58,
+        "usedPctExact": 9.43,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
         "overBudgetExactPct": 0
       },
       "metrics": {
-        "fileCount": 3,
-        "fullFileCount": 2,
-        "truncatedFileCount": 1,
-        "truncatedSharePct": 33.33,
+        "fileCount": 4,
+        "fullFileCount": 4,
+        "truncatedFileCount": 0,
+        "truncatedSharePct": 0,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
         "fileRecall": 0.6667,
-        "filePrecision": 0.6667,
+        "filePrecision": 0.5,
         "mrr": 1,
         "evidence": {
           "total": 3,
@@ -2416,34 +2425,34 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "09b7a0f033bc4f594e7e2e0c860661b0aece25d2e3d11c4dffe3745539cfb384",
+        "goldenHash": "9e7cb843446b91a26ae721ad422bdfcfe97def6f6751361ee36579b04b357a65",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 614,
-          "chars": 2322,
-          "bytes": 2373,
+          "tokens": 602,
+          "chars": 2348,
+          "bytes": 2401,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 507,
-          "chars": 1899,
-          "bytes": 1952,
+          "tokens": 495,
+          "chars": 1919,
+          "bytes": 1974,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 926,
-          "chars": 3721,
-          "bytes": 3775,
+          "tokens": 1046,
+          "chars": 4306,
+          "bytes": 4362,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -2451,9 +2460,9 @@
       }
     },
     {
-      "id": "lead-edit-tight-budget",
-      "fixture": "lead-gate",
-      "task": "fix LeadController access check for admin users",
+      "id": "ticket-edit-tight-budget",
+      "fixture": "ticket-gate",
+      "task": "fix TicketController access check for admin users",
       "category": "edit",
       "language": "en",
       "hint": "natural",
@@ -2461,24 +2470,24 @@
       "budgetBound": true,
       "expectedPackMode": "edit",
       "actualMode": "edit",
-      "packEstimatedTokens": 896,
-      "responseChars": 2883,
-      "responseBytes": 2883,
+      "packEstimatedTokens": 897,
+      "responseChars": 2903,
+      "responseBytes": 2903,
       "files": [
         {
-          "path": "app/Http/Controllers/LeadController.php",
+          "path": "app/Http/Controllers/TicketController.php",
           "status": "existing",
           "truncated": true,
-          "contentChars": 480,
+          "contentChars": 661,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "tests/Feature/LeadContactGateTest.php",
+          "path": "tests/Feature/TicketContactGateTest.php",
           "status": "existing",
           "truncated": true,
-          "contentChars": 282,
+          "contentChars": 288,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2486,17 +2495,17 @@
         {
           "path": "app/Models/User.php",
           "status": "existing",
-          "truncated": false,
-          "contentChars": 237,
+          "truncated": true,
+          "contentChars": 231,
           "rank": null,
           "lines": null,
           "hasOutline": false
         },
         {
-          "path": "app/Models/EventLead.php",
+          "path": "app/Models/EventTicket.php",
           "status": "existing",
           "truncated": true,
-          "contentChars": 177,
+          "contentChars": 131,
           "rank": null,
           "lines": null,
           "hasOutline": false
@@ -2505,42 +2514,42 @@
           "path": "routes/api.php",
           "status": "existing",
           "truncated": true,
-          "contentChars": 47,
+          "contentChars": 87,
           "rank": null,
           "lines": null,
           "hasOutline": false
         }
       ],
       "decomposition": {
-        "totalTokens": 870,
-        "rawContentTokens": 288,
-        "jsonEscapingTokens": 68,
-        "perFileMetadataTokens": 317,
-        "envelopeTokens": 156,
+        "totalTokens": 857,
+        "rawContentTokens": 327,
+        "jsonEscapingTokens": 74,
+        "perFileMetadataTokens": 314,
+        "envelopeTokens": 101,
         "allowedPathsTokens": 41,
         "boundaryTokens": 0,
         "sub": {
           "checksTokens": 3,
           "patchContractTokens": 37,
           "taskEchoTokens": 11,
-          "sha256Tokens": 204
+          "sha256Tokens": 198
         },
         "sharesPct": {
-          "rawContent": 33.1,
-          "jsonEscaping": 7.82,
-          "perFileMetadata": 36.44,
-          "envelope": 17.93,
-          "allowedPaths": 4.71
+          "rawContent": 38.16,
+          "jsonEscaping": 8.63,
+          "perFileMetadata": 36.64,
+          "envelope": 11.79,
+          "allowedPaths": 4.78
         }
       },
       "budget": {
         "budget": 900,
-        "reportedEstimatedTokens": 896,
-        "exactTokens": 870,
-        "unusedReportedTokens": 4,
-        "unusedExactTokens": 30,
-        "unusedPctExact": 3.33,
-        "usedPctExact": 96.67,
+        "reportedEstimatedTokens": 897,
+        "exactTokens": 857,
+        "unusedReportedTokens": 3,
+        "unusedExactTokens": 43,
+        "unusedPctExact": 4.78,
+        "usedPctExact": 95.22,
         "withinBudgetReported": true,
         "withinBudgetExact": true,
         "overBudgetExactTokens": 0,
@@ -2548,9 +2557,9 @@
       },
       "metrics": {
         "fileCount": 5,
-        "fullFileCount": 1,
-        "truncatedFileCount": 4,
-        "truncatedSharePct": 80,
+        "fullFileCount": 0,
+        "truncatedFileCount": 5,
+        "truncatedSharePct": 100,
         "requiredFilesPresent": true,
         "missingRequired": [],
         "expectedFilesEmitted": 2,
@@ -2561,8 +2570,8 @@
           "total": 2,
           "found": 2,
           "recall": 1,
-          "truncatedTotal": 1,
-          "truncatedFound": 1,
+          "truncatedTotal": 2,
+          "truncatedFound": 2,
           "truncatedRecall": 1,
           "missing": []
         },
@@ -2576,34 +2585,34 @@
           "repeatedHashMatches": true,
           "packIdStable": true
         },
-        "goldenHash": "55082126fd1bea31c8481959d9128946db51c7bcdf70196c38aa394748bf9dce",
+        "goldenHash": "4ae35171b1bf5c3afff3a91183241c75d3609942861a7e9fa2b2237b65f978e0",
         "schemaVariant": "json-classic"
       },
       "schemaVariant": "json-classic",
       "arms": {
         "context": {
           "kind": "context",
-          "tokens": 2146,
-          "chars": 7932,
-          "bytes": 7939,
+          "tokens": 2132,
+          "chars": 8102,
+          "bytes": 8109,
           "ok": true,
           "format": "json",
           "supported": true
         },
         "contextMarkdown": {
           "kind": "context-markdown",
-          "tokens": 1618,
-          "chars": 5808,
-          "bytes": 5837,
+          "tokens": 1604,
+          "chars": 5926,
+          "bytes": 5955,
           "ok": true,
           "format": "json-markdown-wrapper",
           "supported": true
         },
         "packMarkdown": {
           "kind": "pack-markdown",
-          "tokens": 443,
-          "chars": 1794,
-          "bytes": 1794,
+          "tokens": 433,
+          "chars": 1817,
+          "bytes": 1817,
           "ok": true,
           "format": "markdown/text",
           "supported": true
@@ -3692,11 +3701,11 @@
     "taskCount": 15,
     "fixtureCount": 2,
     "budgetBoundTasks": 3,
-    "maxBudgetBoundUnusedPct": 4.35,
+    "maxBudgetBoundUnusedPct": 4.78,
     "maxExactOverBudgetTokens": 0,
     "maxExactOverBudgetPct": 0,
-    "truncatedTaskCount": 11,
-    "truncatedFileCount": 25,
+    "truncatedTaskCount": 9,
+    "truncatedFileCount": 23,
     "evidenceTotal": 45,
     "evidenceFound": 40,
     "evidenceRecall": 0.8889,

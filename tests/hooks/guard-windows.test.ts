@@ -441,33 +441,30 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
 
     const unified = (decision: HookDecision) => {
       expect(decision.allowed).toBe(false);
-      expect(decision.reason ?? '').toContain('Question: answer it now from the pack');
+      expect(decision.reason ?? '').toContain(
+        'Question: if the pack holds the code that answers it, answer now',
+      );
       expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-      expect(decision.reason ?? '').toContain('up to three lookups');
+      expect(decision.reason ?? '').toContain('it may edit any project file');
     };
 
-    // Bash, globs and non-code reads never pass; three lookups on code do.
     const code = codeFile('packed.ts');
-    unified(decide('Bash', { command: 'npm test' }));
-    unified(decide('Glob', { pattern: '**/*' }));
-    unified(decide('Grep', { pattern: 'KEY', path: projectDir }));
-    unified(decide('Read', { file_path: path.join(projectDir, '.env') }));
-    unified(decide('mcp__trace__get_task_context', { task: 'x', mode: 'pack' }));
-
     expect(decide('Read', { file_path: code }).allowed).toBe(true);
     expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
-    // `batch` dispatches any tool, so it would escape the lookup allowlist.
-    unified(decide('mcp__trace__batch', { calls: [] }));
     expect(decide('mcp__trace__find_usages', { fqn: 'demo' }).allowed).toBe(true);
-    unified(decide('Read', { file_path: code }));
 
     // verify_patch stays open in both cases (question or edit).
     expect(
       decide('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
     ).toBe(true);
+
+    // One reminder, then the latch opens (parity with the POSIX guard).
+    unified(decide('mcp__trace__search', { query: 'demo' }));
+    expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    expect(fs.existsSync(path.join(readsDir(), '.pack-done'))).toBe(false);
   });
 
-  it('after an applied verify_patch only a corrective verify_patch may run', {
+  it('after an applied verify_patch reminds once, then lets the rest continue', {
     retry: WIN_RETRY,
   }, () => {
     fs.mkdirSync(readsDir(), { recursive: true });
@@ -477,9 +474,7 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(read.allowed).toBe(false);
     expect(read.reason ?? '').toMatch(/STOP/);
 
-    const other = decide('mcp__trace__search', { query: 'demo' });
-    expect(other.allowed).toBe(false);
-    expect(other.reason ?? '').toMatch(/STOP/);
+    expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
 
     expect(
       decide('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,

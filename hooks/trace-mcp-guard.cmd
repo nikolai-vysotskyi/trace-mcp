@@ -83,9 +83,10 @@ REM Per-session state dir shared with pack-latch.cmd and user-prompt-submit.cmd.
 set "READS_DIR=%TEMP%\trace-mcp-reads-%SESSION_ID%"
 set "PACK_DONE_FILE=%READS_DIR%\.pack-done"
 set "VERIFY_APPLIED_FILE=%READS_DIR%\.verify-applied"
+set "LATCH_REMINDED_FILE=%READS_DIR%\.latch-reminded"
 set "EDIT_INTENT_FILE=%READS_DIR%\.edit-intent"
-set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search)."
-set "TRACE_DONE_HINT=[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools."
+set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: if the pack holds the code that answers it, answer now without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now; it may edit any project file. If code you must cite or edit is missing or truncated, look it up first, all in one turn (Read or Grep on one code file, get_symbol, search)."
+set "TRACE_DONE_HINT=[trace-mcp guard] verify_patch already applied (ok:true). If the whole request is done, STOP and reply with a 2-line summary. If a part of it is missing, add it with verify_patch; it may edit any project file."
 
 REM Trace MCP tool names: one-shot latches + pack budget rewrite.
 set "IS_TRACE_TOOL=0"
@@ -97,6 +98,8 @@ if "!IS_TRACE_TOOL!"=="1" goto :trace_tool
 REM One-shot latches for native tools: after a delivered pack or an applied
 REM verify_patch stop native exploration/editing too.
 if not exist "%VERIFY_APPLIED_FILE%" goto :latch_check_pack
+call :latch_reminder
+if "!LATCH_OPEN!"=="1" goto :latch_check_done
 call :deny "!TRACE_DONE_HINT!" ""
 goto :cleanup
 :latch_check_pack
@@ -104,6 +107,8 @@ if not exist "%PACK_DONE_FILE%" goto :latch_check_done
 set "RECOVERY_OK=0"
 for %%t in (Read Grep) do if /i "%TOOL_NAME%"=="%%t" call :pack_recovery
 if "!RECOVERY_OK!"=="1" goto :allow
+call :latch_reminder
+if "!LATCH_OPEN!"=="1" goto :latch_check_done
 call :deny "!TRACE_PACK_HINT!" ""
 goto :cleanup
 :latch_check_done
@@ -445,10 +450,11 @@ if not "!TRACE_REST!"=="!TRACE_BARE!" (
     set "TRACE_BARE=!TRACE_REST!"
     goto :trace_strip
 )
-REM After verify_patch applied (ok:true+applied:true): only a corrective
-REM verify_patch may run; everything else is the task being done.
+REM After verify_patch applied (ok:true+applied:true) the task is usually done.
 if not exist "%VERIFY_APPLIED_FILE%" goto :trace_pack
 if /i "!TRACE_BARE!"=="verify_patch" goto :allow
+call :latch_reminder
+if "!LATCH_OPEN!"=="1" goto :trace_budget
 call :deny "!TRACE_DONE_HINT!" ""
 goto :cleanup
 :trace_pack
@@ -459,6 +465,8 @@ if /i "!TRACE_BARE!"=="verify_patch" goto :allow
 set "RECOVERY_OK=0"
 for %%t in (search get_symbol get_outline find_usages) do if /i "!TRACE_BARE!"=="%%t" call :pack_recovery
 if "!RECOVERY_OK!"=="1" goto :allow
+call :latch_reminder
+if "!LATCH_OPEN!"=="1" goto :trace_budget
 call :deny "!TRACE_PACK_HINT!" ""
 goto :cleanup
 :trace_budget
@@ -614,6 +622,17 @@ echo     "hookEventName": "PreToolUse",
 echo     "additionalContext": "[trace-mcp guard] %REASON% %CONTEXT%"
 echo   }
 echo }
+goto :eof
+
+:latch_reminder
+REM The latches remind once and then open, parity with trace-mcp-guard.sh.
+set "LATCH_OPEN=0"
+if exist "%LATCH_REMINDED_FILE%" (
+    del /q "%PACK_DONE_FILE%" "%VERIFY_APPLIED_FILE%" "%LATCH_REMINDED_FILE%" 2>nul
+    set "LATCH_OPEN=1"
+    goto :eof
+)
+type nul > "%LATCH_REMINDED_FILE%" 2>nul
 goto :eof
 
 :pack_recovery

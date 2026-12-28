@@ -900,6 +900,12 @@ export class IndexingPipeline {
       }
       this.stampTruncationMetadata(collected);
       if (before) this.checkShrink(before, r);
+      if (r.indexed === 0 && this.store.getStats().totalFiles === 0) {
+        logger.warn(
+          { root: this.rootPath, include: this.config.include },
+          "Indexed 0 files: no supported source file matched the project's include/exclude patterns. Check them in the config, or run `trace-mcp add --force` to regenerate them.",
+        );
+      }
       // Non-bulk path: refresh planner statistics so subsequent queries pick
       // indices using real cardinality rather than fallback heuristics.
       // Skipped on the bulk path because disableBulkMode already ran ANALYZE.

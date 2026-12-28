@@ -662,15 +662,25 @@ TMP_HOME="${TMPDIR:-/tmp}"
 READS_DIR="$TMP_HOME/trace-mcp-reads-${SESSION_ID}"
 PACK_DONE_FILE="$READS_DIR/.pack-done"
 VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
+LATCH_REMINDED_FILE="$READS_DIR/.latch-reminded"
 EDIT_INTENT_FILE="$READS_DIR/.edit-intent"
 TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 
 # One-shot hints shared with the plugin wrappers and docs.
 # One unified post-pack note: classification-independent, so a question can
 # answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).'
-# Three corrective lookups per pack, for what the pack left out. A deny costs the
-# same turn as a lookup and leaves the answer or the edit with holes.
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: if the pack holds the code that answers it, answer now without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now; it may edit any project file. If code you must cite or edit is missing or truncated, look it up first, all in one turn (Read or Grep on one code file, get_symbol, search).'
+# The latches remind once and then open. Retrieval can miss, and an agent that is
+# locked to the wrong pack gives up on work it would otherwise finish.
+# Returns 0 when this call should get the reminder.
+latch_reminder() {
+  if [[ -f "$LATCH_REMINDED_FILE" ]]; then
+    rm -f "$PACK_DONE_FILE" "$VERIFY_APPLIED_FILE" "$LATCH_REMINDED_FILE" 2>/dev/null || true
+    return 1
+  fi
+  : > "$LATCH_REMINDED_FILE" 2>/dev/null
+}
+# Three lookups per pack pass without a reminder, for what the pack left out.
 pack_recovery() {
   local id saved="" used=0 target
   # This path skips the normal guard and its secret rules, so native reads are
@@ -686,29 +696,25 @@ pack_recovery() {
   (( used < 3 )) || return 1
   printf '%s %s\n' "$id" "$((used + 1))" > "$READS_DIR/.pack-recovery"
 }
-TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
+TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). If the whole request is done, STOP and reply with a 2-line summary. If a part of it is missing, add it with verify_patch; it may edit any project file.'
 
 # ─── Trace MCP tools: pack budget rewrite + one-shot latches ───────
 # Runs before any project/sentinel walk: a trace tool needs none of it, and a
 # pack call must be rewritten before the server sees it.
 if (( IS_TRACE_TOOL == 1 )); then
   TRACE_BARE="${TOOL_NAME##*__}"
-  # After verify_patch applied (ok:true+applied:true): only a corrective
-  # verify_patch may run; everything else is the task being done.
+  # After verify_patch applied (ok:true+applied:true) the task is usually done.
   if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
-    if [[ "$TRACE_BARE" != "verify_patch" ]]; then
-      deny "$TRACE_DONE_HINT" ""
-    fi
-    exit 0
+    [[ "$TRACE_BARE" == "verify_patch" ]] && exit 0
+    latch_reminder && deny "$TRACE_DONE_HINT" ""
   fi
-  # After a pack is delivered: only verify_patch may run. The same unified
-  # note covers questions (answer from the pack) and edits (verify_patch);
-  # verify_patch stays allowed in both cases.
+  # After a pack is delivered the same unified note covers questions (answer
+  # from the pack) and edits (verify_patch, which always stays open).
   if [[ -f "$PACK_DONE_FILE" ]]; then
     case "$TRACE_BARE" in
       verify_patch) exit 0 ;;
-      search|get_symbol|get_outline|find_usages) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
-      *) deny "$TRACE_PACK_HINT" "" ;;
+      search|get_symbol|get_outline|find_usages) pack_recovery || { latch_reminder && deny "$TRACE_PACK_HINT" ""; } ;;
+      *) latch_reminder && deny "$TRACE_PACK_HINT" "" ;;
     esac
   fi
   # Give get_task_context(mode:"pack") the full ceiling and force JSON output so
@@ -1488,14 +1494,14 @@ state_hint_prepare || true
 # PostToolUse records a delivered pack and an applied verify_patch; from then
 # on native exploration/editing is stopped so the model answers or patches
 # from the pack instead of spending another round of Read/Bash tokens.
-if [[ -f "$VERIFY_APPLIED_FILE" ]]; then
+if [[ -f "$VERIFY_APPLIED_FILE" ]] && latch_reminder; then
   deny "$TRACE_DONE_HINT" ""
 fi
 if [[ -f "$PACK_DONE_FILE" ]]; then
   case "$TOOL_NAME" in
     Read|Grep) pack_recovery && exit 0 ;;
   esac
-  deny "$TRACE_PACK_HINT" ""
+  if latch_reminder; then deny "$TRACE_PACK_HINT" ""; fi
 fi
 
 # ─── Write / Edit: guard state is off-limits ───────────────────────

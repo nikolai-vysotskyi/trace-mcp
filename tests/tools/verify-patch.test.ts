@@ -707,6 +707,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
       'node-check-app.js',
       'web-quality',
       'web-load',
+      'web-layout',
     ]);
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('console.log(1);\n');
     expect(fs.readFileSync(path.join(root, 'style.css'), 'utf8')).toBe('body { margin: 0; }\n');
@@ -1187,6 +1188,46 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     );
     expect(result.ok).toBe(true);
     expect(result.checks?.map((c) => c.name)).toEqual(['node-check-app.js', 'npm-check']);
+  });
+
+  it('lets an agent edit project files outside the pack, but not one-shot', async () => {
+    const root = tmp();
+    writeFile(root, 'a.js', 'const a = 1;\n');
+    writeFile(root, 'other.js', 'const b = 1;\n');
+    writeFile(root, '.env', 'KEY=1\n');
+    writeFile(root, '.trace-mcp/guard-mode', 'strict\n');
+    const run = (patch: unknown, anyProjectFile: boolean) =>
+      verifyPatch(
+        {
+          packId: writeTestPack({ files: [{ path: 'a.js' }], checks: [], root }),
+          patch,
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+          anyProjectFile,
+        },
+      );
+    const edit = (file: string, old: string, next: string) => ({
+      edits: [{ file, old, new: next }],
+    });
+    const outside = edit('other.js', 'b = 1', 'b = 2');
+    expect(await run(outside, false)).toMatchObject({ applied: false });
+    expect((await run(outside, false)).error).toContain('path not allowed');
+    expect(await run(outside, true)).toMatchObject({ ok: true, applied: true });
+    expect(await run({ files: { 'new.js': 'const c = 1;\n' } }, true)).toMatchObject({ ok: true });
+    // Replacing an unseen file whole, secrets, guard state and paths outside stay refused.
+    for (const patch of [
+      { files: { 'other.js': '' } },
+      edit('.env', 'KEY=1', 'KEY=2'),
+      edit('.trace-mcp/guard-mode', 'strict', 'off'),
+      edit('../a.js', '1', '2'),
+    ]) {
+      expect(await run(patch, true), JSON.stringify(patch)).toMatchObject({ applied: false });
+    }
+    expect(fs.readFileSync(path.join(root, 'other.js'), 'utf8')).toBe('const b = 2;\n');
+    expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('KEY=1\n');
   });
 
   it('checks Go syntax with gofmt, which ships with Go', () => {

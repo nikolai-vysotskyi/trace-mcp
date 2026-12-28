@@ -41,19 +41,23 @@ describe('project-setup — config fidelity for ephemeral roots (TRA-702)', () =
     fs.rmSync(fakeHome, { recursive: true, force: true });
   });
 
-  function makeExpressRepo(dir: string): string {
+  function makeN8nRepo(dir: string): string {
     fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'package.json'),
-      JSON.stringify({ name: 'proj', version: '0.0.0', dependencies: { express: '^4.18.0' } }),
+      JSON.stringify({
+        name: 'proj',
+        version: '0.0.0',
+        dependencies: { 'n8n-workflow': '^1.0.0' },
+      }),
     );
-    fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'require("express")();\n');
+    fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'require("n8n-workflow");\n');
     return dir;
   }
 
   test('an ephemeral workdir still loads the config its detection generated', async () => {
     const container = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-eph-'));
-    const workdir = makeExpressRepo(
+    const workdir = makeN8nRepo(
       path.join(container, 'multica_workspaces_acme', 'proj-1', 'tra-9-abc', 'workdir', 'repo'),
     );
 

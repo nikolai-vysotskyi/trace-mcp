@@ -47,9 +47,9 @@ powershell -NoProfile -Command ^
   "  $packId = [string]$payload.packId; if (-not $packId) { $packId = [string]$payload.pack_id };" ^
   "  if ($packId -match '^[0-9a-fA-F]{8,}$') {" ^
   "    [System.IO.File]::WriteAllText($packDone, $packId);" ^
-  "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.pack-kind');" ^
+  "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.pack-kind'), (Join-Path $readsDir '.latch-reminded');" ^
   "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.verify-applied');" ^
-  "    $ctx = '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).';" ^
+  "    $ctx = '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: if the pack holds the code that answers it, answer now without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now; it may edit any project file. If code you must cite or edit is missing or truncated, look it up first, all in one turn (Read or Grep on one code file, get_symbol, search).';" ^
   "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
   "  }" ^
   "  exit 0;" ^
@@ -60,7 +60,8 @@ powershell -NoProfile -Command ^
   "  if ($payload.applied -eq $true) { $applied = $true };" ^
   "  if ($ok -and $applied) {" ^
   "    New-Item -ItemType File -Force -Path (Join-Path $readsDir '.verify-applied') | Out-Null;" ^
-  "    $ctx = '[trace-mcp] verify_patch applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.';" ^
+  "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.latch-reminded');" ^
+  "    $ctx = '[trace-mcp] verify_patch applied (ok:true). If the whole request is done, STOP and reply with a 2-line summary. If a part of it is missing, add it with verify_patch; it may edit any project file.';" ^
   "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
   "  } elseif ($ok) {" ^
   "    $ctx = '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.';" ^

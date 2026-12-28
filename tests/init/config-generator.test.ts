@@ -37,52 +37,24 @@ describe('generateConfig', () => {
     expect(config.exclude!.some((p) => p.includes('node_modules'))).toBe(true);
   });
 
-  it('applies framework preset for Laravel', () => {
+  it('does not narrow the defaults for Laravel', () => {
     const config = generateConfig(
       makeDetection({
         frameworks: [{ name: 'laravel', category: 'framework' }],
       }),
     );
-    // Laravel preset should include PHP patterns in app/
-    expect(config.include!.some((p) => p.includes('app/'))).toBe(true);
-    expect(config.include!.some((p) => p.includes('routes/'))).toBe(true);
+    const defaults = generateConfig(makeDetection());
+    expect(config.include).toEqual(defaults.include);
   });
 
-  it('applies language preset when no frameworks match', () => {
+  it('adds JSON workflows for n8n', () => {
     const config = generateConfig(
-      makeDetection({
-        languages: ['python'],
-      }),
+      makeDetection({ frameworks: [{ name: 'n8n', category: 'tooling' }] }),
     );
-    expect(config.include!.length).toBeGreaterThan(0);
+    expect(config.include).toContain('**/*.json');
   });
 
-  it('applies framework preset over language fallback', () => {
-    const config = generateConfig(
-      makeDetection({
-        frameworks: [{ name: 'nestjs', category: 'framework' }],
-        languages: ['typescript'],
-      }),
-    );
-    // NestJS preset should include src patterns
-    expect(config.include!.some((p) => p.includes('src/'))).toBe(true);
-  });
-
-  it('merges multiple framework presets', () => {
-    const config = generateConfig(
-      makeDetection({
-        frameworks: [
-          { name: 'laravel', category: 'framework' },
-          { name: 'react', category: 'view' },
-        ],
-      }),
-    );
-    expect(config.include!.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it('always excludes node_modules (form-agnostic)', () => {
-    // Framework path keeps BASE_EXCLUDE form (`node_modules/**`); the empty-detection
-    // fallback now yields schema defaults (`**/node_modules/**`). Either is fine.
+  it('always excludes node_modules', () => {
     const fw = generateConfig(
       makeDetection({ frameworks: [{ name: 'laravel', category: 'framework' }] }),
     );

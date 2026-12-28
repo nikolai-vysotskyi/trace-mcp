@@ -160,10 +160,14 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
   return allowed;
 }
 
-function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
-  if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
+function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
+  const parts = norm.toLowerCase().split('/');
+  if (parts.includes('.git')) return false;
   if (opts.allowed.has(norm)) return true;
-  if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
+  if (isRestrictedPackPath(norm) || parts.includes('.trace-mcp')) return false;
+  // An exact edit proves the caller has seen the text it replaces.
+  if (opts.anyProjectFile && isEdit) return true;
+  if (!opts.allowed.has('*') && !opts.anyProjectFile) return false;
   const contained = resolveContainedPath(opts.root, norm);
   // Let the explicit containment check below report escapes/symlink issues.
   if (!contained.ok) return true;
@@ -179,6 +183,8 @@ function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
 export interface ValidatePatchOptions {
   root: string;
   allowed: Set<string>;
+  /** Also accept exact edits to unlisted project files, and new files. */
+  anyProjectFile?: boolean;
 }
 
 type ValidatedPatch = {
@@ -208,7 +214,7 @@ export function validatePatch(
       }
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
-      if (!pathAllowedByPack(opts, norm))
+      if (!pathAllowedByPack(opts, norm, false))
         return { ok: false, error: `path not allowed: ${rawPath}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) return { ok: false, error: `path escapes project root: ${rawPath}` };
@@ -227,7 +233,7 @@ export function validatePatch(
       const e = item as Record<string, unknown>;
       const norm = normalizeRelPath(e.file);
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
-      if (!pathAllowedByPack(opts, norm))
+      if (!pathAllowedByPack(opts, norm, true))
         return { ok: false, error: `path not allowed: ${String(e.file)}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) {

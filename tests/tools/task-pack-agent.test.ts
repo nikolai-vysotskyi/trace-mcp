@@ -6,6 +6,7 @@ import { PhpLanguagePlugin } from '../../src/indexer/plugins/language/php/index.
 import { IndexingPipeline } from '../../src/indexer/pipeline.js';
 import { PluginRegistry } from '../../src/plugin-api/registry.js';
 import { formatPackForModel, getTaskPack } from '../../src/tools/navigation/task-pack.js';
+import { estimateTokensCalibrated } from '../../src/utils/token-counter.js';
 import { createTestStore, createTmpFixture, removeTmpDir } from '../test-utils.js';
 
 const PRICE = 'app/Helpers/PriceHelper.php';
@@ -89,6 +90,30 @@ describe('task pack for an agent', () => {
     // One-shot cannot look anything up, so it keeps the wide pack.
     const oneshot = await pack(task, { forPatch: true });
     expect(agent.estimatedTokens).toBeLessThan(oneshot.estimatedTokens / 2);
+  });
+
+  it.each([100, 1000, 3999, 4000, 5000, 14_000])(
+    'keeps `related` inside a budget of %i and leaves room for the core file',
+    async (tokenBudget) => {
+      const p = await pack('Fix the order gate', { files: [CONTROLLER], tokenBudget });
+      expect(p.tokenBudget).toBe(tokenBudget);
+      if (tokenBudget >= 1000) expect(p.estimatedTokens).toBeLessThanOrEqual(tokenBudget);
+      // A budget this small belongs to the files.
+      if (tokenBudget < 4000) expect(p.related).toBeUndefined();
+      else {
+        const cost = estimateTokensCalibrated(JSON.stringify(p.related), 'conservative');
+        expect(cost).toBeLessThanOrEqual(tokenBudget / 4);
+        expect(file(p, CONTROLLER)?.content).toContain('$buyer->isCleared()');
+      }
+    },
+  );
+
+  it('finds the file that contains a text the task quotes', async () => {
+    const p = await pack('The message "Rows may be refunds" is wrong, reword it');
+    const hit = file(p, 'app/Services/HugeService.php');
+    expect(p.files[0]?.path).toBe('app/Services/HugeService.php');
+    expect(hit?.content).toContain('// Rows may be refunds.');
+    expect(hit?.content.length).toBeLessThan(6000);
   });
 
   it('delivers the named function of a large file verbatim, not the file', async () => {

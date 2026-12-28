@@ -213,6 +213,9 @@ export function stampAlwaysLoad(name: string, registered: unknown): void {
   if (ALWAYS_LOAD_TOOLS.has(name) && registered && typeof registered === 'object') {
     const r = registered as { _meta?: Record<string, unknown> };
     r._meta = { ...(r._meta ?? {}), 'anthropic/alwaysLoad': true };
+    // A longer result is saved to a file instead of shown; a pack can pass the
+    // default of 50,000 characters, and an agent that never sees it is stuck.
+    if (name === 'get_task_context') r._meta['anthropic/maxResultSizeChars'] = 120_000;
   }
 }
 

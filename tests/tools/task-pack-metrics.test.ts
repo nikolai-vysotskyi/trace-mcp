@@ -27,20 +27,20 @@ const BASELINE = {
 } as const;
 
 const P1 =
-  'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
+  'В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам тикета ' +
   'ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, ' +
   'классы и методы, условия, при которых доступ открывается, и какие именно поля ответа ' +
   'API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах ' +
   'применяется эта проверка. Ничего не меняй в коде.';
 const P2 =
-  'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
-  'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason ' +
+  'Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также ' +
+  'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source ' +
   'со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
-  'tests/Feature/LeadContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
+  'tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
   'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';
 
-const CONTROLLER = 'app/Http/Controllers/LeadController.php';
-const GATE_TEST = 'tests/Feature/LeadContactGateTest.php';
+const CONTROLLER = 'app/Http/Controllers/TicketController.php';
+const GATE_TEST = 'tests/Feature/TicketContactGateTest.php';
 
 let fixtureRoot = '';
 let store: Store;
@@ -91,7 +91,7 @@ function summary(pack: TaskPackOutput): Record<string, unknown> {
 
 beforeAll(async () => {
   fixtureRoot = createTmpDir('trace-pack-metrics-');
-  fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/lead-gate'), fixtureRoot, {
+  fs.cpSync(path.resolve(__dirname, '../../rust/fixtures/ticket-gate'), fixtureRoot, {
     recursive: true,
   });
   const controllerPath = path.join(fixtureRoot, CONTROLLER);
@@ -109,25 +109,25 @@ beforeAll(async () => {
     writeFixtureFile(
       fixtureRoot,
       `app/Models/PaddingModel${i}.php`,
-      `<?php\n\nnamespace App\\Models;\n\n// subscription access_reason vip admin note\nclass PaddingModel${i}\n{\n${lines}\n}\n`,
+      `<?php\n\nnamespace App\\Models;\n\n// subscription access_source vip admin note\nclass PaddingModel${i}\n{\n${lines}\n}\n`,
     );
   }
   for (let i = 0; i < 24; i++) {
     const comment = Array.from(
       { length: 26 },
-      (_, n) => `    // subscription access_reason admin vip note lead contact ${n}`,
+      (_, n) => `    // subscription access_source admin vip note ticket contact ${n}`,
     ).join('\n');
     writeFixtureFile(
       fixtureRoot,
       `app/Services/NoiseService${i}.php`,
-      `<?php\n\nnamespace App\\Services;\n\nclass NoiseService${i}\n{\n${comment}\n    public function handleSubscription${i}($lead)\n    {\n        return $lead->access_reason ?? 'none';\n    }\n}\n`,
+      `<?php\n\nnamespace App\\Services;\n\nclass NoiseService${i}\n{\n${comment}\n    public function handleSubscription${i}($ticket)\n    {\n        return $ticket->access_source ?? 'none';\n    }\n}\n`,
     );
   }
   for (let i = 0; i < 8; i++) {
     const body = Array.from(
       { length: 8 },
       (_, n) =>
-        `    public function testSubscriptionAccess${i}_${n}(): void\n    {\n        $this->getJson('/api/my/leads')->assertOk();\n    }`,
+        `    public function testSubscriptionAccess${i}_${n}(): void\n    {\n        $this->getJson('/api/my/tickets')->assertOk();\n    }`,
     ).join('\n\n');
     writeFixtureFile(
       fixtureRoot,
@@ -139,13 +139,13 @@ beforeAll(async () => {
     writeFixtureFile(
       fixtureRoot,
       `database/migrations/2026_01_0${i}_add_access_columns.php`,
-      `<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\n\nreturn new class extends Migration\n{\n    public function up(): void\n    {\n        // subscription access_reason admin vip lead contact ${i}\n    }\n};\n`,
+      `<?php\n\nuse Illuminate\\Database\\Migrations\\Migration;\n\nreturn new class extends Migration\n{\n    public function up(): void\n    {\n        // subscription access_source admin vip ticket contact ${i}\n    }\n};\n`,
     );
   }
   writeFixtureFile(
     fixtureRoot,
-    'config/lead_gate.php',
-    `<?php\n\nreturn [\n    'subscription' => true,\n    'access_reason' => 'admin',\n];\n`,
+    'config/ticket_gate.php',
+    `<?php\n\nreturn [\n    'subscription' => true,\n    'access_source' => 'admin',\n];\n`,
   );
 
   store = createTestStore();
@@ -232,15 +232,15 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
     // Quality coverage: key files full even at the tighter 8k budget.
     for (const pack of [packs.p1_16k, packs.p1_8k]) {
       const controller = pack.files.find((f) => f.path === CONTROLLER);
-      expect(controller?.content).toContain('public function userHasLeadAccess');
+      expect(controller?.content).toContain('public function userHasTicketAccess');
       expect(controller?.truncated).toBeUndefined();
     }
     for (const pack of [packs.p2_16k, packs.p2_8k]) {
       const controller = pack.files.find((f) => f.path === CONTROLLER);
-      expect(controller?.content).toContain('public function accessReason');
+      expect(controller?.content).toContain('public function accessSource');
       expect(controller?.truncated).toBeUndefined();
       const gateTest = pack.files.find((f) => f.path === GATE_TEST);
-      expect(gateTest?.content).toContain('LeadContactGateTest');
+      expect(gateTest?.content).toContain('TicketContactGateTest');
       expect(gateTest?.truncated).toBeUndefined();
       // Route hint keeps the route definition file.
       expect(pack.files.some((f) => f.path === 'routes/api.php')).toBe(true);
@@ -252,7 +252,7 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
       // Every truncated entry still carries meaningful summary text.
       for (const file of pack.files.filter((f) => f.truncated)) {
         expect(file.content.length).toBeGreaterThan(0);
-        expect(file.content).not.toContain('subscription access_reason admin vip note');
+        expect(file.content).not.toContain('subscription access_source admin vip note');
       }
     }
   });

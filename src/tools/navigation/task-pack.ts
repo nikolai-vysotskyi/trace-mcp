@@ -73,14 +73,31 @@ const PACK_AGENT_CONTEXT_MAX_CHARS = 800;
 const PACK_AGENT_FOCUS_MIN_BUDGET = 4000;
 /** Tests covering a named file that an edit pack carries, within the extra-file limit. */
 const PACK_LINKED_TESTS_MAX = 2;
+/** A covering test this short states the behaviour best when it is shown whole. */
+const PACK_LINKED_TEST_WHOLE_CHARS = 5000;
 /** Full bodies in that pack when the task names no file, symbol or route. */
 const PACK_AGENT_CORE_FILES = 3;
 /** A core file longer than this gives way to the symbols the task names in it. */
 const PACK_AGENT_WHOLE_FILE_MAX_CHARS = 12_000;
+/** The best source file clearly leads when it outscores the next by this much. */
+const PACK_AGENT_LEAD_RATIO = 1.1;
+/** The one core file that may still come whole above that, when it clearly leads. */
+const PACK_AGENT_LEAD_FILE_MAX_CHARS = 26_000;
+/** Matching functions taken from a larger core file. */
+const PACK_AGENT_MATCHED_SYMBOLS = 8;
+const PACK_AGENT_MATCHED_BODY_MAX_CHARS = 2500;
+const PACK_AGENT_MATCHED_MAX_CHARS = 9000;
+/** Text quoted in the task points at a file only when this few files contain it. */
+const PACK_QUOTE_MAX_FILES = 4;
+const PACK_QUOTE_CONTEXT_LINES = 12;
 /** Files in an agent's question pack; the tail past this is lexical noise. */
 const PACK_AGENT_QUESTION_FILES = 10;
 /** Called symbols and routes attached to the core files of that pack. */
-const PACK_RELATED_MAX_CALLS = 4;
+const PACK_RELATED_MAX_CALLS = 6;
+/** A function called from more places than this is a utility, not part of the answer. */
+const PACK_RELATED_MAX_CALLERS = 10;
+/** Share of the token budget `related` may take before the core files are fitted. */
+const PACK_RELATED_MAX_BUDGET_SHARE = 0.25;
 const PACK_RELATED_MAX_ROUTES = 16;
 const PACK_SOURCE_EXTENSIONS = new Set(
   'ts tsx js jsx mjs cjs py go rs java kt rb php cs cpp c h swift scala vue svelte'.split(' '),
@@ -243,7 +260,7 @@ const LEXICAL_RU_STOP_FORMS = new Set<string>([
 
 /**
  * Russian stems for generic prompt/instruction wording that would otherwise
- * match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
+ * match unrelated files. Domain terms (доступ, тикет, контакт, гейт, ...) stay.
  */
 const LEXICAL_RU_STOP_ROOTS = [
   'мероп',
@@ -431,8 +448,8 @@ function lexicalPrefix(token: string): string {
 
 /**
  * Query/document token variants: keep the original token plus a simple
- * singular form so `leads` matches `lead`/`Lead*` and `LeadController` matches
- * `leads` (prefix length is 5, which otherwise splits 4-letter stems from 5+
+ * singular form so `tickets` matches `ticket`/`Ticket*` and `TicketController` matches
+ * `tickets` (prefix length is 5, which otherwise splits 4-letter stems from 5+
  * letter plurals). Mirrors Rust `lexical_token_variants`.
  */
 function lexicalTokenVariants(token: string): string[] {
@@ -1055,7 +1072,7 @@ function addLexicalRanking(
 
 /**
  * Normalize a route hint or indexed URI for matching: trim, strip sentence
- * punctuation captured from prose (`GET /api/my/leads.`), collapse a trailing
+ * punctuation captured from prose (`GET /api/my/tickets.`), collapse a trailing
  * slash and lowercase. Mirrors Rust `normalize_route_hint_path`.
  */
 function normalizeRouteHintPath(value: string): string {
@@ -1515,7 +1532,11 @@ function rankCandidates(
         .filter(([filePath, score]) => !isTestFilePath(filePath) && score >= minLinkedScore)
         .map(([filePath]) => filePath),
     ]);
-    const linkedTests = behaviorLinkedTestPaths(root, store, pool, strongSourcePaths);
+    // Only the best few: a bonus for every test that touches the area would push
+    // the source itself out of the pack.
+    const linkedTests = behaviorLinkedTestPaths(root, store, pool, strongSourcePaths)
+      .sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0) || compareStrings(a, b))
+      .slice(0, PACK_LINKED_TESTS_MAX);
     for (const testPath of linkedTests) {
       if (!poolSet.has(testPath)) continue;
       behaviorPriorityPaths.add(testPath);
@@ -2117,8 +2138,8 @@ function buildStructuralOutlineParts(
 }
 
 /**
- * The symbols a task names in a large file, verbatim so `edits` can match them,
- * followed by the file outline. Null when that is not smaller than the file cap.
+ * The symbols a task names in a large file, verbatim so `edits` can match them.
+ * Null when there are none or they are not smaller than the file cap.
  */
 function namedSymbolCode(
   store: Store,
@@ -2141,7 +2162,125 @@ function namedSymbolCode(
     });
   const code = bodies.join('\n');
   if (!code || code.length > PACK_AGENT_WHOLE_FILE_MAX_CHARS) return null;
-  return `${code}\n[outline of the rest]\n${snippetPrefix(state.summaryOutline, PACK_AGENT_CONTEXT_MAX_CHARS * 2)}`;
+  return code;
+}
+
+/** Text the task quotes ("Aborted!"), when it is long enough to search for. */
+function quotedTexts(task: string): string[] {
+  const quoted =
+    /"([^"\n]{4,80})"|“([^”\n]{4,80})”|`([^`\n]{4,80})`|(?<![\p{L}\p{N}])'([^'\n]{4,80})'(?![\p{L}\p{N}])/gu;
+  return [...task.matchAll(quoted)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!.trim());
+}
+
+/** The few files that contain a quoted text verbatim, as a person would grep for it. */
+function filesQuotedBy(root: string, rows: FileRow[], quotes: readonly string[]): string[] {
+  if (quotes.length === 0) return [];
+  const hits = new Map<string, string[]>(quotes.map((quote) => [quote, []]));
+  for (const row of rows) {
+    if ((row.byte_length ?? 0) > PACK_MAX_RANK_FILE_BYTES) continue;
+    const abs = packReadableExistingAbs(root, row.path, row);
+    if (!abs) continue;
+    const content = fs.readFileSync(abs, 'utf8');
+    for (const [quote, paths] of hits) if (content.includes(quote)) paths.push(row.path);
+  }
+  const few = [...hits.values()].filter((paths) => paths.length <= PACK_QUOTE_MAX_FILES).flat();
+  return [...new Set(few)];
+}
+
+/** The lines around each quoted text in a large file, with their line numbers. */
+function quotedCode(state: PackFileState, quotes: readonly string[]): string | null {
+  const lines = state.fullContent.split('\n');
+  const spans: Array<[number, number]> = [];
+  lines.forEach((line, i) => {
+    if (!quotes.some((quote) => line.includes(quote))) return;
+    const from = Math.max(0, i - PACK_QUOTE_CONTEXT_LINES);
+    const to = Math.min(lines.length - 1, i + PACK_QUOTE_CONTEXT_LINES);
+    const last = spans[spans.length - 1];
+    if (last && from <= last[1] + 1) last[1] = to;
+    else spans.push([from, to]);
+  });
+  const code = spans
+    .map(([from, to]) => `[lines ${from + 1}-${to + 1}]\n${lines.slice(from, to + 1).join('\n')}`)
+    .join('\n');
+  return code && code.length <= PACK_AGENT_WHOLE_FILE_MAX_CHARS ? code : null;
+}
+
+interface CallTarget {
+  id: number;
+  name: string;
+  start: number | null;
+  end: number | null;
+  path: string;
+}
+
+/**
+ * Functions called from the given files (only from `names` when set), utilities
+ * left out. `shown` are files whose code the pack already has in full.
+ */
+function callsFrom(
+  store: Store,
+  fileIds: readonly number[],
+  names: readonly string[],
+  shown: readonly number[],
+): CallTarget[] {
+  const rows = store.db
+    .prepare(
+      `SELECT t.id AS id, t.name AS name, t.line_start AS start, t.line_end AS end, f.path AS path
+       FROM symbols s
+       JOIN nodes sn ON sn.node_type = 'symbol' AND sn.ref_id = s.id
+       JOIN edges e ON e.source_node_id = sn.id AND e.resolution_tier != 'text_matched'
+       JOIN edge_types et ON et.id = e.edge_type_id AND et.name = 'calls'
+       JOIN nodes tn ON tn.id = e.target_node_id AND tn.node_type = 'symbol'
+       JOIN symbols t ON t.id = tn.ref_id AND t.kind IN ('method', 'function')
+       JOIN files f ON f.id = t.file_id
+       WHERE s.file_id IN (SELECT value FROM json_each(?))
+         AND (json_array_length(?) = 0 OR s.name IN (SELECT value FROM json_each(?)))
+         AND t.file_id NOT IN (SELECT value FROM json_each(?))
+         AND t.id != s.id
+         AND (SELECT COUNT(*) FROM edges x WHERE x.target_node_id = tn.id) <= ${PACK_RELATED_MAX_CALLERS}
+       GROUP BY t.id
+       ORDER BY COUNT(*) DESC, f.path, t.line_start
+       LIMIT 40`,
+    )
+    .all(
+      JSON.stringify(fileIds),
+      JSON.stringify(names),
+      JSON.stringify(names),
+      JSON.stringify(shown),
+    ) as CallTarget[];
+  return rows.filter(isRelatedTarget);
+}
+
+function isRelatedTarget(target: Pick<CallTarget, 'name' | 'path'>): boolean {
+  return (
+    !target.name.startsWith('__') &&
+    !isExternalPath(target.path) &&
+    !isTestFilePath(target.path) &&
+    !/(?:^|\/)examples?\//.test(target.path)
+  );
+}
+
+/** Same question by name, for languages whose index has no call edges (Go). */
+function callsByName(
+  store: Store,
+  code: string,
+  names: ReadonlySet<string>,
+  shown: readonly number[],
+): CallTarget[] {
+  const called = new Set([...code.matchAll(/([A-Za-z_]\w{3,})\s*\(/g)].map((m) => m[1]!));
+  const out: CallTarget[] = [];
+  for (const name of called) {
+    if (names.has(name)) continue;
+    const rows = store
+      .findSymbolsByName(name)
+      .filter((sym) => ['function', 'method'].includes(sym.kind.toLowerCase()))
+      .map((sym) => ({ sym, path: store.getFileById(sym.file_id)?.path ?? '' }))
+      .filter(({ path: file }) => file && isRelatedTarget({ name, path: file }));
+    if (rows.length !== 1 || shown.includes(rows[0]!.sym.file_id)) continue;
+    const { sym, path: file } = rows[0]!;
+    out.push({ id: sym.id, name, start: sym.line_start, end: sym.line_end, path: file });
+  }
+  return out;
 }
 
 /**
@@ -2154,36 +2293,40 @@ function relatedToCore(
   core: readonly PackFileState[],
   pointers: readonly PackFileState[],
   allRoutes: RouteLike[],
+  names: ReadonlySet<string>,
+  tokenLimit: number,
 ): PackRelated | undefined {
-  const rows = core.flatMap((state) => store.getFile(state.path) ?? []);
-  if (rows.length === 0) return undefined;
-  const coreIds = JSON.stringify(rows.map((row) => row.id));
-  const targets = store.db
-    .prepare(
-      `SELECT t.name AS name, t.line_start AS start, t.line_end AS end, f.path AS path
-       FROM symbols s
-       JOIN nodes sn ON sn.node_type = 'symbol' AND sn.ref_id = s.id
-       JOIN edges e ON e.source_node_id = sn.id AND e.resolution_tier != 'text_matched'
-       JOIN edge_types et ON et.id = e.edge_type_id AND et.name = 'calls'
-       JOIN nodes tn ON tn.id = e.target_node_id AND tn.node_type = 'symbol'
-       JOIN symbols t ON t.id = tn.ref_id AND t.kind IN ('method', 'function')
-       JOIN files f ON f.id = t.file_id
-       WHERE s.file_id IN (SELECT value FROM json_each(?))
-         AND t.file_id NOT IN (SELECT value FROM json_each(?))
-         AND t.name != '__construct'
-       GROUP BY t.id
-       ORDER BY COUNT(*) DESC, f.path, t.line_start
-       LIMIT ${PACK_RELATED_MAX_CALLS}`,
-    )
-    .all(coreIds, coreIds) as Array<{
-    name: string;
-    start: number | null;
-    end: number | null;
-    path: string;
-  }>;
+  const inCore = core.flatMap((state) => {
+    const row = store.getFile(state.path);
+    return row && !isTestFilePath(state.path) ? [{ state, row }] : [];
+  });
+  if (inCore.length === 0) return undefined;
+  const shown = inCore.filter(({ state }) => state.fullEligible).map(({ row }) => row.id);
+  // Without a named function, only a file shown whole says which calls matter.
+  const from = names.size > 0 ? inCore : inCore.filter(({ state }) => state.fullEligible);
+  const fileIds = from.map(({ row }) => row.id);
+  let found = callsFrom(store, fileIds, [...names], shown);
+  if (found.length === 0 && names.size > 0) {
+    const code = inCore.map(({ state }) => state.summary).join('\n');
+    found = callsByName(store, code, names, shown);
+  }
+  // One step further: a policy method often only forwards to the model.
+  const nextIds = found.flatMap((target) => store.getFile(target.path)?.id ?? []);
+  const next =
+    found.length > 0 && found.length < PACK_RELATED_MAX_CALLS
+      ? callsFrom(
+          store,
+          nextIds,
+          found.map((t) => t.name),
+          shown,
+        )
+      : [];
+  const seen = new Set<number>();
   const calls: NonNullable<PackRelated['calls']> = [];
-  for (const target of targets) {
-    if (!target.start || !target.end || isExternalPath(target.path)) continue;
+  for (const target of [...found, ...next]) {
+    if (calls.length >= PACK_RELATED_MAX_CALLS) break;
+    if (!target.start || !target.end || seen.has(target.id)) continue;
+    seen.add(target.id);
     const abs = packReadableExistingAbs(root, target.path, store.getFile(target.path));
     if (!abs) continue;
     const body = fs
@@ -2191,8 +2334,8 @@ function relatedToCore(
       .split('\n')
       .slice(target.start - 1, target.end)
       .join('\n');
-    const pointer = pointers.find((state) => state.path === target.path);
-    if (pointer?.summary.includes(body.trim())) continue;
+    const elsewhere = [...core, ...pointers].find((state) => state.path === target.path);
+    if (elsewhere?.summary.includes(body.trim())) continue;
     calls.push({
       symbol: target.name,
       path: target.path,
@@ -2205,26 +2348,44 @@ function relatedToCore(
       ),
     });
   }
+  // Tests register throwaway routes; only the application's own are an answer.
+  const ownRoutes = allRoutes.flatMap((route) => {
+    const file = route.file_id == null ? undefined : store.getFileById(route.file_id)?.path;
+    return file && isTestFilePath(file) ? [] : [{ route, file }];
+  });
   const routeOrigin = new Map(
-    allRoutes.map((route) => {
-      const file = route.file_id == null ? undefined : store.getFileById(route.file_id)?.path;
+    ownRoutes.map(({ route, file }) => {
       const guards = routeMiddlewareNames(route);
       const origin = [guards.length > 0 ? `[${guards.join(', ')}]` : '', file ? `(${file})` : ''];
       return [routeSummaryLine(route), origin.filter(Boolean).join(' ')];
     }),
   );
-  const routes = new Set<string>();
-  for (const row of rows) {
+  const routes: string[] = [];
+  for (const { row } of inCore) {
     const symbols = store.getSymbolsByFile(row.id);
-    for (const line of routesForFileSummary(allRoutes, row, symbols)) {
-      routes.add(`${line} ${routeOrigin.get(line) ?? ''}`.trimEnd());
+    for (const line of routesForFileSummary(
+      ownRoutes.map(({ route }) => route),
+      row,
+      symbols,
+    )) {
+      const full = `${line} ${routeOrigin.get(line) ?? ''}`.trimEnd();
+      if (!routes.includes(full)) routes.push(full);
     }
   }
-  if (calls.length === 0 && routes.size === 0) return undefined;
-  return {
+  routes.splice(PACK_RELATED_MAX_ROUTES);
+
+  const related = (): PackRelated => ({
     ...(calls.length > 0 ? { calls } : {}),
-    ...(routes.size > 0 ? { routes: [...routes].slice(0, PACK_RELATED_MAX_ROUTES) } : {}),
-  };
+    ...(routes.length > 0 ? { routes } : {}),
+  });
+  while (calls.length + routes.length > 0) {
+    if (estimateTokensCalibrated(JSON.stringify(related()), 'conservative') <= tokenLimit) {
+      return related();
+    }
+    if (calls.length > 0) calls.pop();
+    else routes.pop();
+  }
+  return undefined;
 }
 
 interface SummaryTargetContext {
@@ -2233,6 +2394,9 @@ interface SummaryTargetContext {
    * `old` string copied from a stripped body never matches the file.
    */
   editMode?: boolean;
+  /** Override how many bodies, and how much of each, a target snippet keeps. */
+  maxSymbols?: number;
+  maxBodyChars?: number;
   queryPrefixes: ReadonlySet<string>;
   preferredSymbolsByFile: ReadonlyMap<string, readonly string[]>;
   preferredRouteLines: ReadonlySet<string>;
@@ -2314,6 +2478,9 @@ function buildTargetSymbolSnippets(
   fullEligible: boolean,
 ): string {
   if (!row || fullContent.length === 0) return '';
+  const maxSymbols = targetCtx.maxSymbols ?? PACK_SUMMARY_MAX_TARGET_SYMBOLS;
+  const bodyScale =
+    (targetCtx.maxBodyChars ?? PACK_TARGET_SYMBOL_MAX_CHARS) / PACK_TARGET_SYMBOL_MAX_CHARS;
   // 'markdown' is never compacted.
   const language = targetCtx.editMode && fullEligible ? 'markdown' : (row.language ?? null);
   const lines = fullContent.split('\n');
@@ -2434,11 +2601,11 @@ function buildTargetSymbolSnippets(
       c.score === 0 &&
       selected.length > 0
     ) {
-      if (selected.length >= PACK_SUMMARY_MAX_TARGET_SYMBOLS) break;
+      if (selected.length >= maxSymbols) break;
       if (!fullEligible) continue;
     }
     selected.push(c);
-    if (selected.length >= PACK_SUMMARY_MAX_TARGET_SYMBOLS) break;
+    if (selected.length >= maxSymbols) break;
   }
   const bodies: string[] = [];
   for (const c of selected) {
@@ -2448,9 +2615,9 @@ function buildTargetSymbolSnippets(
     bodies.push(
       headTailBodySnippet(
         body,
-        PACK_TARGET_SYMBOL_MAX_CHARS,
-        PACK_TARGET_SYMBOL_HEAD_CHARS,
-        PACK_TARGET_SYMBOL_TAIL_CHARS,
+        PACK_TARGET_SYMBOL_MAX_CHARS * bodyScale,
+        PACK_TARGET_SYMBOL_HEAD_CHARS * bodyScale,
+        PACK_TARGET_SYMBOL_TAIL_CHARS * bodyScale,
       ),
     );
   }
@@ -2977,6 +3144,9 @@ export async function getTaskPack(
       }
     }
   }
+  const quotes = mode === 'create' ? [] : quotedTexts(task);
+  const quotedFiles = filesQuotedBy(root, indexed, quotes);
+  for (const file of quotedFiles) if (!hints.includes(file)) hints.push(file);
   const routeHints = extractedHints.routes;
 
   let explicit: string[] = [];
@@ -3003,6 +3173,7 @@ export async function getTaskPack(
   }
 
   const stateByPath = new Map<string, PackFileState>();
+  const scoreByPath = new Map<string, number>();
   const priorityPaths = new Set<string>();
   let packContextResult: Awaited<ReturnType<typeof getTaskContext>> | null = null;
   if (mode === 'create') {
@@ -3049,7 +3220,13 @@ export async function getTaskPack(
       }));
     } else {
       candidates = rankCandidates(root, store, task, hints, contextResult, routeHints, mode);
-      if (mode === 'understand') candidates = candidates.slice(0, PACK_AGENT_QUESTION_FILES);
+      if (mode === 'understand') {
+        // Tests describe behaviour, but the answer is in the source they exercise.
+        let tests = 0;
+        candidates = candidates
+          .filter((c) => c.priority || !isTestFilePath(c.path) || ++tests <= PACK_LINKED_TESTS_MAX)
+          .slice(0, PACK_AGENT_QUESTION_FILES);
+      }
     }
     for (const candidate of candidates) {
       const state = packFileStateForPath(
@@ -3061,6 +3238,7 @@ export async function getTaskPack(
       if (!state) continue;
       state.fullEligible = candidate.fullEligible;
       stateByPath.set(candidate.path, state);
+      scoreByPath.set(candidate.path, candidate.score);
       if (candidate.priority) priorityPaths.add(candidate.path);
     }
   }
@@ -3103,10 +3281,17 @@ export async function getTaskPack(
   if (mode !== 'create' && !opts.forPatch) {
     const full = states.filter((s) => s.status === 'existing' && s.fullEligible);
     const named = full.filter((s) => priorityPaths.has(s.path));
-    const core = named.length > 0 ? named : full.slice(0, PACK_AGENT_CORE_FILES);
+    const source = states.filter((s) => s.status === 'existing' && !isTestFilePath(s.path));
+    const best = (source.length > 0 ? source : full).slice(0, PACK_AGENT_CORE_FILES);
+    const core = named.length > 0 ? named : best;
+    for (const state of core) state.fullEligible = true;
+    const size = (state: PackFileState): number => state.fullContent.length;
+    const firstTest = states.find((s) => s.status === 'existing' && isTestFilePath(s.path));
     const pointers = core.length > 0 ? states.filter((s) => !core.includes(s)) : [];
     for (const state of tokenBudget < PACK_AGENT_FOCUS_MIN_BUDGET ? [] : pointers) {
-      if (state.fullContent.length <= PACK_AGENT_CONTEXT_MAX_CHARS) {
+      const shortTest = state === firstTest && size(state) <= PACK_LINKED_TEST_WHOLE_CHARS;
+      if (size(state) <= PACK_AGENT_CONTEXT_MAX_CHARS || shortTest) {
+        state.fullEligible = true;
         state.summary = '';
         continue;
       }
@@ -3119,14 +3304,43 @@ export async function getTaskPack(
     const namedSymbols = new Set(
       extractedHints.identifiers.map(({ text }) => text.split('::').pop() ?? text),
     );
+    const lead = core.find((state) => !isTestFilePath(state.path));
+    const [first = 0, second = 0] = best.map((state) => scoreByPath.get(state.path) ?? 0);
+    const leads = named.length > 0 || best.length < 2 || first >= second * PACK_AGENT_LEAD_RATIO;
     for (const state of core) {
       if (state.fullContent.length <= PACK_AGENT_WHOLE_FILE_MAX_CHARS) continue;
-      const code = namedSymbolCode(store, state, namedSymbols);
-      if (!code) continue;
+      let code = namedSymbolCode(store, state, namedSymbols) ?? quotedCode(state, quotes);
+      if (!code) {
+        const whole = leads && state.fullContent.length <= PACK_AGENT_LEAD_FILE_MAX_CHARS;
+        if (state === lead && whole) continue;
+        const matched = buildTargetSymbolSnippets(
+          store,
+          store.getFile(state.path),
+          state.fullContent,
+          {
+            ...summaryTargetCtx,
+            maxSymbols: PACK_AGENT_MATCHED_SYMBOLS,
+            maxBodyChars: PACK_AGENT_MATCHED_BODY_MAX_CHARS,
+          },
+          true,
+        );
+        code = snippetPrefix(matched, PACK_AGENT_MATCHED_MAX_CHARS);
+      }
       state.fullEligible = false;
-      state.summary = code;
+      state.summary = `${code}\n[outline of the rest]\n${snippetPrefix(state.summaryOutline, PACK_AGENT_CONTEXT_MAX_CHARS * 2)}`;
     }
-    related = relatedToCore(root, store, core, pointers, allRoutes);
+    // A small budget belongs to the files.
+    if (tokenBudget >= PACK_AGENT_FOCUS_MIN_BUDGET) {
+      related = relatedToCore(
+        root,
+        store,
+        core,
+        pointers,
+        allRoutes,
+        namedSymbols,
+        Math.floor(tokenBudget * PACK_RELATED_MAX_BUDGET_SHARE),
+      );
+    }
   }
   const rankedOrder = mode === 'create' ? [] : [...stateByPath.keys()];
   // Edit/understand ranking order: candidates are already ordered by score in
@@ -3171,7 +3385,7 @@ export async function getTaskPack(
     ordered,
     checks,
     verifiable && opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
-    Math.max(PACK_MIN_TOKEN_BUDGET, tokenBudget - relatedTokens),
+    tokenBudget - relatedTokens,
     priorityPaths,
   );
   if (related) {

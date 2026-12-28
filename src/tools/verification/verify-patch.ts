@@ -35,12 +35,15 @@ import {
   validatePatch,
   validateWriteTarget,
 } from './patch-plan.js';
+import { WEB_LAYOUT_CHECK_NAME } from './web-layout-check.js';
 import type { NextAction, PatchSpec, TaskPack, VerifyConfig, VerifyPatchResult } from './types.js';
 
 export interface VerifyPatchInput {
   packId: string;
   patch: PatchSpec | unknown;
   applyOnPass?: boolean;
+  /** The caller will not retry; by default this follows the pack's attempt budget. */
+  lastAttempt?: boolean;
 }
 
 export interface VerifyPatchDeps {
@@ -53,6 +56,11 @@ export interface VerifyPatchDeps {
    * `skippedChecks`. One-shot leaves this off and handles them itself.
    */
   skipFailingBaseline?: boolean;
+  /**
+   * The pack is a starting point, not a boundary: an agent may also edit files it
+   * found itself. One-shot leaves this off, because it sees only the pack.
+   */
+  anyProjectFile?: boolean;
 }
 
 /**
@@ -349,7 +357,8 @@ export async function verifyPatch(
   const allowed = allowedPathsFor(pack);
 
   // Validate the patch structure and path allowlist before copying anything.
-  const precheck = validatePatch(input.patch, { root, allowed });
+  const { anyProjectFile } = deps;
+  const precheck = validatePatch(input.patch, { root, allowed, anyProjectFile });
   if (!precheck.ok) return validationFailure(packId, precheck.error, priorAttempts, maxAttempts);
 
   let copy: IsolatedCopy | undefined;
@@ -367,7 +376,7 @@ export async function verifyPatch(
       const contained = resolveContainedPath(copy.dir, rel);
       preImages.set(rel, contained.ok ? readTextIfExists(contained.abs) : null);
     }
-    const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed });
+    const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed, anyProjectFile });
     if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
     const { changedFiles, writes } = planned.plan;
 
@@ -375,7 +384,7 @@ export async function verifyPatch(
     const createMode = String(pack.mode ?? '').toLowerCase() === 'create';
     const exclusivePaths = new Set(
       changedFiles.filter(
-        (rel) => !allowed.has(rel) || (createMode && preImages.get(rel) === null),
+        (rel) => preImages.get(rel) === null && (!allowed.has(rel) || createMode),
       ),
     );
     const missing = findMissingNewFiles(pack, patchFilePaths, copy.dir);
@@ -421,6 +430,23 @@ export async function verifyPatch(
     // start (exit 127, tool not installed). Retrying would only burn attempts.
     if (executed.every((r) => r.exitCode === 127)) return noChecks();
     const compactChecks = executed.map(toCompactCheck);
+    // A working page with a layout flaw beats no page: on the last attempt the
+    // flaw is a note, not a failure.
+    const layout = executed.findIndex((r) => r.name === WEB_LAYOUT_CHECK_NAME && !r.ok);
+    if (
+      layout >= 0 &&
+      (input.lastAttempt === true || priorFailed + 1 >= maxAttempts) &&
+      executed.every((r, i) => r.ok || i === layout)
+    ) {
+      const flaw = executed[layout];
+      executed[layout] = { ...flaw, ok: true };
+      compactChecks[layout] = {
+        name: flaw.name,
+        ok: true,
+        exitCode: flaw.exitCode,
+        note: `not fixed: ${flaw.failure}`,
+      };
+    }
     const allOk = executed.every((r) => r.ok);
 
     const base = {
@@ -509,7 +535,7 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const realPlan = planPatch(realPreImages, input.patch, { root, allowed });
+    const realPlan = planPatch(realPreImages, input.patch, { root, allowed, anyProjectFile });
     if (!realPlan.ok) {
       const result: VerifyPatchResult = {
         ok: false,

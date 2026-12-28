@@ -2377,47 +2377,60 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'answer\n');
 
     const unified = (decision: { reason?: string }) => {
-      expect(decision.reason ?? '').toContain('Question: answer it now from the pack');
+      expect(decision.reason ?? '').toContain(
+        'Question: if the pack holds the code that answers it, answer now',
+      );
       expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-      expect(decision.reason ?? '').toContain('up to three lookups');
+      expect(decision.reason ?? '').toContain('it may edit any project file');
     };
 
-    // Bash and .env never pass; three lookups cover what the pack left out.
-    const bash = forcing('Bash', { command: 'npm test' });
-    expect(bash.allowed).toBe(false);
-    unified(bash);
-    expect(forcing('Read', { file_path: path.join(projectDir, '.env') }).allowed).toBe(false);
-
+    // Three lookups pass without a reminder. Native ones never reach secrets:
+    // no globs, no directories, no non-code files.
     expect(forcing('Read', { file_path: path.join(projectDir, 'src', 'demo.ts') }).allowed).toBe(
       true,
     );
-    // Native lookups never reach secrets: no globs, no non-code files.
-    fs.writeFileSync(path.join(projectDir, '.env'), 'KEY=1\n');
-    expect(forcing('Grep', { pattern: 'KEY', path: path.join(projectDir, '.env') }).allowed).toBe(
-      false,
-    );
-    expect(forcing('Glob', { pattern: '**/*' }).allowed).toBe(false);
-    expect(forcing('Read', { file_path: path.join(projectDir, '.ENV') }).allowed).toBe(false);
-    expect(forcing('Grep', { pattern: 'KEY', path: projectDir }).allowed).toBe(false);
-
-    const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
-    expect(other.allowed).toBe(false);
-    unified(other);
-
-    // One lookup was the Read above; trace lookups share the allowance.
-    // `batch` dispatches any tool, so it would escape the lookup allowlist.
-    unified(forcing('mcp__trace__batch', { calls: [] }));
-    expect(forcing('mcp__trace__get_outline', { path: 'src/demo.ts' }).allowed).toBe(true);
     expect(forcing('mcp__trace__find_usages', { fqn: 'demo' }).allowed).toBe(true);
-    unified(forcing('mcp__trace__search', { query: 'demo' }));
+    expect(forcing('mcp__trace__get_outline', { path: 'src/demo.ts' }).allowed).toBe(true);
 
     // verify_patch stays open in both cases (question or edit).
     expect(
       forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,
     ).toBe(true);
+
+    // Then one reminder, after which the latch opens: retrieval can miss, and an
+    // agent locked to the wrong pack gives up on the task.
+    const fourth = forcing('mcp__trace__search', { query: 'demo' });
+    expect(fourth.allowed).toBe(false);
+    unified(fourth);
+    expect(forcing('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    expect(fs.existsSync(path.join(readsDir(), '.pack-done'))).toBe(false);
   });
 
-  it('after an applied verify_patch: only a corrective verify_patch may run', () => {
+  it.each([
+    ['Bash', { command: 'npm test' }],
+    ['Grep', { pattern: 'KEY', path: '.env' }],
+    ['Glob', { pattern: '**/*' }],
+    ['mcp__trace__batch', { calls: [] }],
+    ['mcp__trace__get_task_context', { task: 'x', mode: 'pack' }],
+  ])('reminds once after a pack on %s', (tool, input) => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '0123456789abcdef\n');
+    const first = forcing(tool, input);
+    expect(first.allowed).toBe(false);
+    expect(first.reason ?? '').toContain('Pack delivered');
+    expect(forcing(tool, input).reason ?? '').not.toContain('Pack delivered');
+  });
+
+  it('an open latch still leaves the secret rules in force', () => {
+    fs.mkdirSync(readsDir(), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, '.env'), 'KEY=1\n');
+    fs.writeFileSync(path.join(readsDir(), '.pack-done'), '0123456789abcdef\n');
+    for (let i = 0; i < 3; i++) {
+      expect(forcing('Read', { file_path: path.join(projectDir, '.env') }).allowed).toBe(false);
+    }
+  });
+
+  it('after an applied verify_patch: reminds once, then lets the rest of the task continue', () => {
     fs.mkdirSync(readsDir(), { recursive: true });
     fs.writeFileSync(path.join(readsDir(), '.verify-applied'), '');
 
@@ -2425,9 +2438,8 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(read.allowed).toBe(false);
     expect(read.reason ?? '').toMatch(/STOP/);
 
-    const other = forcing('mcp__trace__search', { query: 'demo' });
-    expect(other.allowed).toBe(false);
-    expect(other.reason ?? '').toMatch(/STOP/);
+    expect(forcing('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    expect(fs.existsSync(path.join(readsDir(), '.verify-applied'))).toBe(false);
 
     expect(
       forcing('mcp__trace__verify_patch', { pack_id: '0123456789abcdef', patch: {} }).allowed,

@@ -123,7 +123,7 @@ function scenarioCSection(suite, measurement) {
   }));
   const baselineByTask = Object.fromEntries(baselines.map(({ task, record }) => [task, record]));
   const lines = [];
-  lines.push('## Scenario C — existing Laravel repo (626 files)');
+  lines.push('## Scenario C — private existing app');
   lines.push('');
   lines.push(
     `Runner ${measurement} vs same-session fresh WITHOUT (${cmp.baselineMeasurement}): ` +

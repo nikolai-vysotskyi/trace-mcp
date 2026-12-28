@@ -132,15 +132,17 @@ classifier. The defaults are now:
   to the task. Files the task names come in full (from a file over 12,000
   characters, only the functions it names), other files as pointers of up to 800
   characters, and `related` adds the methods the core files call and the routes
-  that reach them. After a pack is delivered the guard blocks other tools with one
-  note: answer from the pack, or call
-  `verify_patch({pack_id, patch, apply_on_pass:true})`, which always stays open.
-  Up to three lookups remain for code the pack lacks: `Read`/`Grep` on one code
-  file, or `search`, `get_symbol`, `get_outline` and `find_usages`.
-  The guard does not lock on a pack that lists no existing file, or on an edit no
-  check could verify. After `verify_patch` returns top-level `ok:true` +
-  `applied:true` (nested per-check `ok` values are ignored), only a corrective
-  `verify_patch` may run. A new user prompt resets the latches.
+  that reach them. Text the request quotes also points to its files. After a pack
+  one note asks the model to answer if the pack holds the code, or to call
+  `verify_patch({pack_id, patch, apply_on_pass:true})`, which always stays open
+  and may edit any project file. Three lookups (`Read`/`Grep` on one code file,
+  `search`, `get_symbol`, `get_outline`, `find_usages`) pass without comment.
+  Anything else gets that note once; the next call goes through the normal guard,
+  because a pack can miss the right code. An applied `verify_patch` (top-level
+  `ok:true` + `applied:true`; nested per-check `ok` values are ignored) works the
+  same way: one reminder to stop if the request is done, then the session goes on.
+  The guard does not hold a session to a pack that lists no existing file, or to an
+  edit no check could verify. A new user prompt resets the latches.
 
 ## Host permissions backstop (strict opt-in)
 

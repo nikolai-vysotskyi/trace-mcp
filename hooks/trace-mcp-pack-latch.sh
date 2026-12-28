@@ -92,10 +92,10 @@ case "$BARE" in
     fi
     if [[ "$PACK_ID" =~ ^[0-9a-fA-F]{8,}$ ]]; then
       printf '%s\n' "$PACK_ID" > "$PACK_DONE_FILE" 2>/dev/null || true
-      rm -f "$READS_DIR/.pack-kind" "$READS_DIR/.verify-applied" 2>/dev/null || true
+      rm -f "$READS_DIR/.pack-kind" "$READS_DIR/.latch-reminded" "$READS_DIR/.verify-applied" 2>/dev/null || true
       # One unified note: question → answer from the pack; code changes →
       # verify_patch (always allowed by the guard). No classification.
-      emit_context '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).'
+      emit_context '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: if the pack holds the code that answers it, answer now without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now; it may edit any project file. If code you must cite or edit is missing or truncated, look it up first, all in one turn (Read or Grep on one code file, get_symbol, search).'
     fi
     ;;
   verify_patch)
@@ -107,7 +107,8 @@ case "$BARE" in
     fi
     if [[ "$OK" == "1" && "$APPLIED" == "1" ]]; then
       : > "$READS_DIR/.verify-applied" 2>/dev/null || true
-      emit_context '[trace-mcp] verify_patch applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
+      rm -f "$READS_DIR/.latch-reminded" 2>/dev/null || true
+      emit_context '[trace-mcp] verify_patch applied (ok:true). If the whole request is done, STOP and reply with a 2-line summary. If a part of it is missing, add it with verify_patch; it may edit any project file.'
     elif [[ "$OK" == "1" ]]; then
       emit_context '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.'
     elif [[ -f "$PACK_DONE_FILE" && -n "$PAYLOAD" ]]; then
