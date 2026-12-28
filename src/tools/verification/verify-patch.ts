@@ -35,6 +35,7 @@ import {
   validatePatch,
   validateWriteTarget,
 } from './patch-plan.js';
+import { WEB_SOUND_CHECK_NAME } from './web-checks.js';
 import { WEB_LAYOUT_CHECK_NAME } from './web-layout-check.js';
 import type { NextAction, PatchSpec, TaskPack, VerifyConfig, VerifyPatchResult } from './types.js';
 
@@ -85,6 +86,7 @@ export async function checksFailingWithoutPatch(
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
+const SOFT_WEB_CHECKS = new Set([WEB_LAYOUT_CHECK_NAME, WEB_SOUND_CHECK_NAME]);
 
 function toNonNegInt(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return Math.floor(value);
@@ -430,22 +432,22 @@ export async function verifyPatch(
     // start (exit 127, tool not installed). Retrying would only burn attempts.
     if (executed.every((r) => r.exitCode === 127)) return noChecks();
     const compactChecks = executed.map(toCompactCheck);
-    // A working page with a layout flaw beats no page: on the last attempt the
-    // flaw is a note, not a failure.
-    const layout = executed.findIndex((r) => r.name === WEB_LAYOUT_CHECK_NAME && !r.ok);
+    // A working page with a layout flaw or without its sound beats no page: on
+    // the last attempt the flaw is a note, not a failure.
     if (
-      layout >= 0 &&
       (input.lastAttempt === true || priorFailed + 1 >= maxAttempts) &&
-      executed.every((r, i) => r.ok || i === layout)
+      executed.every((r) => r.ok || SOFT_WEB_CHECKS.has(r.name))
     ) {
-      const flaw = executed[layout];
-      executed[layout] = { ...flaw, ok: true };
-      compactChecks[layout] = {
-        name: flaw.name,
-        ok: true,
-        exitCode: flaw.exitCode,
-        note: `not fixed: ${flaw.failure}`,
-      };
+      executed.forEach((flaw, i) => {
+        if (flaw.ok) return;
+        executed[i] = { ...flaw, ok: true };
+        compactChecks[i] = {
+          name: flaw.name,
+          ok: true,
+          exitCode: flaw.exitCode,
+          note: `not fixed: ${flaw.failure}`,
+        };
+      });
     }
     const allOk = executed.every((r) => r.ok);
 

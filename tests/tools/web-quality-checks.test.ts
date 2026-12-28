@@ -9,6 +9,7 @@ import type { TaskPack } from '../../src/tools/verification/types.js';
 import { verifyPatch } from '../../src/tools/verification/verify-patch.js';
 import {
   WEB_QUALITY_CHECK_NAME,
+  WEB_SOUND_CHECK_NAME,
   detectWebQualityChecks,
 } from '../../src/tools/verification/web-checks.js';
 import { WEB_LAYOUT_CHECK_NAME } from '../../src/tools/verification/web-layout-check.js';
@@ -116,6 +117,31 @@ describe('greenfield web quality check detection', () => {
       WEB_LOAD_CHECK_NAME,
       WEB_LAYOUT_CHECK_NAME,
     ]);
+  });
+
+  it('looks for audio code only when the task asks for a sound', async () => {
+    const sound = (task: string) =>
+      detectWebQualityChecks(['index.html', 'app.js'], 30000, [], task).find(
+        (c) => c.name === WEB_SOUND_CHECK_NAME,
+      );
+    for (const task of [
+      'Create a page',
+      'Create a music shop page',
+      'Create a phone without a ringtone',
+      'Создайте телефон без рингтона',
+    ])
+      expect(sound(task), task).toBeUndefined();
+    const check = sound('Создайте телефон с визуализатором классического рингтона');
+    expect(sound('Create a metronome')).toEqual(check);
+
+    const root = tmp();
+    writeFile(root, 'index.html', GOOD_HTML);
+    writeFile(root, 'app.js', 'const notes = [[659, 125]];\n');
+    const silent = await runCheck(check!, root);
+    expect(silent.ok).toBe(false);
+    expect(silent.failure).toContain('no code plays any');
+    writeFile(root, 'app.js', 'const audio = new (window.AudioContext || webkitAudioContext)();\n');
+    expect((await runCheck(check!, root)).ok).toBe(true);
   });
 
   it('passes a complete accessible page and extracts inline script syntax', async () => {

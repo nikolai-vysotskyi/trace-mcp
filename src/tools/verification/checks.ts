@@ -596,6 +596,7 @@ export function resolveChecks(
           changedFiles,
           defaultTimeout,
           packFilePaths(pack),
+          pack.task,
         )) {
           if (seen.has(detected.name)) continue;
           seen.add(detected.name);
@@ -635,7 +636,7 @@ export function resolveChecks(
       ...(treeDir ? detectPackageScriptChecks(treeDir, defaultTimeout) : []),
       ...(treeDir ? detectPhpTestChecks(treeDir, defaultTimeout, undefined, { probe: false }) : []),
       ...(String(pack.mode ?? '').toLowerCase() === 'create'
-        ? detectWebQualityChecks(changedFiles, defaultTimeout, packFilePaths(pack))
+        ? detectWebQualityChecks(changedFiles, defaultTimeout, packFilePaths(pack), pack.task)
         : []),
     ];
     for (const detected of detectedRaw) {
