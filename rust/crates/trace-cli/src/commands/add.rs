@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use trace_config::project_config::{framework_preset, language_preset};
+use trace_config::project_config::project_config_section;
 
 use serde_json::{json, Map, Value};
 use trace_core::{normalize_abs, Result, TraceError};
@@ -21,25 +21,6 @@ use super::registry::{
     delete_db_family, find_overlap_for_new_root, find_parent_project, get_project,
     register_project, unregister_project, update_last_indexed, RegisterOptions,
 };
-
-const BASE_EXCLUDE: &[&str] = &[
-    "node_modules/**",
-    ".git/**",
-    "**/.env",
-    "**/.env.*",
-    "**/vendor/**",
-    "**/dist/**",
-    "**/build/**",
-    "**/out/**",
-    "**/storage/**",
-    "**/bootstrap/cache/**",
-    "**/.nuxt/**",
-    "**/.output/**",
-    "**/.next/**",
-    "**/.venv/**",
-    "**/venv/**",
-    "**/__pycache__/**",
-];
 
 fn collect_dep_names(map: &Map<String, Value>) -> Vec<String> {
     let mut names = Vec::new();
@@ -141,54 +122,6 @@ fn detect_languages_and_frameworks(dir: &Path) -> (Vec<String>, Vec<String>) {
     (languages, frameworks)
 }
 
-fn generated_section(
-    dir: &Path,
-    languages: &[String],
-    frameworks: &[String],
-    children: Option<Vec<String>>,
-) -> Value {
-    let mut include: Vec<String> = Vec::new();
-    let mut exclude: Vec<String> = BASE_EXCLUDE.iter().map(|s| s.to_string()).collect();
-    for fw in frameworks {
-        if let Some((inc, exc)) = framework_preset(fw) {
-            include.extend(inc.iter().map(|s| s.to_string()));
-            exclude.extend(exc.iter().map(|s| s.to_string()));
-        }
-    }
-    if include.is_empty() {
-        for lang in languages {
-            if let Some((inc, exc)) = language_preset(lang) {
-                include.extend(inc.iter().map(|s| s.to_string()));
-                exclude.extend(exc.iter().map(|s| s.to_string()));
-            }
-        }
-    }
-    include.sort();
-    include.dedup();
-    exclude.sort();
-    exclude.dedup();
-    let mut section = Map::new();
-    section.insert("root".into(), Value::String(".".into()));
-    if !include.is_empty() {
-        section.insert(
-            "include".into(),
-            Value::Array(include.into_iter().map(Value::String).collect()),
-        );
-    }
-    section.insert(
-        "exclude".into(),
-        Value::Array(exclude.into_iter().map(Value::String).collect()),
-    );
-    if let Some(children) = children {
-        section.insert(
-            "children".into(),
-            Value::Array(children.into_iter().map(Value::String).collect()),
-        );
-    }
-    let _ = dir;
-    Value::Object(section)
-}
-
 /// Register and index a project for `init --index` without printing.
 /// Returns `(entry, existed_before, indexing_report)`.
 pub fn setup_project_for_init(
@@ -209,10 +142,7 @@ pub fn setup_project_for_init(
         return Ok((entry, true));
     }
     ensure_global_dirs(paths).map_err(|e| e.to_string())?;
-    let (languages, frameworks) = detect_languages_and_frameworks(&abs);
-    let section = generated_section(&abs, &languages, &frameworks, None);
-    let section_map = section.as_object().cloned().unwrap_or_default();
-    save_project_config(paths, &abs.to_string_lossy(), &section_map)?;
+    save_project_config(paths, &abs.to_string_lossy(), &project_config_section(&abs))?;
     let db_path = paths.db_path_for(&abs);
     Store::open(&db_path).map_err(|e| e.to_string())?;
     let entry = register_project(
@@ -306,7 +236,7 @@ fn handle_multi_root(
                 all_frameworks.push(f.clone());
             }
         }
-        let section = generated_section(child, &languages, &frameworks, None);
+        let section = project_config_section(child);
         if let Some(include) = section.get("include").and_then(Value::as_array) {
             for p in include {
                 if let Some(p) = p.as_str() {
@@ -599,10 +529,12 @@ pub fn run(
 
     ensure_global_dirs(paths)?;
     let (languages, frameworks) = detect_languages_and_frameworks(&project_root);
-    let section = generated_section(&project_root, &languages, &frameworks, None);
-    let section_map = section.as_object().cloned().unwrap_or_default();
-    save_project_config(paths, &project_root_str, &section_map)
-        .map_err(TraceError::InvalidInput)?;
+    save_project_config(
+        paths,
+        &project_root_str,
+        &project_config_section(&project_root),
+    )
+    .map_err(TraceError::InvalidInput)?;
 
     let db_path = paths.db_path_for(&project_root);
     let mut migrated = false;
@@ -685,16 +617,4 @@ pub fn run(
         }
     }
     Ok(0)
-}
-
-#[cfg(test)]
-mod preset_tests {
-    use super::*;
-
-    #[test]
-    fn add_indexes_laravel_tests() {
-        let section = generated_section(Path::new("."), &[], &["laravel".to_string()], None);
-        let include = section["include"].to_string();
-        assert!(include.contains("tests/**/*.php"), "{include}");
-    }
 }
