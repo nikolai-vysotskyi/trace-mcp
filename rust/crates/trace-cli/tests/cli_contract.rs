@@ -506,6 +506,40 @@ fn consent_lifecycle_and_json() {
 }
 
 #[test]
+fn express_app_outside_src_is_indexed_and_zero_files_warns() {
+    let tmp = TempDir::new("express-coverage");
+    let home = make_home(&tmp);
+    let repo = tmp.join("app");
+    fs::create_dir_all(&repo).unwrap();
+    write_file(
+        &repo,
+        "package.json",
+        "{\"name\":\"app\",\"dependencies\":{\"express\":\"^5.0.0\"}}\n",
+    );
+    write_file(&repo, "server.js", "function start() {}\n");
+    write_file(&repo, "controllers/a.js", "function a() {}\n");
+    write_file(&repo, "lib/b.js", "function b() {}\n");
+
+    let out = run_in(&home, &repo, &["add", ".", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_text(&out));
+    let added = stdout_json(&out);
+    assert_eq!(added["detection"]["frameworks"], json!(["express"]));
+    assert_eq!(added["indexing"]["indexed"], 3);
+    assert!(!stderr_text(&out).contains("Indexed 0 files"));
+
+    let empty = tmp.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    write_file(&empty, "package.json", "{\"name\":\"empty\"}\n");
+    let out = run_in(&home, &empty, &["add", ".", "--json"]);
+    assert_eq!(stdout_json(&out)["indexing"]["indexed"], 0);
+    assert!(
+        stderr_text(&out).contains("Indexed 0 files"),
+        "stderr: {}",
+        stderr_text(&out)
+    );
+}
+
+#[test]
 fn add_list_status_remove_lifecycle() {
     let tmp = TempDir::new("wp-h-registry");
     let home = make_home(&tmp);

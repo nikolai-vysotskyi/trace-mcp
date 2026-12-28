@@ -220,6 +220,13 @@ pub fn index_repository(options: &IndexOptions) -> Result<IndexReport> {
     ensure_not_cancelled(options, &root)?;
     stamp_git_freshness(&store, &root);
 
+    if report.files_indexed + report.files_skipped == 0 && store.list_file_paths()?.is_empty() {
+        eprintln!(
+            "warning: Indexed 0 files in {}: no supported source file matched the project's include/exclude patterns. Check them in the config, or run `trace-mcp add --force` to regenerate them.",
+            root.display()
+        );
+    }
+
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
 }
@@ -390,6 +397,13 @@ pub fn index_paths<P: AsRef<str>>(options: &IndexOptions, paths: &[P]) -> Result
     )?;
     ensure_not_cancelled(options, &root)?;
     stamp_git_freshness(&store, &root);
+
+    if report.files_indexed == 0 && store.list_file_paths()?.is_empty() {
+        eprintln!(
+            "warning: Indexed 0 files in {}: no supported source file matched the project's include/exclude patterns. Check them in the config, or run `trace-mcp add --force` to regenerate them.",
+            root.display()
+        );
+    }
 
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
