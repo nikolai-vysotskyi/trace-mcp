@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -40,10 +41,65 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) cleanupDir(dir);
 });
 
+const IS_WIN = process.platform === 'win32';
+
 function repo(files: Record<string, string> = {}): string {
   const root = makeRepo(files);
   dirs.push(root);
   return root;
+}
+
+/**
+ * Fills the fixture's venv so `detectTestChecks` finds pytest and the check
+ * command `python -m pytest ... <target>` fails only for test_calc_failing.py.
+ *
+ * POSIX: `.venv/bin/python` is a `#!/bin/sh` script.
+ * Windows: CreateProcess cannot launch a `#!/bin/sh` file, and Node refuses to
+ * spawn a `.cmd` wrapper without a shell (CVE-2024-27980). A venv interpreter
+ * there is a real PE (`.venv/Scripts/python.exe`), so build a throwaway venv
+ * with the installed Python and put the fake behavior in its pytest package.
+ * Returns false when no Python is available to build that venv.
+ */
+function writeFakeVenv(root: string): boolean {
+  if (!IS_WIN) {
+    const python = path.join(root, '.venv', 'bin', 'python');
+    fs.mkdirSync(path.dirname(python), { recursive: true });
+    fs.writeFileSync(
+      python,
+      '#!/bin/sh\nfor arg in "$@"; do case "$arg" in *test_calc_failing.py) exit 1;; esac; done\nexit 0\n',
+    );
+    fs.chmodSync(python, 0o755);
+    return true;
+  }
+
+  const systemPython = ['python', 'python3'].find((bin) => {
+    const probe = spawnSync(bin, ['-c', 'import sys'], {
+      stdio: 'ignore',
+      timeout: 10_000,
+      windowsHide: true,
+    });
+    return !probe.error && probe.status === 0;
+  });
+  if (!systemPython) return false;
+  const venv = path.join(root, '.venv');
+  const created = spawnSync(systemPython, ['-m', 'venv', '--without-pip', venv], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  if (created.error || created.status !== 0) {
+    const reason = created.error?.message || created.stderr || `exit ${created.status}`;
+    throw new Error(`python -m venv failed: ${reason}`);
+  }
+  const pytest = path.join(venv, 'Lib', 'site-packages', 'pytest');
+  fs.mkdirSync(pytest, { recursive: true });
+  fs.writeFileSync(path.join(pytest, '__init__.py'), '');
+  fs.writeFileSync(
+    path.join(pytest, '__main__.py'),
+    'import sys\nif any("test_calc_failing.py" in arg for arg in sys.argv):\n    sys.exit(1)\nsys.exit(0)\n',
+  );
+  return true;
 }
 
 /** A project-configured check, so a one-shot patch has a real check to pass. */
@@ -190,21 +246,15 @@ describe('oneshot runner — checks that fail without the patch', () => {
     expect(result.skippedChecks).toBeUndefined();
   });
 
-  it('skips a pre-existing failing detected test but keeps the other detected tests', async () => {
+  it('skips a pre-existing failing detected test but keeps the other detected tests', async (ctx) => {
     const source = 'def add(a, b):\n    return a + b\n';
     const root = repo({
       'src/calc.py': source,
       'tests/test_calc_failing.py': '# calc\ndef test_old(): pass\n',
       'tests/test_calc_good.py': '# calc\ndef test_add(): pass\n',
-      '.venv/lib/python3.13/site-packages/pytest/__init__.py': '',
+      ...(IS_WIN ? {} : { '.venv/lib/python3.13/site-packages/pytest/__init__.py': '' }),
     });
-    const python = path.join(root, '.venv', 'bin', 'python');
-    fs.mkdirSync(path.dirname(python), { recursive: true });
-    fs.writeFileSync(
-      python,
-      '#!/bin/sh\nfor arg in "$@"; do case "$arg" in *test_calc_failing.py) exit 1;; esac; done\nexit 0\n',
-    );
-    fs.chmodSync(python, 0o755);
+    if (!writeFakeVenv(root)) return ctx.skip();
     seedIndex(root, [{ path: 'src/calc.py', content: source }]);
     const server = await mockServer({
       content: chatContent({
