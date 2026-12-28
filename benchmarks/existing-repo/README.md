@@ -68,6 +68,9 @@ python3 benchmarks/existing-repo/run.py run --trace . --arms without oneshot \
 python3 benchmarks/existing-repo/run.py savings benchmarks/existing-repo/results/mine.jsonl
 ```
 
+`savings` reports each `--budget` separately, against the same runs without trace-mcp. For the
+budget-2000 numbers below, give it both Haiku files.
+
 **One-shot does not save 99% of prefill on these tasks.** When both arms passed, it saved
 about 87% (Haiku 5.5: median 86.5%, total 86.9%; Sonnet 5.6: median and total 87.5%). None
 of the 50 passed pairs reached 99%. One-shot passed 24/36 and 26/36 runs; Claude Code alone
