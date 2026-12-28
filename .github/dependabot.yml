@@ -231,3 +231,72 @@ updates:
         update-types:
           - minor
           - patch
+
+  # Test fixtures pin old versions on purpose: the parity suites snapshot them,
+  # so a bump only breaks tests. `ignore` also covers security updates; the zero
+  # limit switches version updates off.
+  - package-ecosystem: npm
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: composer
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: pip
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: gomod
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: bundler
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: maven
+    directories:
+      - /rust/fixtures/**/*
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"

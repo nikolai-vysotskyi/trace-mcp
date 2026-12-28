@@ -780,13 +780,15 @@ The `tools.*` section controls what the MCP server injects into every session �
 |---|---|---|
 | `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
 | `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
-| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks) and `web-load` (see below) |
+| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-load` and `web-layout` (see below) |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
 
 **Trust boundary.** `verify.checks[].command` is executed through the system shell (`/bin/sh -c`, or `cmd.exe /c` on Windows) inside the throwaway copy with your user's permissions — treat it with the same trust as a script in your own `package.json`. The runner never installs dependencies and never makes network calls by itself; only configure commands you would run in your own shell. Per-project overrides work like every other section (`projects["/abs/root"]` in the global config, or a project-local `.trace-mcp.json`).
 
 **Page load check.** `web-load` runs the scripts of a newly created page and fails on an uncaught error at load. It needs no browser: the scripts run against a small built-in DOM in a separate Node process with no file access, no child processes, an empty environment and a 5-second limit per page. It proves only that the page starts, not that it looks or behaves right. When the page depends on a browser feature the built-in DOM lacks, the check passes with a `note` that starts with `not judged:`.
+
+**Page layout check.** `web-layout` opens a newly created page at 390x844 and 1280x720 in an installed Chrome, Chromium or Edge (Brave on macOS) and fails when the page is wider than the screen, a control or canvas is cut off, or text is cut off or covered by another element. The browser runs headless with a throwaway profile and no network, for at most 20 seconds. It judges the page as it looks a few seconds after load, not later screens. Set `CHROME_BIN` to choose the browser; without one the check passes with a `not judged:` note. On the last attempt a layout problem alone does not reject the page: it is applied and the problem is reported in the check's `note`.
 
 Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
 

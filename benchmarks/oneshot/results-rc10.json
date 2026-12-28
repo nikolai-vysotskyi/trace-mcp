@@ -2,7 +2,7 @@
   "schema": "oneshot-runner-bench/v1",
   "measuredAt": "2026-12-25",
   "timezone": "Asia/Dubai",
-  "description": "Structured copy of the measured trace-mcp one-shot runner benchmark (rc.10) and its rc.6 baselines: Nokia 3310 greenfield task (plain n=3; zodchi planned n=2, 0/2 succeeded due to upstream 300 s model timeouts) and Scenario C existing-repo Laravel comprehension/edit prompts at default 16k and 8k pack budgets (n=3 per cell).",
+  "description": "Structured copy of the measured trace-mcp one-shot runner benchmark (rc.10) and its rc.6 baselines: Nokia 3310 greenfield task (plain n=3; zodchi planned n=2, 0/2 succeeded due to upstream 300 s model timeouts) and Scenario C private existing-app comprehension/edit prompts at default 16k and 8k pack budgets (n=3 per cell).",
   "provenance": {
     "runnerVersion": "4.0.0-rc.10",
     "masterCommit": "2e11e9c1e",
@@ -38,7 +38,7 @@
   "methodology": {
     "runner": "trace-mcp oneshot (4.0.0-rc.10, with the pack-selection fix: full edit-target controller at 16k, response tail retained at 8k, full test file at both budgets): builds a deterministic get_task_context(mode:\"pack\") task pack, makes one OpenAI-compatible /chat/completions call (no tools/history), parses JSON patch/answer, verifies with verify_patch(apply_on_pass:true) in an isolated copy, and on ok:false retries with only a compact error (<=~400 tokens) up to attempts. --mode answer is one plain-text call with no verify.",
     "model": "Same model and effort for every arm: opencode-go/deepseek-v4.1-flash#low.",
-    "scenarioC": "Existing Laravel repo snapshot (626 files): p1 comprehension (read-only, no verify), p2 edit with verify_patch apply. Same-session fresh rc.6 WITHOUT baseline (r5) per prompt; default pack budget 16k and alternate 8k; n=3 per prompt per budget (12 runner runs).",
+    "scenarioC": "Private existing-app snapshot: p1 comprehension (read-only, no verify), p2 edit with verify_patch apply. Same-session fresh rc.6 WITHOUT baseline (r5) per prompt; default pack budget 16k and alternate 8k; n=3 per prompt per budget (12 runner runs).",
     "nokia": "Greenfield empty repo (Nokia 3310 Snake/SMS/ringtone): plain prompt (198 bytes) and zodchi prompt (560 bytes, 362-byte preamble + task). Same-variant fresh rc.6 WITHOUT baseline; archived A_without_r2 plain baseline; rc.6 agentic WITH arm shown for context. Plain n=3; zodchi planned n=2 but 0/2 succeeded (both first attempts and single retries hit the runner 300 s model timeout, 0 tokens, no files).",
     "sample": {
       "scenarioCRunner": {
@@ -61,7 +61,7 @@
       "Scenario C p2@8k r53/r54 used 2 model calls / 2 verify attempts (total 22,803 / 22,594); r55 succeeded on 1 call (10,663). Only the final successful verify wrote attempt-1.log. Prompt mean includes both calls on retried runs.",
       "rc.9 measurements were held after an A/B check found pack v2 truncation regressed two Scenario C quality cells; rc.10 fixes selection and passes all four Scenario C cells 3/3.",
       "Runner was invoked as a CLI (harness -> CLI -> model -> verify_patch); no harness system prompt/tool schema/history is counted because none is sent. Not comparable token-by-token with agentic runs beyond \"tokens billed to the model\".",
-      "Static eval only: Scenario C static strings/conditions + php -l; Nokia expected files + keywords + node --check; no browser/PHPUnit/DB execution (same limitation as rc.8/rc.9). verify_patch only proves the patch applies and syntax-checks changed files.",
+      "Static eval only: Scenario C static strings/conditions + syntax check; Nokia expected files + keywords + node --check; no browser/test-suite/DB execution (same limitation as rc.8/rc.9). verify_patch only proves the patch applies and syntax-checks changed files.",
       "rc.6 plain fresh WITHOUT baseline static_pass=false (single-file index.html); archived A_without_r2 is the static-passing plain baseline. Both are reported.",
       "rc.6 zodchi WITH made 0 trace-mcp calls, so its savings are not attributable to trace-mcp.",
       "rc.6 Nokia plain WITH r1 is a token outlier (7,713,983, 39 steps); n=2 plain.",
@@ -91,7 +91,7 @@
   },
   "suites": {
     "scenario-c": {
-      "description": "Existing-code Laravel repo (626 files): p1 comprehension and p2 edit with verify_patch.",
+      "description": "Private existing app: p1 comprehension and p2 edit with verify_patch.",
       "taskTypes": {
         "p1": {
           "type": "comprehension",
@@ -99,7 +99,7 @@
         },
         "p2": {
           "type": "edit",
-          "verify": "verify_patch apply_on_pass:true; php -l on changed files"
+          "verify": "verify_patch apply_on_pass:true; syntax check on changed files"
         }
       },
       "baselines": [
@@ -128,7 +128,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 19.89,
           "rc": 0,
@@ -163,7 +163,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 32.32,
           "rc": 0,
@@ -204,10 +204,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.48,
@@ -242,10 +239,7 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": 2,
             "attempts": 1,
             "source": "rc6 report (verify_patch apply_on_pass:true, attempt 1/3)"
@@ -255,10 +249,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.08,
@@ -302,18 +293,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -325,10 +313,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 23.07,
@@ -363,18 +348,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -386,10 +368,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 18.85,
@@ -424,18 +403,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -447,10 +423,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 25.68,
@@ -485,18 +458,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -508,10 +478,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 61.59,
@@ -547,18 +514,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -570,10 +534,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 64.35,
@@ -609,18 +570,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "php-lint-app/Http/Controllers/Leads/LeadController.php",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "php-lint-tests/Feature/LeadContactGateTest.php",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -632,10 +590,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "app/Http/Controllers/Leads/LeadController.php",
-              "tests/Feature/LeadContactGateTest.php"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 27.13,
@@ -671,7 +626,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 14.5,
           "runnerWallMs": 14311,
@@ -741,7 +696,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 10.06,
           "runnerWallMs": 9870,
@@ -776,7 +731,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_lead_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 9.82,
           "runnerWallMs": 9645,

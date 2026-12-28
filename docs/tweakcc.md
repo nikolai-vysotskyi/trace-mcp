@@ -2,7 +2,7 @@
 title: "System Prompt Routing via tweakcc — pairing trace-mcp with Claude Code"
 description: "How to pair trace-mcp with tweakcc to patch Claude Code's system prompts and route tool selection toward trace-mcp instead of native file reads."
 category: guides
-updated: 2026-12-25
+updated: 2026-12-28
 schema: tweakcc
 ---
 
@@ -14,7 +14,7 @@ schema: tweakcc
 > picking **Max** in `trace init` runs it for you when the pairing can run:
 > `init` writes the 8 prompt files below into your tweakcc system-prompts
 > directory (default `~/.tweakcc/system-prompts/`; an existing alternate config
-> directory is respected) and then runs `npx -y tweakcc@4.4.0 --apply` itself.
+> directory is respected) and then runs `npx -y tweakcc@4.5.0 --apply` itself.
 > If no tweakcc config exists yet and no tweakcc executable is on `PATH`, it
 > writes nothing and runs nothing, and tells you how to set it up manually.
 > Non-interactive `init` against a Claude-Code-family client defaults to

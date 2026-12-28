@@ -386,7 +386,7 @@ const LEXICAL_RU_STOPWORDS: &[&str] = &[
 ];
 
 /// Russian stems for generic prompt/instruction wording that would otherwise
-/// match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
+/// match unrelated files. Domain terms (доступ, тикет, контакт, гейт, ...) stay.
 const LEXICAL_RU_STOP_ROOTS: &[&str] = &[
     "мероп",
     "орган",
@@ -580,7 +580,7 @@ fn lexical_prefix(token: &str) -> String {
 }
 
 /// Query/document token variants: keep the original plus a simple singular
-/// form so `leads` matches `lead`/`Lead*` and vice versa. Mirrors TS
+/// form so `tickets` matches `ticket`/`Ticket*` and vice versa. Mirrors TS
 /// `lexicalTokenVariants`.
 fn lexical_token_variants(token: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![token.to_string()];
@@ -2745,7 +2745,7 @@ fn add_lexical_ranking(
 }
 
 /// Normalize a route hint or indexed URI: trim, strip sentence punctuation
-/// captured from prose (`GET /api/my/leads.`), collapse trailing slash and
+/// captured from prose (`GET /api/my/tickets.`), collapse trailing slash and
 /// lowercase. Mirrors TS `normalizeRouteHintPath`.
 fn normalize_route_hint_path(value: &str) -> String {
     let trimmed = value

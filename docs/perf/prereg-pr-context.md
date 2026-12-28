@@ -222,7 +222,7 @@ budget. Measured at trace-mcp **{{ site.data.pr_context_bench.measured_build.ver
 
 **Verdict: MET.** Median saving is
 {{ site.data.pr_context_bench.median_savings_pct }}% (bar ≥ 50%) and
-changed-symbol readability is
+median per-PR changed-symbol readability is
 {{ site.data.pr_context_bench.trace_changed_symbol_readable }} against the
 baseline's {{ site.data.pr_context_bench.baseline_changed_symbol_readable }}
 (the quality floor). Across the corpus,

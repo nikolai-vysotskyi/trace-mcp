@@ -461,10 +461,10 @@ describe('get_tests_for', () => {
     });
 
     it('isTestFilePath recognises PHPUnit/Pest files (was JS/Python-only)', () => {
-      expect(isTestFilePath('tests/Feature/LeadContactGateTest.php')).toBe(true);
-      expect(isTestFilePath('LeadContactGateTest.php')).toBe(true);
-      expect(isTestFilePath('tests/Unit/LeadTest.php')).toBe(true);
-      expect(isTestFilePath('app/Http/Controllers/LeadController.php')).toBe(false);
+      expect(isTestFilePath('tests/Feature/TicketContactGateTest.php')).toBe(true);
+      expect(isTestFilePath('TicketContactGateTest.php')).toBe(true);
+      expect(isTestFilePath('tests/Unit/TicketTest.php')).toBe(true);
+      expect(isTestFilePath('app/Http/Controllers/TicketController.php')).toBe(false);
       // Existing languages keep matching.
       expect(isTestFilePath('src/foo.test.ts')).toBe(true);
       expect(isTestFilePath('tests/test_foo.py')).toBe(true);
@@ -473,16 +473,16 @@ describe('get_tests_for', () => {
     });
 
     it('finds a Laravel feature test by the route URI its controller handles', () => {
-      const controller = 'app/Http/Controllers/Leads/LeadController.php';
-      const testFile = 'tests/Feature/LeadContactGateTest.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
+      const testFile = 'tests/Feature/TicketContactGateTest.php';
       projectRoot = createTmpFixture({
         [controller]:
-          '<?php\nnamespace App\\Http\\Controllers\\Leads;\nclass LeadController { public function index() {} }\n',
+          '<?php\nnamespace App\\Http\\Controllers\\Tickets;\nclass TicketController { public function index() {} }\n',
         [testFile]: [
           '<?php',
-          'class LeadContactGateTest extends TestCase {',
+          'class TicketContactGateTest extends TestCase {',
           '  public function test_gate() {',
-          "    $this->get('/api/my/leads')->assertOk();",
+          "    $this->get('/api/my/tickets')->assertOk();",
           '  }',
           '}',
         ].join('\n'),
@@ -493,7 +493,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-index',
         name: 'index',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -501,14 +501,14 @@ describe('get_tests_for', () => {
       store.insertRoute(
         {
           method: 'GET',
-          uri: '/my/leads/',
-          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+          uri: '/my/tickets/',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);
@@ -526,12 +526,12 @@ describe('get_tests_for', () => {
     });
 
     it('matches parameterised route URIs against concrete URLs in tests', () => {
-      const controller = 'app/Http/Controllers/Leads/LeadController.php';
-      const testFile = 'tests/Feature/LeadShowTest.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
+      const testFile = 'tests/Feature/TicketShowTest.php';
       projectRoot = createTmpFixture({
-        [controller]: '<?php\nclass LeadController { public function show() {} }\n',
+        [controller]: '<?php\nclass TicketController { public function show() {} }\n',
         [testFile]:
-          "<?php\nclass LeadShowTest extends TestCase {\n  public function test_show() { $this->get('/api/leads/42'); }\n}\n",
+          "<?php\nclass TicketShowTest extends TestCase {\n  public function test_show() { $this->get('/api/tickets/42'); }\n}\n",
       });
       store = createTestStore();
       const ctrlFileId = store.insertFile(controller, 'php', 'h-ctrl', 100);
@@ -539,7 +539,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-show',
         name: 'show',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -547,14 +547,14 @@ describe('get_tests_for', () => {
       store.insertRoute(
         {
           method: 'GET',
-          uri: '/leads/{lead}',
-          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+          uri: '/tickets/{ticket}',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::show',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);
@@ -562,10 +562,10 @@ describe('get_tests_for', () => {
     });
 
     it('does not attribute a test that never calls the route', () => {
-      const controller = 'app/Http/Controllers/Leads/LeadController.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
       const testFile = 'tests/Feature/UnrelatedGateTest.php';
       projectRoot = createTmpFixture({
-        [controller]: '<?php\nclass LeadController { public function index() {} }\n',
+        [controller]: '<?php\nclass TicketController { public function index() {} }\n',
         [testFile]:
           "<?php\nclass UnrelatedGateTest extends TestCase {\n  public function test_other() { $this->get('/api/orders'); }\n}\n",
       });
@@ -575,7 +575,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-index',
         name: 'index',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -583,14 +583,14 @@ describe('get_tests_for', () => {
       store.insertRoute(
         {
           method: 'GET',
-          uri: '/my/leads/',
-          controllerSymbolId: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+          uri: '/my/tickets/',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Leads\\LeadController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);
@@ -608,12 +608,12 @@ describe('get_tests_for', () => {
     });
 
     it('reads a test file once across repeated calls and re-reads it after an edit', () => {
-      const controller = 'app/Http/Controllers/LeadController.php';
-      const testFile = 'tests/Feature/LeadContactGateTest.php';
+      const controller = 'app/Http/Controllers/TicketController.php';
+      const testFile = 'tests/Feature/TicketContactGateTest.php';
       projectRoot = createTmpFixture({
-        [controller]: '<?php\nclass LeadController { public function index() {} }\n',
+        [controller]: '<?php\nclass TicketController { public function index() {} }\n',
         [testFile]:
-          "<?php\nclass LeadContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/leads'); }\n}\n",
+          "<?php\nclass TicketContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/tickets'); }\n}\n",
       });
       const testAbs = path.join(projectRoot, testFile);
       store = createTestStore();
@@ -622,7 +622,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-index-cache',
         name: 'index',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\LeadController::index',
+        fqn: 'App\\Http\\Controllers\\TicketController::index',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -630,8 +630,8 @@ describe('get_tests_for', () => {
       store.insertRoute(
         {
           method: 'GET',
-          uri: '/api/my/leads',
-          controllerSymbolId: 'App\\Http\\Controllers\\LeadController::index',
+          uri: '/api/my/tickets',
+          controllerSymbolId: 'App\\Http\\Controllers\\TicketController::index',
         },
         ctrlFileId,
       );
@@ -641,7 +641,7 @@ describe('get_tests_for', () => {
         readSpy.mock.calls.filter((c) => String(c[0]) === testAbs).length;
       const query = () =>
         getTestsFor(store, {
-          fqn: 'App\\Http\\Controllers\\LeadController::index',
+          fqn: 'App\\Http\\Controllers\\TicketController::index',
           projectRoot,
         });
 
@@ -661,7 +661,7 @@ describe('get_tests_for', () => {
       // Editing the test file (size/mtime change) invalidates the cached entry.
       fs.writeFileSync(
         testAbs,
-        "<?php\nclass LeadContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/leads'); }\n  // touched with new content\n}\n",
+        "<?php\nclass TicketContactGateTest extends TestCase {\n  public function test_admin() { $this->get('/api/my/tickets'); }\n  // touched with new content\n}\n",
       );
       const third = query();
       expect(third.isOk()).toBe(true);

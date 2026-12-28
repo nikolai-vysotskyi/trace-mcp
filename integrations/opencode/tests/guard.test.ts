@@ -672,10 +672,10 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     assert.equal(guard.snapshot('s1')?.editIntent, true);
     assert.equal(guard.snapshot('s1')?.packBudget, 4000);
 
-    guard.onPrompt('s1', 'add a feature test for the lead access gate');
+    guard.onPrompt('s1', 'add a feature test for the ticket access gate');
     assert.equal(guard.snapshot('s1')?.packBudget, 8000);
 
-    guard.onPrompt('s1', 'explain how the lead access gate works');
+    guard.onPrompt('s1', 'explain how the ticket access gate works');
     assert.equal(guard.snapshot('s1')?.editIntent, false);
     assert.equal(guard.snapshot('s1')?.packBudget, 8000);
 
@@ -700,7 +700,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
 
   it('stops comprehension sessions after a pack returns a packId', () => {
     const { guard } = makeGuard({ stopAfterPack: true, navigationMin: 0 });
-    guard.onPrompt('s1', 'explain how the lead access gate works');
+    guard.onPrompt('s1', 'explain how the ticket access gate works');
     const packCode =
       'return await tools.trace.get_task_context({ task: "explain", mode: "pack", token_budget: 8000 });';
     assert.equal(guard.beforeTool('s1', 'execute', { code: packCode }).action, 'allow');
@@ -750,7 +750,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
 
   it('post-pack stop is non-blocking in advisory mode', () => {
     const { guard } = makeGuard({ mode: 'advisory', stopAfterPack: true, navigationMin: 0 });
-    guard.onPrompt('s1', 'explain how the lead access gate works');
+    guard.onPrompt('s1', 'explain how the ticket access gate works');
     const packCode =
       'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
     guard.beforeTool('s1', 'execute', { code: packCode });
@@ -772,7 +772,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
 
   it('post-pack denials count toward auto-degrade after the consultation window', () => {
     const { guard, advance } = makeGuard({ stopAfterPack: true, navigationMin: 0 });
-    guard.onPrompt('s1', 'explain how the lead access gate works');
+    guard.onPrompt('s1', 'explain how the ticket access gate works');
     const packCode =
       'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
     guard.beforeTool('s1', 'execute', { code: packCode });
@@ -931,21 +931,21 @@ describe('guard: hard routing for edits and post-apply stop', () => {
     const cases = [
       [
         'p1',
-        'Где и как реализован гейт доступа организатора к контактам лида (объяснение; код не менять)',
+        'Где и как реализован гейт доступа организатора к контактам тикета (объяснение; код не менять)',
         false,
         8000,
         /Answer now from the pack/,
       ],
       [
         'p2',
-        'Расширь гейт доступа к контактам лидов: role=admin, access_reason (subscription/vip/admin/none), feature-тест на админа, php -l',
+        'Расширь гейт доступа к контактам тикетов: role=admin, access_source (subscription/vip/admin/none), feature-тест на админа, php -l',
         true,
         8000,
         /verify_patch/,
       ],
       [
         'rv1',
-        'EventLead: добавь SOURCE_AVITO и подпись Avito в getSourceLabelAttribute(), остальное не менять, php -l',
+        'EventTicket: добавь SOURCE_AVITO и подпись Avito в getSourceLabelAttribute(), остальное не менять, php -l',
         true,
         4000,
         /verify_patch/,
@@ -975,7 +975,7 @@ describe('guard: hard routing for edits and post-apply stop', () => {
 
   it('does not apply the post-pack stop when stopAfterPack is off (default)', () => {
     const { guard } = makeGuard();
-    guard.onPrompt('s1', 'explain how the lead access gate works');
+    guard.onPrompt('s1', 'explain how the ticket access gate works');
     const packCode =
       'return await tools.trace.get_task_context({ task: "explain", mode: "pack" });';
     guard.beforeTool('s1', 'execute', { code: packCode });

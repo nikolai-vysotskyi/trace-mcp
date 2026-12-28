@@ -104,8 +104,7 @@ export interface SplitPlan {
 }
 
 export type SplitPlanError =
-  | { error: 'not_registered'; dir: string }
-  | { error: 'multi_root'; dir: string };
+  { error: 'not_registered'; dir: string } | { error: 'multi_root'; dir: string };
 
 /** Read-only: no registry/config/DB writes. Safe to call repeatedly. */
 export function planSplit(containerDir: string): SplitPlan | SplitPlanError {

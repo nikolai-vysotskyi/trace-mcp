@@ -229,9 +229,7 @@ function flattenText(node: ts.Node): string {
 }
 
 type SpecScan =
-  | { kind: 'none' }
-  | { kind: 'unprovable'; token: string }
-  | { kind: 'spec'; spec: string };
+  { kind: 'none' } | { kind: 'unprovable'; token: string } | { kind: 'spec'; spec: string };
 
 /** The package spec an `npx` invocation would execute. */
 function extractSpec(rest: string): SpecScan {
@@ -392,6 +390,11 @@ describe('tweakcc pin is declared in package.json', () => {
   // trace-mcp over a package trace-mcp does not require at runtime.
   it('pins tweakcc in devDependencies at the version init executes', () => {
     expect(pkg.devDependencies?.tweakcc).toBe(TWEAKCC_VERSION);
+  });
+
+  it('is the version the init disclosure page names', () => {
+    const page = readFileSync(join(ROOT, 'docs/what-trace-init-installs.md'), 'utf8');
+    expect(page).toContain(`tweakcc@${TWEAKCC_VERSION} --apply`);
   });
 
   it('can launch the pinned tweakcc CLI with the installed dependency graph', () => {

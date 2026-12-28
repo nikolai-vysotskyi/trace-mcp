@@ -55,10 +55,9 @@ describe('oneshot quality bar gating', () => {
     for (const phrase of [
       'Research-first',
       'before coding',
-      'gather context',
       'real-world object',
       'do not invent it',
-      'lookup or search tool',
+      'You have no tools',
       'established conventions',
       'UI/UX',
       'accessibility',
@@ -73,16 +72,17 @@ describe('oneshot quality bar gating', () => {
     ]) {
       expect(ONESHOT_RESEARCH_FIRST).toContain(phrase);
     }
+    expect(ONESHOT_RESEARCH_FIRST).not.toMatch(/\buse (?:any|a) .*tool|look (?:it )?up/i);
     const addedWords = `${ONESHOT_QUALITY_BAR} ${ONESHOT_RESEARCH_FIRST}`
       .trim()
       .split(/\s+/).length;
-    expect(addedWords).toBeLessThanOrEqual(360);
+    expect(addedWords).toBeLessThanOrEqual(395);
   });
 
   it('keeps the quality bar compact, generic, and complete', () => {
     const words = ONESHOT_QUALITY_BAR.trim().split(/\s+/).length;
     expect(words).toBeGreaterThanOrEqual(100);
-    expect(words).toBeLessThanOrEqual(280);
+    expect(words).toBeLessThanOrEqual(310);
     expect(ONESHOT_QUALITY_BAR).not.toMatch(/nokia|sms|ringtone|snake|game/i);
     for (const phrase of [
       'looks designed, not a wireframe',
@@ -94,6 +94,9 @@ describe('oneshot quality bar gating', () => {
       'language of the request',
       '1280x720',
       '390 px',
+      'nothing wider than the screen',
+      'leave Enter and Space to a focused button',
+      'only the visible screen',
       '<button>',
       'aria-labels',
       'keyboard control',
