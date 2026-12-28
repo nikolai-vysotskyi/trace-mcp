@@ -111,8 +111,7 @@ export type WorkProfileCheck = WorkProfile['checks'][number];
 export type WorkProfileTools = NonNullable<WorkProfile['tools']>;
 
 export type ParseWorkProfileResult =
-  | { ok: true; profile: WorkProfile }
-  | { ok: false; issues: WorkProfileIssue[] };
+  { ok: true; profile: WorkProfile } | { ok: false; issues: WorkProfileIssue[] };
 
 function normalizeCheckToken(token: string): string {
   // Treat the token as a repo-relative POSIX path: backslashes become

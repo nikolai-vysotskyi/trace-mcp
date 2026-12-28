@@ -11,13 +11,7 @@ import type { NetClassification } from './toon-compare.js';
 export type Engine = 'ts' | 'rust';
 
 export type BasketCategory =
-  | 'navigation'
-  | 'search'
-  | 'context'
-  | 'quality'
-  | 'memory'
-  | 'analysis'
-  | 'session';
+  'navigation' | 'search' | 'context' | 'quality' | 'memory' | 'analysis' | 'session';
 
 export interface SurfaceRow {
   engine: Engine;
@@ -54,12 +48,7 @@ export interface BasketTotals {
 }
 
 export type FormatClassification =
-  | 'reduced'
-  | 'worse'
-  | 'no_effect'
-  | 'error'
-  | 'missing_tool'
-  | 'schema_no_toon';
+  'reduced' | 'worse' | 'no_effect' | 'error' | 'missing_tool' | 'schema_no_toon';
 
 export interface FormatRow {
   tool: string;

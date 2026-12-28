@@ -60,8 +60,7 @@ export function resolveInsideRoot(root: string, relPath: string): string | null 
 }
 
 export type ContainedPathResult =
-  | { ok: true; abs: string; viaSymlink: boolean }
-  | { ok: false; error: string };
+  { ok: true; abs: string; viaSymlink: boolean } | { ok: false; error: string };
 
 function isInsideRealRoot(realRoot: string, candidate: string): boolean {
   return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
