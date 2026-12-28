@@ -48,6 +48,12 @@ run (`17deb4444`); later only field names changed.
 
 Needs git, Python 3, Go, PHP 8.3+, Node 22+ and a logged-in `claude` CLI.
 
+For the one-shot arm to verify patches with the project's own tests, the source
+checkouts also need their test dependencies installed once: a Python virtualenv with
+pytest for click, Composer `vendor/` (plus `.env` from `.env.example`) for koel, and Go
+modules for gin. Without them one-shot has no test that can judge an edit, so it hands
+the task back instead of reporting a syntax-only success.
+
 ```sh
 pnpm install && pnpm run build
 python3 benchmarks/existing-repo/run.py self-test                # no model calls
@@ -75,6 +81,15 @@ budget-2000 numbers below, give it both Haiku files.
 about 87% (Haiku 5.5: median 86.5%, total 86.9%; Sonnet 5.6: median and total 87.5%). None
 of the 50 passed pairs reached 99%. One-shot passed 24/36 and 26/36 runs; Claude Code alone
 passed 36/36 with both models.
+
+**Before measurement, 4.4.0.** The tables below are kept as published for build
+`0dfed4cfc`. A follow-up change on branch `orchestrator/trace-mcp-302/oneshot-verified-edits`
+makes a one-shot pack match task words to indexed symbol names and their usages, keeps
+frontend and docs out when the task rules them out, and verifies a patch with the project's
+own tests before reporting `ok` (a syntax-only check escalates to an agent instead of
+applying). The after-measurement runs separately on that build (Koel first on Haiku 5.5,
+Sonnet 5.6 and DeepSeek, then the remaining tasks on Haiku if budget allows) and will be
+added here when it lands. The before numbers below are unchanged.
 
 Build `0dfed4cfc` (4.4.0), effort `low`, 3 runs per cell, 28 December 2026. Prefill is all
 input, cached or not. Task rows are medians of all three runs, failed ones included.
@@ -161,7 +176,8 @@ How to read it:
 2. **Finding the right code.** Missing it caused every failure above. Smaller contexts need it even
    more: `koel-small` dropped from 3/3 to 0/3.
 3. **A real check before reporting success**: run the project's tests, and hand the task to an
-   agent when only a syntax check is available.
+   agent when only a syntax check is available. Implemented on the follow-up branch;
+   after-measurement pending.
 
 For short tasks 99% is out of reach at any quality. The agent needs about 76,000 tokens for
 `gin-small`, so 99% leaves 760, and an empty one-shot call through the Claude CLI already

@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TraceMcpConfig } from '../../src/config.js';
 import type { Store } from '../../src/db/store.js';
 import { LaravelPlugin } from '../../src/indexer/plugins/integration/framework/laravel/index.js';
+import { MarkdownLanguagePlugin } from '../../src/indexer/plugins/language/markdown/index.js';
 import { PhpLanguagePlugin } from '../../src/indexer/plugins/language/php/index.js';
+import { TypeScriptLanguagePlugin } from '../../src/indexer/plugins/language/typescript/index.js';
 import { IndexingPipeline } from '../../src/indexer/pipeline.js';
 import { PluginRegistry } from '../../src/plugin-api/registry.js';
 import { formatPackForModel, getTaskPack } from '../../src/tools/navigation/task-pack.js';
@@ -143,6 +145,110 @@ describe('task pack for an agent', () => {
       '    public function hugeTotal($rows)\n    {\n        // Rows may be refunds.\n        return array_sum($rows);\n    }',
     );
     expect(huge?.content.length).toBeLessThan(2500);
+  });
+
+  it('pulls in the files that reference a type declared in a named source file', async () => {
+    const localRoot = createTmpFixture({
+      'app/Enums/Period.php': php(
+        'App\\Enums',
+        `enum Period: string\n{\n    case WEEK = 'week';\n}`,
+      ),
+      'app/Tools/Report.php': php(
+        'App\\Tools',
+        `use App\\Enums\\Period;\n\nclass Report\n{\n    public function periods(): array\n    {\n        return Period::cases();\n    }\n}`,
+      ),
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [
+          `app/Services/PeriodService${i}.php`,
+          php(
+            'App\\Services',
+            `class PeriodService${i}\n{\n    public function period(): string { return 'period'; }\n}`,
+          ),
+        ]),
+      ),
+    });
+    const localStore = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+    const config = {
+      root: localRoot,
+      include: ['app/**/*.php'],
+      exclude: [],
+      plugins: [],
+    } as unknown as TraceMcpConfig;
+    try {
+      await new IndexingPipeline(localStore, registry, config, localRoot).indexAll();
+      const oneShot = await getTaskPack(localStore, localRoot, {
+        task:
+          'Add a quarter period to the listening periods and make sure every place in the ' +
+          'backend that lists them is up to date. Add a unit test in ' +
+          'tests/Unit/Enums/PeriodTest.php.',
+        verifyConfig: { checks: [] },
+        forPatch: true,
+      });
+      const paths = oneShot.files.map((f) => f.path);
+      expect(paths).toContain('app/Enums/Period.php');
+      expect(paths).toContain('app/Tools/Report.php');
+    } finally {
+      removeTmpDir(localRoot);
+    }
+  });
+
+  it('matches a symbol named by prose words and includes its usages, not docs or frontend', async () => {
+    const localRoot = createTmpFixture({
+      'app/Enums/ListeningPeriod.php': php(
+        'App\\Enums',
+        `enum ListeningPeriod: string\n{\n    case WEEK = 'week';\n    case MONTH = 'month';\n}`,
+      ),
+      'app/Ai/Tools/GetListeningStats.php': php(
+        'App\\Ai\\Tools',
+        `use App\\Enums\\ListeningPeriod;\n\nclass GetListeningStats\n{\n    public function schema(): array\n    {\n        return ListeningPeriod::cases();\n    }\n}`,
+      ),
+      'app/Services/ListeningStatisticsService.php': php(
+        'App\\Services',
+        `use App\\Enums\\ListeningPeriod;\n\nclass ListeningStatisticsService\n{\n    public function period(): ListeningPeriod\n    {\n        return ListeningPeriod::MONTH;\n    }\n}`,
+      ),
+      'app/Values/Statistics/ListeningStatistics.php': php(
+        'App\\Values\\Statistics',
+        `class ListeningStatistics\n{\n    public function summary(): string { return 'listening statistics'; }\n}`,
+      ),
+      'resources/assets/js/utils/listeningStatistics.ts':
+        "export type ListeningPeriod = 'week' | 'month';\nexport const listeningStatistics = 1;\n",
+      'docs/usage/listening-statistics.md':
+        'A song counts as played once you have listened to a quarter of it.\n',
+    });
+    const localStore = createTestStore();
+    const registry = new PluginRegistry();
+    registry.registerLanguagePlugin(new PhpLanguagePlugin());
+    registry.registerLanguagePlugin(new TypeScriptLanguagePlugin());
+    registry.registerLanguagePlugin(new MarkdownLanguagePlugin());
+    registry.registerFrameworkPlugin(new LaravelPlugin());
+    const config = {
+      root: localRoot,
+      include: ['app/**/*.php', 'resources/**/*.ts', 'docs/**/*.md'],
+      exclude: [],
+      plugins: [],
+    } as unknown as TraceMcpConfig;
+    try {
+      await new IndexingPipeline(localStore, registry, config, localRoot).indexAll();
+      const p = await getTaskPack(localStore, localRoot, {
+        task:
+          'Add a listening period "quarter" to the listening statistics in the PHP backend: ' +
+          'it covers the last 90 days, and its previous period starts 180 days ago. Make sure ' +
+          'every place in the backend that lists the periods is up to date. Leave the frontend alone.',
+        verifyConfig: { checks: [] },
+        forPatch: true,
+      });
+      const paths = p.files.map((f) => f.path);
+      expect(paths).toContain('app/Enums/ListeningPeriod.php');
+      expect(paths).toContain('app/Ai/Tools/GetListeningStats.php');
+      expect(paths).toContain('app/Services/ListeningStatisticsService.php');
+      expect(paths).not.toContain('resources/assets/js/utils/listeningStatistics.ts');
+      expect(paths).not.toContain('docs/usage/listening-statistics.md');
+    } finally {
+      removeTmpDir(localRoot);
+    }
   });
 
   it('offers the real file when a caller guesses its directory', async () => {

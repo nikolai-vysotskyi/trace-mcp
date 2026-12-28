@@ -77,7 +77,7 @@ export interface CheckResult {
   note?: string;
 }
 
-export type NextAction = 'done' | 'fix' | 'apply' | 'exhausted';
+export type NextAction = 'done' | 'fix' | 'apply' | 'exhausted' | 'agent';
 
 export interface VerifyPatchResult {
   ok: boolean;

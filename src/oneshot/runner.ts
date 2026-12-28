@@ -409,6 +409,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         files: opts.files,
         verifyConfig: project.config.verify,
         forPatch: mode === 'patch',
+        ...(mode === 'answer' ? { forAnswer: true } : {}),
       });
     } catch (err) {
       return buildResult(startedAt, state, false, errorMessage(err));
@@ -616,7 +617,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const verify = (): Promise<VerifyPatchResult> =>
         verifyPatch(
           { packId: pack.packId, patch, applyOnPass, lastAttempt: state.attempts >= maxAttempts },
-          { projectRoot: project.absRoot, config: project.config },
+          { projectRoot: project.absRoot, config: project.config, requireProvingCheck: true },
         );
       let verifyResult: VerifyPatchResult;
       try {
@@ -633,7 +634,17 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
             // No patch can pass these: judge it by the remaining checks.
             const skipped = new Set(state.skippedChecks);
             pack.checks = pack.checks.filter((check) => !skipped.has(check.name));
-            if (pack.checks.length === 0) {
+            // Tests detected at verification time are not in pack.checks, so
+            // remember the skip on the pack to keep them out of later attempts.
+            pack.skippedChecks = [...skipped];
+            // Only give up when every check that actually ran is already
+            // failing without the patch. A Python or Go pack has no static
+            // checks of its own, so pack.checks can be empty while detected
+            // tests still verify the patch.
+            const hasRemainingChecks = (verifyResult.checks ?? []).some(
+              (check) => !skipped.has(check.name),
+            );
+            if (!hasRemainingChecks) {
               state.lastVerify = verifyResult;
               finalError =
                 `every project check already fails without the patch: ${[...skipped].join(', ')}. ` +
@@ -659,6 +670,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
 
       if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
+      if (verifyResult.next === 'agent') {
+        // Retrying cannot add the missing proof; let an agent take over.
+        finalError ??= verifyResult.error ?? 'verification could not judge the change';
+        break;
+      }
       if (state.attempts >= maxAttempts) break;
       draft = undefined;
       if (pack.mode === 'create' && !patch.edits?.length) {

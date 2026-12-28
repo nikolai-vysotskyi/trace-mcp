@@ -768,7 +768,7 @@ export class LaravelPlugin implements FrameworkPlugin {
   // ── Private file-type checks ───────────────────────────────
 
   private isRouteFile(filePath: string): boolean {
-    return /routes\/[\w-]+\.php$/.test(filePath);
+    return /routes\/[\w.-]+\.php$/.test(filePath);
   }
 
   private isMigrationFile(filePath: string): boolean {
