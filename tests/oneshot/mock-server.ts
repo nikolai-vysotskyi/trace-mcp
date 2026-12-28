@@ -21,6 +21,24 @@ export interface MockReply {
   /** Raw response body (overrides `content`; used for non-JSON/error bodies). */
   rawBody?: string;
   delayMs?: number;
+  /** Raw SSE pieces written one by one as `text/event-stream` (overrides the body). */
+  sse?: Array<string | Buffer>;
+  /** Delay before each `sse` piece after the first (default: 5 ms). */
+  sseGapMs?: number;
+  /** After the last piece: close cleanly (default), drop the socket, or stay open. */
+  sseEnd?: 'end' | 'destroy' | 'hang';
+}
+
+/** One SSE `data:` event. */
+export function sseData(payload: unknown): string {
+  return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
+}
+
+export function sseDelta(
+  delta: Record<string, unknown>,
+  finishReason: string | null = null,
+): string {
+  return sseData({ choices: [{ index: 0, delta, finish_reason: finishReason }], usage: null });
 }
 
 export type MockResponder = (
@@ -70,6 +88,29 @@ export async function startMockChatServer(responder: MockResponder): Promise<Moc
             timers.delete(timer);
             if (res.writableEnded || res.destroyed) return;
             const status = reply.status ?? 200;
+            if (reply.sse) {
+              const pieces = [...reply.sse];
+              res.writeHead(status, { 'Content-Type': 'text/event-stream' });
+              const next = (): void => {
+                if (res.destroyed) return;
+                const piece = pieces.shift();
+                if (piece !== undefined) res.write(piece);
+                if (pieces.length > 0) {
+                  const gap = setTimeout(() => {
+                    timers.delete(gap);
+                    next();
+                  }, reply.sseGapMs ?? 5);
+                  timers.add(gap);
+                } else if (reply.sseEnd === 'destroy') {
+                  // Let the last write flush so the client sees a cut stream, not a refusal.
+                  setTimeout(() => res.destroy(), 5);
+                } else if (reply.sseEnd !== 'hang') {
+                  res.end();
+                }
+              };
+              next();
+              return;
+            }
             let payload: string;
             if (reply.rawBody !== undefined) {
               payload = reply.rawBody;

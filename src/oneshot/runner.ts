@@ -33,6 +33,7 @@ import {
   requestChatCompletion,
   resolveOneshotSessionId,
   type ChatCompletionResponse,
+  type ModelProgress,
   type OneshotChatMessage,
 } from './client.js';
 import { cliFromBaseUrl } from './cli-transport.js';
@@ -60,6 +61,7 @@ export const DEFAULT_ONESHOT_MODEL = 'deepseek-v4.1-flash';
 export const DEFAULT_ONESHOT_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
 export const DEFAULT_ONESHOT_EFFORT: OneshotEffort = 'low';
 export const DEFAULT_ONESHOT_TIMEOUT_MS = 600_000;
+export const DEFAULT_ONESHOT_HEARTBEAT_MS = 15_000;
 export const DEFAULT_API_KEY_ENV_ORDER = ['TRACE_MCP_ONESHOT_API_KEY', 'OPENCODE_API_KEY'] as const;
 
 const VALID_EFFORTS = new Set<OneshotEffort>(['low', 'medium', 'high', 'max']);
@@ -106,6 +108,23 @@ export function resolveOneshotTimeoutMs(
     parsePositiveIntOption(timeoutMs) ??
     parsePositiveIntOption(env.TRACE_MCP_ONESHOT_TIMEOUT_MS) ??
     DEFAULT_ONESHOT_TIMEOUT_MS
+  );
+}
+
+/** Interval from `TRACE_MCP_ONESHOT_HEARTBEAT_MS`; 0 disables, invalid values use the default. */
+export function resolveOneshotHeartbeatMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.TRACE_MCP_ONESHOT_HEARTBEAT_MS?.trim() ?? '';
+  if (!/^\d+$/.test(raw)) return DEFAULT_ONESHOT_HEARTBEAT_MS;
+  // Node fires timers above 2^31-1 ms immediately.
+  return Math.min(Number(raw), 2 ** 31 - 1);
+}
+
+function formatHeartbeat(elapsedMs: number, progress: ModelProgress | undefined): string {
+  const elapsed = `${Math.round(elapsedMs / 1000)}s`;
+  if (!progress) return `oneshot: waiting ${elapsed}...`;
+  return (
+    `oneshot: receiving ${elapsed}: ${progress.bytes} bytes, ` +
+    `reasoning ${progress.reasoningChars} chars, content ${progress.contentChars} chars`
   );
 }
 
@@ -456,6 +475,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       'model response was truncated (finish_reason: length); ' +
       'increase the output limit or shorten the task';
 
+    const heartbeatMs = resolveOneshotHeartbeatMs(env);
     const callModel = async (
       systemContent: string,
       userContent: string,
@@ -465,6 +485,15 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         { role: 'system', content: systemContent },
         { role: 'user', content: userContent },
       ];
+      const requestedAt = Date.now();
+      let progress: ModelProgress | undefined;
+      const heartbeat =
+        opts.onHeartbeat && heartbeatMs > 0
+          ? setInterval(
+              () => opts.onHeartbeat?.(formatHeartbeat(Date.now() - requestedAt, progress)),
+              heartbeatMs,
+            )
+          : undefined;
       const response = await requestChatCompletion({
         baseUrl: modelConfig.config.baseUrl,
         apiKey: credentials.apiKey,
@@ -475,7 +504,11 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         sessionId,
         env,
         consentResolved: consent.autoApproved,
-      });
+        stream: opts.noStream !== true,
+        onProgress: (current) => {
+          progress = current;
+        },
+      }).finally(() => clearInterval(heartbeat));
       accumulateUsage(state.tokens, response.usage);
       return response;
     };

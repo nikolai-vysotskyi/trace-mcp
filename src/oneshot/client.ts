@@ -2,7 +2,8 @@
  * Minimal OpenAI-compatible chat-completions client for the one-shot runner.
  *
  * Exactly one POST {baseUrl}/chat/completions per call: messages [system, user],
- * no tools/tool_choice. Never logs or embeds the API key in errors.
+ * no tools/tool_choice. Never logs or embeds the API key in errors. The response
+ * is streamed (SSE) by default; a server that answers with plain JSON still works.
  *
  * Non-local base URLs go through the shared outbound-LLM consent check
  * (`src/ai/consent.ts`). The one-shot runner treats an explicit `trace-mcp
@@ -15,6 +16,7 @@ import { cliFromBaseUrl, runCliCompletion } from './cli-transport.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { checkConsent, consentInstruction, grantConsent, loadConsentFile } from '../ai/consent.js';
 import { checkOutboundUrl, isExplicitlyLocalUrl } from '../utils/ssrf-guard.js';
@@ -116,6 +118,17 @@ export interface ChatCompletionRequest {
    * the shared consent gate still applies to them unchanged.
    */
   consentResolved?: boolean;
+  /** Ask for a streamed (SSE) response (default: true). */
+  stream?: boolean;
+  /** Called after every received body chunk with the running totals. */
+  onProgress?: (progress: ModelProgress) => void;
+}
+
+/** Running totals of one in-flight model response. */
+export interface ModelProgress {
+  bytes: number;
+  reasoningChars: number;
+  contentChars: number;
 }
 
 export interface ChatCompletionResponse {
@@ -143,13 +156,13 @@ function clipErrorBody(text: string): string {
     : normalized;
 }
 
-function extractAssistantContent(payload: unknown): string {
+function extractAssistantContent(payload: unknown, key: 'message' | 'delta' = 'message'): string {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
   const choices = (payload as Record<string, unknown>).choices;
   if (!Array.isArray(choices) || choices.length === 0) return '';
   const first = choices[0];
   if (!first || typeof first !== 'object' || Array.isArray(first)) return '';
-  const message = (first as Record<string, unknown>).message;
+  const message = (first as Record<string, unknown>)[key];
   if (!message || typeof message !== 'object' || Array.isArray(message)) return '';
   const content = (message as Record<string, unknown>).content;
   if (typeof content === 'string') return content;
@@ -176,6 +189,77 @@ function extractFinishReason(payload: unknown): string | undefined {
   if (!first || typeof first !== 'object' || Array.isArray(first)) return undefined;
   const reason = (first as Record<string, unknown>).finish_reason;
   return typeof reason === 'string' && reason.length > 0 ? reason : undefined;
+}
+
+function extractReasoningDelta(chunk: Record<string, unknown>): string {
+  const choices = chunk.choices as Array<{ delta?: Record<string, unknown> } | null> | undefined;
+  const delta = choices?.[0]?.delta;
+  const text = delta?.reasoning_content ?? delta?.reasoning;
+  return typeof text === 'string' ? text : '';
+}
+
+/** Assembles an SSE chat completion. A body that is not SSE leaves `isSse` false. */
+class ChatStreamReader {
+  isSse: boolean | undefined;
+  content = '';
+  finishReason: string | undefined;
+  usage: unknown;
+  private done = false;
+  private pending = '';
+  private readonly decoder = new StringDecoder('utf8');
+
+  constructor(private readonly progress: ModelProgress) {}
+
+  /** Returns true once `[DONE]` arrived. */
+  push(chunk: Buffer): boolean {
+    if (this.isSse === false) return false;
+    const lines = (this.pending + this.decoder.write(chunk)).split(/\r?\n/);
+    this.pending = lines.pop() ?? '';
+    for (const line of lines) this.readLine(line);
+    return this.done;
+  }
+
+  /** Call when the body ended; rejects a stream that stopped before completion. */
+  end(): void {
+    this.readLine(this.pending + this.decoder.end());
+    this.pending = '';
+    if (this.isSse && !this.done && this.finishReason === undefined) {
+      throw new OneshotModelError('model stream ended before the response was complete');
+    }
+  }
+
+  // shortcut: one JSON object per `data:` line, join multi-line events if a provider sends them.
+  private readLine(line: string): void {
+    if (this.done || this.isSse === false || line.trim() === '') return;
+    this.isSse ??= /^(data|event|id|retry)?:/.test(line);
+    const data = /^data:(.*)$/.exec(line)?.[1]?.trim();
+    if (!this.isSse || !data) return;
+    if (data === '[DONE]') {
+      this.done = true;
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      /* reported below */
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new OneshotModelError(`model stream sent a malformed chunk: ${clipErrorBody(data)}`);
+    }
+    const chunk = parsed as Record<string, unknown>;
+    if (chunk.error) {
+      const message = (chunk.error as { message?: unknown }).message;
+      const detail = typeof message === 'string' ? message : JSON.stringify(chunk.error);
+      throw new OneshotModelError(`model stream error: ${clipErrorBody(detail)}`);
+    }
+    const content = extractAssistantContent(chunk, 'delta');
+    this.content += content;
+    this.progress.contentChars += content.length;
+    this.progress.reasoningChars += extractReasoningDelta(chunk).length;
+    this.finishReason = extractFinishReason(chunk) ?? this.finishReason;
+    this.usage = chunk.usage ?? this.usage;
+  }
 }
 
 function chatEndpoint(baseUrl: string): string {
@@ -355,6 +439,11 @@ export async function requestChatCompletion(
     messages: req.messages,
   };
   if (req.reasoningEffort) body.reasoning_effort = req.reasoningEffort;
+  const stream = req.stream !== false;
+  if (stream) {
+    body.stream = true;
+    body.stream_options = { include_usage: true };
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -368,6 +457,9 @@ export async function requestChatCompletion(
   // No automatic retry on timeout / connection failure: a timed-out
   // completion may already be billed, and retrying would double cost/latency.
   // Surface a clear timeout error and let callers raise TRACE_MCP_ONESHOT_TIMEOUT_MS.
+  const progress: ModelProgress = { bytes: 0, reasoningChars: 0, contentChars: 0 };
+  const reader = new ChatStreamReader(progress);
+  const isOk = (status: number): boolean => status >= 200 && status < 300;
   let response: { status: number; body: string };
   try {
     response = await httpPost({
@@ -376,8 +468,15 @@ export async function requestChatCompletion(
       body: JSON.stringify(body),
       timeoutMs: req.timeoutMs,
       guard: { allowPrivateNetworks: isExplicitlyLocalUrl(req.baseUrl) },
+      onChunk: (chunk, status) => {
+        progress.bytes += chunk.length;
+        const done = stream && isOk(status) && reader.push(chunk);
+        req.onProgress?.(progress);
+        return done;
+      },
     });
   } catch (err) {
+    if (err instanceof OneshotModelError) throw err;
     if (err instanceof OneshotHttpTimeoutError) {
       throw new OneshotModelError(`model request timed out after ${req.timeoutMs}ms`);
     }
@@ -386,13 +485,18 @@ export async function requestChatCompletion(
   }
 
   const text = response.body;
-  if (response.status < 200 || response.status >= 300) {
+  if (!isOk(response.status)) {
     const snippet = clipErrorBody(text);
     throw new OneshotModelError(
       snippet.length > 0
         ? `model HTTP ${response.status}: ${snippet}`
         : `model HTTP ${response.status}`,
     );
+  }
+
+  reader.end();
+  if (reader.isSse) {
+    return completionResponse(reader.content, reader.usage, reader.finishReason);
   }
 
   let payload: unknown;
@@ -408,6 +512,14 @@ export async function requestChatCompletion(
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>).usage
       : undefined;
+  return completionResponse(content, usage, finishReason);
+}
+
+function completionResponse(
+  content: string,
+  usage: unknown,
+  finishReason: string | undefined,
+): ChatCompletionResponse {
   return {
     content,
     usage,

@@ -33,19 +33,29 @@ export async function startProxy(baseUrl, effort) {
             'content-type': up.headers['content-type'] ?? 'application/json',
           });
           let text = '';
+          let tail = '';
+          let saved = !sent;
+          const save = () => {
+            if (saved) return;
+            saved = true;
+            calls.push(record(sent, up.statusCode, text, headers['user-agent']));
+          };
           up.setEncoding('utf8').on('data', (d) => {
             text += d;
+            // oneshot hangs up on [DONE], which can come before the upstream ends.
+            tail = tail.slice(-20) + d;
+            if (/\ndata: ?\[DONE\]/.test(tail)) save();
             res.write(d);
           });
           up.on('end', () => {
             res.end();
-            if (sent) calls.push(record(sent, up.statusCode, text));
+            save();
           });
         },
       );
       upstream.on('error', (e) => {
         res.writeHead(502).end(String(e));
-        if (sent) calls.push(record(sent, 502, String(e)));
+        if (sent) calls.push(record(sent, 502, String(e), headers['user-agent']));
       });
       res.on('close', () => upstream.destroy());
       upstream.end(body);
@@ -61,13 +71,14 @@ export async function startProxy(baseUrl, effort) {
   };
 }
 
-export function record(sent, status, text) {
+export function record(sent, status, text, userAgent = '') {
   const events = text.startsWith('{')
     ? [JSON.parse(text)]
     : jsonLines(text.replaceAll(/^data: /gm, ''));
   const usage = events.findLast((e) => e.usage)?.usage ?? {};
   // opencode names a session with one small call without tools, always at low effort. Its tokens count, its effort does not.
-  const title = sent.stream && !sent.tools?.length;
+  // oneshot streams without tools too, but every call it makes is real work.
+  const title = sent.stream && !sent.tools?.length && !userAgent.startsWith('trace-mcp/');
   return {
     input_tokens: usage.prompt_tokens ?? 0,
     cached_input_tokens: usage.prompt_tokens_details?.cached_tokens ?? 0,

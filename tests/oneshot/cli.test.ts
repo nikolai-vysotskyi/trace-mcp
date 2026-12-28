@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TASK_PACKS_DIR, VERIFY_LOGS_DIR } from '../../src/tools/verification/pack-store.js';
-import { startMockChatServer, type MockChatServer } from './mock-server.js';
+import { sseData, sseDelta, startMockChatServer, type MockChatServer } from './mock-server.js';
 import { cleanupDir, cleanupPacks, makeRepo, seedIndex } from './helpers.js';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -33,6 +33,7 @@ function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
   delete env.TRACE_MCP_ONESHOT_BASE_URL;
   delete env.TRACE_MCP_ONESHOT_TIMEOUT_MS;
   delete env.TRACE_MCP_ONESHOT_SESSION_ID;
+  delete env.TRACE_MCP_ONESHOT_HEARTBEAT_MS;
   delete env.TRACE_MCP_AI_CONSENT;
   return {
     ...env,
@@ -208,6 +209,7 @@ describe('trace-mcp oneshot CLI', () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toContain('--no-consent-persist');
     expect(run.stdout).toContain('--no-auto-key');
+    expect(run.stdout).toContain('--no-stream');
     expect(run.stdout).toContain('low | medium | high | max');
     expect(run.stdout).toContain('create+HTML');
   }, 30_000);
@@ -270,6 +272,53 @@ describe('trace-mcp oneshot CLI', () => {
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]?.body.reasoning_effort).toBe('medium');
   }, 30_000);
+
+  it.each([
+    { args: [] as string[], streamed: true },
+    { args: ['--no-stream'], streamed: false },
+  ])(
+    'keeps --json stdout clean while heartbeats go to stderr $args',
+    async ({ args, streamed }) => {
+      const source = 'const port = 3000;\n';
+      const root = repo({ 'app.js': source });
+      seedIndex(root, [{ path: 'app.js', content: source }]);
+      const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
+      const server = await startMockChatServer(() =>
+        streamed
+          ? {
+              delayMs: 200,
+              sseGapMs: 200,
+              sse: [
+                sseDelta({ reasoning_content: 'hmm' }),
+                sseDelta({ content: 'port 3000' }, 'stop'),
+                sseData({ choices: [], usage }) + sseData('[DONE]'),
+              ],
+            }
+          : { delayMs: 200, content: 'port 3000', usage },
+      );
+      servers.push(server);
+
+      const run = await runCli(
+        ['oneshot', '--mode', 'answer', '--task', 'what port does app.js use?', '--root', root]
+          .concat(['--base-url', server.url, '--model', 'mock-model', '--json'])
+          .concat(args),
+        cleanEnv({
+          TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+          TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+          TRACE_MCP_ONESHOT_HEARTBEAT_MS: '50',
+        }),
+      );
+
+      expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+      const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+      if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+      expect(parsed).toMatchObject({ ok: true, answer: 'port 3000', tokens: { total: 5 } });
+      expect(run.stderr).toContain('oneshot: waiting 0s...');
+      if (streamed) expect(run.stderr).toMatch(/receiving 0s: \d+ bytes, reasoning 3 chars/);
+      expect(server.requests[0]?.body.stream).toBe(streamed ? true : undefined);
+    },
+    30_000,
+  );
 
   it('--mode answer returns one plain-text answer from the pack with no verify or file writes', async () => {
     const source = 'const port = 3000;\n';

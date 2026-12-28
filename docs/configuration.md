@@ -1507,7 +1507,23 @@ A patch whose `files` map would rewrite a pack entry marked `truncated: true` is
 rejected before `verify_patch` (repair must use `edits`): the model only saw the
 clipped prefix, so a full rewrite would delete the remainder. Response parsing
 shares the request timeout budget (`TRACE_MCP_ONESHOT_TIMEOUT_MS`, default
-300000 ms).
+600000 ms).
+
+Model responses are streamed (`stream: true` with
+`stream_options.include_usage`), so a slow reasoning model keeps the connection
+active. The timeout covers the whole stream, and a timed-out or broken request is
+never retried because it may already be billed. A server that ignores `stream` and
+answers with plain JSON still works; use `--no-stream` for one that rejects the
+streaming fields. While a request is in flight, a progress line goes to stderr
+every 15 seconds, also with `--json` (stdout stays one JSON object):
+
+```text
+oneshot: waiting 15s...
+oneshot: receiving 30s: 48210 bytes, reasoning 5120 chars, content 0 chars
+```
+
+Set `TRACE_MCP_ONESHOT_HEARTBEAT_MS` to change the interval, or to `0` to turn it
+off. With `--via`, the lines show elapsed time only.
 
 ```bash
 # Requires an indexed project (no auto-indexing). Uses TRACE_MCP_ONESHOT_API_KEY
@@ -1545,12 +1561,15 @@ Flags:
 | `--no-apply` | Verify only (`apply_on_pass: false`); exit 0 on a passing verification |
 | `--no-consent-persist` | Auto-approve a remote endpoint for this run without writing the consent grant |
 | `--no-auto-key` | Disable read-only OpenCode credential discovery for `opencode.ai` base URLs |
+| `--no-stream` | Request one plain JSON response instead of a streamed one |
 | `--api-key-env <NAME>` | Env var holding the API key (default order: `TRACE_MCP_ONESHOT_API_KEY`, then `OPENCODE_API_KEY`; when passed, only this env var is read) |
 | `--json` | Machine-readable output on stdout |
 
 Environment: `TRACE_MCP_ONESHOT_API_KEY` / `OPENCODE_API_KEY` (API key, never
 printed or logged), `TRACE_MCP_ONESHOT_MODEL`, `TRACE_MCP_ONESHOT_BASE_URL`,
-`TRACE_MCP_ONESHOT_TIMEOUT_MS` (request timeout, default 300000 ms),
+`TRACE_MCP_ONESHOT_TIMEOUT_MS` (request timeout, default 600000 ms),
+`TRACE_MCP_ONESHOT_HEARTBEAT_MS` (stderr progress interval, default 15000 ms, `0`
+disables),
 `TRACE_MCP_NO_DAEMON=1`, `TRACE_MCP_DATA_DIR` / `TRACE_MCP_HOME` (pack,
 verify-log, index and consent storage), and `XDG_DATA_HOME` / `HOME` (local
 OpenCode credential discovery). Requests always send

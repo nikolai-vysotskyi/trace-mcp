@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +8,8 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module without types
 import * as lib from './lib.mjs';
 // @ts-expect-error plain JS module without types
-import { record } from './local-proxy.mjs';
+import { requestChatCompletion } from '../../src/oneshot/client.js';
+import { record, startProxy } from './local-proxy.mjs';
 
 const lines = (...events: object[]) => events.map((e) => JSON.stringify(e)).join('\n');
 const run = (over: object) => ({
@@ -99,6 +102,48 @@ describe('reproducible benchmark accounting', () => {
       effort_verified: true,
     });
   });
+
+  it.each([true, false])(
+    'verifies the effort and usage of a streamed oneshot call once (upstream stays open: %s)',
+    async (staysOpen) => {
+      const upstream = http.createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n' +
+            'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n' +
+            'data: [DONE]\n\n',
+        );
+        if (!staysOpen) res.end();
+      });
+      await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = upstream.address() as AddressInfo;
+        const proxy = await startProxy(`http://127.0.0.1:${port}/v1`, 'xhigh');
+        const reply = await requestChatCompletion({
+          baseUrl: proxy.url,
+          apiKey: 'k',
+          model: 'q',
+          messages: [
+            { role: 'system', content: 's' },
+            { role: 'user', content: 'u' },
+          ],
+          reasoningEffort: 'max',
+          timeoutMs: 5000,
+        });
+        expect(reply.content).toBe('ok');
+        expect(lib.sumCalls(await proxy.stop(), 'xhigh')).toMatchObject({
+          model_processes: 1,
+          input_tokens: 5,
+          output_tokens: 2,
+          usage_known: true,
+          effort_verified: true,
+        });
+      } finally {
+        upstream.closeAllConnections();
+        await new Promise((resolve) => upstream.close(resolve));
+      }
+    },
+  );
 
   it('charges failed runs to the cell and quotes no number below three runs', () => {
     const base = [1, 1, 1].map((cost_usd) => run({ cost_usd }));
