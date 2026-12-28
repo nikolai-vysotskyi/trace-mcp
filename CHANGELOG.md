@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.4.2](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.1...v4.4.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **oneshot:** verify edits with real tests and pack the code tasks name ([#2260](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2260)) ([ae7f4e3](https://github.com/nikolai-vysotskyi/trace-mcp/commit/ae7f4e3d1795fa4364659035d99c46a85becd846))
+
+
+### Tests
+
+* **verification:** make Python venv fixtures Windows-compatible ([#2262](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2262)) ([e6c89c0](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e6c89c06bd851ef85eb4e701d49a335822f432be))
+
 ## [4.4.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.0...v4.4.1) (2026-12-28)
 
 
