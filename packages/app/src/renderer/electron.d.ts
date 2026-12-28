@@ -106,7 +106,11 @@ declare global {
       configureMcpClient: (
         clientName: string,
         level: string,
-      ) => Promise<{ ok: boolean; error?: string }>;
+      ) => Promise<{
+          ok: boolean;
+          error?: string;
+          pickup?: import('../shared/mcp-detector-registry').McpClientPickup;
+        }>;
       /** Repair drifted entries. Setup asks for an enforcement level; this never does. */
       updateMcpClients: (
         clientNames: string[],

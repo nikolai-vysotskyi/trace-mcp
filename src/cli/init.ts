@@ -25,6 +25,7 @@ import {
 } from '../init/hooks.js';
 import { setupLauncher } from '../init/launcher.js';
 import { configureMcpClients } from '../init/mcp-client.js';
+import { clientPickupActions, formatPickupHint } from '../init/client-pickup.js';
 import {
   ALL_MCP_CLIENT_NAMES,
   MCP_CLIENT_DISPLAY_NAMES,
@@ -80,6 +81,7 @@ export const initCommand = new Command('init')
   .option('--skip-mcp-client', 'Do not configure MCP client')
   .option('--skip-claude-md', 'Do not add CLAUDE.md block')
   .option('--skip-app', 'Do not install or update the menu bar app')
+  .option('--skip-upgrade', 'Do not migrate or reindex registered projects')
   .option(
     '--mcp-client <name>',
     'Force MCP client (e.g. claude-code | cursor | codex | opencode | orchestrator); see docs/clients for the full list',
@@ -97,6 +99,7 @@ export const initCommand = new Command('init')
       skipMcpClient?: boolean;
       skipClaudeMd?: boolean;
       skipApp?: boolean;
+      skipUpgrade?: boolean;
       mcpClient?: string;
       scope: string;
       force?: boolean;
@@ -464,7 +467,7 @@ export const initCommand = new Command('init')
       }
 
       // --- Upgrade existing projects if previous installation detected ---
-      const existingProjects = listProjects();
+      const existingProjects = opts.skipUpgrade ? [] : listProjects();
       if (existingProjects.length > 0) {
         let runUpgrade = false;
 
@@ -567,6 +570,7 @@ export const initCommand = new Command('init')
 
       // --- Install menu bar app ---
       if (installApp && !opts.dryRun) {
+        const updatingApp = isAppInstalled();
         const spin = !nonInteractive ? p.spinner() : null;
         spin?.start('Downloading trace-mcp menu bar app…');
         const appResult = await installGuiApp({
@@ -581,7 +585,9 @@ export const initCommand = new Command('init')
           steps.push({
             target: appResult.path!,
             action: 'created',
-            detail: 'Menu bar app installed',
+            detail: updatingApp
+              ? 'Updated the trace-mcp desktop app. If it is open, restart the trace-mcp desktop app to use the update.'
+              : 'Menu bar app installed',
           });
         } else {
           spin?.stop('App installation failed');
@@ -616,8 +622,9 @@ export const initCommand = new Command('init')
       }
 
       // --- Report ---
+      const clientActions = clientPickupActions(selectedClients, steps, opts.dryRun);
       if (opts.json) {
-        console.log(JSON.stringify({ steps }, null, 2));
+        console.log(JSON.stringify({ steps, clientActions }, null, 2));
       } else if (nonInteractive) {
         const header = opts.dryRun ? 'trace-mcp init (dry run)' : 'trace-mcp init';
         console.log(header);
@@ -634,6 +641,9 @@ export const initCommand = new Command('init')
           console.log(`  ${target}  ${detail}`);
         }
         if (!opts.dryRun) {
+          for (const { client, pickup } of clientActions) {
+            console.log(`  ${formatPickupHint(client, pickup)}`);
+          }
           console.log(
             '\n  Next: run `trace-mcp add` in a project directory to register it for indexing,\n' +
               '  then ask your agent to call `get_project_map` to confirm it works.\n' +
@@ -658,6 +668,12 @@ export const initCommand = new Command('init')
         if (warnings.length > 0) {
           const lines = warnings.map((s) => `  ${shortPath(s.target)}  ${s.detail}`);
           p.note(lines.join('\n'), 'Needs attention');
+        }
+        if (clientActions.length > 0) {
+          p.note(
+            clientActions.map(({ client, pickup }) => formatPickupHint(client, pickup)).join('\n'),
+            'Apply changes',
+          );
         }
 
         p.outro(

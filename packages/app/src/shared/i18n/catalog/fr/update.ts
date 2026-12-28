@@ -20,7 +20,7 @@ export const update = {
 
   cardReadyTitle: 'v{{version}} prête',
   cardReadySubtitle: 'Redémarrer pour installer · v{{current}}',
-  cardRestart: 'Redémarrer pour installer',
+  cardRestart: 'Redémarrer l’application trace-mcp',
   cardAvailableTitle: 'v{{version}} disponible',
   cardAvailableSubtitle: 'Actuellement v{{current}} · vérifié {{when}}',
   cardUpdate: 'Mettre à jour',
@@ -44,7 +44,7 @@ export const update = {
   errorNoNpm: 'Impossible de localiser `npm`. Installe Node/npm ou ajoute-le au PATH de ton shell de connexion.',
   errorNoNpmLooked: 'Impossible de localiser `npm`. Recherché dans : profil SHELL, /opt/homebrew, /usr/local, nvm, Herd. Installe Node/npm ou ajoute-le au PATH de ton shell de connexion.',
   errorDaemonNotNpm: 'Le démon en cours n’est pas une installation npm — cette app ne peut pas le mettre à jour automatiquement.',
-  errorInstalledRestartFailed: 'Version {{version}} installée, mais le redémarrage du démon a échoué : {{error}}. La nouvelle version sera prise en compte au prochain redémarrage.',
+  errorInstalledRestartFailed: 'Version {{version}} installée, mais le redémarrage du démon a échoué : {{error}}. Redémarrez le démon trace-mcp pour appliquer la mise à jour.',
   versionLatest: 'la plus récente',
 
 } as const;

@@ -21,6 +21,8 @@
  *     pack offered index.html;
  *   - local script and stylesheet references that point at existing files;
  *   - no page-wide keydown handler that cancels Enter/Space on focused buttons.
+ * A second script, `web-sound`, looks for audio code when the task asks for a
+ * ringtone, melody or the like.
  *
  * It explicitly does NOT prove rendered layout/viewport fit, visual quality,
  * interaction/behaviour, audio, canvas output or accessibility beyond the
@@ -33,6 +35,22 @@ import { WEB_LAYOUT_CHECK_NAME, webLayoutCommand } from './web-layout-check.js';
 import { WEB_LOAD_CHECK_NAME, webLoadCommand } from './web-load-check.js';
 
 export const WEB_QUALITY_CHECK_NAME = 'web-quality';
+export const WEB_SOUND_CHECK_NAME = 'web-sound';
+
+/** Tasks for something that is heard. A plain "audio" or "music" may be a list or a shop. */
+const SOUND_TASK_RE =
+  /ring ?tones?\b|melod(?:y|ies)\b|sound effects?\b|metronome|synthesi[sz]er|drum machine|рингтон|мелоди|звуков\S* эффект|метроном|синтезатор/iu;
+const SILENT_TASK_RE =
+  /\b(?:no|without|muted?|silent)\b[^.]{0,20}(?:sound|audio|ring ?tone|melod)|без\s+(?:звук|мелоди|рингтон)/iu;
+const WEB_SOUND_SCRIPT = String.raw`
+const req = require;
+const fs = req('fs');
+const plays = /AudioContext|\bnew\s+Audio\b|<audio\b|createElement\(\s*["']audio/;
+if (!process.argv.slice(1).some((f) => fs.existsSync(f) && plays.test(fs.readFileSync(f, 'utf8')))) {
+  process.stderr.write('error: the task asks for sound but no code plays any. On the click or key press create an AudioContext and play each note with an oscillator and a gain envelope\n');
+  process.exit(1);
+}
+`;
 
 const WEB_FILE_RE = /\.(?:html?|css|mjs|cjs|js)$/i;
 const HTML_FILE_RE = /\.html?$/i;
@@ -357,6 +375,7 @@ export function detectWebQualityChecks(
   changedFiles: readonly string[],
   defaultTimeout: number,
   packFiles: readonly string[] = [],
+  task = '',
 ): WebQualityCheck[] {
   const changed = changedFiles
     .map((file) => normalizeRelPath(file) ?? file)
@@ -385,6 +404,22 @@ export function detectWebQualityChecks(
       ],
       timeoutMs: defaultTimeout,
     },
+    ...(SOUND_TASK_RE.test(task) && !SILENT_TASK_RE.test(task)
+      ? [
+          {
+            name: WEB_SOUND_CHECK_NAME,
+            command: [
+              process.execPath,
+              '--input-type=commonjs',
+              '-e',
+              WEB_SOUND_SCRIPT,
+              '--',
+              ...targets,
+            ],
+            timeoutMs: defaultTimeout,
+          },
+        ]
+      : []),
     {
       name: WEB_LOAD_CHECK_NAME,
       command: webLoadCommand(pages, defaultTimeout),

@@ -167,7 +167,14 @@ export function validatePatchShape(value: unknown): ParsePatchResult {
       if (typeof content !== 'string') {
         return { ok: false, error: `patch.files["${path}"] must be a string` };
       }
+      // A stray empty entry holds nothing: not worth another model call.
+      if (path.trim() === '' && content.trim() === '') continue;
       files[path] = content;
+    }
+    // A brace closed too early leaves later files beside "files" instead of in it.
+    for (const [key, content] of Object.entries(value)) {
+      if (typeof content === 'string' && /^[\w./-]+\.[a-z]\w{0,5}$/i.test(key))
+        files[key] ??= content;
     }
     patch.files = files;
   }

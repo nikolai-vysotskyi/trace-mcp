@@ -18,6 +18,21 @@ import { estimateTokens } from '../../src/utils/token-counter.js';
 describe('oneshot tolerant JSON parsing', () => {
   const patch = { files: { 'app.js': 'console.log(1);\n' } };
 
+  it('takes files that were written beside "files"', () => {
+    const reply = '{"design":"v1.0 plan","files":{"index.html":"h"},"app.js":"a","edits":[]}';
+    expect(parsePatchResponse(reply)).toEqual({
+      ok: true,
+      patch: { files: { 'index.html': 'h', 'app.js': 'a' }, edits: [] },
+    });
+  });
+
+  it('drops an empty file entry without a name, but keeps unnamed content an error', () => {
+    const parsed = parsePatchResponse('{"design":"plan","files":{"a.js":"x","":""}}');
+    expect(parsed).toEqual({ ok: true, patch: { files: { 'a.js': 'x' } } });
+    const unnamed = parsePatchResponse('{"files":{"a.js":"x","":"lost"}}');
+    expect(unnamed).toEqual({ ok: true, patch: { files: { 'a.js': 'x', '': 'lost' } } });
+  });
+
   it('extracts a plain JSON object', () => {
     const result = parsePatchResponse(JSON.stringify(patch));
     expect(result).toEqual({ ok: true, patch });

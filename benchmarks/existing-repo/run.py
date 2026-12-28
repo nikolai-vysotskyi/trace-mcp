@@ -110,6 +110,10 @@ def self_test(_args):
             for arm, at, error in (("oneshot", "2", None), ("without", "1", "refused"), ("without", "2", None),
                                    ("without", "3", None), ("oneshot", "1", None))]
     assert [(a["at"], b["at"]) for a, b in savings_rows(fake, "m")[1]] == [("2", "1"), ("3", "2")]
+    small = [{**r, "budget": 2000, "at": "0"} for r in fake if r["arm"] == "oneshot"]
+    assert savings_rows(fake + small, "m") == savings_rows(fake, "m")
+    assert [(a["at"], b["at"], b["budget"]) for a, b in savings_rows(fake + small, "m", 2000)[1]] == [
+        ("2", "0", 2000), ("3", "0", 2000)]
     (WORK / "guard").mkdir(parents=True, exist_ok=True)
     (WORK / "guard/CLAUDE.md").write_text("x")
     assert str(WORK / "guard/CLAUDE.md") in leaked_instructions(WORK / "guard/below")
@@ -361,10 +365,13 @@ def saved(before, after):
     return f"{(1 - after / before) * 100:.1f}%"
 
 
-def savings_rows(records, model):
-    """Pairs of the Nth run of both arms, in time order, and every record behind them."""
+def savings_rows(records, model, budget=None):
+    """Pairs of the Nth run of both arms, in time order, and every record behind them.
+    One-shot runs of another pack budget are another arm; the baseline is the same for all."""
     runs, seen = {}, {}
     for r in sorted(records, key=lambda r: (r["at"], r["run"])):
+        if r["arm"] == "oneshot" and r.get("budget") != budget:
+            continue
         if r["model"] == model and not r["infraError"] and r["totalTokens"] is not None:
             key = r["arm"], r["task"]
             seen[key] = seen.get(key, 0) + 1
@@ -377,10 +384,11 @@ def savings_rows(records, model):
 def savings(args):
     records = [json.loads(line) for path in args.files for line in path.read_text("utf-8").splitlines()]
     kinds = {t["id"]: t["class"] for t in SPEC["tasks"]}
-    for model in sorted({r["model"] for r in records if r["arm"] == "oneshot"}):
-        runs, pairs = savings_rows(records, model)
+    groups = {(r["model"], r.get("budget")) for r in records if r["arm"] == "oneshot"}
+    for model, budget in sorted(groups, key=lambda g: (g[0], g[1] or 0)):
+        runs, pairs = savings_rows(records, model, budget)
         good = [(a, b) for a, b in pairs if a["passed"] and b["passed"]]
-        print(f"\n### {model}\n")
+        print(f"\n### {model}, {f'pack budget {budget}' if budget else 'default pack budget'}\n")
         print("| Task | Prefill without | Prefill oneshot | Prefill saved | Output without | Output oneshot "
               "| Cost without | Cost oneshot | Passed without | Passed oneshot |")
         print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")

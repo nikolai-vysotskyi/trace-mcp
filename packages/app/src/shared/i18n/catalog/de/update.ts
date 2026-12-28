@@ -22,7 +22,7 @@ export const update = {
   // ── The update card in the sidebar (App.tsx) ────────────────────────────
   cardReadyTitle: 'v{{version}} bereit',
   cardReadySubtitle: 'Zum Installieren neu starten · v{{current}}',
-  cardRestart: 'Zum Installieren neu starten',
+  cardRestart: 'trace-mcp-App neu starten',
   cardAvailableTitle: 'v{{version}} verfügbar',
   cardAvailableSubtitle: 'Aktuell v{{current}} · geprüft {{when}}',
   cardUpdate: 'Aktualisieren',
@@ -47,7 +47,7 @@ export const update = {
   errorNoNpm: '„npm“ konnte nicht gefunden werden. Installiere Node/npm oder füge es zum PATH deiner Login-Shell hinzu.',
   errorNoNpmLooked: '„npm“ konnte nicht gefunden werden. Gesucht in: SHELL-Profil, /opt/homebrew, /usr/local, nvm, Herd. Installiere Node/npm oder füge es zum PATH deiner Login-Shell hinzu.',
   errorDaemonNotNpm: 'Der laufende Daemon ist keine npm-Installation — diese App kann ihn nicht automatisch aktualisieren.',
-  errorInstalledRestartFailed: 'v{{version}} installiert, aber der Neustart des Daemons ist fehlgeschlagen: {{error}}. Die neue Version wird beim nächsten Neustart übernommen.',
+  errorInstalledRestartFailed: 'v{{version}} installiert, aber der Neustart des Daemons ist fehlgeschlagen: {{error}}. Starte den trace-mcp-Daemon neu, um das Update anzuwenden.',
   versionLatest: 'aktuellsten',
 
 } as const;

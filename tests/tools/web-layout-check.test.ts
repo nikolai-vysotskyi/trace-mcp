@@ -5,6 +5,7 @@ import { runCheck, toCompactCheck } from '../../src/tools/verification/checks.js
 import { writePack } from '../../src/tools/verification/pack-store.js';
 import type { TaskPack } from '../../src/tools/verification/types.js';
 import { verifyPatch } from '../../src/tools/verification/verify-patch.js';
+import { WEB_SOUND_CHECK_NAME } from '../../src/tools/verification/web-checks.js';
 import {
   WEB_LAYOUT_CHECK_NAME,
   webLayoutCommand,
@@ -80,6 +81,7 @@ describe.skipIf(process.platform === 'win32')('web-layout verdicts', () => {
     const packId = `test-layout-${process.pid}`;
     writePack(packId, {
       packId,
+      task: 'Create a metronome',
       mode: 'create',
       root,
       files: [{ path: 'index.html', status: 'new', content: '' }],
@@ -97,9 +99,9 @@ describe.skipIf(process.platform === 'win32')('web-layout verdicts', () => {
 
     const last = await verifyPatch(input, { projectRoot: root });
     expect(last).toMatchObject({ ok: true, applied: true, next: 'done' });
-    expect(last.checks?.find((c) => c.name === WEB_LAYOUT_CHECK_NAME)?.note).toContain(
-      'not fixed: index.html error at 390px',
-    );
+    const note = (name: string) => last.checks?.find((c) => c.name === name)?.note;
+    expect(note(WEB_LAYOUT_CHECK_NAME)).toContain('not fixed: index.html error at 390px');
+    expect(note(WEB_SOUND_CHECK_NAME)).toContain('not fixed: error: the task asks for sound');
   });
 });
 
@@ -150,6 +152,48 @@ describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () =
       '.label{width:60px;overflow:hidden;white-space:nowrap}',
       /text "Ringtone composer" is cut off by div\.label/,
     ],
+    [
+      'canvas text cut off in a view drawn from an animation frame',
+      '<canvas id="lcd" width="84" height="48"></canvas><script>const c=document.getElementById("lcd").getContext("2d");c.font="bold 11px sans-serif";requestAnimationFrame(()=>c.fillText("Messages",60,40))</script>',
+      '',
+      /text "Messages" drawn on the canvas is cut off at its right edge/,
+    ],
+    [
+      'canvas text too small to read',
+      '<canvas id="lcd" width="600" height="300"></canvas><script>const c=document.getElementById("lcd").getContext("2d");c.font="10px sans-serif";c.fillText("Messages",60,40)</script>',
+      'canvas{width:300px}',
+      /text "Messages" on canvas#lcd is only 5\.0px high on screen/,
+    ],
+    [
+      'a canvas whose box has no size',
+      '<canvas id="lcd" width="84" height="48"></canvas><script>const c=document.getElementById("lcd").getContext("2d");c.fillText("Messages",6,20)</script>',
+      'canvas{width:0;height:0;border:1px solid}',
+      /canvas#lcd is only 2x2px on the page: set its CSS width and height/,
+    ],
+    [
+      'a screen that stays empty',
+      '<canvas id="lcd" width="84" height="48"></canvas><script>const c=document.getElementById("lcd").getContext("2d");c.fillStyle="#9b8";c.fillRect(0,0,84,48)</script>',
+      '',
+      /canvas#lcd is blank after load/,
+    ],
+    [
+      'a screen that covers part of a key',
+      '<canvas id="lcd" width="84" height="48"></canvas><button style="position:absolute;top:30px;left:10px;height:40px">Menu</button><script>const c=document.getElementById("lcd").getContext("2d");c.fillRect(0,0,9,9)</script>',
+      '',
+      /canvas#lcd overlaps the button "Menu"/,
+    ],
+    [
+      'a key under another key',
+      '<button class="k">Up</button><button class="k">Select</button>',
+      '.k{position:absolute;top:0;left:0;width:60px;height:40px}',
+      /the button "Up" is covered by the button "Select"/,
+    ],
+    [
+      'a label wider than its key',
+      '<button>7 PQRS</button>',
+      'button{width:30px;padding:0;white-space:nowrap}',
+      /the label of the button "7 PQRS" is wider than the button/,
+    ],
   ];
   it.each(bad)('fails %s', async (_name, body, css, message) => {
     const result = await inBrowser(body, css);
@@ -173,6 +217,52 @@ describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () =
         '.ellipsis{width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.scroller{overflow-x:auto}',
     );
     expect(result).toEqual(PASS);
+  });
+
+  it('accepts an empty drawing surface and controls laid over a canvas', async () => {
+    const result = await inBrowser(
+      '<canvas id="pad" width="300" height="200"></canvas><button style="position:absolute;top:20px;left:20px">Clear</button>' +
+        '<script>const p=document.getElementById("pad");p.getContext("2d");p.addEventListener("pointermove",()=>{})</script>',
+    );
+    expect(result).toEqual(PASS);
+  });
+
+  it.each([
+    [
+      'a canvas onmousemove property',
+      '<canvas id="pad" width="300" height="200"></canvas><script>const p=document.getElementById("pad");p.getContext("2d");p.onmousemove=()=>{}</script>',
+    ],
+    [
+      'an inline onpointermove attribute',
+      '<canvas id="pad" width="300" height="200" onpointermove="void 0"></canvas><script>document.getElementById("pad").getContext("2d")</script>',
+    ],
+    [
+      'a window onpointermove handler',
+      '<canvas id="pad" width="300" height="200"></canvas><script>document.getElementById("pad").getContext("2d");window.onpointermove=()=>{}</script>',
+    ],
+  ])('accepts a blank drawing surface with %s', async (_name, body) => {
+    const result = await inBrowser(body);
+    expect(result).toEqual(PASS);
+  });
+
+  it('keeps a cut-off finding when a role=button is an SVG element', async () => {
+    const result = await inBrowser(
+      '<svg role="button" aria-label="Menu" width="24" height="24"><circle cx="12" cy="12" r="10"></circle></svg>' +
+        '<button style="position:absolute;left:350px;width:90px">Send</button>',
+      'body{overflow:hidden}',
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatch(/390px: the screen edge cuts off button/);
+  });
+
+  it('keeps a covered-button finding when a role=button is an SVG element', async () => {
+    const result = await inBrowser(
+      '<svg role="button" aria-label="Menu" width="24" height="24" style="position:absolute;left:300px;top:0"><circle cx="12" cy="12" r="10"></circle></svg>' +
+        '<button class="k">Up</button><button class="k">Select</button>',
+      '.k{position:absolute;top:0;left:0;width:60px;height:40px}',
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatch(/the button "Up" is covered by the button "Select"/);
   });
 
   it('keeps the page off the network', async () => {

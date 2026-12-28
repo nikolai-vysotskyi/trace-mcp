@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.4.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.0...v4.4.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **app:** prevent assistant connection timeouts and clarify restart steps ([#2256](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2256)) ([4ef6cf5](https://github.com/nikolai-vysotskyi/trace-mcp/commit/4ef6cf56c839501b9112da2f2f18a45469a0889c))
+* **oneshot:** catch silent, blank and overlapping pages, and stop losing files the model did return ([#2258](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2258)) ([7d460de](https://github.com/nikolai-vysotskyi/trace-mcp/commit/7d460dedf16b3c778eb8e67fd6a8969a57fa52f5))
+
+
+### Tests
+
+* **bench:** measure oneshot against Claude Code alone on public repos ([#2257](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2257)) ([660ff6e](https://github.com/nikolai-vysotskyi/trace-mcp/commit/660ff6e2885837e46199ba4cb683a2b286854593))
+
 ## [4.4.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.3.0...v4.4.0) (2026-12-28)
 
 
