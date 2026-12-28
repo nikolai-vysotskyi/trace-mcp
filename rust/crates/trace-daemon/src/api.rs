@@ -1599,6 +1599,7 @@ fn handle_register_client(state: &Arc<State>, request: &HttpRequest) -> HttpResp
         transport: transport.clone(),
         connected_at: now.clone(),
         last_seen: now,
+        pid: crate::daemon::visible_pid(body.get("pid").and_then(Value::as_i64)),
     });
     let mut event = json!({
         "type": "client_connect",
