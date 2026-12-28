@@ -1248,7 +1248,7 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
             files: [{ path: 'app.js', status: 'new', optional: true }],
             checks: [],
             mode: 'create',
-            allowedPaths: ['*', 'app.js'],
+            allowedPaths: ['*', 'app.js', '.claude/settings.json'],
             root,
           }),
           patch: { files },
@@ -1263,7 +1263,23 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     const app = { 'app.js': 'const a = 1;\n' };
     expect(await run({ ...app, 'README.md': 'yours\n' })).toMatchObject({ applied: false });
     expect(await run({ ...app, '.env': 'KEY=1\n' })).toMatchObject({ applied: false });
-    const added = { 'package.json': '{}\n', 'styles/theme.css': 'a{}\n', 'docs/about.md': 'x\n' };
+    for (const file of [
+      '.claude/settings.json',
+      '.mcp.json',
+      'packages/a/.mcp.json',
+      '.github/workflows/ci.yml',
+      '.husky/pre-commit',
+      '.vscode/tasks.json',
+    ]) {
+      expect(await run({ ...app, [file]: '{}\n' }), file).toMatchObject({ applied: false });
+      expect(fs.existsSync(path.join(root, file)), file).toBe(false);
+    }
+    const added = {
+      '.gitignore': 'dist\n',
+      'package.json': '{}\n',
+      'styles/theme.css': 'a{}\n',
+      'docs/about.md': 'x\n',
+    };
     expect(await run({ ...app, ...added })).toMatchObject({ ok: true, applied: true });
     expect(fs.readFileSync(path.join(root, 'styles/theme.css'), 'utf8')).toBe('a{}\n');
     expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe('mine\n');

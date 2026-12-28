@@ -9,7 +9,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRestrictedPackPath, isUnlistedPathEditable } from './pack-path-policy.js';
+import {
+  isAutomationPath,
+  isRestrictedPackPath,
+  isUnlistedPathEditable,
+} from './pack-path-policy.js';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
 export interface PatchPlan {
@@ -162,6 +166,8 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
 
 function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
   if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
+  // Before the allowlist: an agent can put any path into a pack's `files`.
+  if (opts.anyProjectFile && isAutomationPath(norm)) return false;
   if (opts.allowed.has(norm)) return true;
   if (opts.anyProjectFile && isUnlistedPathEditable(norm)) {
     // An exact edit proves the caller has seen the text it replaces.

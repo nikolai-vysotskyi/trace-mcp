@@ -32,6 +32,17 @@ export function isUnlistedPathEditable(relPath: string): boolean {
   );
 }
 
+/**
+ * Agent, editor, hook and CI configuration: a new file here can run code later, so
+ * an agent has to create it through the host's own prompt. Plain dotfiles such as
+ * `.gitignore` are fine.
+ */
+export function isAutomationPath(relPath: string): boolean {
+  return /(?:^|\/)(?:\.(?:claude|codex|cursor|opencode|trace-mcp|husky|githooks|github|gitlab|circleci|vscode|idea)\/|\.mcp\.json$|\.gitlab-ci\.yml$)/i.test(
+    relPath,
+  );
+}
+
 export function isRestrictedPackPath(relPath: string): boolean {
   return isExternalPath(relPath) || isSensitiveFile(relPath) || isEnvPackPath(relPath);
 }
