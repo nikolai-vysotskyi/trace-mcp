@@ -43,12 +43,13 @@ powershell -NoProfile -Command ^
   "if ($bare -eq 'get_task_context') {" ^
   "  $mode = [string]$env_obj.tool_input.mode;" ^
   "  if ($mode -ne 'pack' -or $payload.verificationEnabled -isnot [bool] -or -not $payload.verificationEnabled) { exit 0 };" ^
+  "  if (([string]$payload.mode -ne 'create') -and (@($payload.files | Where-Object { $_ }).Count -gt 0) -and (@($payload.files | Where-Object { $_.status -eq 'existing' }).Count -eq 0)) { exit 0 };" ^
   "  $packId = [string]$payload.packId; if (-not $packId) { $packId = [string]$payload.pack_id };" ^
   "  if ($packId -match '^[0-9a-fA-F]{8,}$') {" ^
   "    [System.IO.File]::WriteAllText($packDone, $packId);" ^
   "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.pack-kind');" ^
   "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.verify-applied');" ^
-  "    $ctx = '[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.';" ^
+  "    $ctx = '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).';" ^
   "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
   "  }" ^
   "  exit 0;" ^

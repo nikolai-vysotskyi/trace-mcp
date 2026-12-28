@@ -80,9 +80,13 @@ case "$BARE" in
     MODE=$(printf '%s' "$INPUT" | jq -r '(.tool_input // {}).mode // empty' 2>/dev/null || true)
     [[ "$MODE" == "pack" ]] || exit 0
     PACK_ID=""
+    # A pack with no existing code (a guessed `files` path) answers nothing:
+    # latching on it would block every way to find the real file.
     if [[ -n "$PAYLOAD" ]]; then
       PACK_ID=$(printf '%s' "$PAYLOAD" | jq -r '
-        select(.verificationEnabled == true) | (.packId // .pack_id // "")
+        select(.verificationEnabled == true)
+        | select(.mode == "create" or (.files // []) == [] or any(.files[]; .status == "existing"))
+        | (.packId // .pack_id // "")
         | if type == "string" then . else "" end
       ' 2>/dev/null || true)
     fi
@@ -91,7 +95,7 @@ case "$BARE" in
       rm -f "$READS_DIR/.pack-kind" "$READS_DIR/.verify-applied" 2>/dev/null || true
       # One unified note: question → answer from the pack; code changes →
       # verify_patch (always allowed by the guard). No classification.
-      emit_context '[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.'
+      emit_context '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).'
     fi
     ;;
   verify_patch)

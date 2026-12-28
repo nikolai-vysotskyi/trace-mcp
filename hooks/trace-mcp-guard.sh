@@ -662,16 +662,15 @@ TMP_HOME="${TMPDIR:-/tmp}"
 READS_DIR="$TMP_HOME/trace-mcp-reads-${SESSION_ID}"
 PACK_DONE_FILE="$READS_DIR/.pack-done"
 VERIFY_APPLIED_FILE="$READS_DIR/.verify-applied"
-PACK_BUDGET_FILE="$READS_DIR/.pack-budget"
 EDIT_INTENT_FILE="$READS_DIR/.edit-intent"
 TRACE_CONSULTED_FILE="$READS_DIR/.trace-consulted"
 
 # One-shot hints shared with the plugin wrappers and docs.
 # One unified post-pack note: classification-independent, so a question can
 # answer from the pack and an edit can still call verify_patch (always allowed).
-TRACE_PACK_HINT='[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol.'
-# Two corrective reads per pack, for what the pack left out. A flat deny costs
-# the same turn and can leave the edit impossible.
+TRACE_PACK_HINT='[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search).'
+# Three corrective lookups per pack, for what the pack left out. A deny costs the
+# same turn as a lookup and leaves the answer or the edit with holes.
 pack_recovery() {
   local id saved="" used=0 target
   # This path skips the normal guard and its secret rules, so native reads are
@@ -684,7 +683,7 @@ pack_recovery() {
   id=${id:-none}
   [[ -f "$READS_DIR/.pack-recovery" ]] && read -r saved used < "$READS_DIR/.pack-recovery"
   [[ "$saved" == "$id" && "$used" =~ ^[0-9]+$ ]] || used=0
-  (( used < 2 )) || return 1
+  (( used < 3 )) || return 1
   printf '%s %s\n' "$id" "$((used + 1))" > "$READS_DIR/.pack-recovery"
 }
 TRACE_DONE_HINT='[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.'
@@ -708,22 +707,19 @@ if (( IS_TRACE_TOOL == 1 )); then
   if [[ -f "$PACK_DONE_FILE" ]]; then
     case "$TRACE_BARE" in
       verify_patch) exit 0 ;;
-      search|get_symbol|get_outline) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
+      search|get_symbol|get_outline|find_usages|batch) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
       *) deny "$TRACE_PACK_HINT" "" ;;
     esac
   fi
-  # Rewrite get_task_context(mode:"pack") to the per-prompt budget (4000 small
-  # edits / 8000 otherwise) and force JSON output so the pack carries packId.
+  # Give get_task_context(mode:"pack") the full ceiling and force JSON output so
+  # the pack carries packId. The pack sizes itself to the task; a lower ceiling
+  # only cuts the central file, which the model then reads again in full. Not the
+  # server's 16000: Claude counts ~1.5x the estimate and rejects results over 25k.
   if [[ "$TRACE_BARE" == "get_task_context" && "$TRACE_MODE" == "pack" ]]; then
-    PACK_BUDGET=8000
-    if [[ -f "$PACK_BUDGET_FILE" ]]; then
-      _pb=$(head -n1 "$PACK_BUDGET_FILE" 2>/dev/null | tr -d ' \t\r\n')
-      [[ "$_pb" =~ ^[0-9]+$ ]] && PACK_BUDGET=$_pb
-    fi
-    REWRITTEN=$(printf '%s' "$INPUT" | jq -c --argjson budget "$PACK_BUDGET" '
+    REWRITTEN=$(printf '%s' "$INPUT" | jq -c '
       (.tool_input // {}) as $ti
       | {hookSpecificOutput:{hookEventName:"PreToolUse",updatedInput:(
-          $ti + {token_budget: $budget}
+          $ti + {token_budget: 14000}
           | if (($ti.output_format // "") == "markdown") then .output_format = "json" else . end
         )}}
     ' 2>/dev/null || true)

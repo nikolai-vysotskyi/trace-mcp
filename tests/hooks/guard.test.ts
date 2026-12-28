@@ -2347,24 +2347,16 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     expect(forcing('Bash', { command: 'rm -f .trace-mcp/guard-mode' }).allowed).toBe(false);
   });
 
-  it('rewrites get_task_context(mode:pack) budget to 8000 by default', () => {
-    const decision = forcing('mcp__trace__get_task_context', {
-      task: 'explain auth',
-      mode: 'pack',
-    });
-    expect(decision.updatedInput).toMatchObject({ token_budget: 8000, mode: 'pack' });
-  });
-
-  it('rewrites the pack budget to 4000 for small edits and forces JSON output', () => {
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.pack-budget'), '4000\n');
+  it('gives every pack the full budget ceiling and forces JSON output', () => {
     const decision = forcing('mcp__trace__get_task_context', {
       task: 'fix clamp',
       mode: 'pack',
+      token_budget: 4000,
       output_format: 'markdown',
     });
     expect(decision.updatedInput).toMatchObject({
-      token_budget: 4000,
+      mode: 'pack',
+      token_budget: 14000,
       output_format: 'json',
     });
   });
@@ -2385,14 +2377,12 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     fs.writeFileSync(path.join(readsDir(), '.pack-kind'), 'answer\n');
 
     const unified = (decision: { reason?: string }) => {
-      expect(decision.reason ?? '').toContain(
-        'If the task is a question, answer now from the pack with no further tool calls.',
-      );
+      expect(decision.reason ?? '').toContain('Question: answer it now from the pack');
       expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-      expect(decision.reason ?? '').toContain('no other tool calls');
+      expect(decision.reason ?? '').toContain('up to three lookups');
     };
 
-    // Bash and .env never pass; two reads cover what the pack left out.
+    // Bash and .env never pass; three lookups cover what the pack left out.
     const bash = forcing('Bash', { command: 'npm test' });
     expect(bash.allowed).toBe(false);
     unified(bash);
@@ -2413,6 +2403,11 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     const other = forcing('mcp__trace__get_task_context', { task: 'x', mode: 'pack' });
     expect(other.allowed).toBe(false);
     unified(other);
+
+    // One lookup was the Read above; trace lookups share the allowance.
+    expect(forcing('mcp__trace__batch', { calls: [] }).allowed).toBe(true);
+    expect(forcing('mcp__trace__find_usages', { fqn: 'demo' }).allowed).toBe(true);
+    unified(forcing('mcp__trace__search', { query: 'demo' }));
 
     // verify_patch stays open in both cases (question or edit).
     expect(

@@ -404,29 +404,18 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(decide('Bash', { command: 'echo hello' }).allowed).toBe(true);
   });
 
-  it('rewrites get_task_context(mode:pack) budget to 8000 by default', {
+  it('gives every pack the full budget ceiling and forces JSON output', {
     retry: WIN_RETRY,
   }, () => {
-    const decision = decide('mcp__trace__get_task_context', {
-      task: 'explain auth',
-      mode: 'pack',
-    });
-    expect(decision.allowed).toBe(true);
-    expect(decision.updatedInput).toMatchObject({ token_budget: 8000, mode: 'pack' });
-  });
-
-  it('rewrites the pack budget to 4000 for small edits and forces JSON output', {
-    retry: WIN_RETRY,
-  }, () => {
-    fs.mkdirSync(readsDir(), { recursive: true });
-    fs.writeFileSync(path.join(readsDir(), '.pack-budget'), '4000\n');
     const decision = decide('mcp__trace__get_task_context', {
       task: 'fix clamp',
       mode: 'pack',
+      token_budget: 4000,
       output_format: 'markdown',
     });
     expect(decision.updatedInput).toMatchObject({
-      token_budget: 4000,
+      mode: 'pack',
+      token_budget: 14000,
       output_format: 'json',
     });
   });
@@ -435,7 +424,7 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     const task = 'исправь парсер конфигурации';
     const decision = decide('mcp__trace__get_task_context', { task, mode: 'pack' });
     expect(decision.allowed).toBe(true);
-    expect(decision.updatedInput).toMatchObject({ task, mode: 'pack', token_budget: 8000 });
+    expect(decision.updatedInput).toMatchObject({ task, mode: 'pack', token_budget: 14000 });
   });
 
   it('leaves a non-pack get_task_context call untouched', { retry: WIN_RETRY }, () => {
@@ -452,14 +441,12 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
 
     const unified = (decision: HookDecision) => {
       expect(decision.allowed).toBe(false);
-      expect(decision.reason ?? '').toContain(
-        'If the task is a question, answer now from the pack with no further tool calls.',
-      );
+      expect(decision.reason ?? '').toContain('Question: answer it now from the pack');
       expect(decision.reason ?? '').toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-      expect(decision.reason ?? '').toContain('no other tool calls');
+      expect(decision.reason ?? '').toContain('up to three lookups');
     };
 
-    // Bash, globs and non-code reads never pass; two lookups on code do.
+    // Bash, globs and non-code reads never pass; three lookups on code do.
     const code = codeFile('packed.ts');
     unified(decide('Bash', { command: 'npm test' }));
     unified(decide('Glob', { pattern: '**/*' }));
@@ -469,6 +456,7 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
 
     expect(decide('Read', { file_path: code }).allowed).toBe(true);
     expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
+    expect(decide('mcp__trace__batch', { calls: [] }).allowed).toBe(true);
     unified(decide('Read', { file_path: code }));
 
     // verify_patch stays open in both cases (question or edit).
@@ -496,7 +484,7 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     ).toBe(true);
   });
 
-  it('new prompt resets latches and writes edit-intent/pack-budget', {
+  it('new prompt resets latches and writes edit-intent', {
     retry: WIN_RETRY,
   }, () => {
     fs.mkdirSync(readsDir(), { recursive: true });
@@ -509,22 +497,18 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
     expect(fs.existsSync(path.join(readsDir(), '.verify-applied'))).toBe(false);
     expect(fs.existsSync(path.join(readsDir(), '.pack-kind'))).toBe(false);
     expect(readState('.edit-intent')).toBe('0');
-    expect(readState('.pack-budget')).toBe('8000');
 
     for (const text of ['fix the crash', 'update the config', 'исправь баг в парсере']) {
       prompt(text);
       expect(readState('.edit-intent'), text).toBe('1');
-      expect(readState('.pack-budget'), text).toBe('4000');
     }
 
     prompt('add tests for X');
     expect(readState('.edit-intent')).toBe('1');
-    expect(readState('.pack-budget')).toBe('8000');
 
     for (const text of ['what does add() do', 'add a note, do not change code']) {
       prompt(text);
       expect(readState('.edit-intent'), text).toBe('0');
-      expect(readState('.pack-budget'), text).toBe('8000');
     }
   });
 
@@ -545,7 +529,7 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
       );
       expect(result).toEqual({ status: 0, stdout: '', stderr: '' });
       expect(fs.existsSync(path.join(readsDir(), '.pack-done'))).toBe(false);
-      expect(fs.existsSync(path.join(readsDir(), '.pack-budget'))).toBe(resetOnly);
+      expect(fs.existsSync(path.join(readsDir(), '.edit-intent'))).toBe(resetOnly);
     },
   );
 });

@@ -40,6 +40,7 @@ import type { EmbeddingService, VectorStore } from '../../ai/interfaces.js';
 import type { TraceMcpConfig } from '../../config.js';
 import type { FileRow, SymbolRow } from '../../db/types.js';
 import type { Store } from '../../db/store.js';
+import { taskTextBlocker } from '../../oneshot/route.js';
 import { isExternalPath, isRestrictedPackPath } from '../verification/pack-path-policy.js';
 import { estimateTokensCalibrated } from '../../utils/token-counter.js';
 import {
@@ -47,6 +48,7 @@ import {
   clampTimeoutMs,
   detectPackageScriptChecks,
   detectPhpTestChecks,
+  detectSyntaxChecks,
 } from '../verification/checks.js';
 import { writePack } from '../verification/pack-store.js';
 import type { TaskPack } from '../verification/types.js';
@@ -65,6 +67,17 @@ export const PACK_DEFAULT_MAX_ATTEMPTS = 3;
 export const PACK_MAX_FILES = 20;
 // With a known target, unrelated files cost it budget in headers and outlines.
 const PACK_MAX_EXTRA_FILES = 4;
+/** Per-file cap for supporting context when an agent, which can look code up, gets the pack. */
+const PACK_AGENT_CONTEXT_MAX_CHARS = 800;
+/** Full bodies in that pack when the task names no file, symbol or route. */
+const PACK_AGENT_CORE_FILES = 3;
+/** A core file longer than this gives way to the symbols the task names in it. */
+const PACK_AGENT_WHOLE_FILE_MAX_CHARS = 12_000;
+/** Files in an agent's question pack; the tail past this is lexical noise. */
+const PACK_AGENT_QUESTION_FILES = 10;
+/** Called symbols and routes attached to the core files of that pack. */
+const PACK_RELATED_MAX_CALLS = 4;
+const PACK_RELATED_MAX_ROUTES = 16;
 const PACK_SOURCE_EXTENSIONS = new Set(
   'ts tsx js jsx mjs cjs py go rs java kt rb php cs cpp c h swift scala vue svelte'.split(' '),
 );
@@ -334,6 +347,13 @@ export interface TaskPackOutput {
   estimatedTokens: number;
   allowedPaths: string[];
   attempts: number;
+  /** What the core files call elsewhere and which routes reach them (agent packs). */
+  related?: PackRelated;
+}
+
+export interface PackRelated {
+  calls?: Array<{ symbol: string; path: string; line: number; source: string }>;
+  routes?: string[];
 }
 
 export interface GetTaskPackOptions {
@@ -1273,6 +1293,7 @@ function rankCandidates(
   const indexed = allIndexed.filter((f) => !isRejectedPackPath(f.path, f));
   const taskLower = task.toLowerCase();
   const taskTokens = new Set(taskLower.split(/[^a-z0-9_]+/).filter(Boolean));
+  const taskWords = new Set(task.split(/[^A-Za-z0-9_]+/));
   const flags = taskMentionFlags(task);
   const taskMentionTerms = new Set(
     lexicalTerms(task).flatMap((term) => lexicalTokenVariants(term)),
@@ -1377,7 +1398,11 @@ function rankCandidates(
     const base = path.posix.basename(entry.path).toLowerCase();
     const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
     if (base.length > 0 && taskLower.includes(base)) add(entry.path, 500);
-    else if (stem.length >= 4 && taskTokens.has(stem)) add(entry.path, PACK_STEM_MENTION_SCORE);
+    else if (stem.length >= 4 && taskTokens.has(stem)) {
+      // "event contacts" does not name Event.php: a capitalized file needs its own spelling.
+      const written = path.posix.basename(entry.path).slice(0, stem.length);
+      if (written === stem || taskWords.has(written)) add(entry.path, PACK_STEM_MENTION_SCORE);
+    }
     if (ENTRY_BASENAMES.has(base)) add(entry.path, 20);
     if (flags.controller && /(?:^|\/)controllers?\//i.test(entry.path)) {
       add(entry.path, 20);
@@ -1895,6 +1920,18 @@ function routeHandlerTargets(store: Store, route: RouteLike): RouteHandlerTarget
   return out;
 }
 
+/** Laravel rows store `{"middleware":[...],"controllerRef":"..."}` in that column. */
+function routeMiddlewareNames(route: RouteLike): string[] {
+  if (!route.middleware) return [];
+  try {
+    const parsed = JSON.parse(route.middleware) as { middleware?: unknown } | unknown[];
+    const names = Array.isArray(parsed) ? parsed : parsed?.middleware;
+    return Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 function routeSummaryLine(route: RouteLike): string {
   const method = (route.method ?? '').toUpperCase();
   if (!route.uri) return '';
@@ -2025,6 +2062,117 @@ function buildStructuralOutlineParts(
     outline: lines.join('\n'),
     header: lines.slice(0, headerLineCount).join('\n'),
     rest: lines.slice(headerLineCount).join('\n'),
+  };
+}
+
+/**
+ * The symbols a task names in a large file, verbatim so `edits` can match them,
+ * followed by the file outline. Null when that is not smaller than the file cap.
+ */
+function namedSymbolCode(
+  store: Store,
+  state: PackFileState,
+  names: ReadonlySet<string>,
+): string | null {
+  const row = store.getFile(state.path);
+  if (!row) return null;
+  const lines = state.fullContent.split('\n');
+  const containers = new Set(['class', 'interface', 'trait', 'enum', 'module', 'namespace']);
+  const bodies = store
+    .getSymbolsByFile(row.id)
+    .filter((sym) => names.has(sym.name) && !containers.has(sym.kind.toLowerCase()))
+    .flatMap((sym) => {
+      if (!sym.line_start || !sym.line_end) return [];
+      const start = summarySymbolStartLine(lines, sym.line_start, sym.line_end);
+      return [
+        `[lines ${start}-${sym.line_end}]\n${lines.slice(start - 1, sym.line_end).join('\n')}`,
+      ];
+    });
+  const code = bodies.join('\n');
+  if (!code || code.length > PACK_AGENT_WHOLE_FILE_MAX_CHARS) return null;
+  return `${code}\n[outline of the rest]\n${snippetPrefix(state.summaryOutline, PACK_AGENT_CONTEXT_MAX_CHARS * 2)}`;
+}
+
+/**
+ * The next two lookups an agent makes after reading a file: the body of what it
+ * calls, and the routes that reach it. The index has both.
+ */
+function relatedToCore(
+  root: string,
+  store: Store,
+  core: readonly PackFileState[],
+  pointers: readonly PackFileState[],
+  allRoutes: RouteLike[],
+): PackRelated | undefined {
+  const rows = core.flatMap((state) => store.getFile(state.path) ?? []);
+  if (rows.length === 0) return undefined;
+  const coreIds = JSON.stringify(rows.map((row) => row.id));
+  const targets = store.db
+    .prepare(
+      `SELECT t.name AS name, t.line_start AS start, t.line_end AS end, f.path AS path
+       FROM symbols s
+       JOIN nodes sn ON sn.node_type = 'symbol' AND sn.ref_id = s.id
+       JOIN edges e ON e.source_node_id = sn.id AND e.resolution_tier != 'text_matched'
+       JOIN edge_types et ON et.id = e.edge_type_id AND et.name = 'calls'
+       JOIN nodes tn ON tn.id = e.target_node_id AND tn.node_type = 'symbol'
+       JOIN symbols t ON t.id = tn.ref_id AND t.kind IN ('method', 'function')
+       JOIN files f ON f.id = t.file_id
+       WHERE s.file_id IN (SELECT value FROM json_each(?))
+         AND t.file_id NOT IN (SELECT value FROM json_each(?))
+         AND t.name != '__construct'
+       GROUP BY t.id
+       ORDER BY COUNT(*) DESC, f.path, t.line_start
+       LIMIT ${PACK_RELATED_MAX_CALLS}`,
+    )
+    .all(coreIds, coreIds) as Array<{
+    name: string;
+    start: number | null;
+    end: number | null;
+    path: string;
+  }>;
+  const calls: NonNullable<PackRelated['calls']> = [];
+  for (const target of targets) {
+    if (!target.start || !target.end || isExternalPath(target.path)) continue;
+    const abs = packReadableExistingAbs(root, target.path, store.getFile(target.path));
+    if (!abs) continue;
+    const body = fs
+      .readFileSync(abs, 'utf8')
+      .split('\n')
+      .slice(target.start - 1, target.end)
+      .join('\n');
+    const pointer = pointers.find((state) => state.path === target.path);
+    if (pointer?.summary.includes(body.trim())) continue;
+    calls.push({
+      symbol: target.name,
+      path: target.path,
+      line: target.start,
+      source: headTailBodySnippet(
+        body,
+        PACK_TARGET_SYMBOL_MAX_CHARS,
+        PACK_TARGET_SYMBOL_HEAD_CHARS,
+        PACK_TARGET_SYMBOL_TAIL_CHARS,
+      ),
+    });
+  }
+  const routeOrigin = new Map(
+    allRoutes.map((route) => {
+      const file = route.file_id == null ? undefined : store.getFileById(route.file_id)?.path;
+      const guards = routeMiddlewareNames(route);
+      const origin = [guards.length > 0 ? `[${guards.join(', ')}]` : '', file ? `(${file})` : ''];
+      return [routeSummaryLine(route), origin.filter(Boolean).join(' ')];
+    }),
+  );
+  const routes = new Set<string>();
+  for (const row of rows) {
+    const symbols = store.getSymbolsByFile(row.id);
+    for (const line of routesForFileSummary(allRoutes, row, symbols)) {
+      routes.add(`${line} ${routeOrigin.get(line) ?? ''}`.trimEnd());
+    }
+  }
+  if (calls.length === 0 && routes.size === 0) return undefined;
+  return {
+    ...(calls.length > 0 ? { calls } : {}),
+    ...(routes.size > 0 ? { routes: [...routes].slice(0, PACK_RELATED_MAX_ROUTES) } : {}),
   };
 }
 
@@ -2674,6 +2822,16 @@ export function formatPackForModel(pack: TaskPackOutput): string {
     }
     out.push('');
   }
+  for (const call of pack.related?.calls ?? []) {
+    out.push(
+      `## Called: ${call.symbol} (${call.path}:${call.line})`,
+      fence,
+      call.source,
+      fence,
+      '',
+    );
+  }
+  if (pack.related?.routes) out.push('## Routes', ...pack.related.routes);
   return `${out.join('\n').trimEnd()}\n`;
 }
 
@@ -2742,7 +2900,11 @@ export async function getTaskPack(
   const root = path.resolve(rootPath);
   const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
   const detectedMode = packModeFor(task, indexed);
-  const mode = opts.forPatch && detectedMode === 'understand' ? 'edit' : detectedMode;
+  // `detectedMode` only knows English verbs; the one-shot router reads both.
+  const mode =
+    detectedMode === 'understand' && (opts.forPatch || taskTextBlocker(task) === null)
+      ? 'edit'
+      : detectedMode;
   // Existing-repo edit/understand packs need room for full file bodies; new
   // projects stay on the small greenfield default.
   const defaultBudget =
@@ -2752,7 +2914,7 @@ export async function getTaskPack(
   const hints = extractedHints.filePaths
     .map((p) => normalizePackRelPath(p))
     .filter((p): p is string => p !== null);
-  if (opts.forPatch) {
+  if (mode === 'edit') {
     // A patch cannot reach code that is not in the pack, and ranking alone can
     // miss it: include the file of each named symbol only one file defines.
     for (const { text } of extractedHints.identifiers) {
@@ -2773,7 +2935,20 @@ export async function getTaskPack(
     if (invalidIndex >= 0) {
       throw new Error(`invalid files entry: ${String(opts.files[invalidIndex])}`);
     }
-    explicit = [...new Set(normalized as string[])];
+    const known = new Set(indexed.map((f) => f.path));
+    explicit = [
+      ...new Set(
+        (normalized as string[]).flatMap((file) => {
+          if (mode === 'create' || known.has(file) || packPathPresentOnDisk(root, file)) {
+            return [file];
+          }
+          // Callers guess directories: offer the one real file of that name too.
+          const base = path.posix.basename(file);
+          const matches = indexed.filter((f) => path.posix.basename(f.path) === base);
+          return matches.length === 1 ? [matches[0]!.path, file] : [file];
+        }),
+      ),
+    ];
   }
 
   const stateByPath = new Map<string, PackFileState>();
@@ -2823,6 +2998,7 @@ export async function getTaskPack(
       }));
     } else {
       candidates = rankCandidates(root, store, task, hints, contextResult, routeHints, mode);
+      if (mode === 'understand') candidates = candidates.slice(0, PACK_AGENT_QUESTION_FILES);
     }
     for (const candidate of candidates) {
       const state = packFileStateForPath(
@@ -2869,6 +3045,34 @@ export async function getTaskPack(
     state.summaryOutline = built.outline;
     state.summary = built.summary;
   }
+  // The budget is a ceiling, not a target: every later turn pays for the pack
+  // again. The core files keep full bodies, the rest are pointers an agent can
+  // follow. One-shot (`forPatch`) keeps the wide pack: it cannot look code up.
+  let related: PackRelated | undefined;
+  if (mode !== 'create' && !opts.forPatch) {
+    const full = states.filter((s) => s.status === 'existing' && s.fullEligible);
+    const named = full.filter((s) => priorityPaths.has(s.path));
+    const core = named.length > 0 ? named : full.slice(0, PACK_AGENT_CORE_FILES);
+    const pointers = core.length > 0 ? states.filter((s) => !core.includes(s)) : [];
+    for (const state of pointers) {
+      state.fullEligible = false;
+      state.summary = snippetPrefix(
+        state.summary || state.fullContent,
+        PACK_AGENT_CONTEXT_MAX_CHARS,
+      );
+    }
+    const namedSymbols = new Set(
+      extractedHints.identifiers.map(({ text }) => text.split('::').pop() ?? text),
+    );
+    for (const state of core) {
+      if (state.fullContent.length <= PACK_AGENT_WHOLE_FILE_MAX_CHARS) continue;
+      const code = namedSymbolCode(store, state, namedSymbols);
+      if (!code) continue;
+      state.fullEligible = false;
+      state.summary = code;
+    }
+    related = relatedToCore(root, store, core, pointers, allRoutes);
+  }
   const rankedOrder = mode === 'create' ? [] : [...stateByPath.keys()];
   // Edit/understand ranking order: candidates are already ordered by score in
   // auto mode; explicit files use path order.
@@ -2891,6 +3095,17 @@ export async function getTaskPack(
     .slice(0, 16);
 
   const ordered = rankedOrder.length > 0 ? rankedOrder : states.map((s) => s.path);
+  // An edit no check can judge (Go, Rust, plain TypeScript) always ends in
+  // `no_checks`; say so up front instead of spending a turn on verify_patch.
+  // The fixed interpreter keeps this from probing a repository-provided PHP.
+  const verifiable =
+    mode !== 'edit' ||
+    checks.length > 0 ||
+    (opts.verifyConfig?.run_detected !== false &&
+      detectSyntaxChecks([...stateByPath.keys()], undefined, 'php').length > 0);
+  const relatedTokens = related
+    ? estimateTokensCalibrated(JSON.stringify(related), 'conservative')
+    : 0;
   const pack = fitContentWithinBudget(
     packId,
     task,
@@ -2900,10 +3115,15 @@ export async function getTaskPack(
     states,
     ordered,
     checks,
-    opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
-    tokenBudget,
+    verifiable && opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
+    Math.max(PACK_MIN_TOKEN_BUDGET, tokenBudget - relatedTokens),
     priorityPaths,
   );
+  if (related) {
+    pack.related = related;
+    pack.tokenBudget = tokenBudget;
+    finalizeEstimatedTokens(pack);
+  }
   writePack(packId, pack as unknown as TaskPack);
   return pack;
 }

@@ -83,9 +83,8 @@ REM Per-session state dir shared with pack-latch.cmd and user-prompt-submit.cmd.
 set "READS_DIR=%TEMP%\trace-mcp-reads-%SESSION_ID%"
 set "PACK_DONE_FILE=%READS_DIR%\.pack-done"
 set "VERIFY_APPLIED_FILE=%READS_DIR%\.verify-applied"
-set "PACK_BUDGET_FILE=%READS_DIR%\.pack-budget"
 set "EDIT_INTENT_FILE=%READS_DIR%\.edit-intent"
-set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls. If the pack lacks code you must edit, up to two lookups are allowed: Read or Grep on one code file, or search/get_symbol."
+set "TRACE_PACK_HINT=[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: answer it now from the pack, without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now. Only if code you must cite or edit is missing or truncated: up to three lookups, all in one turn (Read or Grep on one code file, get_symbol, search)."
 set "TRACE_DONE_HINT=[trace-mcp guard] verify_patch already applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools."
 
 REM Trace MCP tool names: one-shot latches + pack budget rewrite.
@@ -458,16 +457,15 @@ REM covers questions (answer from the pack) and edits (verify_patch).
 if not exist "%PACK_DONE_FILE%" goto :trace_budget
 if /i "!TRACE_BARE!"=="verify_patch" goto :allow
 set "RECOVERY_OK=0"
-for %%t in (search get_symbol get_outline) do if /i "!TRACE_BARE!"=="%%t" call :pack_recovery
+for %%t in (search get_symbol get_outline find_usages batch) do if /i "!TRACE_BARE!"=="%%t" call :pack_recovery
 if "!RECOVERY_OK!"=="1" goto :allow
 call :deny "!TRACE_PACK_HINT!" ""
 goto :cleanup
 :trace_budget
-REM Rewrite get_task_context(mode:"pack"): per-prompt token_budget from
-REM .pack-budget (default 8000) and force JSON output when markdown.
+REM Rewrite get_task_context(mode:"pack"): full token_budget ceiling (the pack
+REM sizes itself to the task) and JSON output when markdown.
 if /i not "!TRACE_BARE!"=="get_task_context" goto :allow
 set "TMG_INPUT_FILE=%TMPINPUT%"
-set "TMG_BUDGET_FILE=%PACK_BUDGET_FILE%"
 powershell -NoProfile -Command ^
   "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {};" ^
   "$ErrorActionPreference='SilentlyContinue';" ^
@@ -475,9 +473,7 @@ powershell -NoProfile -Command ^
   "if (-not $o) { exit 0 };" ^
   "$ti = $o.tool_input;" ^
   "if (-not $ti -or [string]$ti.mode -cne 'pack') { exit 0 };" ^
-  "$budget = 8000;" ^
-  "if (Test-Path $env:TMG_BUDGET_FILE) { $raw = ([string](Get-Content $env:TMG_BUDGET_FILE -TotalCount 1)).Trim(); if ($raw -match '^[0-9]+$') { $budget = [int]$raw } };" ^
-  "$ti | Add-Member -NotePropertyName token_budget -NotePropertyValue $budget -Force;" ^
+  "$ti | Add-Member -NotePropertyName token_budget -NotePropertyValue 14000 -Force;" ^
   "if ([string]$ti.output_format -ceq 'markdown') { $ti | Add-Member -NotePropertyName output_format -NotePropertyValue 'json' -Force };" ^
   "@{hookSpecificOutput=@{hookEventName='PreToolUse';updatedInput=$ti}} | ConvertTo-Json -Compress -Depth 20"
 goto :cleanup
@@ -621,7 +617,7 @@ echo }
 goto :eof
 
 :pack_recovery
-REM Two corrective reads per pack, parity with trace-mcp-guard.sh.
+REM Three corrective lookups per pack, parity with trace-mcp-guard.sh.
 REM Native reads skip the secret rules: allow one named code file only.
 set "PR_NATIVE="
 for %%t in (Read Grep) do if /i "%TOOL_NAME%"=="%%t" set "PR_NATIVE=1"
@@ -634,7 +630,7 @@ set "PR_SAVED="
 set "PR_USED=0"
 if exist "%READS_DIR%\.pack-recovery" for /f "usebackq tokens=1,2" %%a in ("%READS_DIR%\.pack-recovery") do (set "PR_SAVED=%%a" & set "PR_USED=%%b")
 if not "!PR_SAVED!"=="!PR_ID!" set "PR_USED=0"
-if !PR_USED! GEQ 2 goto :eof
+if !PR_USED! GEQ 3 goto :eof
 set /a PR_USED+=1
 >"%READS_DIR%\.pack-recovery" echo !PR_ID! !PR_USED!
 set "RECOVERY_OK=1"

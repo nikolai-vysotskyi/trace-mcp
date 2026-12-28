@@ -183,14 +183,25 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-pack-latch.sh', () => {
       expect(fs.existsSync(path.join(readsDir, '.pack-done')), String(mode)).toBe(true);
       expect(fs.existsSync(path.join(readsDir, '.pack-kind')), String(mode)).toBe(false);
       // One note covers both outcomes and keeps verify_patch available.
-      expect(res.stdout, String(mode)).toContain(
-        'If the task is a question, answer now from the pack',
-      );
+      expect(res.stdout, String(mode)).toContain('Question: answer it now from the pack');
       expect(res.stdout, String(mode)).toContain(
         'verify_patch({pack_id, patch, apply_on_pass:true})',
       );
-      expect(res.stdout, String(mode)).toContain('no other tool calls');
+      expect(res.stdout, String(mode)).toContain('up to three lookups');
     }
+  });
+
+  it('does not latch on a pack without any existing file', () => {
+    // A guessed `files` path: latching here blocked every way to find the real one.
+    const payload = packPayload();
+    payload.tool_response = {
+      packId: '0123456789abcdef',
+      verificationEnabled: true,
+      mode: 'edit',
+      files: [{ path: 'src/guess.ts', status: 'new', content: '' }],
+    };
+    expect(run(payload)).toMatchObject({ status: 0, stdout: '' });
+    expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(false);
   });
 
   it('ignores markdown packs that carry no packId', () => {
@@ -421,9 +432,9 @@ describe.skipIf(process.platform !== 'win32')('trace-mcp-pack-latch.cmd', () => 
     expect(res.status, res.stderr).toBe(0);
     expect(fs.existsSync(path.join(readsDir, '.pack-done'))).toBe(true);
     expect(fs.existsSync(path.join(readsDir, '.pack-kind'))).toBe(false);
-    expect(res.stdout).toContain('If the task is a question, answer now from the pack');
+    expect(res.stdout).toContain('Question: answer it now from the pack');
     expect(res.stdout).toContain('verify_patch({pack_id, patch, apply_on_pass:true})');
-    expect(res.stdout).toContain('no other tool calls');
+    expect(res.stdout).toContain('up to three lookups');
   });
 
   it('latches verify_patch only when ok:true and applied:true', { retry: WIN_RETRY }, () => {

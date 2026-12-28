@@ -1214,6 +1214,77 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(fs.existsSync(verifyLogPath(packId, 1))).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'does not judge a patch by checks that already fail without it',
+    async () => {
+      const root = tmp();
+      writeFile(root, 'a.txt', 'one\n');
+      const red = { name: 'red', command: 'exit 1' };
+      const green = { name: 'green', command: 'grep -q two a.txt' };
+      const run = (checks: PackOptions['checks'], next = 'two') => {
+        const packId = writeTestPack({ files: [{ path: 'a.txt' }], checks, root });
+        return verifyPatch(
+          {
+            packId,
+            patch: { edits: [{ file: 'a.txt', old: 'one', new: next }] },
+            applyOnPass: true,
+          },
+          {
+            projectRoot: root,
+            config: { verify: { run_detected: false, checks: [] } },
+            skipFailingBaseline: true,
+          },
+        );
+      };
+      const read = () => fs.readFileSync(path.join(root, 'a.txt'), 'utf8');
+
+      // Nothing left to judge it: never applied, and the caller learns why.
+      expect(await run([red])).toMatchObject({
+        ok: false,
+        applied: false,
+        error: 'no_checks',
+        skippedChecks: ['red'],
+      });
+      expect(read()).toBe('one\n');
+      // A check the patch breaks still fails it (`keep` passes on the original).
+      const keep = { name: 'keep', command: 'grep -q one a.txt' };
+      const broken = await run([red, keep]);
+      expect(broken).toMatchObject({ ok: false, applied: false, next: 'fix' });
+      expect(broken.checks?.map((c) => c.name)).toEqual(['keep']);
+      expect(read()).toBe('one\n');
+      // The healthy check decides.
+      expect(await run([red, green])).toMatchObject({
+        ok: true,
+        applied: true,
+        skippedChecks: ['red'],
+      });
+      expect(read()).toBe('two\n');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reports no_checks when no check could start, and still fails when one did',
+    async () => {
+      const root = tmp();
+      writeFile(root, 'a.txt', 'one\n');
+      const missing = { name: 'missing', command: 'trace-mcp-no-such-tool' };
+      const run = (checks: PackOptions['checks']) =>
+        verifyPatch(
+          {
+            packId: writeTestPack({ files: [{ path: 'a.txt' }], checks, root }),
+            patch: { edits: [{ file: 'a.txt', old: 'one', new: 'two' }] },
+            applyOnPass: true,
+          },
+          { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+        );
+      expect(await run([missing])).toMatchObject({ ok: false, error: 'no_checks', applied: false });
+      const mixed = await run([missing, { name: 'ok', command: 'exit 0' }]);
+      expect(mixed).toMatchObject({ ok: false, next: 'fix', applied: false });
+      expect(mixed.error).toBeUndefined();
+      expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('one\n');
+    },
+  );
+
   it('keeps check writes into dependency dirs inside the copy and away from the workspace', async () => {
     const root = tmp();
     writeFile(root, 'app.js', APP_SOURCE);

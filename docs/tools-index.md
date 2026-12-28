@@ -167,7 +167,7 @@ which excludes the framework-specific rows.
 | `get_symbol` | Look up one symbol by symbol_id or FQN and return its source. | always |
 | `get_symbol_complexity_trend` | Single symbol complexity over git history: cyclomatic, nesting, params, lines at past commits. | always |
 | `get_symbol_owners` | Git blame-based symbol ownership: who wrote which lines of a specific symbol. | always |
-| `get_task_context` | All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. | always |
+| `get_task_context` | Everything needed to answer a code question or make an edit, in one call. | always |
 | `get_tech_debt` | Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. | always |
 | `get_tests_for` | Find test files/functions covering a given symbol or file. | always |
 | `get_type_hierarchy` | Walk TypeScript class/interface hierarchy: ancestors (what it extends/implements) and descendants (what extends/implements it). | always |

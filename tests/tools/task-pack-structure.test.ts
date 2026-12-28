@@ -108,6 +108,7 @@ describe('task pack structural summaries', () => {
     const pack = await getTaskPack(store, root, {
       task: 'fix the bug in src/thing.service.ts where loadThing fails',
       tokenBudget: 900,
+      forPatch: true, // the wide one-shot pack; an agent gets the named symbol only
     });
     const file = pack.files.find((f) => f.path === 'src/thing.service.ts')!;
     expect(file.status).toBe('existing');
@@ -285,7 +286,7 @@ describe('task pack rank order and budget allocation', () => {
 
     const task =
       'fix the bug in z-key.ts where criticalFix returns the wrong value; z-key.ts needs care';
-    const pack = await getTaskPack(store, root, { task, tokenBudget: 700 });
+    const pack = await getTaskPack(store, root, { task, tokenBudget: 700, forPatch: true });
     const paths = pack.files.map((f) => f.path);
     expect(paths[0]).toBe('z-key.ts');
     expect(paths).toContain('a-helper.ts');

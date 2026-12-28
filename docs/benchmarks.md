@@ -37,6 +37,33 @@ The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Ha
 
 {% include bench-matrix.html %}
 
+## An agent with the MCP server on an existing app
+
+The numbers above are for `oneshot`. This is a normal Claude Code session with the trace-mcp plugin, working on an existing Laravel app (626 files), against the same session without it. On 4.3.0 the plugin made small edits more expensive than no plugin at all.
+
+Total tokens per run, including cached input. Mean of two runs per cell, effort `low`, measured 28 December 2026.
+
+| Task | Model | Without trace-mcp | 4.3.0 | After the fix | Change vs without |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Explain an access gate | Haiku 5.5 | 195,327 | 90,190 | 67,377 | −66% |
+| Feature edit + test | Haiku 5.5 | 277,828 | 165,773 | 133,489 | −52% |
+| Two-line review edit | Haiku 5.5 | 95,055 | 167,053 | 80,904 | −15% |
+| One-method bug fix | Haiku 5.5 | 117,329 | 123,928 | 80,422 | −31% |
+| Explain an access gate | Sonnet 5.6 | 230,095 | 202,976 | 149,838 | −35% |
+| Feature edit + test | Sonnet 5.6 | 204,345 | 248,717 | 148,153 | −27% |
+| Two-line review edit | Sonnet 5.6 | 102,416 | 117,732 | 79,977 | −22% |
+| One-method bug fix | Sonnet 5.6 | 111,926 | 118,064 | 78,859 | −30% |
+
+All 16 runs after the fix passed the same checks as the 16 runs without trace-mcp. Two of the 16 runs on 4.3.0 failed.
+
+Cost moves less than tokens, because most of the saved tokens are cached input. Claude Code reported 12–18% lower cost on Sonnet. On Haiku it was 12–26% lower on the two larger tasks and 4–5% higher on the two small edits.
+
+Limits of this sample:
+
+- Two runs per cell on one app. The fix was developed against these four tasks.
+- A holdout on a TypeScript codebase (Haiku, two runs per cell) saved 44% on a question and 9% on a one-line edit in a 2,900-line file.
+- The same one-line edit cost 40% **more** than without trace-mcp in a copy with no runnable check. `verify_patch` cannot apply a patch there, so the agent falls back to its own edit tools. Expect the same when every project check already fails.
+
 ## Earlier DeepSeek measurements
 
 The release-candidate study measured the same Nokia brief and an existing Laravel app on `opencode-go/deepseek-v4.1-flash#low`. The pack is the project context sent to the model. The Laravel study used 16k- and 8k-token pack budgets.

@@ -397,7 +397,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
       verifyConfig: { run_detected: false, checks: [] },
     });
     expect(noDetected.checks).toEqual([]);
-    expect(noDetected.verificationEnabled).toBe(true);
+    // Nothing could judge the edit, so the pack does not send it to verify_patch.
+    expect(noDetected.verificationEnabled).toBe(false);
+    expect(pack.verificationEnabled).toBe(true);
 
     const disabled = await getTaskPack(store, root, {
       task: 'fix the bug in app/foo.php',

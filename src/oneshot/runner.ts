@@ -16,11 +16,9 @@ import {
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
 import { normalizeRelPath } from '../tools/verification/patch-plan.js';
-import { resolveChecks, runChecks } from '../tools/verification/checks.js';
-import { createIsolatedCopy } from '../tools/verification/isolated-copy.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
 import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
-import { verifyPatch } from '../tools/verification/verify-patch.js';
+import { checksFailingWithoutPatch, verifyPatch } from '../tools/verification/verify-patch.js';
 import {
   OneshotModelError,
   ensureOneshotOutboundConsent,
@@ -288,24 +286,6 @@ export async function routeOneshotTask(task: string, root = process.cwd()): Prom
     return decideOneshotRoute(task, project);
   } finally {
     project.close();
-  }
-}
-
-/** Failed project checks that fail on the unpatched code too: no patch can pass them. */
-async function checksFailingWithoutPatch(
-  pack: TaskPackOutput,
-  failed: ReadonlySet<string>,
-  root: string,
-  config: TraceMcpConfig,
-): Promise<string[]> {
-  const copy = createIsolatedCopy(root);
-  try {
-    const checks = resolveChecks(pack as unknown as TaskPack, config.verify, [], copy.dir).filter(
-      (check) => failed.has(check.name),
-    );
-    return (await runChecks(checks, copy.dir)).filter((r) => !r.ok).map((r) => r.name);
-  } finally {
-    copy.cleanup();
   }
 }
 
@@ -606,10 +586,10 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         const failed = (verifyResult.checks ?? []).filter((c) => !c.ok).map((c) => c.name);
         if (failed.length > 0 && !state.skippedChecks) {
           state.skippedChecks = await checksFailingWithoutPatch(
-            pack,
+            pack as unknown as TaskPack,
             new Set(failed),
             project.absRoot,
-            project.config,
+            project.config.verify,
           );
           if (state.skippedChecks.length > 0) {
             // No patch can pass these: judge it by the remaining checks.

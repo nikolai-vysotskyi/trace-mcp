@@ -23,9 +23,13 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
 
   server.tool(
     'get_task_context',
-    'All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. Use as your FIRST call on a new task; for narrower feature-code lookup use get_feature_context. `mode:"pack"` returns a deterministic patch pack (files, hashes, checks) for verify_patch. Read-only. `token_budget`, `detail_level`, and `output_format` supported; pack markdown is display-only (use json for verify_patch).',
+    'Everything needed to answer a code question or make an edit, in one call. Use as your FIRST call on a new task, before any search, with `mode:"pack"`: core files in full, the methods they call, their routes, and a pack_id for verify_patch. The default mode returns symbol snippets only; for narrower feature-code lookup use get_feature_context. Read-only. `token_budget`, `detail_level`, and `output_format` supported; pack markdown is display-only (use json for verify_patch).',
     {
-      task: z.string().min(1).max(2000).describe('Natural language description of the task'),
+      task: z
+        .string()
+        .min(1)
+        .max(2000)
+        .describe("The user's request, copied verbatim: names and wording drive the ranking"),
       token_budget: z
         .number()
         .int()
@@ -46,7 +50,7 @@ export function registerTaskContextTools(server: McpServer, ctx: ServerContext):
         .enum(['context', 'pack'])
         .optional()
         .describe(
-          '"context" (default) or "pack" (deterministic files+hashes+checks pack for verify_patch)',
+          '"pack" (whole files; answer or edit from it) or "context" (default, snippets only)',
         ),
       files: z
         .array(z.string().max(512))

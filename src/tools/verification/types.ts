@@ -51,6 +51,8 @@ export interface TaskPack {
   failedAttempts?: number;
   exhausted?: boolean;
   lastResult?: VerifyPatchResult;
+  /** Checks found to fail without any patch; not run again for this pack. */
+  skippedChecks?: string[];
   [key: string]: unknown;
 }
 
@@ -89,5 +91,7 @@ export interface VerifyPatchResult {
   next: NextAction;
   error?: string;
   missingFiles?: string[];
+  /** Checks that also fail without the patch, so they did not judge it. */
+  skippedChecks?: string[];
   exhausted?: boolean;
 }

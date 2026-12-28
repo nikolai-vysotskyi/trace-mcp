@@ -701,7 +701,7 @@ which excludes the framework-specific rows.
 | `get_symbol` | Look up one symbol by symbol_id or FQN and return its source. | always |
 | `get_symbol_complexity_trend` | Single symbol complexity over git history: cyclomatic, nesting, params, lines at past commits. | always |
 | `get_symbol_owners` | Git blame-based symbol ownership: who wrote which lines of a specific symbol. | always |
-| `get_task_context` | All-in-one context for starting a dev task: execution paths, entry points, tests, adapted by task type. | always |
+| `get_task_context` | Everything needed to answer a code question or make an edit, in one call. | always |
 | `get_tech_debt` | Per-module tech debt score (A–F grade) combining: complexity, coupling instability, test coverage gaps, and git churn. | always |
 | `get_tests_for` | Find test files/functions covering a given symbol or file. | always |
 | `get_type_hierarchy` | Walk TypeScript class/interface hierarchy: ancestors (what it extends/implements) and descendants (what extends/implements it). | always |
@@ -5533,7 +5533,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 ### Patch verification (`verify`)
 
-`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied.
+`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied. When a check fails, the tool runs it once more on the unpatched copy. A check that already fails there says nothing about the patch, so it is left out and listed in `skippedChecks`, and the remaining checks decide. If none remain, or none could start (exit 127, tool not installed), the result is `no_checks` and nothing is applied.
 
 ```jsonc
 {
@@ -5561,7 +5561,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 **Page load check.** `web-load` runs the scripts of a newly created page and fails on an uncaught error at load. It needs no browser: the scripts run against a small built-in DOM in a separate Node process with no file access, no child processes, an empty environment and a 5-second limit per page. It proves only that the page starts, not that it looks or behaves right. When the page depends on a browser feature the built-in DOM lacks, the check passes with a `note` that starts with `not judged:`.
 
-Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
+Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key. Skipping checks that already fail without the patch is TypeScript-only for now.
 
 ### Progressive tool disclosure
 
@@ -7899,6 +7899,33 @@ To see how the effort setting changes the result, [compare seven models at low, 
 The Sonnet, Opus, Sol and Astra one-shot runs build cohesive handset layouts. Haiku has keyboard-focus and SMS navigation defects. Luna is missing the number keypad and has ringtone visualizer defects. The demo notes below describe what happened in the browser.
 
 {% include bench-matrix.html %}
+
+## An agent with the MCP server on an existing app
+
+The numbers above are for `oneshot`. This is a normal Claude Code session with the trace-mcp plugin, working on an existing Laravel app (626 files), against the same session without it. On 4.3.0 the plugin made small edits more expensive than no plugin at all.
+
+Total tokens per run, including cached input. Mean of two runs per cell, effort `low`, measured 28 December 2026.
+
+| Task | Model | Without trace-mcp | 4.3.0 | After the fix | Change vs without |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Explain an access gate | Haiku 5.5 | 195,327 | 90,190 | 67,377 | −66% |
+| Feature edit + test | Haiku 5.5 | 277,828 | 165,773 | 133,489 | −52% |
+| Two-line review edit | Haiku 5.5 | 95,055 | 167,053 | 80,904 | −15% |
+| One-method bug fix | Haiku 5.5 | 117,329 | 123,928 | 80,422 | −31% |
+| Explain an access gate | Sonnet 5.6 | 230,095 | 202,976 | 149,838 | −35% |
+| Feature edit + test | Sonnet 5.6 | 204,345 | 248,717 | 148,153 | −27% |
+| Two-line review edit | Sonnet 5.6 | 102,416 | 117,732 | 79,977 | −22% |
+| One-method bug fix | Sonnet 5.6 | 111,926 | 118,064 | 78,859 | −30% |
+
+All 16 runs after the fix passed the same checks as the 16 runs without trace-mcp. Two of the 16 runs on 4.3.0 failed.
+
+Cost moves less than tokens, because most of the saved tokens are cached input. Claude Code reported 12–18% lower cost on Sonnet. On Haiku it was 12–26% lower on the two larger tasks and 4–5% higher on the two small edits.
+
+Limits of this sample:
+
+- Two runs per cell on one app. The fix was developed against these four tasks.
+- A holdout on a TypeScript codebase (Haiku, two runs per cell) saved 44% on a question and 9% on a one-line edit in a 2,900-line file.
+- The same one-line edit cost 40% **more** than without trace-mcp in a copy with no runnable check. `verify_patch` cannot apply a patch there, so the agent falls back to its own edit tools. Expect the same when every project check already fails.
 
 ## Earlier DeepSeek measurements
 
