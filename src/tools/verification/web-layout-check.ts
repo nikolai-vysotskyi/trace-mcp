@@ -164,7 +164,8 @@ const os = require('os');
 const path = require('path');
 const cp = require('child_process');
 const { pathToFileURL } = require('url');
-const PROBE = ${JSON.stringify(PROBE)};
+// PROBE is the constant above, never page or user input.
+const PROBE = ${JSON.stringify(PROBE)}; // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
 const NOTE = ${JSON.stringify(NOT_JUDGED_PREFIX)};
 const SIZES = [[390, 844], [1280, 720]];
 function browser() {
