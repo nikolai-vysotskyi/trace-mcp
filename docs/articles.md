@@ -298,7 +298,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/tweakcc.html">System Prompt Routing via tweakcc — pairing trace-mcp with Claude Code</a></h3>
 <p class="article-card-desc">How to pair trace-mcp with tweakcc to patch Claude Code&#39;s system prompts and route tool selection toward trace-mcp instead of native file reads.</p>
