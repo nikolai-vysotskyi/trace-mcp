@@ -41,6 +41,18 @@ EventTarget.prototype.addEventListener = function (type) {
   if (/^(?:pointer|mouse|touch)move$/.test(type)) draws = true;
   return listen.apply(this, arguments);
 };
+// A page can also wire the move handler as a property or an inline attribute.
+function moves(e) {
+  return !!(e && (e.onpointermove || e.onmousemove || e.ontouchmove));
+}
+function drawing() {
+  if (draws) return true;
+  var probes = [window, document, document.documentElement, document.body].concat(
+    Array.prototype.slice.call(document.querySelectorAll('canvas'))
+  );
+  for (var i = 0; i < probes.length; i++) if (moves(probes[i])) return true;
+  return !!document.querySelector('[onpointermove], [onmousemove], [ontouchmove]');
+}
 function box(ctx, l, r, t, b) {
   var m = ctx.getTransform();
   var xs = [m.a * l + m.c * t, m.a * r + m.c * t, m.a * l + m.c * b, m.a * r + m.c * b].map(function (x) { return x + m.e; });
@@ -195,7 +207,7 @@ function measure() {
   var canvases = Array.prototype.filter.call(document.querySelectorAll('canvas'), function (c) { var r = c.getBoundingClientRect(); return r.width > 60 && r.height > 40 && shown(c); });
   var blank = canvases.filter(isBlank)[0];
   // An empty surface is normal where the user draws on it.
-  if (blank && !draws) out.push(name(blank) + ' is blank after load: draw its first view at start');
+  if (blank && !drawing()) out.push(name(blank) + ' is blank after load: draw its first view at start');
   var keys = Array.prototype.filter.call(document.querySelectorAll('button, [role=button]'), shown);
   var hit = '';
   canvases.forEach(function (c) {
@@ -212,11 +224,15 @@ function measure() {
     var other = top && top.closest('button, [role=button]');
     if (!hit && other && other !== k && !k.contains(other) && !other.contains(k)) hit = 'the button ' + label(k) + ' is covered by the button ' + label(other);
   });
-  var loose = keys.filter(function (k) {
+  // No need to look at labels once a more direct overlap is found. A role=button
+  // may be an SVG element, which has textContent but no innerText.
+  var loose = !hit && keys.filter(function (k) {
+    var text = k.innerText != null ? k.innerText : k.textContent || '';
+    if (!text.trim()) return false;
     var range = document.createRange();
     range.selectNodeContents(k);
     var r = k.getBoundingClientRect();
-    return k.innerText.trim() && r.width > 8 && Array.prototype.some.call(range.getClientRects(), function (t) { return t.width > 2 && t.height > 2 && (t.right > r.right + 4 || t.left < r.left - 4); });
+    return r.width > 8 && Array.prototype.some.call(range.getClientRects(), function (t) { return t.width > 2 && t.height > 2 && (t.right > r.right + 4 || t.left < r.left - 4); });
   });
   if (!hit && loose.length) hit = 'the label of the button ' + label(loose[0]) + ' is wider than the button' + (loose.length > 1 ? ', also on ' + (loose.length - 1) + ' more' : '');
   if (hit) out.push(hit);

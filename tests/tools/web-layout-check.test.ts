@@ -227,6 +227,44 @@ describe.skipIf(!REAL)('web-layout in a real browser', { timeout: 60_000 }, () =
     expect(result).toEqual(PASS);
   });
 
+  it.each([
+    [
+      'a canvas onmousemove property',
+      '<canvas id="pad" width="300" height="200"></canvas><script>const p=document.getElementById("pad");p.getContext("2d");p.onmousemove=()=>{}</script>',
+    ],
+    [
+      'an inline onpointermove attribute',
+      '<canvas id="pad" width="300" height="200" onpointermove="void 0"></canvas><script>document.getElementById("pad").getContext("2d")</script>',
+    ],
+    [
+      'a window onpointermove handler',
+      '<canvas id="pad" width="300" height="200"></canvas><script>document.getElementById("pad").getContext("2d");window.onpointermove=()=>{}</script>',
+    ],
+  ])('accepts a blank drawing surface with %s', async (_name, body) => {
+    const result = await inBrowser(body);
+    expect(result).toEqual(PASS);
+  });
+
+  it('keeps a cut-off finding when a role=button is an SVG element', async () => {
+    const result = await inBrowser(
+      '<svg role="button" aria-label="Menu" width="24" height="24"><circle cx="12" cy="12" r="10"></circle></svg>' +
+        '<button style="position:absolute;left:350px;width:90px">Send</button>',
+      'body{overflow:hidden}',
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatch(/390px: the screen edge cuts off button/);
+  });
+
+  it('keeps a covered-button finding when a role=button is an SVG element', async () => {
+    const result = await inBrowser(
+      '<svg role="button" aria-label="Menu" width="24" height="24" style="position:absolute;left:300px;top:0"><circle cx="12" cy="12" r="10"></circle></svg>' +
+        '<button class="k">Up</button><button class="k">Select</button>',
+      '.k{position:absolute;top:0;left:0;width:60px;height:40px}',
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failure).toMatch(/the button "Up" is covered by the button "Select"/);
+  });
+
   it('keeps the page off the network', async () => {
     const result = await inBrowser(
       '<p id="s">Loading the page</p><script>fetch("http://127.0.0.1:1/").catch(()=>{});' +
