@@ -1,0 +1,79 @@
+{
+  "tasks": [
+    {
+      "id": "express-understand",
+      "kind": "answer",
+      "repo": "https://github.com/expressjs/express.git",
+      "commit": "cf6722bf89a86905281d9160b6482e08166b5ef0",
+      "tag": "v5.3.0",
+      "prompt": "Without changing any file, explain how res.send() in this repository decides to answer 304 Not Modified. Name every source file and function of this repository that takes part, including how the ETag function is chosen from the settings.",
+      "facts": {
+        "response file": "lib/response\\.js",
+        "request file": "lib/request\\.js",
+        "utils file": "lib/utils\\.js",
+        "etag setting is compiled": "compileETag",
+        "setting name": "etag fn",
+        "freshness check": "req\\.fresh",
+        "status": "304"
+      }
+    },
+    {
+      "id": "express-edit",
+      "kind": "edit",
+      "repo": "https://github.com/expressjs/express.git",
+      "commit": "cf6722bf89a86905281d9160b6482e08166b5ef0",
+      "tag": "v5.3.0",
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --no-package-lock --before=2026-12-01"
+      ],
+      "prompt": "Add a method res.problem(status, members) that sends an RFC 9457 problem response. It sets the response status, sets Content-Type to application/problem+json and sends a JSON object with type (default \"about:blank\"), title (default: the standard reason phrase of the status) and status. The optional members object is merged in and may replace type and title, but status must always equal the response status. Serialise with the same app settings as res.json(). An invalid status must fail the same way as in res.status(). Keep the existing tests passing.",
+      "check_files": { "test/bench.res.problem.js": "checks/express-problem.js" },
+      "checks": [
+        "node_modules/.bin/mocha --require test/support/env --check-leaks --retries 5 test/bench.res.problem.js",
+        "node_modules/.bin/mocha --require test/support/env --check-leaks --retries 5 test/res.*.js"
+      ]
+    },
+    {
+      "id": "django-understand",
+      "kind": "answer",
+      "repo": "https://github.com/django/django.git",
+      "commit": "839abf0081a919cce3b73c11830df1a3482f2443",
+      "tag": "6.1.4",
+      "prompt": "Without changing any file, explain when the session middleware of this repository saves the session, sends the session cookie or deletes it at the end of a request. Name the file and method, every setting and session attribute that decides it, the response header that is patched, and what happens if the session was deleted in a concurrent request.",
+      "facts": {
+        "file": "contrib/sessions/middleware\\.py",
+        "method": "process_response",
+        "setting": "SESSION_SAVE_EVERY_REQUEST",
+        "modified": "modified",
+        "accessed": "accessed",
+        "empty session": "is_empty|empty",
+        "cookie deletion": "delete_cookie|delet",
+        "header": "Vary",
+        "server errors are skipped": "\\b500\\b|5xx",
+        "concurrent delete": "SessionInterrupted"
+      }
+    },
+    {
+      "id": "django-edit",
+      "kind": "edit",
+      "repo": "https://github.com/django/django.git",
+      "commit": "839abf0081a919cce3b73c11830df1a3482f2443",
+      "tag": "6.1.4",
+      "setup": ["python3 -m pip install --quiet --target {deps} asgiref==3.10.0 sqlparse==0.5.3"],
+      "env": { "PYTHONPATH": "{proj}:{deps}", "PYTHONDONTWRITEBYTECODE": "1" },
+      "prompt": "Add a built-in template filter named mask. {{ value|mask:4 }} replaces every character of the value with * except the last 4. If the value is not longer than the argument, every character is replaced. An argument of 0 replaces everything. A value that is not a string is converted first. If the argument is not a non-negative integer, the value is returned unchanged. Follow the conventions of the other string filters, including autoescaping of unsafe input and keeping safe input safe. Document the filter in the reference of built-in filters. Keep the existing tests passing.",
+      "check_files": {
+        "tests/template_tests/filter_tests/test_bench_mask.py": "checks/django_test_mask.py"
+      },
+      "checks": [
+        "python3 tests/runtests.py --parallel 1 template_tests.filter_tests",
+        "python3 -c \"import re,sys; t=open('docs/ref/templates/builtins.txt').read(); sys.exit(not re.search(r'templatefilter:: mask\\\\b', t))\""
+      ]
+    }
+  ],
+  "arms": ["without", "mcp", "with"],
+  "cells": [
+    { "model": "claude-haiku-5-5", "cli": "claude", "efforts": ["medium"] },
+    { "model": "claude-sonnet-5-6", "cli": "claude", "efforts": ["medium"] }
+  ]
+}
