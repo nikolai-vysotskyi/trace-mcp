@@ -147,14 +147,18 @@ describe('reproducible benchmark accounting', () => {
     );
   });
 
-  it('writes the effort hook to a path with spaces and quotes', () => {
-    const file = path.join(mkdtempSync(path.join(tmpdir(), "bench it's ")), 'hook');
-    const { hooks } = JSON.parse(lib.claudeEffortFlags('low', file).at(-1));
-    execFileSync('/bin/sh', ['-c', hooks.Stop[0].hooks[0].command], {
-      input: '{"effort":{"level":"low"}}',
-    });
-    expect(lib.parseClaude('', readFileSync(file, 'utf8')).effort_seen).toEqual(['low']);
-  });
+  // The hook is a shell script for a POSIX-only harness.
+  it.skipIf(process.platform === 'win32')(
+    'writes the effort hook to a path with spaces and quotes',
+    () => {
+      const file = path.join(mkdtempSync(path.join(tmpdir(), "bench it's ")), 'hook');
+      const { hooks } = JSON.parse(lib.claudeEffortFlags('low', file).at(-1));
+      execFileSync('/bin/sh', ['-c', hooks.Stop[0].hooks[0].command], {
+        input: '{"effort":{"level":"low"}}',
+      });
+      expect(lib.parseClaude('', readFileSync(file, 'utf8')).effort_seen).toEqual(['low']);
+    },
+  );
 
   it('names what changed between two starts in one directory', () => {
     const before = { trace_mcp: '4.3.0', harness_sha256: 'a' };
