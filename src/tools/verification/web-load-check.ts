@@ -38,9 +38,10 @@ function skip(name) { miss(name); if (!unrun) unrun = name; }
 // Implemented, but with made-up sizes or pixels.
 let guess = '';
 function guessed(name) { if (!guess) guess = name; }
-// Reading a name we do not implement is a gap; "_x"/"$x" are page expandos.
+// Reading a name we do not implement is a gap; "_x"/"$x" are page expandos, and
+// getContext is implemented wherever a browser has it.
 function guard(obj, label) {
-  const seen = (t, k) => { if (typeof k === 'string' && !(k in t) && !/^(?:[_$\d]|then$|toJSON$)/.test(k)) miss(label + '.' + k); };
+  const seen = (t, k) => { if (typeof k === 'string' && !(k in t) && !/^(?:[_$\d]|then$|toJSON$|getContext$)/.test(k)) miss(label + '.' + k); };
   return new Proxy(obj, {
     get(t, k, r) { seen(t, k); return Reflect.get(t, k, r); },
     has(t, k) { seen(t, k); return Reflect.has(t, k); },
@@ -888,7 +889,7 @@ function verdict() {
   if (!e.gap && /^[A-Z][A-Za-z\d]*[a-z]/.test(e.missing) && !Object.values(input.files).some((s) => new RegExp('\\b(?:class|function|const|let|var)\\s+' + e.missing.replace(/\$/g, '\\$') + '\\b').test(s))) e.gap = e.missing;
   const at = /page:([^\n]*?):(\d+)/.exec(e.stack);
   const text = (at ? at[1] + ':' + at[2] : input.page) + ': uncaught ' + (e.name || 'error') + ' when the page loads: ' + e.message.split('\n')[0].slice(0, 160);
-  return e.gap ? { ok: true, note: text + ' - after using ' + e.gap + ', which this check cannot reproduce' } : { ok: false, error: text };
+  return e.gap ? { ok: true, note: text + ' - after using ' + e.gap + ', which this check cannot reproduce' } : { ok: false, error: text + (/getContext is not a function/.test(e.message) ? ': that element is not a <canvas>; give the canvas an id no other element has, SVG ids included' : '') };
 }
 (async () => {
   api.open(input.files[input.page]);

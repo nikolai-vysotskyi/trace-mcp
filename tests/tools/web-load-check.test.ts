@@ -66,6 +66,19 @@ describe('web-load: errors at load', () => {
     expect(result.failure).toContain(message);
   });
 
+  it('explains a canvas lookup that finds an SVG element with the same id', async () => {
+    const result = await load({
+      'index.html': page(
+        '<svg><defs><linearGradient id="screen"></linearGradient></defs></svg><canvas id="screen"></canvas>' +
+          '<script>document.getElementById("screen").getContext("2d");</script>',
+      ),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.failure).toContain(
+      'getContext is not a function: that element is not a <canvas>',
+    );
+  });
+
   it('runs a classic script before the elements below it exist', async () => {
     const script = "document.getElementById('late').click();";
     const files = (attr: string) => ({

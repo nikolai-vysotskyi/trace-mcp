@@ -4,7 +4,8 @@
  *   - the page is wider than the screen, or a control is cut off at its edge;
  *   - text is cut off by its own box or by the edge of the canvas it is drawn on,
  *     or the canvas is cropped by its frame;
- *   - text lies under an opaque element.
+ *   - text lies under an opaque element, or is too small to read on its canvas;
+ *   - a canvas is blank, or covers part of a button, or one button lies on another.
  *
  * Static checks and the built-in DOM of `web-load` have no layout, so this needs
  * a real browser. It is never downloaded: without one the check passes with a
@@ -21,6 +22,25 @@ const MAX_BROWSER_MS = 20_000;
 /** Runs in the page before its own scripts; posts its findings to the parent. */
 const PROBE = String.raw`(function () {
 var drawn = new Map();
+// Frames never fire in this headless run, so a page that draws from them would stay empty.
+window.requestAnimationFrame = function (f) { return setTimeout(function () { f(performance.now()); }, 16); };
+window.cancelAnimationFrame = clearTimeout.bind(window);
+var kinds = new WeakMap();
+var draws = false;
+var canvas = HTMLCanvasElement.prototype;
+var getContext = canvas.getContext;
+canvas.getContext = function (kind) {
+  var ctx = getContext.apply(this, arguments);
+  if (ctx) kinds.set(this, kind);
+  return ctx;
+};
+var transfer = canvas.transferControlToOffscreen;
+if (transfer) canvas.transferControlToOffscreen = function () { kinds.set(this, 'offscreen'); return transfer.apply(this, arguments); };
+var listen = EventTarget.prototype.addEventListener;
+EventTarget.prototype.addEventListener = function (type) {
+  if (/^(?:pointer|mouse|touch)move$/.test(type)) draws = true;
+  return listen.apply(this, arguments);
+};
 function box(ctx, l, r, t, b) {
   var m = ctx.getTransform();
   var xs = [m.a * l + m.c * t, m.a * r + m.c * t, m.a * l + m.c * b, m.a * r + m.c * b].map(function (x) { return x + m.e; });
@@ -36,7 +56,7 @@ function box(ctx, l, r, t, b) {
       s = String(s).trim();
       if (s.length > 1 && b.y < this.canvas.height && b.y + b.h > 0) {
         var at = drawn.get(s) || { xs: new Set() };
-        at.xs.add(Math.round(b.l)); at.b = b; at.w = this.canvas.width;
+        at.xs.add(Math.round(b.l)); at.b = b; at.w = this.canvas.width; at.c = this.canvas; at.px = parseFloat((/([\d.]+)px/.exec(this.font) || [])[1]) * Math.hypot(this.getTransform().b, this.getTransform().d);
         if (drawn.size < 2000) drawn.set(s, at);
       }
     } catch (e) {}
@@ -66,6 +86,21 @@ function opaque(e) {
   if (c.clipPath !== 'none' || c.maskImage && c.maskImage !== 'none' || c.mixBlendMode !== 'normal') return false;
   if (/^rgb\(/.test(c.backgroundColor)) return true;
   return /gradient\(/.test(c.backgroundImage) && !/rgba\(|url\(|transparent|\/ /.test(c.backgroundImage);
+}
+function label(e) { return quote(e.getAttribute('aria-label') || e.textContent || name(e)); }
+// The share of b that a covers.
+function overlap(a, b) {
+  var w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  var h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h / (b.width * b.height) : 0;
+}
+function isBlank(c) {
+  // Only 2D pixels can be read back after the frame; no context at all is blank.
+  if (kinds.get(c) !== '2d') return !kinds.has(c);
+  try {
+    var p = new Uint32Array(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer);
+    return p.every(function (v) { return v === p[0]; });
+  } catch (e) { return false; }
 }
 function measure() {
   var out = [];
@@ -144,6 +179,47 @@ function measure() {
     if (r.width > 2 && (x > r.width * 0.03 || y > r.height * 0.03)) spilled = name(c) + ' (' + Math.round(r.width) + 'x' + Math.round(r.height) + ') is cropped by ' + name(frame) + ' (' + Math.round(f.width) + 'x' + Math.round(f.height) + ')';
   });
   if (spilled) out.push(spilled);
+  var tiny = '';
+  drawn.forEach(function (d, s) {
+    if (tiny || !(d.c instanceof HTMLCanvasElement) || !d.c.isConnected || !shown(d.c)) return;
+    var size = d.px * d.c.getBoundingClientRect().height / d.c.height;
+    if (size > 0 && size < 6) tiny = 'text ' + quote(s) + ' on ' + name(d.c) + ' is only ' + size.toFixed(1) + 'px high on screen, too small to read';
+  });
+  // Drawn on, but without a size on the page: say that, not "small text".
+  drawn.forEach(function (d) {
+    if (!(d.c instanceof HTMLCanvasElement) || !d.c.isConnected || !shown(d.c)) return;
+    var r = d.c.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10) tiny = name(d.c) + ' is only ' + Math.round(r.width) + 'x' + Math.round(r.height) + 'px on the page: set its CSS width and height, or the variables they use';
+  });
+  if (tiny) out.push(tiny);
+  var canvases = Array.prototype.filter.call(document.querySelectorAll('canvas'), function (c) { var r = c.getBoundingClientRect(); return r.width > 60 && r.height > 40 && shown(c); });
+  var blank = canvases.filter(isBlank)[0];
+  // An empty surface is normal where the user draws on it.
+  if (blank && !draws) out.push(name(blank) + ' is blank after load: draw its first view at start');
+  var keys = Array.prototype.filter.call(document.querySelectorAll('button, [role=button]'), shown);
+  var hit = '';
+  canvases.forEach(function (c) {
+    keys.forEach(function (k) {
+      if (hit || k.contains(c)) return;
+      var part = overlap(c.getBoundingClientRect(), k.getBoundingClientRect());
+      // A button wholly on a canvas is an overlay control.
+      if (part > 0.15 && part < 0.85) hit = name(c) + ' overlaps the button ' + label(k);
+    });
+  });
+  keys.forEach(function (k) {
+    var r = k.getBoundingClientRect();
+    var top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    var other = top && top.closest('button, [role=button]');
+    if (!hit && other && other !== k && !k.contains(other) && !other.contains(k)) hit = 'the button ' + label(k) + ' is covered by the button ' + label(other);
+  });
+  var loose = keys.filter(function (k) {
+    var range = document.createRange();
+    range.selectNodeContents(k);
+    var r = k.getBoundingClientRect();
+    return k.innerText.trim() && r.width > 8 && Array.prototype.some.call(range.getClientRects(), function (t) { return t.width > 2 && t.height > 2 && (t.right > r.right + 4 || t.left < r.left - 4); });
+  });
+  if (!hit && loose.length) hit = 'the label of the button ' + label(loose[0]) + ' is wider than the button' + (loose.length > 1 ? ', also on ' + (loose.length - 1) + ' more' : '');
+  if (hit) out.push(hit);
   return out;
 }
 var post = window.parent.postMessage.bind(window.parent);
