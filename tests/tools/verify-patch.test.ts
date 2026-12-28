@@ -1196,6 +1196,8 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     writeFile(root, 'other.js', 'const b = 1;\n');
     writeFile(root, '.env', 'KEY=1\n');
     writeFile(root, '.trace-mcp/guard-mode', 'strict\n');
+    for (const f of ['.claude/settings.json', 'package.json']) writeFile(root, f, '{}\n');
+    writeFile(root, '.husky/hook.js', 'x\n');
     const run = (patch: unknown, anyProjectFile: boolean) =>
       verifyPatch(
         {
@@ -1222,6 +1224,12 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
       { files: { 'other.js': '' } },
       edit('.env', 'KEY=1', 'KEY=2'),
       edit('.trace-mcp/guard-mode', 'strict', 'off'),
+      // These can run code, so the host's own edit prompt must see them.
+      edit('.claude/settings.json', '{}', '{"hooks":{}}'),
+      edit('.husky/hook.js', 'x', 'y'),
+      edit('package.json', '{}', '{"scripts":{}}'),
+      { files: { '.mcp.json': '{}' } },
+      { files: { '.github/workflows/x.yml': 'on: push' } },
       edit('../a.js', '1', '2'),
     ]) {
       expect(await run(patch, true), JSON.stringify(patch)).toMatchObject({ applied: false });

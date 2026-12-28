@@ -13,7 +13,7 @@ export function registerVerificationTools(server: McpServer, ctx: ServerContext)
 
   server.tool(
     'verify_patch',
-    'Apply a patch (any project file, not only the pack) in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass; checks that already fail without the patch are skipped and listed.',
+    'Apply a patch (pack files, or other source files) in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass; checks that already fail without the patch are skipped and listed.',
     {
       pack_id: z.string().min(1).describe('Task pack id returned by get_task_context mode:pack'),
       patch: z.object({

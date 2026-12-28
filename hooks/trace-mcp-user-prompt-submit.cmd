@@ -56,7 +56,7 @@ powershell -NoProfile -Command ^
   "$prompt = $env_obj.prompt; if (-not $prompt) { $prompt = $env_obj.user_prompt }; if (-not $prompt) { $prompt = $env_obj.input };" ^
   "$sid = $env_obj.session_id; if (-not $sid) { $sid = 'default' };" ^
   "$navDir = Join-Path $env:TEMP ('trace-mcp-reads-' + $sid);" ^
-  "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.pack-done'), (Join-Path $navDir '.pack-kind'), (Join-Path $navDir '.latch-reminded'), (Join-Path $navDir '.verify-applied');" ^
+  "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.pack-done'), (Join-Path $navDir '.pack-kind'), (Join-Path $navDir '.verify-applied');" ^
   "if ($env:TRACE_MCP_USER_PROMPT_OFF -eq '1') { exit 0 };" ^
   "New-Item -ItemType Directory -Force -Path $navDir | Out-Null;" ^
   "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $navDir '.nav-streak');" ^

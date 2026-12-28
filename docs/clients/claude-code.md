@@ -133,16 +133,14 @@ classifier. The defaults are now:
   characters, only the functions it names), other files as pointers of up to 800
   characters, and `related` adds the methods the core files call and the routes
   that reach them. Text the request quotes also points to its files. After a pack
-  one note asks the model to answer if the pack holds the code, or to call
-  `verify_patch({pack_id, patch, apply_on_pass:true})`, which always stays open
-  and may edit any project file. Three lookups (`Read`/`Grep` on one code file,
-  `search`, `get_symbol`, `get_outline`, `find_usages`) pass without comment.
-  Anything else gets that note once; the next call goes through the normal guard,
-  because a pack can miss the right code. An applied `verify_patch` (top-level
-  `ok:true` + `applied:true`; nested per-check `ok` values are ignored) works the
-  same way: one reminder to stop if the request is done, then the session goes on.
-  The guard does not hold a session to a pack that lists no existing file, or to an
-  edit no check could verify. A new user prompt resets the latches.
+  one note asks the model to answer if the pack holds the code, to call
+  `verify_patch({pack_id, patch, apply_on_pass:true})`, or to edit natively when
+  no check could verify the edit. **The guard then stays out of the way until the
+  next prompt:** `Read`, `Grep`, `Bash` and the other tools are open, because a
+  pack can miss the right code and a denied call costs a whole turn. The `.env`
+  and guard-state rules still apply. `verify_patch` may also change source files
+  the pack does not list (exact edits, or new files), but not manifests, CI, hooks
+  or agent settings; those stay with Claude Code's own edit prompt.
 
 ## Host permissions backstop (strict opt-in)
 

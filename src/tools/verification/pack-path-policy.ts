@@ -10,6 +10,28 @@ function isEnvPackPath(relPath: string): boolean {
 }
 
 /** Sensitive credential paths and env files are never eligible for a pack. */
+const SOURCE_EXTENSIONS = new Set(
+  'ts tsx js jsx mjs cjs py go rs java kt rb php cs cpp c h swift scala vue svelte'.split(' '),
+);
+
+export function isSourcePath(relPath: string): boolean {
+  const dot = relPath.lastIndexOf('.');
+  return dot >= 0 && SOURCE_EXTENSIONS.has(relPath.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * Files verify_patch may touch without the pack listing them. Not manifests, CI,
+ * hooks or agent settings (`.claude/`, `.mcp.json`, `.github/`): those can run
+ * code, and editing them has to go through the host's own permission prompt.
+ */
+export function isUnlistedPathEditable(relPath: string): boolean {
+  return (
+    isSourcePath(relPath) &&
+    !isRestrictedPackPath(relPath) &&
+    !relPath.split('/').some((part) => part.startsWith('.'))
+  );
+}
+
 export function isRestrictedPackPath(relPath: string): boolean {
   return isExternalPath(relPath) || isSensitiveFile(relPath) || isEnvPackPath(relPath);
 }

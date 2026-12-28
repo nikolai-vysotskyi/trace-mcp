@@ -168,12 +168,14 @@ def one_run(task, arm, model, args, number, stamp):
         command += extra
     started = time.time()
     try:
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args -- argument list without a shell, built from tasks.json and the local command line
         done = subprocess.run(command, input=f"{task['prompt']}\n\n{SPEC['suffix']}", cwd=project,
                               env=env, capture_output=True, text=True, timeout=args.timeout)
         out, code = done.stdout, done.returncode
     except subprocess.TimeoutExpired as expired:
         raw = expired.stdout or b""
         out, code = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw, "timeout"
+    (base / "stream.jsonl").write_text(out, "utf-8")
     events = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
     result = next((e for e in events if e["type"] == "result"), {})
     messages = [e["message"] for e in events if e["type"] == "assistant"]

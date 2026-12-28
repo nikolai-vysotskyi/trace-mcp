@@ -41,7 +41,11 @@ import type { TraceMcpConfig } from '../../config.js';
 import type { FileRow, SymbolRow } from '../../db/types.js';
 import type { Store } from '../../db/store.js';
 import { taskTextBlocker } from '../../oneshot/route.js';
-import { isExternalPath, isRestrictedPackPath } from '../verification/pack-path-policy.js';
+import {
+  isExternalPath,
+  isRestrictedPackPath,
+  isSourcePath,
+} from '../verification/pack-path-policy.js';
 import { estimateTokensCalibrated } from '../../utils/token-counter.js';
 import {
   DEFAULT_CHECK_TIMEOUT_MS,
@@ -99,9 +103,6 @@ const PACK_RELATED_MAX_CALLERS = 10;
 /** Share of the token budget `related` may take before the core files are fitted. */
 const PACK_RELATED_MAX_BUDGET_SHARE = 0.25;
 const PACK_RELATED_MAX_ROUTES = 16;
-const PACK_SOURCE_EXTENSIONS = new Set(
-  'ts tsx js jsx mjs cjs py go rs java kt rb php cs cpp c h swift scala vue svelte'.split(' '),
-);
 
 /**
  * Max share of the pack budget kept free for structural summaries of
@@ -687,8 +688,7 @@ function packPathPresentOnDisk(root: string, relPath: string): boolean {
  */
 function packGitTracked(root: string, relPath: string): boolean {
   // Source files only: a config or credential file must stay index-gated.
-  const dot = relPath.lastIndexOf('.');
-  if (dot < 0 || !PACK_SOURCE_EXTENSIONS.has(relPath.slice(dot + 1))) return false;
+  if (!isSourcePath(relPath)) return false;
   try {
     execFileSync('git', ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', relPath], {
       cwd: root,
@@ -2152,7 +2152,12 @@ function namedSymbolCode(
   const containers = new Set(['class', 'interface', 'trait', 'enum', 'module', 'namespace']);
   const bodies = store
     .getSymbolsByFile(row.id)
-    .filter((sym) => names.has(sym.name) && !containers.has(sym.kind.toLowerCase()))
+    .filter((sym) => names.has(sym.name))
+    .filter((sym) => {
+      // A short class is worth showing; a long one is the file again.
+      const span = lines.slice((sym.line_start ?? 1) - 1, sym.line_end ?? 0).join('\n').length;
+      return !containers.has(sym.kind.toLowerCase()) || span <= PACK_AGENT_MATCHED_BODY_MAX_CHARS;
+    })
     .flatMap((sym) => {
       if (!sym.line_start || !sym.line_end) return [];
       const start = summarySymbolStartLine(lines, sym.line_start, sym.line_end);
@@ -2163,6 +2168,17 @@ function namedSymbolCode(
   const code = bodies.join('\n');
   if (!code || code.length > PACK_AGENT_WHOLE_FILE_MAX_CHARS) return null;
   return code;
+}
+
+/**
+ * Symbol names in the task: identifiers, the last part of a dotted name
+ * (`click.unstyle`, `c.NegotiateFormat`), and calls (`parse()`).
+ */
+function symbolNamesIn(task: string, identifiers: readonly string[]): Set<string> {
+  const names = new Set(identifiers.map((text) => text.split('::').pop() ?? text));
+  for (const m of task.matchAll(/(?:\b[A-Za-z_]\w*\.)+([A-Za-z_]\w{2,})/g)) names.add(m[1]!);
+  for (const m of task.matchAll(/\b([A-Za-z_]\w{2,})\(\)/g)) names.add(m[1]!);
+  return names;
 }
 
 /** Text the task quotes ("Aborted!"), when it is long enough to search for. */
@@ -2229,9 +2245,10 @@ function callsFrom(
        FROM symbols s
        JOIN nodes sn ON sn.node_type = 'symbol' AND sn.ref_id = s.id
        JOIN edges e ON e.source_node_id = sn.id AND e.resolution_tier != 'text_matched'
-       JOIN edge_types et ON et.id = e.edge_type_id AND et.name = 'calls'
+       JOIN edge_types et ON et.id = e.edge_type_id AND et.name IN ('calls', 'extends')
        JOIN nodes tn ON tn.id = e.target_node_id AND tn.node_type = 'symbol'
-       JOIN symbols t ON t.id = tn.ref_id AND t.kind IN ('method', 'function')
+       JOIN symbols t ON t.id = tn.ref_id
+         AND t.kind IN ('method', 'function', CASE et.name WHEN 'extends' THEN 'class' END)
        JOIN files f ON f.id = t.file_id
        WHERE s.file_id IN (SELECT value FROM json_each(?))
          AND (json_array_length(?) = 0 OR s.name IN (SELECT value FROM json_each(?)))
@@ -3132,11 +3149,15 @@ export async function getTaskPack(
   const hints = extractedHints.filePaths
     .map((p) => normalizePackRelPath(p))
     .filter((p): p is string => p !== null);
+  const namedSymbols = symbolNamesIn(
+    task,
+    extractedHints.identifiers.map(({ text }) => text),
+  );
   if (mode === 'edit') {
     // A patch cannot reach code that is not in the pack, and ranking alone can
     // miss it: include the file of each named symbol only one file defines.
-    for (const { text } of extractedHints.identifiers) {
-      const rows = store.findSymbolsByName(text.split('::').pop() ?? text);
+    for (const name of namedSymbols) {
+      const rows = store.findSymbolsByName(name);
       const files = new Set(rows.map((row) => store.getFileById(row.file_id)?.path));
       const [file] = files;
       if (files.size === 1 && file && !isExternalPath(file) && !hints.includes(file)) {
@@ -3301,9 +3322,6 @@ export async function getTaskPack(
         PACK_AGENT_CONTEXT_MAX_CHARS,
       );
     }
-    const namedSymbols = new Set(
-      extractedHints.identifiers.map(({ text }) => text.split('::').pop() ?? text),
-    );
     const lead = core.find((state) => !isTestFilePath(state.path));
     const [first = 0, second = 0] = best.map((state) => scoreByPath.get(state.path) ?? 0);
     const leads = named.length > 0 || best.length < 2 || first >= second * PACK_AGENT_LEAD_RATIO;

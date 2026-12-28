@@ -9,8 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROJECT_LOCAL_DIRNAME } from '../../shared/paths.js';
-import { isRestrictedPackPath } from './pack-path-policy.js';
+import { isRestrictedPackPath, isUnlistedPathEditable } from './pack-path-policy.js';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
 export interface PatchPlan {
@@ -162,13 +161,13 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
 }
 
 function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
-  const parts = norm.toLowerCase().split('/');
-  if (parts.includes('.git')) return false;
+  if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
   if (opts.allowed.has(norm)) return true;
-  if (isRestrictedPackPath(norm) || parts.includes(PROJECT_LOCAL_DIRNAME)) return false;
-  // An exact edit proves the caller has seen the text it replaces.
-  if (opts.anyProjectFile && isEdit) return true;
-  if (!opts.allowed.has('*') && !opts.anyProjectFile) return false;
+  if (opts.anyProjectFile) {
+    if (!isUnlistedPathEditable(norm)) return false;
+    // An exact edit proves the caller has seen the text it replaces.
+    if (isEdit) return true;
+  } else if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
   const contained = resolveContainedPath(opts.root, norm);
   // Let the explicit containment check below report escapes/symlink issues.
   if (!contained.ok) return true;
@@ -184,7 +183,7 @@ function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boo
 export interface ValidatePatchOptions {
   root: string;
   allowed: Set<string>;
-  /** Also accept exact edits to unlisted project files, and new files. */
+  /** Also accept exact edits to unlisted source files, and new source files. */
   anyProjectFile?: boolean;
 }
 

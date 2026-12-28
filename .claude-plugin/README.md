@@ -11,12 +11,13 @@ the one-shot task-pack hooks for Claude Code.
   become available without manual `.mcp.json` wiring.
 - **Forcing guard + one-shot pack flow** — the shared trace-mcp guard blocks
   native code exploration (`Read`/`Bash`) from the FIRST call, pins fresh
-  projects to `strict`, and after `get_task_context(mode:"pack")` stops the
-  model with one unified note (answer from the pack, or call `verify_patch`
+  projects to `strict`, and after `get_task_context(mode:"pack")` gives the
+  model one note (answer from the pack, or call `verify_patch`
   for edits — `verify_patch` always stays open). After `verify_patch` applies,
-  it reminds the model to stop if the request is done. Both are reminders, given
-  once: the next call goes through, because a pack can miss the right code. The
-  pack sizes itself to the task under a fixed ceiling.
+  it asks for a short summary. Neither blocks anything: once a pack is delivered,
+  native tools stay open until the next prompt, because a pack can miss the right
+  code. The `.env` and guard-state rules always apply. The pack sizes itself to
+  the task under a fixed ceiling.
 - **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
   carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
   merges into Claude settings: code-extension and source-dir `Read` denies and
