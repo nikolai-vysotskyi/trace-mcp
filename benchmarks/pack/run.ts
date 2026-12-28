@@ -34,7 +34,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   cpSync,
   existsSync,
-  mkdtempSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -241,7 +241,13 @@ async function startServer(
   if (!existsSync(CLI_ENTRY)) {
     throw new Error(`Missing ${CLI_ENTRY}. Run: pnpm run build`);
   }
-  const armDir = realpathSync(mkdtempSync(join(os.tmpdir(), 'trace-pack-bench-')));
+  // The server fits the pack with its real root path; the measured text replaces
+  // it with `<ROOT>`. A long random temp path made that difference look like up
+  // to 4.4% unused budget, and changed where a tight pack is cut on every run.
+  const tmpBase = process.platform === 'win32' ? os.tmpdir() : '/tmp';
+  const armDir = join(realpathSync(tmpBase), `pack-bench-${fixture.id}`);
+  rmSync(armDir, { recursive: true, force: true });
+  mkdirSync(armDir, { recursive: true });
   const root = join(armDir, 'repo');
   const home = join(armDir, 'home');
   cpSync(join(REPO_ROOT, fixture.relDir), root, { recursive: true });

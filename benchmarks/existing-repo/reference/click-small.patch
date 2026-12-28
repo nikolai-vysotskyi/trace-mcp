@@ -1,0 +1,26 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 661cbb7..3eab012 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -103,7 +103,7 @@ def _check_nested_chain(
+ 
+ def _echo_aborted() -> None:
+     """Write the final abort message to standard error."""
+-    echo(_("Aborted!"), file=sys.stderr)
++    echo(_("Aborted."), file=sys.stderr)
+ 
+ 
+ def _outside_click_stacklevel(skip: cabc.Container[str] = ()) -> int:
+diff --git a/tests/test_abort_interrupt.py b/tests/test_abort_interrupt.py
+index 6d285d6..e7e740c 100644
+--- a/tests/test_abort_interrupt.py
++++ b/tests/test_abort_interrupt.py
+@@ -107,7 +107,7 @@ def test_interrupt_while_reporting_abort(monkeypatch, source, interrupt_at):
+     assert _exit_code(cli, stderr, monkeypatch) == 1
+ 
+     if interrupt_at is None:
+-        assert "Aborted!" in stderr.text
++        assert "Aborted." in stderr.text
+ 
+ 
+ def test_interrupt_while_reporting_error(monkeypatch):

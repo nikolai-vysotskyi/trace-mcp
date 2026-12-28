@@ -11,13 +11,13 @@ the one-shot task-pack hooks for Claude Code.
   become available without manual `.mcp.json` wiring.
 - **Forcing guard + one-shot pack flow** — the shared trace-mcp guard blocks
   native code exploration (`Read`/`Bash`) from the FIRST call, pins fresh
-  projects to `strict`, and after `get_task_context(mode:"pack")` stops the
-  model with one unified note (answer from the pack, or call `verify_patch`
+  projects to `strict`, and after `get_task_context(mode:"pack")` gives the
+  model one note (answer from the pack, or call `verify_patch`
   for edits — `verify_patch` always stays open). After `verify_patch` applies,
-  it stops again. `UserPromptSubmit` sets a soft pack budget: 4000 only for a
-  clear edit prompt (leading imperative edit verb, or a short <=140-char
-  non-question prompt with an edit verb at word boundaries), 8000 otherwise;
-  the pack's server-side `mode` is ignored. Edit intent never gates tools.
+  it asks for a short summary. Neither blocks anything: once a pack is delivered,
+  native tools stay open until the next prompt, because a pack can miss the right
+  code. The `.env` and guard-state rules always apply. The pack sizes itself to
+  the task under a fixed ceiling.
 - **Host permissions backstop (strict opt-in)** — `.claude-plugin/settings.fragment.json`
   carries the same `permissions.deny` list `trace-mcp setup-hooks --strict`
   merges into Claude settings: code-extension and source-dir `Read` denies and
@@ -113,8 +113,8 @@ trace-mcp` (or `/plugin`) to turn the plugin off without deleting it.
 | Event | Matcher | Script | Role |
 |---|---|---|---|
 | `SessionStart` | `startup\|resume\|clear\|compact\|fork` | `.claude-plugin/hooks/trace-mcp-session-start.sh` | Shared decisions block (empty when there are none) plus a one-line routing hint |
-| `UserPromptSubmit` | — | `hooks/trace-mcp-user-prompt-submit.sh` | Decision-memory lookup, relationship-question signal, edit intent, pack budget, latch reset |
-| `PreToolUse` | `Read\|Grep\|Glob\|Bash\|Agent\|Task\|Write\|Edit\|MultiEdit\|NotebookEdit\|WebFetch\|WebSearch\|mcp__…` | `.claude-plugin/hooks/trace-mcp-guard.sh` | Routes native code exploration from the first call; protects `.trace-mcp/`; rewrites pack budgets; enforces one-shot latches |
+| `UserPromptSubmit` | — | `hooks/trace-mcp-user-prompt-submit.sh` | Decision-memory lookup, relationship-question signal, edit intent, latch reset |
+| `PreToolUse` | `Read\|Grep\|Glob\|Bash\|Agent\|Task\|Write\|Edit\|MultiEdit\|NotebookEdit\|WebFetch\|WebSearch\|mcp__…` | `.claude-plugin/hooks/trace-mcp-guard.sh` | Routes native code exploration from the first call; protects `.trace-mcp/`; sets the pack budget ceiling; enforces one-shot latches |
 | `PostToolUse` | `Edit\|Write\|MultiEdit` | `hooks/trace-mcp-reindex.sh` | Reindex edited source files (daemon-first, detached) |
 | `PostToolUse` | `mcp__plugin_trace-mcp_trace__.*\|mcp__trace__.*\|mcp__trace-mcp__.*` | `hooks/trace-mcp-pack-latch.sh` | Record a delivered pack (`packId`) and an applied `verify_patch` for the one-shot stop |
 | `PreCompact` | `manual\|auto` | `.claude-plugin/hooks/trace-mcp-precompact.sh` | Session snapshot as plain text (Claude Code discards PreCompact `systemMessage`) + post-compaction reminder |
@@ -154,14 +154,13 @@ Code inherits (for example your shell profile or Claude Code settings `env`).
   `mcp__plugin_trace-mcp_trace__<tool>` (the server key stays `trace`; renaming
   the key to `trace-mcp` would produce a confusing double name).
 - PreToolUse matches built-in tools and trace MCP tools; trace calls pass
-  through untouched except `get_task_context(mode:"pack")` (budget rewrite)
+  through untouched except `get_task_context(mode:"pack")` (budget ceiling)
   and the post-pack / post-verify latch blocks. PostToolUse matches trace MCP
   tools only to record those latches.
-- The manifest sets `alwaysLoad: false` on the `trace` server so Claude Code's
-  tool search can defer the schemas on supported models (eager surface ~25
-  native tools instead of 46 when tool search is active; without it they load
-  as before). Use `trace-mcp init` or the `minimal`/`standard` presets if your
-  session needs a smaller tool surface without tool search.
+- The manifest leaves `alwaysLoad` unset. With tool search active, Claude Code
+  loads only `get_task_context` and `verify_patch` upfront (the server marks them
+  `anthropic/alwaysLoad`) and defers the other trace tools. `true` would pin every
+  schema; `false` would also defer those two and cost an extra turn per task.
 
 ## Windows
 
@@ -171,7 +170,7 @@ is installed; without Git Bash, use `trace-mcp init`, which installs native
 `.cmd` guard, UserPromptSubmit and pack-latch hooks implement the forcing
 defaults and one-shot flow (guard-mode resolution, nav default 1, pack budget
 rewrite, post-pack/post-verify latches, prompt latch reset +
-edit-intent/pack-budget); the `--exclude-dir` Bash classifier,
+edit-intent); the `--exclude-dir` Bash classifier,
 heartbeat/consultation-marker fallback and worktree handling remain POSIX-only.
 The shared hook contract tests cover the POSIX scripts on macOS/Linux and the
 `.cmd` hooks on Windows CI.

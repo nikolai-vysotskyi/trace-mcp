@@ -560,33 +560,13 @@ export function listPresets(): { name: string; toolCount: number | 'all' }[] {
 }
 
 /**
- * Tools that should bypass Claude Code's ToolSearch deferral and stay
- * eagerly loaded even when the rest of trace-mcp's surface is hidden
- * behind a search step. These get `_meta: { 'anthropic/alwaysLoad': true }`
- * stamped on them in the tool-gate, per
- * https://code.claude.com/docs/en/mcp.
+ * Tools that bypass Claude Code's ToolSearch deferral. They get
+ * `_meta: { 'anthropic/alwaysLoad': true }` stamped on them in the tool-gate,
+ * per https://code.claude.com/docs/en/mcp.
  *
- * Picked to cover the "first-five-minutes" workflow on a fresh task:
- * orient (project map / health), find a thing (search), inspect it
- * (outline, symbol, usages), understand the blast radius (change impact,
- * call graph), and pull context for the broader task (feature/task
- * context, context bundle). `batch` is here because it's how an agent
- * collapses a sequence of these into one round-trip.
+ * Only the pack flow: `get_task_context` opens it and `verify_patch` closes it,
+ * so deferring either costs a whole extra turn. The other tools stay one search
+ * away. Loading them too added ~1.9k tokens to every turn and made smaller
+ * models start with `search` and browse instead of asking for the pack.
  */
-export const ALWAYS_LOAD_TOOLS: ReadonlySet<string> = new Set([
-  'search',
-  'search_text',
-  'get_outline',
-  'get_symbol',
-  'find_usages',
-  'get_call_graph',
-  'get_change_impact',
-  'get_project_map',
-  'get_index_health',
-  'get_feature_context',
-  'get_task_context',
-  'get_context_bundle',
-  'suggest_queries',
-  'register_edit',
-  'batch',
-]);
+export const ALWAYS_LOAD_TOOLS: ReadonlySet<string> = new Set(['get_task_context', 'verify_patch']);

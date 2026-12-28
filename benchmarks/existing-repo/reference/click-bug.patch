@@ -1,0 +1,13 @@
+diff --git a/src/click/_compat.py b/src/click/_compat.py
+index 7ba5307..4774934 100644
+--- a/src/click/_compat.py
++++ b/src/click/_compat.py
+@@ -16,7 +16,7 @@ WIN = sys.platform.startswith("win")
+ # intermediate bytes (0x20-0x2F), then a final byte (0x40-0x7E). Broader than the
+ # SGR codes Click emits, so foreign sequences (colon-delimited true-color, mouse
+ # reporting) are stripped too.
+-_ansi_re = re.compile(r"\033\[[0-?]*[ -/]*[@-~]")
++_ansi_re = re.compile(r"\033\[[0-?]*[ -/]*[@-~]|\033\]8;.*?(?:\033\\|\007)", re.DOTALL)
+ 
+ 
+ def _make_text_stream(

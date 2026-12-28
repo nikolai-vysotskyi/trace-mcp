@@ -9,7 +9,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isRestrictedPackPath } from './pack-path-policy.js';
+import {
+  isAutomationPath,
+  isRestrictedPackPath,
+  isUnlistedPathEditable,
+} from './pack-path-policy.js';
 import type { PatchEdit, PatchSpec, TaskPack } from './types.js';
 
 export interface PatchPlan {
@@ -160,10 +164,15 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
   return allowed;
 }
 
-function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
+function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
   if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
+  // Before the allowlist: an agent can put any path into a pack's `files`.
+  if (opts.anyProjectFile && isAutomationPath(norm)) return false;
   if (opts.allowed.has(norm)) return true;
-  if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
+  if (opts.anyProjectFile && isUnlistedPathEditable(norm)) {
+    // An exact edit proves the caller has seen the text it replaces.
+    if (isEdit) return true;
+  } else if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
   const contained = resolveContainedPath(opts.root, norm);
   // Let the explicit containment check below report escapes/symlink issues.
   if (!contained.ok) return true;
@@ -179,6 +188,8 @@ function pathAllowedByPack(opts: ValidatePatchOptions, norm: string): boolean {
 export interface ValidatePatchOptions {
   root: string;
   allowed: Set<string>;
+  /** Also accept exact edits to unlisted source files, and new source files. */
+  anyProjectFile?: boolean;
 }
 
 type ValidatedPatch = {
@@ -208,7 +219,7 @@ export function validatePatch(
       }
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
-      if (!pathAllowedByPack(opts, norm))
+      if (!pathAllowedByPack(opts, norm, false))
         return { ok: false, error: `path not allowed: ${rawPath}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) return { ok: false, error: `path escapes project root: ${rawPath}` };
@@ -227,7 +238,7 @@ export function validatePatch(
       const e = item as Record<string, unknown>;
       const norm = normalizeRelPath(e.file);
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
-      if (!pathAllowedByPack(opts, norm))
+      if (!pathAllowedByPack(opts, norm, true))
         return { ok: false, error: `path not allowed: ${String(e.file)}` };
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) {

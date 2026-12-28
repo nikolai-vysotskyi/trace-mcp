@@ -51,6 +51,37 @@ export interface VerifyPatchDeps {
   projectRoot: string;
   /** Parsed (or partial) trace-mcp config; only `verify` is read. */
   config?: { verify?: Partial<VerifyConfig> | null } | Record<string, unknown>;
+  /**
+   * Do not judge the patch by checks that also fail without it; list them in
+   * `skippedChecks`. One-shot leaves this off and handles them itself.
+   */
+  skipFailingBaseline?: boolean;
+  /**
+   * The pack is a starting point, not a boundary: an agent may also edit files it
+   * found itself. One-shot leaves this off, because it sees only the pack.
+   */
+  anyProjectFile?: boolean;
+}
+
+/**
+ * The failed checks that also fail on the unpatched tree. Per-file syntax checks
+ * are left out: they only exist for changed files, so the patch owns them.
+ */
+export async function checksFailingWithoutPatch(
+  pack: TaskPack,
+  failed: ReadonlySet<string>,
+  root: string,
+  verifyConfig: Partial<VerifyConfig> | null | undefined,
+): Promise<string[]> {
+  const copy = createIsolatedCopy(root);
+  try {
+    const checks = resolveChecks(pack, verifyConfig, [], copy.dir).filter((check) =>
+      failed.has(check.name),
+    );
+    return (await runChecks(checks, copy.dir)).filter((r) => !r.ok).map((r) => r.name);
+  } finally {
+    copy.cleanup();
+  }
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -326,7 +357,8 @@ export async function verifyPatch(
   const allowed = allowedPathsFor(pack);
 
   // Validate the patch structure and path allowlist before copying anything.
-  const precheck = validatePatch(input.patch, { root, allowed });
+  const { anyProjectFile } = deps;
+  const precheck = validatePatch(input.patch, { root, allowed, anyProjectFile });
   if (!precheck.ok) return validationFailure(packId, precheck.error, priorAttempts, maxAttempts);
 
   let copy: IsolatedCopy | undefined;
@@ -344,7 +376,7 @@ export async function verifyPatch(
       const contained = resolveContainedPath(copy.dir, rel);
       preImages.set(rel, contained.ok ? readTextIfExists(contained.abs) : null);
     }
-    const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed });
+    const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed, anyProjectFile });
     if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
     const { changedFiles, writes } = planned.plan;
 
@@ -352,7 +384,7 @@ export async function verifyPatch(
     const createMode = String(pack.mode ?? '').toLowerCase() === 'create';
     const exclusivePaths = new Set(
       changedFiles.filter(
-        (rel) => !allowed.has(rel) || (createMode && preImages.get(rel) === null),
+        (rel) => preImages.get(rel) === null && (!allowed.has(rel) || createMode),
       ),
     );
     const missing = findMissingNewFiles(pack, patchFilePaths, copy.dir);
@@ -364,15 +396,39 @@ export async function verifyPatch(
     if (copyWriteError)
       return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
 
-    const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir);
+    const skipped = new Set(deps.skipFailingBaseline ? pack.skippedChecks : undefined);
+    const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir).filter(
+      (check) => !skipped.has(check.name),
+    );
+    const noChecks = (): VerifyPatchResult => ({
+      ...validationFailure(packId, 'no_checks', priorAttempts, maxAttempts),
+      ...(skipped.size > 0 ? { skippedChecks: [...skipped] } : {}),
+    });
     // Never let an empty check list pass vacuously: with no pack checks, no
     // configured checks and nothing detectable (e.g. a .ts/.tsx/.rs edit under
     // default config), verification did not run and must not apply.
     if (checks.length === 0) {
-      return validationFailure(packId, 'no_checks', priorAttempts, maxAttempts);
+      return noChecks();
     }
     const attempt = priorAttempts + 1;
-    const executed = await runChecks(checks, copy.dir);
+    let executed = await runChecks(checks, copy.dir);
+
+    let logRef: string | undefined;
+    try {
+      logRef = writeVerifyLog(packId, attempt, formatAttemptLog(packId, attempt, executed));
+    } catch {
+      logRef = undefined;
+    }
+    const failed = new Set(executed.filter((r) => !r.ok).map((r) => r.name));
+    if (deps.skipFailingBaseline && failed.size > 0 && !pack.skippedChecks && !createMode) {
+      pack.skippedChecks = await checksFailingWithoutPatch(pack, failed, root, verifyConfig);
+      for (const name of pack.skippedChecks) skipped.add(name);
+      persistPack(packId, pack);
+      executed = executed.filter((r) => !skipped.has(r.name));
+    }
+    // Nothing judged the patch: every check is broken without it, or could not
+    // start (exit 127, tool not installed). Retrying would only burn attempts.
+    if (executed.every((r) => r.exitCode === 127)) return noChecks();
     const compactChecks = executed.map(toCompactCheck);
     // A working page with a layout flaw beats no page: on the last attempt the
     // flaw is a note, not a failure.
@@ -393,13 +449,6 @@ export async function verifyPatch(
     }
     const allOk = executed.every((r) => r.ok);
 
-    let logRef: string | undefined;
-    try {
-      logRef = writeVerifyLog(packId, attempt, formatAttemptLog(packId, attempt, executed));
-    } catch {
-      logRef = undefined;
-    }
-
     const base = {
       packId,
       attempt,
@@ -407,6 +456,7 @@ export async function verifyPatch(
       checks: compactChecks,
       changedFiles,
       ...(logRef ? { logRef } : {}),
+      ...(skipped.size > 0 ? { skippedChecks: [...skipped] } : {}),
     };
 
     if (!allOk) {
@@ -485,7 +535,7 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const realPlan = planPatch(realPreImages, input.patch, { root, allowed });
+    const realPlan = planPatch(realPreImages, input.patch, { root, allowed, anyProjectFile });
     if (!realPlan.ok) {
       const result: VerifyPatchResult = {
         ok: false,

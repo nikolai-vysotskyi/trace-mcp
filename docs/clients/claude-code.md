@@ -20,9 +20,10 @@ for measured comparison numbers see the
   `npm install -g trace-mcp`). In Claude Code plugin context its tools are
   named `mcp__plugin_trace-mcp_trace__<tool>`; the server key stays `trace` and
   the binary stays `trace-mcp` (the `trace` bin is also installed as an alias).
-  The manifest marks the server `alwaysLoad: false`: when Claude Code tool
-  search is active the 18 trace schemas are deferred behind it (eager surface
-  ~25 native tools instead of 46); without tool search they load as before.
+  When Claude Code tool search is active, only `get_task_context` and
+  `verify_patch` load upfront; the other trace schemas stay one search away.
+  Those two open and close the pack flow, and deferring them cost a whole extra
+  turn per task. Without tool search every schema loads as before.
 - **8 hook registrations across 7 lifecycle events** (harness-only, no model
   context cost at startup):
   - `SessionStart` (`startup|resume|clear|compact|fork`) — active decisions
@@ -31,14 +32,13 @@ for measured comparison numbers see the
     wake-up block (project, "0 decisions", memory counters, tip) is gone.
   - `UserPromptSubmit` — decision-memory matches, the guard v2 signal for
     relationship questions ("who calls", "what breaks", "which tests"), and the
-    one-shot flow state: a soft pack budget (4000 for a clear edit prompt,
-    8000 otherwise) and reset of the previous prompt's latches. The edit-intent
-    heuristic never gates tools.
+    one-shot flow state: reset of the previous prompt's latches and the
+    edit-intent signal for opt-in delegation. It never gates tools.
   - `PreToolUse`
     (`Read|Grep|Glob|Bash|Agent|Task|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__…`)
     — routes native code exploration through the shared guard, protects
-    `.trace-mcp/` state from agent edits, rewrites `get_task_context` pack
-    budgets, and enforces the one-shot latches.
+    `.trace-mcp/` state from agent edits, gives every `get_task_context` pack
+    the same budget ceiling, and enforces the one-shot latches.
   - `PostToolUse` (`Edit|Write|MultiEdit`) — reindexes edited source files.
   - `PostToolUse` (`mcp__plugin_trace-mcp_trace__.*|mcp__trace__.*|mcp__trace-mcp__.*`)
     — records a delivered task pack (`packId`) and an applied `verify_patch`
@@ -127,25 +127,20 @@ classifier. The defaults are now:
   `MultiEdit`/`NotebookEdit` under `.trace-mcp/`, and Bash blocks shell writes
   to `.trace-mcp/guard-mode` / `install-date`.
 - **One-shot pack flow (classification-independent).** `get_task_context(mode:"pack")`
-  gets the per-prompt soft `token_budget`: 4000 when the prompt is a clear edit
-  (no `NO_CHANGE` instruction and either it starts after an optional
-  please/polite prefix with an imperative edit verb, or it is a short
-  <=140-char non-question prompt containing an edit verb at word boundaries),
-  8000 otherwise; markdown is forced to JSON so the response carries
-  `packId`. The server's pack `mode` is deliberately ignored (it comes from
-  `classify_intent`, not an edit-request classifier). There is no answer/edit
-  pack kind: after a pack is delivered the guard blocks every tool except
-  `verify_patch` with one unified note — "If the task is a question, answer
-  now from the pack with no further tool calls. If it needs code changes, call
-  `verify_patch({pack_id, patch, apply_on_pass:true})` now; no other tool
-  calls." `verify_patch` stays allowed for both kinds, so an explanation
-  prompt (`explain how add and delete files work`, `explain the create and
-  update methods`, `explain the flow, fix the crash`) is budgeted as an answer
-  (8000) and never locked out of a real edit, while `fix the crash`,
-  `add tests for X` and `update the config` get 4000. After `verify_patch`
-  returns top-level `ok:true` + `applied:true` (nested per-check `ok` values
-  are ignored), only a corrective `verify_patch` may run. A new user prompt
-  resets the latches.
+  gets a `token_budget` ceiling of 14000, and markdown is forced to JSON so the
+  response carries `packId`. The ceiling is not a target: the pack sizes itself
+  to the task. Files the task names come in full (from a file over 12,000
+  characters, only the functions it names), other files as pointers of up to 800
+  characters, and `related` adds the methods the core files call and the routes
+  that reach them. Text the request quotes also points to its files. After a pack
+  one note asks the model to answer if the pack holds the code, to call
+  `verify_patch({pack_id, patch, apply_on_pass:true})`, or to edit natively when
+  no check could verify the edit. **The guard then stays out of the way until the
+  next prompt:** `Read`, `Grep`, `Bash` and the other tools are open, because a
+  pack can miss the right code and a denied call costs a whole turn. The `.env`
+  and guard-state rules still apply. `verify_patch` may also change source files
+  the pack does not list (exact edits, or new files), but not manifests, CI, hooks
+  or agent settings; those stay with Claude Code's own edit prompt.
 
 ## Host permissions backstop (strict opt-in)
 
@@ -305,8 +300,8 @@ when available, otherwise use `trace-mcp init`, which installs the native
 and the lifecycle hooks). The Windows `.cmd` hooks implement the forcing
 defaults and one-shot flow: `.trace-mcp/guard-mode` resolution (strict default,
 coach 7-day expiry, off), `TRACE_MCP_GUARD_NAV_MIN` default 1, the pack budget
-rewrite, the post-pack/post-verify latches, Write/Edit guard-state protection,
-and the UserPromptSubmit latch reset + `.edit-intent`/`.pack-budget` write.
+ceiling, the post-pack/post-verify latches, Write/Edit guard-state protection,
+and the UserPromptSubmit latch reset + `.edit-intent` write.
 They do not yet have full POSIX parity: the `--exclude-dir`-aware Bash
 classifier, the heartbeat/consultation-marker fallback, linked-worktree
 handling, and the PowerShell worktree/stall checks remain POSIX-only. The

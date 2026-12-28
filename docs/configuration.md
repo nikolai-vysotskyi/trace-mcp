@@ -2,7 +2,7 @@
 title: "trace-mcp Configuration Guide — .trace.json Reference"
 description: "Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional."
 category: guides
-updated: 2026-12-27
+updated: 2026-12-28
 schema: configuration
 ---
 
@@ -760,7 +760,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 ### Patch verification (`verify`)
 
-`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied.
+`verify_patch` verifies a delegated one-shot patch in an **isolated temporary copy** of the working tree and only touches the real workspace when every check passes and the caller passed `apply_on_pass: true`. `get_task_context(mode: "pack")` writes a pack to `task_packs/<packId>.json`; `verify_patch` reads it, rejects unknown packs and paths outside the pack's allowlist, applies `files` (full new content) and `edits` (exact unique `old` → `new` replacements), and runs the pack's checks — or the configured checks below when the pack carries none. Failed attempts are counted per pack (3 by default); a call after exhaustion returns the last compact summary with `exhausted: true` and runs nothing. Full output is logged under `verify_logs/<packId>/attempt-<n>.log`, captured at 8 KiB per stream; checks default to a 60 s timeout (capped at 180 s). The copy excludes `.git` (whether a directory or a linked-worktree pointer file), `.next` and `.trace-mcp`; top-level `node_modules`, `vendor`, `target` and `dist` are copied (copy-on-write where the filesystem supports it, real copy otherwise) — never symlinked back to the workspace — so checks can resolve dependencies without an install or network access and cannot mutate the real tree. In-project symlinks are preserved as relative links resolving inside the copy; symlinks that leave the project root are skipped. Patch paths are validated on the real filesystem, so a path whose realpath escapes the project root (through a symlinked parent or target) is rejected, and writes never traverse a symlink. Writes are atomic temp + rename and preserve an existing target's mode (exec bit) in both the copy and the workspace. At least one check must resolve: a patch with no pack/config/detected checks fails verification (`error: "no_checks"`) and is never applied. When a check fails, the tool runs it once more on the unpatched copy. A check that already fails there says nothing about the patch, so it is left out and listed in `skippedChecks`, and the remaining checks decide. If none remain, or none could start (exit 127, tool not installed), the result is `no_checks` and nothing is applied.
 
 ```jsonc
 {
@@ -780,7 +780,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 |---|---|---|
 | `verify.enabled` | `true` | Register `verify_patch`. `false` removes it from the tool surface |
 | `verify.max_attempts` | `3` | Failed attempts allowed per pack (1..10) |
-| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-load` and `web-layout` (see below) |
+| `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`, `gofmt -e`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-load` and `web-layout` (see below) |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
 
@@ -790,7 +790,7 @@ The `tools.*` section controls what the MCP server injects into every session �
 
 **Page layout check.** `web-layout` opens a newly created page at 390x844 and 1280x720 in an installed Chrome, Chromium or Edge (Brave on macOS) and fails when the page is wider than the screen, a control or canvas is cut off, or text is cut off or covered by another element. The browser runs headless with a throwaway profile and no network, for at most 20 seconds. It judges the page as it looks a few seconds after load, not later screens. Set `CHROME_BIN` to choose the browser; without one the check passes with a `not judged:` note. On the last attempt a layout problem alone does not reject the page: it is applied and the problem is reported in the check's `note`.
 
-Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key.
+Both the TypeScript server and the Rust rewrite implement the `verify` section and the `verify_patch` tool with the same schema and behavior; the Rust server reads the same `verify` config key. Skipping checks that already fail without the patch is TypeScript-only for now.
 
 ### Progressive tool disclosure
 

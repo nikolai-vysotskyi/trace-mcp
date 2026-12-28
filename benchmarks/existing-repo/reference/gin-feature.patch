@@ -1,0 +1,49 @@
+diff --git a/logger.go b/logger.go
+index ee00c5b..f0a6586 100644
+--- a/logger.go
++++ b/logger.go
+@@ -8,6 +8,7 @@ import (
+ 	"io"
+ 	"net/http"
+ 	"os"
++	"slices"
+ 	"strconv"
+ 	"time"
+ 	"unicode/utf8"
+@@ -54,6 +55,10 @@ type LoggerConfig struct {
+ 	// Optional. Default value is false.
+ 	SkipQueryString bool
+ 
++	// SkipStatusCodes is a list of response status codes for which logs are not written.
++	// Optional.
++	SkipStatusCodes []int
++
+ 	// Skip is a Skipper that indicates which logs should not be written.
+ 	// Optional.
+ 	Skip Skipper
+@@ -324,7 +329,8 @@ func LoggerWithConfig(conf LoggerConfig) HandlerFunc {
+ 		c.Next()
+ 
+ 		// Log only when it is not being skipped
+-		if _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) {
++		if _, ok := skip[path]; ok || (conf.Skip != nil && conf.Skip(c)) ||
++			slices.Contains(conf.SkipStatusCodes, c.Writer.Status()) {
+ 			return
+ 		}
+ 
+diff --git a/logger_test.go b/logger_test.go
+index d1f14bd..a1886d8 100644
+--- a/logger_test.go
++++ b/logger_test.go
+@@ -556,3 +556,11 @@ func TestLoggerWithConfigSkipQueryString(t *testing.T) {
+ 	assert.Contains(t, buffer.String(), "200")
+ 	assert.NotContains(t, buffer.String(), "a=21")
+ }
++
++func TestLoggerWithConfigSkipStatusCodes(t *testing.T) {
++	buffer := new(strings.Builder)
++	router := New()
++	router.Use(LoggerWithConfig(LoggerConfig{Output: buffer, SkipStatusCodes: []int{http.StatusNotFound}}))
++	PerformRequest(router, http.MethodGet, "/missing")
++	assert.Empty(t, buffer.String())
++}

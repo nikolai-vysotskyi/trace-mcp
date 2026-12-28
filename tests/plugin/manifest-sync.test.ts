@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ALWAYS_LOAD_TOOLS } from '../../src/tools/project/presets.js';
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..');
 
@@ -35,8 +36,10 @@ describe('Claude Code plugin manifests', () => {
     expect(command).toBeDefined();
     // command must be one of the declared bin names so npm install -g exposes it on PATH
     expect(Object.keys(bin)).toContain(command);
-    // Tool-search deferral: the trace schemas must not be pinned eager.
-    expect(servers['trace']?.alwaysLoad).toBe(false);
+    // Unset on purpose: `true` pins every schema, `false` also defers the two
+    // pack-flow tools the server marks `anthropic/alwaysLoad`, a whole turn each.
+    expect(servers['trace']).not.toHaveProperty('alwaysLoad');
+    expect([...ALWAYS_LOAD_TOOLS]).toEqual(['get_task_context', 'verify_patch']);
   });
 
   it('plugin manifest is shipped in the npm tarball (files field)', () => {

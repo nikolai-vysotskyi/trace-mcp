@@ -323,6 +323,7 @@ export function compactVerifyPatchResponse<T extends Record<string, unknown>>(pa
     'next',
     'applied',
     'missingFiles',
+    'skippedChecks',
     'logRef',
   ]) {
     if (payload[key] !== undefined) out[key] = payload[key];

@@ -40,38 +40,22 @@ powershell -NoProfile -Command ^
   "}" ^
   "if (-not $payload) { foreach ($c in $candidates) { try { $o = $c | ConvertFrom-Json; if ($o -is [System.Management.Automation.PSCustomObject]) { $payload = $o } } catch {} } }" ^
   "if (-not $payload) { exit 0 };" ^
+  "$ctx = $null;" ^
   "if ($bare -eq 'get_task_context') {" ^
-  "  $mode = [string]$env_obj.tool_input.mode;" ^
-  "  if ($mode -ne 'pack' -or $payload.verificationEnabled -isnot [bool] -or -not $payload.verificationEnabled) { exit 0 };" ^
+  "  if ([string]$env_obj.tool_input.mode -ne 'pack') { exit 0 };" ^
   "  $packId = [string]$payload.packId; if (-not $packId) { $packId = [string]$payload.pack_id };" ^
-  "  if ($packId -match '^[0-9a-fA-F]{8,}$') {" ^
-  "    [System.IO.File]::WriteAllText($packDone, $packId);" ^
-  "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.pack-kind');" ^
-  "    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $readsDir '.verify-applied');" ^
-  "    $ctx = '[trace-mcp guard] Pack delivered. If the task is a question, answer now from the pack with no further tool calls. If it needs code changes, call verify_patch({pack_id, patch, apply_on_pass:true}) now; no other tool calls.';" ^
-  "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
-  "  }" ^
-  "  exit 0;" ^
+  "  if ($packId -notmatch '^[0-9a-fA-F]{8,}$') { exit 0 };" ^
+  "  [System.IO.File]::WriteAllText($packDone, $packId);" ^
+  "  $files = @($payload.files | Where-Object { $_ });" ^
+  "  if (([string]$payload.mode -ne 'create') -and ($files.Count -gt 0) -and (@($files | Where-Object { $_.status -eq 'existing' }).Count -eq 0)) { $ctx = '[trace-mcp guard] None of the files you named exist. Find the right one with search or Grep; Read and Grep are open now.' }" ^
+  "  elseif (($payload.verificationEnabled -is [bool]) -and $payload.verificationEnabled) { $ctx = '[trace-mcp guard] Pack delivered: core files in full, the methods they call and their routes under related. Question: if the pack holds the code that answers it, answer now without widening its scope. Code change: call verify_patch({pack_id, patch, apply_on_pass:true}) now; it may edit other source files too. If code you must cite or edit is missing or truncated, look it up in one turn; Read and Grep are open now.' }" ^
+  "  else { $ctx = '[trace-mcp guard] Pack delivered. This project has no check that could verify an edit to these files, so make the change with Edit, not verify_patch. Read and Grep are open now.' }" ^
+  "} elseif ($bare -eq 'verify_patch') {" ^
+  "  $ok = ($payload.ok -is [bool]) -and $payload.ok; $applied = ($payload.applied -is [bool]) -and $payload.applied;" ^
+  "  if ($ok -and $applied) { $ctx = '[trace-mcp] verify_patch applied (ok:true). If the whole request is done, reply with a 2-line summary now.' }" ^
+  "  elseif ($ok) { $ctx = '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.' }" ^
+  "  elseif (($payload.ok -is [bool]) -and ($payload.applied -is [bool]) -and (-not $applied) -and (($payload.next -ceq 'exhausted') -or ($payload.error -ceq 'no_checks'))) { $ctx = '[trace-mcp] This patch cannot be verified here and nothing was changed. Make the change with Edit instead.' }" ^
   "}" ^
-  "if ($bare -eq 'verify_patch') {" ^
-  "  $ok = $false; $applied = $false;" ^
-  "  if ($payload.ok -eq $true) { $ok = $true };" ^
-  "  if ($payload.applied -eq $true) { $applied = $true };" ^
-  "  if ($ok -and $applied) {" ^
-  "    New-Item -ItemType File -Force -Path (Join-Path $readsDir '.verify-applied') | Out-Null;" ^
-  "    $ctx = '[trace-mcp] verify_patch applied (ok:true). STOP: reply with a 2-line summary; do not call any more tools.';" ^
-  "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
-  "  } elseif ($ok) {" ^
-  "    $ctx = '[trace-mcp] Checks passed but nothing was written. Call verify_patch once more with apply_on_pass:true.';" ^
-  "    @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
-  "  } elseif (($payload.ok -is [bool]) -and ($payload.ok -eq $false) -and ($payload.applied -is [bool]) -and ($payload.applied -eq $false) -and (($payload.next -ceq 'exhausted') -or ($payload.error -ceq 'no_checks')) -and ($payload.packId -is [string]) -and (Test-Path -LiteralPath $packDone)) {" ^
-  "    if ([string]$payload.packId -ceq (Get-Content -LiteralPath $packDone)) {" ^
-  "      try { Remove-Item -LiteralPath $packDone -Force -ErrorAction Stop } catch { exit 0 };" ^
-  "      $ctx = '[trace-mcp] Verification cannot continue with this pack. Continue through the normal guard workflow and request a fresh pack if verification can be retried.';" ^
-  "      @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5" ^
-  "    }" ^
-  "  }" ^
-  "  exit 0;" ^
-  "}"
+  "if ($ctx) { @{hookSpecificOutput=@{hookEventName='PostToolUse';additionalContext=$ctx}} | ConvertTo-Json -Compress -Depth 5 }"
 
 exit /b 0
