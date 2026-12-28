@@ -21,7 +21,7 @@ export const WEB_LOAD_CHECK_NAME = 'web-load';
 /** Prefix of the stdout line `toCompactCheck` turns into a note. */
 export const NOT_JUDGED_PREFIX = 'not judged: ';
 
-const MAX_PAGES = 5;
+export const MAX_PAGES = 5;
 const MAX_PAGE_MS = 5_000;
 
 /** Runs inside the vm context. Its value is the only handle the host keeps. */
@@ -947,7 +947,7 @@ if (failed.length > 0) { process.stderr.write(failed.join('\n') + '\n'); process
 
 /** The launcher itself exceeds the Windows command line limit (32,767 chars). */
 const PACKED_LAUNCHER = deflateRawSync(LAUNCHER).toString('base64');
-const UNPACK =
+export const UNPACK =
   "new Function('require', require('zlib').inflateRawSync(Buffer.from(process.argv[1], 'base64')).toString())(require)";
 
 /** The command that loads `pages` (relative paths in the isolated copy). */

@@ -1,8 +1,8 @@
 /**
  * System/user prompts and compact verification feedback for the one-shot
  * runner. Each model call gets ONLY [system, user] (no transcript); retries
- * append a compact failure block (error string + failing check names/failures)
- * without the previous patch or file contents.
+ * append a compact failure block (error string + failing check names/failures),
+ * preceded by the new files of the failed attempt when there are any.
  *
  * The model-facing pack view is a plain-text envelope with raw fenced file
  * content instead of JSON.stringify(pack): source code is not escaped, verifier
@@ -61,8 +61,10 @@ export const ONESHOT_QUALITY_BAR =
   'read: draw it with fillText in a bold sans-serif of at least 11px on a canvas large enough ' +
   'to hold it, then threshold every pixel to the two colours; hand-draw a bitmap font only if ' +
   'every glyph is certain to be right. Everything must fit 1280x720 without scrolling or ' +
-  'clipping and work at 390 px width. Write the interface in the language of the request. Use ' +
-  'real <button> elements with aria-labels, support full keyboard control, and make every ' +
+  'clipping and work at 390 px width: nothing wider than the screen, no text cut off or covered. ' +
+  'Write the interface in the language of the request. Use real <button> ' +
+  'elements with aria-labels and support full keyboard control: page-wide key handlers leave ' +
+  'Enter and Space to a focused button, and input acts on only the visible screen. Make every ' +
   'requested feature complete and interactive: start/stop and pause/restart where they apply, ' +
   'clear/delete and confirmation, plus score or status feedback wherever the feature implies ' +
   'one. Use no external assets or CDN links; leave no TODOs or placeholders. Plan briefly and ' +
@@ -81,17 +83,17 @@ export function shouldIncludeQualityBar(pack: Pick<TaskPackOutput, 'mode' | 'fil
 }
 
 /**
- * Research-first discipline for greenfield UI/page creation: gather context
- * and real-world references autonomously instead of inventing them, apply
- * established UI/UX, accessibility, responsive and SEO practice, and
- * self-check every requirement before replying. Task-agnostic and cheap
- * (~78 words); gated with the quality bar below.
+ * Research-first discipline for greenfield UI/page creation: recall how the
+ * real thing looks instead of inventing it, apply established UI/UX,
+ * accessibility, responsive and SEO practice, and self-check every requirement
+ * before replying. The call has no tools, so it must not ask for any.
+ * Task-agnostic and cheap; gated with the quality bar below.
  */
 export const ONESHOT_RESEARCH_FIRST =
-  'Research-first: before coding, inspect the pack, existing patterns and gather context. ' +
-  'When a real-world object, product or well-known UI is requested and you are unsure how it ' +
-  'looks or works, do not invent it — use any lookup or search tool available, otherwise follow ' +
-  'established conventions. Apply UI/UX, accessibility (keyboard control, aria-labels), ' +
+  'Research-first: before coding, inspect the pack and existing patterns. You have no tools ' +
+  'and one reply: never ask for a search or a file. When a real-world object, product or ' +
+  'well-known UI is requested, recall how it looks and works; where you are unsure, do not ' +
+  'invent it but follow established conventions. Apply UI/UX, accessibility (keyboard control, aria-labels), ' +
   'responsive and SEO best practices, and never ask the user questions you can answer yourself. ' +
   'Before replying, re-read every requirement, self-check your work and fix any gap.';
 
@@ -178,6 +180,8 @@ export interface UserPromptBlocks {
   pack: TaskPackOutput;
   /** Answer mode: send only task + file paths/contents (no allowed-paths header). */
   answer?: boolean;
+  /** New files of the failed attempt, which the reply may edit. */
+  draft?: ReadonlyMap<string, string>;
   /** Previous-attempt feedback (compact verify failure). */
   feedback?: string;
   /** Parse/repair error from the last assistant response. */
@@ -189,6 +193,7 @@ export function buildUserMessage({
   task,
   pack,
   answer,
+  draft,
   feedback,
   parseError,
 }: UserPromptBlocks): string {
@@ -199,6 +204,17 @@ export function buildUserMessage({
       minimalHeaders: answer === true,
     }),
   ];
+  if (draft) {
+    parts.push(
+      'Your previous files, not saved yet. Fix them and return only what changes: "edits" to ' +
+        'these files, or "files" for a missing or fully rewritten one. Files you leave out stay ' +
+        'as they are.',
+    );
+    for (const [file, content] of draft) {
+      const fence = fenceForContent(content);
+      parts.push(`Previous file: ${file}\n${fence}\n${content.replace(/\n?$/, '\n')}${fence}`);
+    }
+  }
   if (feedback) parts.push(feedback);
   if (parseError) {
     parts.push(

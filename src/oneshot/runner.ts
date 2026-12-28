@@ -1,8 +1,9 @@
 /**
  * Headless one-shot runner: deterministic pack -> ONE model completion ->
  * deterministic verify_patch. Retries only on verification failure with a
- * compact error block (never the prior patch/transcript), using a single
- * [system, user] message pair per call.
+ * compact error block (never the transcript), using a single [system, user]
+ * message pair per call. A failed set of new files goes back with the errors,
+ * so the retry fixes it instead of writing everything again.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,11 +16,16 @@ import {
   getTaskPack,
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
-import { normalizeRelPath } from '../tools/verification/patch-plan.js';
+import {
+  allowedPathsFor,
+  normalizeRelPath,
+  planPatch,
+  validatePatch,
+} from '../tools/verification/patch-plan.js';
 import { resolveChecks, runChecks } from '../tools/verification/checks.js';
 import { createIsolatedCopy } from '../tools/verification/isolated-copy.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
-import type { TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
+import type { PatchSpec, TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
 import { verifyPatch } from '../tools/verification/verify-patch.js';
 import {
   OneshotModelError,
@@ -503,11 +509,36 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const normalized = normalizeRelPath(file.path);
       if (normalized !== null) truncatedPaths.add(normalized);
     }
+    // New files of the last failed attempt: they exist nowhere on disk, so the
+    // reply's edits to them are merged here into one complete patch.
+    let draft: Map<string, string> | undefined;
+    const patchRules = {
+      root: project.absRoot,
+      allowed: allowedPathsFor(pack as unknown as TaskPack),
+    };
+    const mergeDraft = (patch: PatchSpec): ReturnType<typeof parsePatchResponse> => {
+      if (!draft) return { ok: true, patch };
+      const edits = patch.edits ?? [];
+      const known = new Set([
+        ...draft.keys(),
+        ...Object.keys(patch.files ?? {}).map((file) => normalizeRelPath(file) ?? file),
+      ]);
+      const own = edits.filter((edit) => known.has(normalizeRelPath(edit.file) ?? edit.file));
+      const merged = planPatch(draft, { files: patch.files, edits: own }, patchRules);
+      if (!merged.ok) return merged;
+      return {
+        ok: true,
+        patch: {
+          files: Object.fromEntries([...draft, ...merged.plan.writes]),
+          edits: edits.filter((edit) => !own.includes(edit)),
+        },
+      };
+    };
     const validateResponse = (content: string): ReturnType<typeof parsePatchResponse> => {
       const parsed = parsePatchResponse(content);
-      if (!parsed.ok || truncatedPaths.size === 0) return parsed;
+      if (!parsed.ok) return parsed;
       const forbidden = findTruncatedFileRewrites(parsed.patch, truncatedPaths);
-      if (forbidden.length === 0) return parsed;
+      if (forbidden.length === 0) return mergeDraft(parsed.patch);
       return {
         ok: false,
         error:
@@ -563,7 +594,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     let finalError: string | undefined;
 
     while (true) {
-      const baseUser = buildUserMessage({ task, pack, feedback });
+      const baseUser = buildUserMessage({ task, pack, draft, feedback });
       let parsed: ReturnType<typeof parsePatchResponse>;
       try {
         parsed = await callAndParse(baseUser);
@@ -573,11 +604,12 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       }
 
       if (!parsed.ok) {
-        // One repair call: same system + user (+ compact verify feedback when
+        // One repair call: same system + user (+ draft and verify feedback when
         // retrying) + the parse error; no previous assistant content.
         const repairUser = buildUserMessage({
           task,
           pack,
+          draft,
           feedback,
           parseError: parsed.error,
         });
@@ -586,6 +618,12 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         } catch (err) {
           finalError = errorMessage(err);
           break;
+        }
+        if (!parsed.ok && draft) {
+          // The model cannot patch its draft: spend an attempt on a fresh start.
+          draft = undefined;
+          state.attempts += 1;
+          if (state.attempts < maxAttempts) continue;
         }
         if (!parsed.ok) {
           finalError = `model returned invalid patch JSON after repair: ${parsed.error}`;
@@ -597,7 +635,7 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       const { patch } = parsed;
       const verify = (): Promise<VerifyPatchResult> =>
         verifyPatch(
-          { packId: pack.packId, patch, applyOnPass },
+          { packId: pack.packId, patch, applyOnPass, lastAttempt: state.attempts >= maxAttempts },
           { projectRoot: project.absRoot, config: project.config },
         );
       let verifyResult: VerifyPatchResult;
@@ -642,6 +680,14 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
       if (verifyResult.exhausted === true || verifyResult.next === 'exhausted') break;
       if (state.attempts >= maxAttempts) break;
+      draft = undefined;
+      if (pack.mode === 'create' && !patch.edits?.length) {
+        // The retry cannot drop a file, so one the pack forbids must not get in.
+        const kept = Object.entries(patch.files ?? {}).filter(
+          ([file, content]) => validatePatch({ files: { [file]: content } }, patchRules).ok,
+        );
+        if (kept.length > 0) draft = new Map(kept.map(([k, v]) => [normalizeRelPath(k) ?? k, v]));
+      }
       feedback = compactVerifyFeedback(verifyResult, {
         attempt: state.attempts,
         maxAttempts,
@@ -688,6 +734,8 @@ export function formatOneshotHuman(result: OneshotResult): string[] {
       } else {
         lines.push(`verified: ${verify.changedFiles.length} file(s) not applied${fileList}`);
       }
+      const notes = verify.checks.flatMap((check) => (check.note ? [check.note] : []));
+      if (notes.length > 0) lines.push(`note: ${notes.join('; ').replace(/\s+/g, ' ')}`);
     } else {
       const failedChecks = verify.checks
         .filter((check) => !check.ok)
