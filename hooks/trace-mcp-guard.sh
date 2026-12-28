@@ -707,7 +707,7 @@ if (( IS_TRACE_TOOL == 1 )); then
   if [[ -f "$PACK_DONE_FILE" ]]; then
     case "$TRACE_BARE" in
       verify_patch) exit 0 ;;
-      search|get_symbol|get_outline|find_usages|batch) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
+      search|get_symbol|get_outline|find_usages) pack_recovery || deny "$TRACE_PACK_HINT" "" ;;
       *) deny "$TRACE_PACK_HINT" "" ;;
     esac
   fi

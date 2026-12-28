@@ -457,7 +457,7 @@ REM covers questions (answer from the pack) and edits (verify_patch).
 if not exist "%PACK_DONE_FILE%" goto :trace_budget
 if /i "!TRACE_BARE!"=="verify_patch" goto :allow
 set "RECOVERY_OK=0"
-for %%t in (search get_symbol get_outline find_usages batch) do if /i "!TRACE_BARE!"=="%%t" call :pack_recovery
+for %%t in (search get_symbol get_outline find_usages) do if /i "!TRACE_BARE!"=="%%t" call :pack_recovery
 if "!RECOVERY_OK!"=="1" goto :allow
 call :deny "!TRACE_PACK_HINT!" ""
 goto :cleanup

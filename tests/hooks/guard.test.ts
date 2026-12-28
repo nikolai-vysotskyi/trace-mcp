@@ -2405,7 +2405,9 @@ describe.skipIf(process.platform === 'win32')('Claude Code forcing defaults', ()
     unified(other);
 
     // One lookup was the Read above; trace lookups share the allowance.
-    expect(forcing('mcp__trace__batch', { calls: [] }).allowed).toBe(true);
+    // `batch` dispatches any tool, so it would escape the lookup allowlist.
+    unified(forcing('mcp__trace__batch', { calls: [] }));
+    expect(forcing('mcp__trace__get_outline', { path: 'src/demo.ts' }).allowed).toBe(true);
     expect(forcing('mcp__trace__find_usages', { fqn: 'demo' }).allowed).toBe(true);
     unified(forcing('mcp__trace__search', { query: 'demo' }));
 

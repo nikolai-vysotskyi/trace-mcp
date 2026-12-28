@@ -456,7 +456,9 @@ describe.skipIf(process.platform !== 'win32')('guard v2 navigation gate on Windo
 
     expect(decide('Read', { file_path: code }).allowed).toBe(true);
     expect(decide('mcp__trace__search', { query: 'demo' }).allowed).toBe(true);
-    expect(decide('mcp__trace__batch', { calls: [] }).allowed).toBe(true);
+    // `batch` dispatches any tool, so it would escape the lookup allowlist.
+    unified(decide('mcp__trace__batch', { calls: [] }));
+    expect(decide('mcp__trace__find_usages', { fqn: 'demo' }).allowed).toBe(true);
     unified(decide('Read', { file_path: code }));
 
     // verify_patch stays open in both cases (question or edit).

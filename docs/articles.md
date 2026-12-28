@@ -231,7 +231,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
 <p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare generation, prefill, costs and playable demos.</p>
@@ -289,7 +289,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-27</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/configuration.html">trace-mcp Configuration Guide — .trace.json Reference</a></h3>
 <p class="article-card-desc">Configure trace-mcp in .trace.json: indexing, presets for 10 workflows, LSP servers, quality gates. Copy a working example — every key stays optional.</p>
@@ -298,7 +298,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/tweakcc.html">System Prompt Routing via tweakcc — pairing trace-mcp with Claude Code</a></h3>
 <p class="article-card-desc">How to pair trace-mcp with tweakcc to patch Claude Code&#39;s system prompts and route tool selection toward trace-mcp instead of native file reads.</p>
@@ -396,7 +396,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">REFERENCE</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/tools-index.html">Tool index — every MCP tool the server registers</a></h3>
 <p class="article-card-desc">Alphabetical index of every trace-mcp MCP tool, generated from the server&#39;s own registrations: what each one does and when it is available.</p>

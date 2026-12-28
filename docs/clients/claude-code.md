@@ -136,7 +136,7 @@ classifier. The defaults are now:
   note: answer from the pack, or call
   `verify_patch({pack_id, patch, apply_on_pass:true})`, which always stays open.
   Up to three lookups remain for code the pack lacks: `Read`/`Grep` on one code
-  file, or `search`, `get_symbol`, `get_outline`, `find_usages` and `batch`.
+  file, or `search`, `get_symbol`, `get_outline` and `find_usages`.
   The guard does not lock on a pack that lists no existing file, or on an edit no
   check could verify. After `verify_patch` returns top-level `ok:true` +
   `applied:true` (nested per-check `ok` values are ignored), only a corrective
