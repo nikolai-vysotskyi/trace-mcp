@@ -71,6 +71,8 @@ export const PACK_DEFAULT_MAX_ATTEMPTS = 3;
 export const PACK_MAX_FILES = 20;
 // With a known target, unrelated files cost it budget in headers and outlines.
 const PACK_MAX_EXTRA_FILES = 4;
+/** One-shot edit packs need room for the found symbol's usages, not only 4 files. */
+const PACK_ONESHOT_EXTRA_FILES = 8;
 /** Per-file cap for supporting context when an agent, which can look code up, gets the pack. */
 const PACK_AGENT_CONTEXT_MAX_CHARS = 800;
 /** A caller that asks for less than this has sized the pack itself: use all of it. */
@@ -599,6 +601,63 @@ function isDocPackPath(relPath: string): boolean {
   const segments = relPath.toLowerCase().split('/');
   if (segments.some((s) => s === 'docs' || s === 'documentation')) return true;
   return DOC_EXTENSIONS.has(packPathExtension(relPath));
+}
+
+const FRONTEND_DIR_PREFIXES = [
+  'resources/assets/js/',
+  'resources/assets/ts/',
+  'resources/assets/css/',
+  'resources/assets/sass/',
+  'resources/js/',
+  'resources/css/',
+  'resources/sass/',
+  'resources/views/',
+  'frontend/',
+  'client/',
+  'public/',
+  'static/',
+  'assets/',
+];
+const FRONTEND_EXTENSIONS = new Set([
+  'vue',
+  'svelte',
+  'tsx',
+  'jsx',
+  'css',
+  'scss',
+  'sass',
+  'less',
+  'html',
+  'htm',
+]);
+
+/** Browser-side code: never a target when the task says to leave the frontend alone. */
+function isFrontendPackPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase();
+  if (FRONTEND_DIR_PREFIXES.some((prefix) => lower.startsWith(prefix))) return true;
+  const segments = lower.split('/');
+  if (segments.some((s) => s === 'frontend' || s === 'client' || s === 'clientside')) return true;
+  return FRONTEND_EXTENSIONS.has(packPathExtension(lower));
+}
+
+/**
+ * "Leave the frontend alone" / "do not touch the frontend": the backend task
+ * should not spend pack slots on browser files that its own words rule out.
+ */
+function taskLeavesFrontendAlone(task: string): boolean {
+  const text = task.toLowerCase();
+  if (!/\bfront[-\s]?end\b|\bclient[-\s]?side\b/.test(text)) return false;
+  return (
+    /\b(?:leave|keep)\b[^.\n]{0,40}\b(?:front[-\s]?end|client[-\s]?side)\b[^.\n]{0,20}\b(?:alone|untouched|unchanged|as\s+is|out)\b/.test(
+      text,
+    ) ||
+    /\b(?:don'?t|do\s+not|never|without)\b[^.\n]{0,30}\b(?:touch|touching|change|changing|modify|modifying|edit|editing)\b[^.\n]{0,30}\b(?:front[-\s]?end|client[-\s]?side)\b/.test(
+      text,
+    ) ||
+    /\b(?:front[-\s]?end|client[-\s]?side)\b[^.\n]{0,20}\b(?:alone|untouched|unchanged)\b/.test(
+      text,
+    )
+  );
 }
 
 const NO_CODE_BASENAMES = new Set([
@@ -1548,8 +1607,11 @@ function rankCandidates(
   mode: PackMode = 'edit',
   wide = false,
   oneShot = false,
+  skipFrontend = false,
 ): RankedCandidate[] {
-  const allIndexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
+  const allIndexed = store
+    .getAllFiles()
+    .filter((f) => !isExternalPath(f.path) && !(skipFrontend && isFrontendPackPath(f.path)));
   const indexed = allIndexed.filter((f) => !isRejectedPackPath(f.path, f));
   const taskLower = task.toLowerCase();
   const taskTokens = new Set(taskLower.split(/[^a-z0-9_]+/).filter(Boolean));
@@ -1903,7 +1965,11 @@ function rankCandidates(
   const hasTargets = poolRanked.some((c) => c.priority);
   // Covering tests take the extra-file slots first, whatever else scored higher.
   const isLinkedTest = (c: RankedCandidate): boolean => linkedTests.includes(c.path);
-  const maxExtras = wide ? PACK_ANSWER_FILES : PACK_MAX_EXTRA_FILES;
+  const maxExtras = wide
+    ? PACK_ANSWER_FILES
+    : oneShot
+      ? PACK_ONESHOT_EXTRA_FILES
+      : PACK_MAX_EXTRA_FILES;
   let extras = poolRanked.filter((c) => isLinkedTest(c) && !c.priority && !c.hinted).length;
   for (const candidate of poolRanked) {
     if (selected.length >= PACK_MAX_FILES) break;
@@ -2435,11 +2501,99 @@ function symbolNamesIn(
   return names;
 }
 
+const PHRASE_SYMBOL_MAX_HINTS = 4;
+/** Definition kinds worth a pack hint when a prose phrase spells the symbol. */
+const PHRASE_SYMBOL_KINDS: Readonly<Record<string, number>> = {
+  enum: 0,
+  class: 0,
+  struct: 0,
+  record: 0,
+  function: 1,
+  trait: 1,
+  interface: 2,
+};
+
+/** Forms a prose phrase can take as an identifier: ListeningPeriod, listeningPeriod, listening_period. */
+function symbolNameForms(tokens: readonly string[]): string[] {
+  const capitalized = tokens.map((token) => token[0]!.toUpperCase() + token.slice(1));
+  const forms = new Set<string>([
+    capitalized.join(''),
+    tokens[0]! + capitalized.slice(1).join(''),
+    tokens.join('_'),
+    tokens.join(''),
+  ]);
+  return [...forms];
+}
+
+/** Singular/plural variants of every word in the phrase. */
+function phraseTokenCombos(phrase: readonly string[]): string[][] {
+  let combos: string[][] = [[]];
+  for (const token of phrase) {
+    const next: string[][] = [];
+    for (const combo of combos)
+      for (const variant of lexicalTokenVariants(token)) next.push([...combo, variant]);
+    combos = next;
+  }
+  return combos;
+}
+
+/**
+ * The definition file a symbol name points at, when one file clearly owns it.
+ * A same-named alias in a declaration file or another kind does not make the
+ * name ambiguous.
+ */
+function resolveSymbolNameFiles(store: Store, name: string, skipFrontend: boolean): string[] {
+  const byFile = new Map<string, number>();
+  for (const sym of store.findSymbolsByName(name, 12)) {
+    const rank = PHRASE_SYMBOL_KINDS[sym.kind.toLowerCase()];
+    if (rank === undefined) continue;
+    const file = store.getFileById(sym.file_id);
+    if (!file || isExternalPath(file.path) || isTestFilePath(file.path)) continue;
+    if (skipFrontend && isFrontendPackPath(file.path)) continue;
+    const prev = byFile.get(file.path);
+    if (prev === undefined || rank < prev) byFile.set(file.path, rank);
+  }
+  if (byFile.size === 0) return [];
+  const ranked = [...byFile].sort((a, b) => a[1] - b[1] || compareStrings(a[0], b[0]));
+  const best = ranked.filter(([, rank]) => rank === ranked[0]![1]);
+  return best.length === 1 ? [best[0]![0]] : [];
+}
+
+/**
+ * Prose words that spell an indexed symbol: "add a listening period" names
+ * `ListeningPeriod` even though the text never writes the identifier. Only
+ * two- and three-word phrases become names, so ordinary words stay words.
+ */
+function phraseNamedSymbolFiles(store: Store, task: string, skipFrontend: boolean): string[] {
+  const tokens = lexicalTerms(task);
+  const out: string[] = [];
+  for (let start = 0; start < tokens.length; start++) {
+    for (let length = 2; length <= 3 && start + length <= tokens.length; length++) {
+      for (const combo of phraseTokenCombos(tokens.slice(start, start + length))) {
+        for (const form of symbolNameForms(combo)) {
+          for (const file of resolveSymbolNameFiles(store, form, skipFrontend)) {
+            if (out.includes(file)) continue;
+            out.push(file);
+            if (out.length >= PHRASE_SYMBOL_MAX_HINTS) return out;
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** Text the task quotes ("Aborted!"), when it is long enough to search for. */
 function quotedTexts(task: string): string[] {
   const quoted =
     /"([^"\n]{4,80})"|“([^”\n]{4,80})”|`([^`\n]{4,80})`|(?<![\p{L}\p{N}])'([^'\n]{4,80})'(?![\p{L}\p{N}])/gu;
-  return [...task.matchAll(quoted)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!.trim());
+  return (
+    [...task.matchAll(quoted)]
+      .map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4])!.trim())
+      // `quarter` is a value to add, not a string to look up: it would match a
+      // word in unrelated docs and promote them over the code to change.
+      .filter((text) => !/^[a-z][a-z0-9_-]*$/.test(text))
+  );
 }
 
 /** The few files that contain a quoted text verbatim, as a person would grep for it. */
@@ -3498,7 +3652,10 @@ export async function getTaskPack(
 ): Promise<TaskPackOutput> {
   const task = opts.task;
   const root = path.resolve(rootPath);
-  const indexed = store.getAllFiles().filter((f) => !isExternalPath(f.path));
+  const leavesFrontendAlone = taskLeavesFrontendAlone(task);
+  const indexed = store
+    .getAllFiles()
+    .filter((f) => !isExternalPath(f.path) && !(leavesFrontendAlone && isFrontendPackPath(f.path)));
   const detectedMode = packModeFor(task, indexed);
   // `detectedMode` only knows English verbs; the one-shot router reads both.
   const mode =
@@ -3523,11 +3680,25 @@ export async function getTaskPack(
     // A patch cannot reach code that is not in the pack, and ranking alone can
     // miss it: include the file of each named symbol only one file defines.
     for (const name of namedSymbols) {
-      const rows = store.findSymbolsByName(name);
-      const files = new Set(rows.map((row) => store.getFileById(row.file_id)?.path));
-      const [file] = files;
-      if (files.size === 1 && file && !isExternalPath(file) && !hints.includes(file)) {
-        hints.push(file);
+      let files = resolveSymbolNameFiles(store, name, leavesFrontendAlone);
+      if (files.length === 0) {
+        // Constants, variables and other non-definition kinds keep the old rule.
+        const candidates = new Set(
+          store
+            .findSymbolsByName(name)
+            .map((row) => store.getFileById(row.file_id)?.path)
+            .filter(
+              (file): file is string =>
+                file !== undefined &&
+                !isExternalPath(file) &&
+                !(leavesFrontendAlone && isFrontendPackPath(file)),
+            ),
+        );
+        const [only] = candidates;
+        if (candidates.size === 1 && only) files = [only];
+      }
+      for (const file of files) {
+        if (!hints.includes(file)) hints.push(file);
       }
     }
   }
@@ -3545,10 +3716,20 @@ export async function getTaskPack(
         if (!hints.includes(row.path)) hints.push(row.path);
       }
     }
+    // Prose phrases that spell a symbol name: "a listening period" in the task
+    // means `ListeningPeriod` even when the identifier is never written.
+    for (const file of phraseNamedSymbolFiles(store, task, leavesFrontendAlone)) {
+      if (!hints.includes(file)) hints.push(file);
+    }
   }
   const quotes = mode === 'create' ? [] : quotedTexts(task);
   const quotedFiles = filesQuotedBy(root, indexed, quotes);
   for (const file of quotedFiles) if (!hints.includes(file)) hints.push(file);
+  if (leavesFrontendAlone) {
+    for (let i = hints.length - 1; i >= 0; i--) {
+      if (isFrontendPackPath(hints[i]!)) hints.splice(i, 1);
+    }
+  }
   const routeHints = extractedHints.routes;
 
   let explicit: string[] = [];
@@ -3631,6 +3812,7 @@ export async function getTaskPack(
         mode,
         opts.forAnswer === true,
         opts.forAnswer === true || opts.forPatch === true,
+        leavesFrontendAlone,
       );
       if (mode === 'understand') {
         // Tests describe behaviour, but the answer is in the source they exercise.
