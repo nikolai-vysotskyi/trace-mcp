@@ -57,12 +57,7 @@ export interface DetectionResult {
 }
 
 type InitAction =
-  | 'created'
-  | 'updated'
-  | 'skipped'
-  | 'already_configured'
-  | 'removed'
-  | 'already_absent';
+  'created' | 'updated' | 'skipped' | 'already_configured' | 'removed' | 'already_absent';
 
 export interface InitStepResult {
   target: string;

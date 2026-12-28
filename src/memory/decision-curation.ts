@@ -966,10 +966,7 @@ export function parseChoiceClaim(title: string): ChoiceClaim {
 }
 
 export type ContradictionReason =
-  | 'negation'
-  | 'opposing_choice'
-  | 'anchor_conflict'
-  | 'choice_conflict';
+  'negation' | 'opposing_choice' | 'anchor_conflict' | 'choice_conflict';
 
 export interface ContradictionDetection {
   reason: ContradictionReason;

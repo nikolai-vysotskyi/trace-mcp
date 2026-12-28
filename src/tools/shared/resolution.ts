@@ -1,9 +1,5 @@
 export type EdgeResolution =
-  | 'scip_resolved'
-  | 'lsp_resolved'
-  | 'ast_resolved'
-  | 'ast_inferred'
-  | 'text_matched';
+  'scip_resolved' | 'lsp_resolved' | 'ast_resolved' | 'ast_inferred' | 'text_matched';
 
 export interface ResolutionTiers {
   scip_resolved: number;

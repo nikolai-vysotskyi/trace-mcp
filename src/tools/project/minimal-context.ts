@@ -31,12 +31,7 @@ import type { ProjectContext } from '../../plugin-api/types.js';
 const MAX_FRAMEWORKS = 10;
 
 export type MinimalContextTask =
-  | 'understand'
-  | 'review'
-  | 'refactor'
-  | 'debug'
-  | 'add_feature'
-  | undefined;
+  'understand' | 'review' | 'refactor' | 'debug' | 'add_feature' | undefined;
 
 export interface MinimalContext {
   project: {
