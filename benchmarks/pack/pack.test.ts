@@ -91,12 +91,7 @@ describe('pack benchmark committed results', () => {
         repeatedHashMatches: true,
         packIdStable: true,
       });
-      const { missingRequired } = task.metrics;
-      if (missingRequired.length > 0) {
-        expect(thresholds.knownFailures).toContain(
-          `${task.id}: missing required files ${missingRequired.join(', ')}`,
-        );
-      }
+      expect(task.metrics.missingRequired).toEqual([]);
       expect(task.budget.overBudgetExactTokens).toBeLessThanOrEqual(
         thresholds.maxExactOverBudgetTokens,
       );
