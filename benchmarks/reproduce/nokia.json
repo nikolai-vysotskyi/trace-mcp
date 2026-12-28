@@ -1,0 +1,40 @@
+{
+  "tasks": [
+    {
+      "id": "nokia",
+      "kind": "page",
+      "prompt": "Создайте Nokia 3310 с пиксельным экраном, игрой Змейка, составлением SMS и визуализатором классического рингтона.",
+      "prompt_en": "Create a Nokia 3310 with a pixel screen, a Snake game, SMS composing and a visualiser of the classic ringtone.",
+      "features": {
+        "snake": ["snake|змей"],
+        "sms": ["sms|сообщени"],
+        "ringtone": ["ringtone|рингтон|nokia tune|мелоди|melody", "audiocontext"]
+      }
+    }
+  ],
+  "arms": ["without", "with"],
+  "cells": [
+    { "model": "claude-haiku-5-5", "cli": "claude", "efforts": ["low", "medium", "high"] },
+    { "model": "claude-sonnet-5-6", "cli": "claude", "efforts": ["low", "medium", "high"] },
+    { "model": "claude-opus-5-6", "cli": "claude", "efforts": ["low", "medium", "high"] },
+    {
+      "model": "gpt-6-luna",
+      "cli": "codex",
+      "efforts": ["low", "medium", "high"],
+      "price": { "input": 0.1, "cached": 0.01, "output": 0.5 }
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "cli": "codex",
+      "efforts": ["low", "medium", "high"],
+      "price": { "input": 2, "cached": 0.1, "output": 10 }
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "cli": "codex",
+      "efforts": ["low", "medium", "high"],
+      "price": { "input": 8, "cached": 0.4, "output": 40 }
+    }
+  ],
+  "price_source": "https://developers.openai.com/api/docs/pricing, standard tier, short context, read 2026-12-27"
+}
