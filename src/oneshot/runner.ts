@@ -637,7 +637,14 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
             // Tests detected at verification time are not in pack.checks, so
             // remember the skip on the pack to keep them out of later attempts.
             pack.skippedChecks = [...skipped];
-            if (pack.checks.length === 0) {
+            // Only give up when every check that actually ran is already
+            // failing without the patch. A Python or Go pack has no static
+            // checks of its own, so pack.checks can be empty while detected
+            // tests still verify the patch.
+            const hasRemainingChecks = (verifyResult.checks ?? []).some(
+              (check) => !skipped.has(check.name),
+            );
+            if (!hasRemainingChecks) {
               state.lastVerify = verifyResult;
               finalError =
                 `every project check already fails without the patch: ${[...skipped].join(', ')}. ` +

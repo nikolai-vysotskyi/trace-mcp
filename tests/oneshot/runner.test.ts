@@ -189,6 +189,45 @@ describe('oneshot runner — checks that fail without the patch', () => {
     expect(result).toMatchObject({ ok: true, modelCalls: 2, attempts: 2 });
     expect(result.skippedChecks).toBeUndefined();
   });
+
+  it('skips a pre-existing failing detected test but keeps the other detected tests', async () => {
+    const source = 'def add(a, b):\n    return a + b\n';
+    const root = repo({
+      'src/calc.py': source,
+      'tests/test_calc_failing.py': '# calc\ndef test_old(): pass\n',
+      'tests/test_calc_good.py': '# calc\ndef test_add(): pass\n',
+      '.venv/lib/python3.13/site-packages/pytest/__init__.py': '',
+    });
+    const python = path.join(root, '.venv', 'bin', 'python');
+    fs.mkdirSync(path.dirname(python), { recursive: true });
+    fs.writeFileSync(
+      python,
+      '#!/bin/sh\nfor arg in "$@"; do case "$arg" in *test_calc_failing.py) exit 1;; esac; done\nexit 0\n',
+    );
+    fs.chmodSync(python, 0o755);
+    seedIndex(root, [{ path: 'src/calc.py', content: source }]);
+    const server = await mockServer({
+      content: chatContent({
+        edits: [{ file: 'src/calc.py', old: 'return a + b', new: 'return a + 2 * b' }],
+      }),
+    });
+    const result = await runOneshot({
+      task: 'Change src/calc.py so add doubles the second argument',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result).toMatchObject({
+      ok: true,
+      modelCalls: 1,
+      skippedChecks: ['test:tests/test_calc_failing.py'],
+    });
+    expect(result.verify?.checks.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['test:tests/test_calc_good.py']),
+    );
+    expect(fs.readFileSync(path.join(root, 'src/calc.py'), 'utf8')).toContain('2 * b');
+  });
 });
 
 describe('oneshot runner — unverified edits', () => {

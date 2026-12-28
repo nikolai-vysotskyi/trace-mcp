@@ -25,7 +25,7 @@ const TEST_FILE_RE: Record<string, RegExp> = {
 
 /** Checks that show a change works, as opposed to that it parses, compiles or is tidy. */
 export function isProvingCheck(name: string): boolean {
-  return !/^(?:(?:node-check|php-lint|python-compile|gofmt)-|(?:pnpm|yarn|bun|npm)-(?:lint|typecheck|build)$)/.test(
+  return !/^(?:(?:node-check|php-lint|python-compile|gofmt)-|(?:pnpm|yarn|bun|npm)-(?:lint|typecheck|build|check)$)/.test(
     name,
   );
 }

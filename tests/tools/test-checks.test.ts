@@ -61,6 +61,10 @@ describe('isProvingCheck', () => {
       'pnpm-lint',
       'pnpm-typecheck',
       'pnpm-build',
+      'pnpm-check',
+      'npm-check',
+      'yarn-check',
+      'bun-check',
     ]) {
       expect(isProvingCheck(name)).toBe(false);
     }
