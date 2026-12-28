@@ -473,11 +473,11 @@ describe('get_tests_for', () => {
     });
 
     it('finds a Laravel feature test by the route URI its controller handles', () => {
-      const controller = 'app/Http/Controllers/Support/TicketController.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
       const testFile = 'tests/Feature/TicketContactGateTest.php';
       projectRoot = createTmpFixture({
         [controller]:
-          '<?php\nnamespace App\\Http\\Controllers\\Support;\nclass TicketController { public function index() {} }\n',
+          '<?php\nnamespace App\\Http\\Controllers\\Tickets;\nclass TicketController { public function index() {} }\n',
         [testFile]: [
           '<?php',
           'class TicketContactGateTest extends TestCase {',
@@ -493,7 +493,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-index',
         name: 'index',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -502,13 +502,13 @@ describe('get_tests_for', () => {
         {
           method: 'GET',
           uri: '/my/tickets/',
-          controllerSymbolId: 'App\\Http\\Controllers\\Support\\TicketController::index',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);
@@ -526,7 +526,7 @@ describe('get_tests_for', () => {
     });
 
     it('matches parameterised route URIs against concrete URLs in tests', () => {
-      const controller = 'app/Http/Controllers/Support/TicketController.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
       const testFile = 'tests/Feature/TicketShowTest.php';
       projectRoot = createTmpFixture({
         [controller]: '<?php\nclass TicketController { public function show() {} }\n',
@@ -539,7 +539,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-show',
         name: 'show',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::show',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -548,13 +548,13 @@ describe('get_tests_for', () => {
         {
           method: 'GET',
           uri: '/tickets/{ticket}',
-          controllerSymbolId: 'App\\Http\\Controllers\\Support\\TicketController::show',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::show',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::show',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);
@@ -562,7 +562,7 @@ describe('get_tests_for', () => {
     });
 
     it('does not attribute a test that never calls the route', () => {
-      const controller = 'app/Http/Controllers/Support/TicketController.php';
+      const controller = 'app/Http/Controllers/Tickets/TicketController.php';
       const testFile = 'tests/Feature/UnrelatedGateTest.php';
       projectRoot = createTmpFixture({
         [controller]: '<?php\nclass TicketController { public function index() {} }\n',
@@ -575,7 +575,7 @@ describe('get_tests_for', () => {
         symbolId: 'ctrl-index',
         name: 'index',
         kind: 'method',
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         byteStart: 0,
         byteEnd: 50,
       });
@@ -584,13 +584,13 @@ describe('get_tests_for', () => {
         {
           method: 'GET',
           uri: '/my/tickets/',
-          controllerSymbolId: 'App\\Http\\Controllers\\Support\\TicketController::index',
+          controllerSymbolId: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         },
         ctrlFileId,
       );
 
       const result = getTestsFor(store, {
-        fqn: 'App\\Http\\Controllers\\Support\\TicketController::index',
+        fqn: 'App\\Http\\Controllers\\Tickets\\TicketController::index',
         projectRoot,
       });
       expect(result.isOk()).toBe(true);

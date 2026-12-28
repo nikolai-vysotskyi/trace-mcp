@@ -237,7 +237,7 @@ describe('task pack metrics on Scenario C fixture (deterministic, no LLM)', () =
     }
     for (const pack of [packs.p2_16k, packs.p2_8k]) {
       const controller = pack.files.find((f) => f.path === CONTROLLER);
-      expect(controller?.content).toContain('public function accessReason');
+      expect(controller?.content).toContain('public function accessSource');
       expect(controller?.truncated).toBeUndefined();
       const gateTest = pack.files.find((f) => f.path === GATE_TEST);
       expect(gateTest?.content).toContain('TicketContactGateTest');

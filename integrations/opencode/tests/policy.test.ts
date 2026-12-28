@@ -574,7 +574,7 @@ describe('looksLikeEditTask', () => {
       'Set the timeout to 30',
       'Ensure the response includes the status',
       'Move the helper into src/utils.ts',
-      'Return 404 when the lead is missing',
+      'Return 404 when the ticket is missing',
       'Allow admins to read contacts',
       'Enable the clockwork flag',
       'Disable the legacy route',

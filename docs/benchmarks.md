@@ -136,7 +136,7 @@ The 8k edit + verify mean includes 22,803 / 22,594 for the two two-call runs and
 ## Caveats
 
 - **Small samples.** `oneshot` n=3 per task and pack (12 private app runs, 3 Nokia runs); WITHOUT n=1; agentic rc.6 n=2 on Nokia and n=1 per private app task. One model, low effort; reasoning varies widely (private-app edit + verify at 8k: 3,652–8,318; Nokia from scratch: 30,480–85,545 tokens), so small deltas are not settled.
-- **Static quality gate only.** `verify_patch`, `node --check` / syntax check and static evals; no functional browser, test-suite or database run. `verify_patch` proves only that the patch applies and changed files parse.
+- **Static quality gate only.** `verify_patch`, `node --check` or a syntax check and static evals; no functional browser, test-suite or database run. `verify_patch` proves only that the patch applies and changed files parse.
 - **Nokia mean is outlier-driven.** 63,790.67 mean vs 51,311 median (range 41,203–98,858); run `r3` used 98,858 tokens (85,545 reasoning, 2 calls, 519.42 s) and `r2` succeeded after a 300 s timeout retry. That mean is **+65.23% above rc.8's 38,606.67** on this sample; the median and per-run savings (94.99–97.91%) are the more stable signals. Zodchi-style prompt: 0/2 succeeded, not reported.
 - **Zodchi is not like-for-like.** Its published numbers are on GPT-6.x / Codex CLI against a 55–128k baseline, not our model or harness, so a higher percentage does not mean lower absolute tokens. [Details below](#comparison-with-zodchis-published-numbers).
 
@@ -151,27 +151,26 @@ The 8k edit + verify mean includes 22,803 / 22,594 for the two two-call runs and
 
 1. **Pack.** `trace-mcp oneshot` builds the deterministic task pack with the existing `get_task_context(mode:"pack")` code path — files, hashes, checks and a token budget (16k pack default for an existing repo; 3k create default for an empty one).
 2. **One call.** It makes exactly **one** OpenAI-compatible `/chat/completions` POST with `[system, user]` messages and no tools (system prompt ≤ ~500 tokens; user = task + pack JSON). The reply is parsed tolerantly as a JSON patch (or plain answer with `--mode answer`), with one repair call if invalid.
-3. **Verify.** `verify_patch(pack_id, patch, apply_on_pass:true)` runs in an isolated copy: `node --check` / syntax check, stale check, apply only on pass; the runner never writes project files itself. On `ok:false`, the next call gets only a compact error block (≤ ~400 tokens) with no transcript accumulation.
+3. **Verify.** `verify_patch(pack_id, patch, apply_on_pass:true)` runs in an isolated copy: `node --check` or a syntax check, stale check, apply only on pass; the runner never writes project files itself. On `ok:false`, the next call gets only a compact error block (≤ ~400 tokens) with no transcript accumulation.
 
 ### Tasks
 
 **Nokia 3310 (from scratch).** The same 198-byte Russian task Zodchi uses: "Создайте Nokia 3310 с пиксельным экраном, игрой Змейка, составлением SMS и визуализатором классического рингтона." Two prompt variants exist: **from scratch** (exact 198-byte task in an empty git repo) and **Zodchi-style prompt** (the exact 362-byte preamble Zodchi gives its Codex arm plus the task, 560 bytes total). The expected artefact is `index.html`, `style.css`, `app.js`; the static eval checks those files exist, `<canvas>`, the snake/SMS/ringtone keywords, no external URLs, and `node --check app.js`. The runner's `verify_patch` applies the patch in an isolated copy and runs `node --check` on the JS.
 
-**Private existing app.** A private web application snapshot. **Understand the code** is read-only comprehension and is scored by an 11-point static answer check; **edit + verify** adds `access_source` values and admin visibility plus tests, scored by an 11-point static check and syntax check. The expected changed files are the edited controller and the feature test the access test; anything else is a miss.
+**Private existing app.** A private web application that is not part of this repository; its stack, layout and domain are not published. **Understand the code** is read-only comprehension, scored by an 11-point static answer check. **Edit + verify** is a small change to one controller and its test, scored by an 11-point static check and a syntax check; a change to any other file is a miss. Because the project is private, these two tasks cannot be reproduced from this repository.
 
 ### Harness, model and builds
 
 - **Model:** `opencode-go/deepseek-v4.1-flash#low` at low effort, the same for every arm in both the runner and agentic comparisons, sent to `https://opencode.ai/inference/go/openai/v1` (real endpoint, no proxy).
 - **Agentic harness (rc.6):** OpenCode v2.6.7 (`--standalone --auto`, Code Mode), integration snapshot from master `28cdaedbe`, preset `minimal`, with the trace-mcp MCP server connected and the one-shot workflow available (`get_task_context(mode:"pack")` → `verify_patch(apply_on_pass:true)`).
-- **Runner (rc.10):** `trace-mcp` CLI **4.0.0-rc.10** at master `2e11e9c1e` (the shipped app-bundle CLI; the Rust binary in the same bundle also reports 4.0.0-rc.10). It is invoked as a CLI; no harness system prompt, tool schema or prior history is sent, so those tokens do not exist in its total. The rc.10 pack selection keeps the full edit-target controller at the 16k pack, retains the response tail at 8k, keeps the access test full at both packs, and demotes the route file to a truncated head.
+- **Runner (rc.10):** `trace-mcp` CLI **4.0.0-rc.10** at master `2e11e9c1e` (the shipped app-bundle CLI; the Rust binary in the same bundle also reports 4.0.0-rc.10). It is invoked as a CLI; no harness system prompt, tool schema or prior history is sent, so those tokens do not exist in its total. The rc.10 pack selection keeps the full edit-target controller at the 16k pack, retains the response tail at 8k, keeps `the feature test` full at both packs, and demotes the route file to a truncated head.
 - **Isolation:** every run used its own `HOME`, `TMPDIR`, project copy and run-local `TRACE_MCP_DATA_DIR = TRACE_MCP_HOME = <run>/trace`, `TRACE_MCP_NO_DAEMON=1`, `TRACE_MCP_DAEMON_PORT=39999`, and the API key in a process-scoped env var (never written to summaries). `TRACE_MCP_AI_CONSENT=1` was process-scoped for the remote endpoint. Pack JSON and `verify_logs` lived under each run's isolated `trace/`; the live `~/.trace` was unchanged, and no run called the live daemon on port 3741.
-- **Syntax check:** the same for both the runner and agentic verification.
 
 ### Counting and quality
 
 Total tokens are provider-reported **`input + cache_read + cache_write + output + reasoning`**. The runner has no `cache_read` (no conversation to cache). Reasoning is reported as a separate field by our provider and is added in full, as is cached input (cache discounts change price, not token count). `cost` was reported as 0.0 / not reported and is not used.
 
-Quality checks are **static**, not full functional tests. The one-shot runs verify `applied` files through `verify_patch`'s isolated checks (syntax, stale detection, apply only on pass). Nokia has `node --check` plus the static eval; the private app has syntax check plus the static eval. No test-suite, database or browser functional run was executed in these measurements — the same limitation Zodchi documents for its visual smoke test. The runner is a CLI, not the agent: its total excludes a harness system prompt, tool schema or history because none is sent, so it is not comparable token-by-token with agentic runs beyond "tokens billed to the model".
+Quality checks are **static**, not full functional tests. The one-shot runs verify `applied` files through `verify_patch`'s isolated checks (syntax, stale detection, apply only on pass). Nokia has `node --check` plus the static eval; the private app has a syntax check plus the static eval. No test-suite, database or browser functional run was executed in these measurements — the same limitation Zodchi documents for its visual smoke test. The runner is a CLI, not the agent: its total excludes a harness system prompt, tool schema or history because none is sent, so it is not comparable token-by-token with agentic runs beyond "tokens billed to the model".
 
 ### Dates and samples
 
@@ -246,10 +245,10 @@ For 6.3 Astra, the site's higher efforts read XHigh 1,992,948 → 89,091 (−96%
 | `C_p2_fixed_with_r53` (8k pack) | 22,803 | 12,442 | 2,043 | 8,318 | 2 | 2 | ok, applied (2 files) | pass 11/11, syntax check ok | 61.59 |
 | `C_p2_fixed_with_r54` (8k pack) | 22,594 | 12,442 | 2,066 | 8,086 | 2 | 2 | ok, applied (2 files) | pass 11/11, syntax check ok | 64.35 |
 | `C_p2_fixed_with_r55` (8k pack) | 10,663 | 6,136 | 875 | 3,652 | 1 | 1 | ok, applied (2 files) | pass 11/11, syntax check ok | 27.13 |
-| `C_p1_fixed_with_r56` | 13,721 | 11,802 | 772 | 1,147 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `event_ticket_model`) | 14.50 |
+| `C_p1_fixed_with_r56` | 13,721 | 11,802 | 772 | 1,147 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `check_a`) | 14.50 |
 | `C_p1_fixed_with_r57` | 13,436 | 11,802 | 1,028 | 606 | 1 | 0 | n/a (answer) | pass 11/11 | 11.44 |
-| `C_p1_fixed_with_r58` | 13,168 | 11,802 | 840 | 526 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `event_ticket_model`) | 10.06 |
-| `C_p1_fixed_with_r59` (8k pack) | 7,081 | 5,831 | 1,001 | 249 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `event_ticket_model`) | 9.82 |
+| `C_p1_fixed_with_r58` | 13,168 | 11,802 | 840 | 526 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `check_a`) | 10.06 |
+| `C_p1_fixed_with_r59` (8k pack) | 7,081 | 5,831 | 1,001 | 249 | 1 | 0 | n/a (answer) | pass 10/11 (miss: `check_a`) | 9.82 |
 | `C_p1_fixed_with_r60` (8k pack) | 7,414 | 5,831 | 761 | 822 | 1 | 0 | n/a (answer) | pass 11/11 | 12.75 |
 | `C_p1_fixed_with_r61` (8k pack) | 7,879 | 5,831 | 914 | 1,134 | 1 | 0 | n/a (answer) | pass 11/11 | 17.39 |
 | `O_plain_runner_r1_rc10` | 41,203 | 297 | 10,426 | 30,480 | 1 | 1 | ok, applied (3 files) | static 6/6 | 203.70 |
@@ -295,7 +294,7 @@ From-scratch WITH mean and median are both 4,805,813 (n=2) — **−143.60% save
 | Edit + verify (n=1) | 166,515 | 149,846 | −16,669 | **+10.0%** | 0.90× | pass 11/11 both |
 | Both tasks (n=2) | mean 132,312.5 | mean 164,954 | +65,283 | **−24.7%** | 1.25× | — |
 
-Both WITH runs started with `get_task_context(mode:"pack")`. Edit + verify's WITH run called `verify_patch(apply_on_pass:true)` once and got `ok:true, applied:true`, attempt 1/3, 2/2 syntax checks, changing only the two expected files; the WITHOUT run used one native edit and changed the same two files. Understand the code's WITH run cost 1.84× its baseline because it still did search, get_symbol, grep and read calls after the pack. Relative to rc.5 fresh numbers, rc.6 WITH mean was −41.3% lower, but fresh WITHOUT also drifted −16.7%; saved% improved from −77.1% to −24.7%. Sample is n=1 per task.
+Both WITH runs started with `get_task_context(mode:"pack")`. Edit + verify's WITH run called `verify_patch(apply_on_pass:true)` once and got `ok:true, applied:true`, attempt 1/3, 2/2 syntax check checks, changing only the two expected files; the WITHOUT run used one native edit and changed the same two files. Understand the code's WITH run cost 1.84× its baseline because it still did search, get_symbol, grep and read calls after the pack. Relative to rc.5 fresh numbers, rc.6 WITH mean was −41.3% lower, but fresh WITHOUT also drifted −16.7%; saved% improved from −77.1% to −24.7%. Sample is n=1 per task.
 
 Two rc.6 caveats: pack checks were empty in the private app runs (`verify_patch` linted only the changed files, so pack-level checks were not exercised; the rc.6 one-shot pack was `mode:"create"` on an empty index for Nokia, so existing-code packs are only exercised by the private app), and private app rc.6 wall times are indicative only — another measurement ran concurrently; tokens are the metric.
 
@@ -333,7 +332,7 @@ trace-mcp oneshot --task "Create a Nokia 3310 in a greenfield repo" \
   --root ./proj --json
 
 # Comprehension: one plain-text call, no verification
-trace-mcp oneshot --task "How does Ticket access control work?" \
+trace-mcp oneshot --task "How does access control work?" \
   --root ./repo --mode answer --json
 
 # Tighter pack budget and explicit attempt cap

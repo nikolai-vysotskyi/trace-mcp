@@ -38,14 +38,14 @@ is never run in CI.
    invalid);
 4. in patch mode calls the existing `verify_patch(pack_id, patch,
    apply_on_pass:true)` directly in an isolated copy (`node --check` /
-   syntax check, stale check, apply only on pass); the runner never writes project
+   a syntax check, stale check, apply only on pass); the runner never writes project
    files itself;
 5. on `ok:false`, the next call carries only a compact error (≤ ~400 tokens) —
    no transcript accumulation — and stops on `ok:true` or attempts exhausted.
    `--mode answer` is one plain-text call with no verify.
 
 rc.10's pack selection keeps the full edit-target controller at the 16k pack,
-the response tail at 8k and the full access test at both packs,
+the response tail at 8k and the full `the feature test` at both packs,
 and demotes the route file to a truncated head. Measurements at rc.9 were
 held because an A/B check found the pack v2 truncation regressed two existing
 private app quality checks (edit + verify at the 16k pack and understand the

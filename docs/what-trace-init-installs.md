@@ -2,7 +2,7 @@
 title: "What trace init installs — guard hooks, Read/Bash mirrors and client config"
 description: "What trace init writes to your machine and how to audit it: guard hooks, opt-in Read/Bash mirrors, the routing block, client config, tweakcc tiers."
 category: guides
-updated: 2026-12-25
+updated: 2026-12-28
 schema: what-trace-init-installs
 ---
 
@@ -177,7 +177,7 @@ removed.
 ours: it is [`tweakcc`](https://github.com/Piebald-AI/tweakcc), and what it does
 is patch Claude Code's system prompts. What trace-mcp does is write prompt files
 into `~/.tweakcc/system-prompts/` and then shell out to
-`npx -y tweakcc@4.3.3 --apply`. The patching is tweakcc's; the decision to
+`npx -y tweakcc@4.5.0 --apply`. The patching is tweakcc's; the decision to
 invoke it, at the Max tier, is ours, and saying anything softer than that would
 be untrue of the code.
 

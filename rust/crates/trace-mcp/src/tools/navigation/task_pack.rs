@@ -580,7 +580,7 @@ fn lexical_prefix(token: &str) -> String {
 }
 
 /// Query/document token variants: keep the original plus a simple singular
-/// form so `leads` matches `lead`/`Ticket*` and vice versa. Mirrors TS
+/// form so `tickets` matches `ticket`/`Ticket*` and vice versa. Mirrors TS
 /// `lexicalTokenVariants`.
 fn lexical_token_variants(token: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![token.to_string()];

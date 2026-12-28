@@ -407,8 +407,8 @@ function lexicalPrefix(token: string): string {
 
 /**
  * Query/document token variants: keep the original token plus a simple
- * singular form so `leads` matches `lead`/`Ticket*` and `TicketController` matches
- * `leads` (prefix length is 5, which otherwise splits 4-letter stems from 5+
+ * singular form so `tickets` matches `ticket`/`Ticket*` and `TicketController` matches
+ * `tickets` (prefix length is 5, which otherwise splits 4-letter stems from 5+
  * letter plurals). Mirrors Rust `lexical_token_variants`.
  */
 function lexicalTokenVariants(token: string): string[] {

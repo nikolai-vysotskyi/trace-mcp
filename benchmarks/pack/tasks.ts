@@ -327,7 +327,7 @@ export const PACK_TASKS: PackTaskSpec[] = [
     evidence: [
       {
         file: 'app/Http/Controllers/TicketController.php',
-        needle: 'public function accessReason',
+        needle: 'public function accessSource',
       },
       { file: 'app/Models/User.php', needle: 'public function isAdmin' },
       {
@@ -376,7 +376,7 @@ export const PACK_TASKS: PackTaskSpec[] = [
     evidence: [
       {
         file: 'app/Http/Controllers/TicketController.php',
-        needle: 'public function accessReason',
+        needle: 'public function accessSource',
       },
       { file: 'app/Models/User.php', needle: 'public function isAdmin' },
     ],

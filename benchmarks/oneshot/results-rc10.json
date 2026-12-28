@@ -128,7 +128,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_ticket_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 19.89,
           "rc": 0,
@@ -163,7 +163,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_ticket_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 32.32,
           "rc": 0,
@@ -204,10 +204,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.48,
@@ -242,10 +239,7 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": 2,
             "attempts": 1,
             "source": "rc6 report (verify_patch apply_on_pass:true, attempt 1/3)"
@@ -255,10 +249,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 30.08,
@@ -302,18 +293,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -325,10 +313,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 23.07,
@@ -363,18 +348,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -386,10 +368,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 18.85,
@@ -424,18 +403,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -447,10 +423,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 25.68,
@@ -485,18 +458,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -508,10 +478,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 61.59,
@@ -547,18 +514,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -570,10 +534,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 64.35,
@@ -609,18 +570,15 @@
           "verify": {
             "ok": true,
             "applied": true,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "checks": [
               {
-                "name": "lint-the edited controller",
+                "name": "lint-src/controller",
                 "ok": true,
                 "exitCode": 0
               },
               {
-                "name": "lint-the access test",
+                "name": "lint-tests/feature-test",
                 "ok": true,
                 "exitCode": 0
               }
@@ -632,10 +590,7 @@
             "score": "11/11",
             "checksPassed": 11,
             "checksTotal": 11,
-            "changedFiles": [
-              "the edited controller",
-              "the access test"
-            ],
+            "changedFiles": ["src/controller", "tests/feature-test"],
             "lintFailures": []
           },
           "wallSec": 27.13,
@@ -671,7 +626,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_ticket_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 14.5,
           "runnerWallMs": 14311,
@@ -741,7 +696,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_ticket_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 10.06,
           "runnerWallMs": 9870,
@@ -776,7 +731,7 @@
           "eval": {
             "pass": true,
             "score": "10/11",
-            "missed": ["event_ticket_model"]
+            "missed": ["check_a"]
           },
           "wallSec": 9.82,
           "runnerWallMs": 9645,

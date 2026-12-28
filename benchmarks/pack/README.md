@@ -49,6 +49,11 @@ pack.
 
 ## Latest result (2026-12-25)
 
+These figures are historical. The `ticket-gate` rows were measured before that
+fixture and its tasks were renamed, so they do not describe the current files
+byte for byte. The pack engine has also changed since this date, and `--check`
+and `--update` currently stop on four threshold failures.
+
 ### Task arms — exact o200k tokens
 
 `Unused` = `(budget − exactTokens) / budget × 100`; negative means exact o200k

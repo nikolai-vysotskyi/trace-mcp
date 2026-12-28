@@ -881,7 +881,7 @@ fn get_task_context_intents_sections_and_quirks() {
 
 // ── get_task_context: Scenario C regressions (ticket-gate fixture) ────────────
 
-/// Vocabulary the Laravel "lead gate" fixture is built around (PR #2146):
+/// Vocabulary the Laravel "ticket gate" fixture is built around (PR #2146):
 /// `TicketController::index` + `userHasTicketAccess` + `access_source`, reached via
 /// `GET /api/my/tickets` (routes-table `controllerRef`, not a direct edge), plus
 /// two test files — one named by the task, one off-target suite whose method
@@ -1076,7 +1076,7 @@ fn get_task_context_named_entities_outrank_off_target_subscription_tests() {
 fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
     let (_tmp, server) = ticket_gate_server("nav-task-cy-sparse");
     // A single-word task that is not a named entity (`access` is neither a
-    // route, file path nor identifier hint) but prefix-matches `accessReason`
+    // route, file path nor identifier hint) but prefix-matches `accessSource`
     // in FTS. With only a few FTS seeds and no hints, the pack must still be
     // padded to OVERVIEW_MIN_SEEDS (5) with central top-level definitions —
     // not skipped because the combined seed list is non-empty.
@@ -1098,7 +1098,7 @@ fn get_task_context_pads_sparse_fts_hits_with_the_overview_supplement() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert!(
-        names.contains(&"accessReason"),
+        names.contains(&"accessSource"),
         "the FTS match must survive the supplement: {names:?}"
     );
     // Matches the TS engine (`hintSeeds.length === 0 && seeds.length <

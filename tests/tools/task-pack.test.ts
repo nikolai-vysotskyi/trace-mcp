@@ -806,15 +806,15 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     await new IndexingPipeline(store, registry, config, fixtureRoot).indexAll();
 
     const p1 =
-      'В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам тикета ' +
-      'ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные файлы, ' +
-      'классы и методы, условия, при которых доступ открывается, и какие именно поля ответа ' +
-      'API маскируются без доступа. Отметь, в каких методах контроллера и на каких маршрутах ' +
-      'применяется эта проверка. Ничего не меняй в коде.';
+      'В Laravel-бэкенде очереди поддержки собирают обращения, но доступ агента к контактам ' +
+      'заявителя ограничен. Объясни, где и как реализован этот гейт доступа: укажи конкретные ' +
+      'файлы, классы и методы, условия, при которых доступ открывается, и какие именно поля ' +
+      'ответа API маскируются без доступа. Отметь, в каких методах контроллера и на каких ' +
+      'маршрутах применяется эта проверка. Ничего не меняй в коде.';
     const p2 =
-      'Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также ' +
+      'Расширь гейт доступа к контактам в обращениях: доступ должен открываться также ' +
       'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source ' +
-      'со значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
+      'со значениями plan, addon, admin или none. Обнови или добавь feature-тест в ' +
       'tests/Feature/TicketContactGateTest.php на администратора. Проверь синтаксис изменённых ' +
       'PHP-файлов через php -l (не запускай phpunit и не трогай БД).';
 
@@ -855,14 +855,12 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     const p2TightContent = p2TightController?.content ?? '';
     expect(p2TightController?.content).toContain('$user = auth()->user();');
     expect(p2TightController?.content).toContain(
-      "$tickets = EventTicket::whereIn('queue_id', $allQueueIds)",
+      "$tickets = Ticket::whereIn('queue_id', $allQueueIds)",
     );
     expect(p2TightController?.content).toContain('$response = $tickets->toArray();');
-    expect(p2TightController?.content).toContain(
-      "$response['requires_plan'] = !$hasAccess;",
-    );
+    expect(p2TightController?.content).toContain("$response['requires_plan'] = !$hasAccess;");
     expect(p2TightController?.content).toContain('lines omitted]');
-    expect(p2TightContent.indexOf('$tickets = EventTicket::whereIn')).toBeLessThan(
+    expect(p2TightContent.indexOf('$tickets = Ticket::whereIn')).toBeLessThan(
       p2TightContent.indexOf('class TicketController extends Controller'),
     );
 
@@ -882,9 +880,9 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     const p1TightController = p1Tight.files.find((f) => f.path === controllerRel);
     expect(p1TightController?.truncated).toBe(true);
     const p1TightContent = p1TightController?.content ?? '';
-    expect(p1TightController?.content).toContain("$user->loadCount('pixels');");
+    expect(p1TightController?.content).toContain("$user->loadCount('addons');");
     expect(p1TightController?.content).toContain('$user->loadMissing([');
-    expect(p1TightController?.content).toContain('return $user->hasActivePlan();');
+    expect(p1TightController?.content).toContain('return $user->computeHasPlan();');
     expect(p1TightController?.content).toContain('lines omitted]');
 
     // Understand-mode overview priority must not cost the handler its full
@@ -902,7 +900,7 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     // Cyrillic-only behavior cue ("Как") still triggers behavior-test linking
     // in understand mode (JavaScript \b is ASCII-only; Rust \b is Unicode).
     const cyrTight = await getTaskPack(store, fixtureRoot, {
-      task: 'Как реализован EventTicket в контактах тикетов?',
+      task: 'Как реализован Ticket в контактах заявителей?',
       verifyConfig: { checks: [] },
       tokenBudget: 8000,
     });
@@ -925,22 +923,23 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     const preferredRouteIdx =
       dottedRoutes?.content.indexOf('GET /my/tickets -> TicketController::index') ?? -1;
     const nextRouteIdx =
-      dottedRoutes?.content.indexOf('GET /my/tickets/unread-count -> TicketController::unreadCount') ??
-      -1;
+      dottedRoutes?.content.indexOf(
+        'GET /my/tickets/unread-count -> TicketController::unreadCount',
+      ) ?? -1;
     expect(preferredRouteIdx).toBeGreaterThan(-1);
     expect(preferredRouteIdx).toBeLessThan(nextRouteIdx);
 
     // Phase 3 promotes a file skipped by phase 1 to its full content even
     // when its phase-2 structural summary is longer than the file itself.
     const phase3Tight = await getTaskPack(store, fixtureRoot, {
-      task: p1,
+      task: 'Как реализован Ticket в контактах заявителей?',
       verifyConfig: { checks: [] },
       tokenBudget: 5000,
     });
     expect(phase3Tight.estimatedTokens).toBeLessThanOrEqual(5000);
-    const eventTicketRel = 'app/Models/Support/EventTicket.php';
-    const eventTicket = phase3Tight.files.find((f) => f.path === eventTicketRel);
-    expect(eventTicket?.truncated).toBeUndefined();
-    expect(eventTicket?.content).toBe(fs.readFileSync(path.join(fixtureRoot, eventTicketRel), 'utf8'));
+    const ticketRel = 'app/Models/Support/Ticket.php';
+    const ticket = phase3Tight.files.find((f) => f.path === ticketRel);
+    expect(ticket?.truncated).toBeUndefined();
+    expect(ticket?.content).toBe(fs.readFileSync(path.join(fixtureRoot, ticketRel), 'utf8'));
   });
 });
