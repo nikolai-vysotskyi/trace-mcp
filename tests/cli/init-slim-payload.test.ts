@@ -195,13 +195,17 @@ describe('trace-mcp init in a slim Rust payload', () => {
 });
 
 it.each(['created', 'already_configured'] as const)(
-  'reports pickup for a %s client without opening registered project databases',
+  'reports pickup for client action %s without opening registered project databases',
   async (action) => {
     if (action === 'already_configured') {
       vi.mocked(readGlobalConfigText).mockReturnValueOnce('{"tools":{"agent_behavior":"strict"}}');
     }
     vi.mocked(configureMcpClients).mockReturnValueOnce([
-      { target: '.claude.json', action, detail: 'claude-code (global)' },
+      {
+        target: '.claude.json',
+        action,
+        detail: action === 'already_configured' ? 'claude-code' : 'claude-code (global)',
+      },
     ]);
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {

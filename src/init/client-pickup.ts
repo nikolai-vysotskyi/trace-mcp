@@ -22,7 +22,7 @@ export function clientPickupActions(targets: string[], steps: InitStepResult[], 
     const needsClaudeRestart =
       claudeSetupChanged &&
       ['claude-code', 'claw-code'].includes(client) &&
-      steps.some((step) => step.action === 'already_configured' && step.detail?.startsWith(prefix));
+      steps.some((step) => step.action === 'already_configured' && step.detail === client);
     return (wrote || needsClaudeRestart) && pickup && pickup !== 'hot-reload'
       ? [{ client, pickup }]
       : [];
