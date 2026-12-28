@@ -1266,26 +1266,46 @@ fn session_sweep_reaps_clients_of_dead_proxies() {
     let initialize = |pid: u32| {
         let target = format!("{}&pid={pid}", project_query("/mcp", &root));
         let accept = [("Accept", "application/json")];
-        let (resp, _) = daemon.mcp_initialize(&target, &accept, "proxy", "2025-06-18");
+        let (resp, session) = daemon.mcp_initialize(&target, &accept, "proxy", "2025-06-18");
         assert_eq!(resp.status, 200);
-        daemon.clients().last().unwrap()["id"].clone()
+        let client = daemon.clients().last().unwrap()["id"].clone();
+        (client, session.unwrap())
     };
-    let live = initialize(std::process::id());
-    let dead = initialize(proxy.id());
+    let ping = |session: &str| {
+        daemon
+            .request_json_with_headers(
+                "POST",
+                &project_query("/mcp", &root),
+                &[("mcp-session-id", session)],
+                &json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+            )
+            .status
+    };
+    let (live, live_session) = initialize(std::process::id());
+    let (dead, dead_session) = initialize(proxy.id());
+    // Client rows expire after 1 h while the session stays in use.
+    let (expired, expired_session) = initialize(proxy.id());
+    let target = format!("/api/clients?id={}", expired.as_str().unwrap());
+    daemon.request_json("DELETE", &target, &json!({}));
     let row =
         json!({"id": "dead-row", "project": root, "transport": "stdio-proxy", "pid": proxy.id()});
     let registered = daemon.request_json("POST", "/api/clients", &row);
     assert_eq!(registered.status, 201);
     let has = |id: &Value| daemon.clients().iter().any(|client| client["id"] == *id);
     std::thread::sleep(Duration::from_millis(200));
-    assert!(has(&dead) && has(&json!("dead-row")));
+    assert!(has(&dead) && has(&json!("dead-row")) && !has(&expired));
+    assert_eq!(ping(&expired_session), 200);
 
     proxy.kill().unwrap();
     proxy.wait().unwrap();
     wait_until(Duration::from_secs(5), || {
         !has(&dead) && !has(&json!("dead-row"))
     });
+    // One sweep pass handles sessions before client rows, so these are settled.
+    assert_eq!(ping(&dead_session), 404);
+    assert_eq!(ping(&expired_session), 404);
     assert!(has(&live));
+    assert_eq!(ping(&live_session), 200);
 }
 
 #[test]

@@ -574,8 +574,8 @@ pub struct ClientEntry {
     pub connected_at: String,
     #[serde(rename = "lastSeen")]
     pub last_seen: String,
-    /// Stdio proxy process behind this row; the sweep reaps the row (and its
-    /// session) once that process is gone.
+    /// Stdio proxy process behind this row; the sweep reaps the row once that
+    /// process is gone.
     #[serde(skip)]
     pub pid: Option<i64>,
 }
@@ -584,6 +584,10 @@ pub struct ClientEntry {
 /// PID from another namespace (container) never marks a live client as dead.
 pub(crate) fn visible_pid(pid: Option<i64>) -> Option<i64> {
     pid.filter(|pid| crate::session_db::process_is_alive(*pid))
+}
+
+fn is_dead_pid(pid: Option<i64>) -> bool {
+    pid.is_some_and(|pid| !crate::session_db::process_is_alive(pid))
 }
 
 /// One Streamable-HTTP MCP session bound to a project and a [`Server`].
@@ -606,6 +610,9 @@ pub struct Session {
     /// Server-initiated notifications owed to the standalone GET SSE stream.
     pub(crate) notifier: Arc<SessionNotifier>,
     pub(crate) last_seen_ms: AtomicU64,
+    /// Stdio proxy process that owns the session. Kept here as well as on the
+    /// client row, which expires after 1 h even while the session is in use.
+    pub(crate) pid: Option<i64>,
 }
 
 impl Session {
@@ -1815,21 +1822,11 @@ impl State {
         // disables the sweep; otherwise `now - lastSeen >= idleMs` is due.
         // A stdio proxy that was SIGKILLed or crashed never sends its DELETEs,
         // so clients whose process is gone are due regardless of the TTL.
-        let dead_clients: HashSet<String> = self
-            .clients_list()
-            .into_iter()
-            .filter(|client| {
-                client
-                    .pid
-                    .is_some_and(|pid| !crate::session_db::process_is_alive(pid))
-            })
-            .map(|client| client.id)
-            .collect();
         let stale: Vec<String> = self
             .sessions_snapshot()
             .into_iter()
             .filter(|session| {
-                dead_clients.contains(&session.client_id)
+                is_dead_pid(session.pid)
                     || (ttl_ms > 0 && now_ms.saturating_sub(session.last_seen_ms()) >= ttl_ms)
             })
             .map(|session| session.id.clone())
@@ -1850,7 +1847,7 @@ impl State {
             .clients_list()
             .into_iter()
             .filter(|client| {
-                dead_clients.contains(&client.id)
+                is_dead_pid(client.pid)
                     || crate::time::parse_iso8601_ms(&client.last_seen)
                         .is_some_and(|seen| seen < cutoff)
             })

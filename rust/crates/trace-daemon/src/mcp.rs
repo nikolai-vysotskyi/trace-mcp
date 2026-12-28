@@ -979,6 +979,7 @@ fn create_session(
     let session_id = uuid_v4();
     let client_id = uuid_v4();
     let created_ms = now_ms();
+    let pid = crate::daemon::visible_pid(modes.pid);
     let worktree_route = state
         .worktree_index
         .route_for(&project_root, modes.worktree.as_deref());
@@ -994,6 +995,7 @@ fn create_session(
         canonical_db,
         notifier: Arc::new(SessionNotifier::new()),
         last_seen_ms: AtomicU64::new(created_ms),
+        pid,
     });
     state.session_insert(Arc::clone(&session));
     let now = iso8601_now();
@@ -1004,7 +1006,7 @@ fn create_session(
         transport: "http".to_string(),
         connected_at: now.clone(),
         last_seen: now,
-        pid: crate::daemon::visible_pid(modes.pid),
+        pid,
     });
     state.events.broadcast(&json!({
         "type": "client_connect",
