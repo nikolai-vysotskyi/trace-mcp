@@ -7904,7 +7904,49 @@ for every model, including Codex; the savings above also include the newer
 The 27 December Claude and local Qwen runs used trace-mcp 4.1.0. The newer
 28 December Codex runs used trace-mcp 4.3.0 through the native Codex route.
 This comparison pools results from those builds and applies to from-scratch
-page creation.
+page creation. The separate 28 December [DeepSeek V4.1 Flash reasoning-effort
+rerun](#deepseek-reasoning-effort) uses 3 runs per cell and a 45-minute cap;
+its timed-out and unpriced cells are reported on their own and are not pooled
+into these paired figures or the homepage headline.
+
+## DeepSeek V4.1 Flash by reasoning effort {#deepseek-reasoning-effort}
+
+On 28 December 2026, the same Nokia 3310 page task was re-run on
+`opencode-go/deepseek-v4.1-flash` through OpenCode Go at three reasoning settings
+(low, high, max), 3 runs per cell and a 45-minute cap per run. The baseline is
+the stock OpenCode CLI agent loop; with is `trace-mcp` 4.3.0 `oneshot`.
+Medians read without → with.
+
+| Effort | Passed | Median cost | Median time | Visual score |
+| --- | ---: | ---: | ---: | ---: |
+| Low | 2/3 → 3/3 | $0.213 → $0.060 (−72%) | 1,849 s → 531 s (3.5× faster) | 5 → 10 |
+| High | 2/3 → 2/3 | $0.235 → $0.048 (−80%, n=2) | 2,009 s → 1,411 s (−30%) | 5 → 10 (n=2) |
+| Max | 1/3 → 0/3 | $0.330 (n=1) → — | 2,700 s → 2,700 s (45-min cap) | 8 → — (0 pages) |
+
+Step by step:
+
+- **Low:** +1 pass (2/3 → 3/3); median cost $0.213 → $0.060 (−72%); 3.5× faster
+  (1,849 s → 531 s); visual score 5 → 10; median input 17,913,055 → 987 tokens.
+- **High:** pass count unchanged at 2/3, with one 45-minute timeout in each arm;
+  median cost $0.235 → $0.048 (−80%, n=2 each); median time 2,009 s → 1,411 s
+  (−30%); visual score 5 → 10 (oneshot n=2); median input 25,886,580 → 987.
+- **Max:** baseline 1/3 ($0.330, n=1; visual median 8); oneshot 0/3 because all
+  three runs hit the 45-minute cap with zero completed model calls. There is no
+  usage, cost, page or confirmed setting for max oneshot: a time-cap outcome, not
+  a quality measurement.
+
+Seven of 18 runs hit the 45-minute cap. All four oneshot timeouts (high r1, max
+r1–r3) have no completed call; the three baseline timeouts (high r1, max r1 and
+max r3) rendered a page with only lower-bound partial usage, and their final cost
+is unknown and not estimated. Ten of 18 passed; one completed baseline run (low
+r3) failed because its page did not load (Vite dev entry). Visual scores are one
+fixed-rubric 0–10 pass on the fresh-load 1280×960 screenshot, covering produced
+pages only. Cost is the OpenCode Go gateway list cost from recorded usage ($1.6853
+across 11 priced runs); high cost medians use n=2 per arm, max baseline n=1 and
+max oneshot unpriced. Effort was confirmed on provider-bound requests in 14 of 18
+runs; the four unconfirmed runs had no completed response. Input token medians
+include cached input. Baseline cached input was 98.5% to 99.6% of total input.
+This cohort is not pooled with the paired savings above.
 
 ## Public-repository edits with MCP
 
