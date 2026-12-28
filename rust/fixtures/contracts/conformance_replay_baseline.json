@@ -1,6 +1,6 @@
 {
   "schema": "trace-mcp.conformance-baseline.v1",
-  "rust_version": "4.4.1",
+  "rust_version": "4.4.2",
   "rust_tools": [
     "get_outline",
     "get_symbol",
