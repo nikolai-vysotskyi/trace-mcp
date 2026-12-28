@@ -21,7 +21,7 @@ is never run in CI.
 | Model | `opencode-go/deepseek-v4.1-flash#low` (same model/effort for every arm) |
 | Endpoint | `https://opencode.ai/inference/go/openai/v1` (real, no proxy) |
 | Source records | Runner invocations recorded via the external harness (`runner.json`, `eval.json` per run); rc.6 baselines carried forward unchanged from `results-rc8.json`; Zodchi published site rows |
-| Run ids (committed) | Existing Laravel app `C_p1_fixed_with_r56`–`r58` (understand the code, 16k pack), `C_p1_fixed_with_r59`–`r61` (understand the code, 8k pack), `C_p2_fixed_with_r50`–`r52` (edit + verify, 16k pack), `C_p2_fixed_with_r53`–`r55` (edit + verify, 8k pack); Nokia `O_plain_runner_r1`–`r3_rc10` (from scratch) and `O_zodchi_runner_r1`–`r2_rc10` (Zodchi-style prompt, 0/2 succeeded) |
+| Run ids (committed) | Private existing app `C_p1_fixed_with_r56`–`r58` (understand the code, 16k pack), `C_p1_fixed_with_r59`–`r61` (understand the code, 8k pack), `C_p2_fixed_with_r50`–`r52` (edit + verify, 16k pack), `C_p2_fixed_with_r53`–`r55` (edit + verify, 8k pack); Nokia `O_plain_runner_r1`–`r3_rc10` (from scratch) and `O_zodchi_runner_r1`–`r2_rc10` (Zodchi-style prompt, 0/2 succeeded) |
 | Collected | Harness invoked the installed rc.10 CLI with an isolated HOME/TMPDIR/project and run-local trace data dir; provider-reported token counts recorded per run; static eval run on the produced files. |
 
 ## What the runner does
@@ -38,17 +38,17 @@ is never run in CI.
    invalid);
 4. in patch mode calls the existing `verify_patch(pack_id, patch,
    apply_on_pass:true)` directly in an isolated copy (`node --check` /
-   `php -l`, stale check, apply only on pass); the runner never writes project
+   a syntax check, stale check, apply only on pass); the runner never writes project
    files itself;
 5. on `ok:false`, the next call carries only a compact error (≤ ~400 tokens) —
    no transcript accumulation — and stops on `ok:true` or attempts exhausted.
    `--mode answer` is one plain-text call with no verify.
 
 rc.10's pack selection keeps the full edit-target controller at the 16k pack,
-the response tail at 8k and the full `LeadContactGateTest.php` at both packs,
+the response tail at 8k and the full `the feature test` at both packs,
 and demotes the route file to a truncated head. Measurements at rc.9 were
 held because an A/B check found the pack v2 truncation regressed two existing
-Laravel app quality checks (edit + verify at the 16k pack and understand the
+private app quality checks (edit + verify at the 16k pack and understand the
 code at 8k); rc.10 fixes selection and restores eval pass rates — all four
 task × pack combinations passed 3/3.
 
@@ -56,7 +56,7 @@ task × pack combinations passed 3/3.
 
 | Suite | Task | Variants / packs |
 | --- | --- | --- |
-| Existing Laravel app | Existing Laravel repo snapshot (626 files) | understand the code (read-only answer, no verify), edit + verify (`verify_patch` apply); 16k pack and 8k pack |
+| Private existing app | Private existing-app snapshot | understand the code (read-only answer, no verify), edit + verify (`verify_patch` apply); 16k pack and 8k pack |
 | Nokia 3310 | Greenfield empty repo: pixel screen, Snake, SMS, ringtone | from scratch: 198-byte task; Zodchi-style prompt: 362-byte preamble + task (560 bytes) |
 
 Arms, always compared within the same harness and model:
@@ -66,7 +66,7 @@ Arms, always compared within the same harness and model:
   attempts consumed (0 for answer mode, 1 when applied on attempt 1).
 - **Fresh same-variant WITHOUT (rc.6)** — the agentic OpenCode baseline from
   the matching prompt/task, run with the same model and isolated setup:
-  existing Laravel app `C_p1_prefix_without_r5` (understand the code) /
+  private existing app `C_p1_prefix_without_r5` (understand the code) /
   `C_p2_prefix_without_r5` (edit + verify); Nokia from scratch
   `O_plain_without_r1_rc6` and Zodchi-style prompt `O_zodchi_without_r1_rc6`.
   The rc.6 from-scratch WITHOUT produced a single `index.html` and fails the
@@ -76,7 +76,7 @@ Arms, always compared within the same harness and model:
 - **rc.6 agentic WITH** — included for context (it is what the one-shot runner
   replaces); not the headline arm.
 
-Sample sizes: existing Laravel app runner `n=3` per task per pack (12 runs);
+Sample sizes: private existing app runner `n=3` per task per pack (12 runs);
 Nokia from scratch `n=3`; Nokia Zodchi-style prompt planned `n=2`, **0/2
 succeeded** (both first attempts and single retries hit the runner's 300 s
 model-request timeout with 0 tokens and no files — no rc.10 Zodchi-style
@@ -120,15 +120,14 @@ isolated `trace/`; the live `~/.trace/task_packs` and `~/.trace/verify_logs`
 were listed before and after and were unchanged, and the live daemon on 3741
 was never called by the runner.
 
-Existing Laravel app quality is static only (file expectations, PHP syntax via
-Herd PHP 8.5.14; `verify_patch` linted the two changed files); no
-phpunit/DB/browser run. Nokia quality is static files + `node --check`; no
+Private existing app quality is static only (file expectations, syntax check; `verify_patch` linted the two changed files); no
+test-suite/DB/browser run. Nokia quality is static files + `node --check`; no
 functional browser smoke.
 
 ## How the rc.10 results were collected
 
 1. Build/install the rc.10 CLI from `2e11e9c1e`; snapshot the existing
-   Laravel app repo and the greenfield Nokia project in isolated temp
+   private app repo and the greenfield Nokia project in isolated temp
    directories.
 2. Run the runner per task/variant and pack with the CLI flags above,
    serializing runs so no shared daemon or project state was used.
@@ -151,7 +150,7 @@ re-running paid models. Adding a future rc follows [`schema.md`](schema.md).
   no harness system prompt, tool schemas or history, so only "tokens billed to
   the model" is comparable; the runner is invoked as CLI → model →
   `verify_patch`.
-- **Variance is dominated by reasoning tokens** (existing Laravel app edit +
+- **Variance is dominated by reasoning tokens** (private existing app edit +
   verify at the 8k pack: 3,652–8,318; Nokia from scratch: 30,480–85,545).
   Run-to-run spread is large at n=3.
 - **Nokia from-scratch mean is worse than rc.8 on this sample**: 63,790.67
@@ -177,7 +176,7 @@ re-running paid models. Adding a future rc follows [`schema.md`](schema.md).
   its delta is not attributable to trace-mcp. rc.6 Nokia from-scratch WITH r1
   is a token outlier (39 steps); n=2.
 - **Quality depth:** static eval only; no functional browser test on Nokia and
-  no phpunit/DB on the existing Laravel app. `verify_patch` applied in attempt
+  no test-suite/DB on the private existing app. `verify_patch` applied in attempt
   1 on every edit + verify and Nokia from-scratch runner run; understand the
   code is answer-only.
 - **Zodchi published numbers are external** — a different model (GPT-6.x),
@@ -186,7 +185,7 @@ re-running paid models. Adding a future rc follows [`schema.md`](schema.md).
   `functional_acceptance: null`. Percentages are not apples-to-apples; the
   table in `summarize.mjs` labels them as external.
 - **Prior measurements are retained, not current:** `results-rc8.json` holds
-  the rc.8 official runner results (existing Laravel app n=1 per task and
+  the rc.8 official runner results (private existing app n=1 per task and
   pack, Nokia from scratch n=3 + Zodchi-style prompt n=2) and is rendered
   with `--results results-rc8.json --measurement rc8` for labelled comparison
   only.

@@ -110,7 +110,7 @@ describe('pack benchmark committed results', () => {
 
   it('covers both fixtures, both languages, all four categories and create mode', () => {
     expect(new Set(results.tasks.map((t) => t.fixture))).toEqual(
-      new Set(['sample-repo', 'lead-gate']),
+      new Set(['sample-repo', 'ticket-gate']),
     );
     expect(new Set(results.tasks.map((t) => t.language))).toEqual(new Set(['en', 'ru']));
     expect(new Set(results.tasks.map((t) => t.category))).toEqual(

@@ -226,7 +226,7 @@ const LEXICAL_RU_STOP_FORMS = new Set<string>([
 
 /**
  * Russian stems for generic prompt/instruction wording that would otherwise
- * match unrelated files. Domain terms (доступ, лид, контакт, гейт, ...) stay.
+ * match unrelated files. Domain terms (доступ, тикет, контакт, гейт, ...) stay.
  */
 const LEXICAL_RU_STOP_ROOTS = [
   'мероп',
@@ -407,8 +407,8 @@ function lexicalPrefix(token: string): string {
 
 /**
  * Query/document token variants: keep the original token plus a simple
- * singular form so `leads` matches `lead`/`Lead*` and `LeadController` matches
- * `leads` (prefix length is 5, which otherwise splits 4-letter stems from 5+
+ * singular form so `tickets` matches `ticket`/`Ticket*` and `TicketController` matches
+ * `tickets` (prefix length is 5, which otherwise splits 4-letter stems from 5+
  * letter plurals). Mirrors Rust `lexical_token_variants`.
  */
 function lexicalTokenVariants(token: string): string[] {
@@ -1031,7 +1031,7 @@ function addLexicalRanking(
 
 /**
  * Normalize a route hint or indexed URI for matching: trim, strip sentence
- * punctuation captured from prose (`GET /api/my/leads.`), collapse a trailing
+ * punctuation captured from prose (`GET /api/my/tickets.`), collapse a trailing
  * slash and lowercase. Mirrors Rust `normalize_route_hint_path`.
  */
 function normalizeRouteHintPath(value: string): string {

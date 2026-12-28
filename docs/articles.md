@@ -2,7 +2,7 @@
 layout: default
 title: "Articles & Guides Catalogue — trace-mcp"
 description: "Browse all trace-mcp articles, framework guides, architecture concepts, benchmarks, tools reference, and code-intelligence MCP comparisons."
-updated: 2026-12-27
+updated: 2026-12-28
 schema: articles
 ---
 
@@ -29,7 +29,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">VS-COMPARISONS</span>
-<time class="article-card-date">2026-12-26</time>
+<time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/comparisons.html">MCP Code-Graph Tools Compared: Serena, Repomix + 20 More</a></h3>
 <p class="article-card-desc">Compare 20+ MCP code-graph tools head-to-head: token costs, 81 languages, 91 frameworks, GitHub stars. Pick the one that fits your stack.</p>
@@ -222,7 +222,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/pr-context-benchmark.html">PR Review Context Benchmark — Measured Input-Token Cost on Real Pull Requests</a></h3>
 <p class="article-card-desc">Reproducible measurement of the input tokens trace-mcp context saves over naive file loading when reviewing real merged pull requests in open-source repos.</p>
@@ -234,7 +234,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <time class="article-card-date">2026-12-27</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
-<p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and an existing Laravel app. Compare generation, prefill, costs and playable demos.</p>
+<p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos.</p>
 </div>
 
 <div class="article-card">
@@ -271,7 +271,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/what-trace-init-installs.html">What trace init installs — guard hooks, Read/Bash mirrors and client config</a></h3>
 <p class="article-card-desc">What trace init writes to your machine and how to audit it: guard hooks, opt-in Read/Bash mirrors, the routing block, client config, tweakcc tiers.</p>
@@ -298,7 +298,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">GUIDES</span>
-<time class="article-card-date">2026-12-25</time>
+<time class="article-card-date">2026-12-28</time>
 </div>
 <h3 class="article-card-title"><a href="/tweakcc.html">System Prompt Routing via tweakcc — pairing trace-mcp with Claude Code</a></h3>
 <p class="article-card-desc">How to pair trace-mcp with tweakcc to patch Claude Code&#39;s system prompts and route tool selection toward trace-mcp instead of native file reads.</p>

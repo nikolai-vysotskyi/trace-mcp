@@ -46,7 +46,7 @@ export interface PackTaskSpec {
   evidence: EvidenceSpec[];
 }
 
-export type FixtureId = 'sample-repo' | 'lead-gate';
+export type FixtureId = 'sample-repo' | 'ticket-gate';
 
 export interface FixtureSpec {
   id: FixtureId;
@@ -66,11 +66,11 @@ export const FIXTURES: FixtureSpec[] = [
       '46-file mixed TS/JS/TSX/PHP token-economy fixture (auth/token helpers, 30 callers, PHP model)',
   },
   {
-    id: 'lead-gate',
-    relDir: 'rust/fixtures/lead-gate',
+    id: 'ticket-gate',
+    relDir: 'rust/fixtures/ticket-gate',
     sourceExtensions: ['.php'],
     description:
-      '8-file Laravel-like PHP fixture (LeadController access gate, models, feature test)',
+      '8-file Laravel-like PHP fixture (TicketController access gate, models, feature test)',
   },
 ];
 
@@ -278,11 +278,11 @@ export const PACK_TASKS: PackTaskSpec[] = [
     requiredFiles: ['src/session.ts'],
     evidence: [],
   },
-  // ── lead-gate: Laravel-like PHP fixture ───────────────────────────────────
+  // ── ticket-gate: Laravel-like PHP fixture ───────────────────────────────────
   {
-    id: 'lead-understand-en',
-    fixture: 'lead-gate',
-    task: 'explain how LeadController gates access to lead contact details',
+    id: 'ticket-understand-en',
+    fixture: 'ticket-gate',
+    task: 'explain how TicketController gates access to ticket contact details',
     category: 'understand',
     language: 'en',
     hint: 'natural',
@@ -290,25 +290,25 @@ export const PACK_TASKS: PackTaskSpec[] = [
     budgetBound: false,
     expectedPackMode: 'understand',
     expectedFiles: [
-      'app/Http/Controllers/LeadController.php',
+      'app/Http/Controllers/TicketController.php',
       'app/Models/User.php',
-      'tests/Feature/LeadContactGateTest.php',
+      'tests/Feature/TicketContactGateTest.php',
     ],
-    requiredFiles: ['app/Http/Controllers/LeadController.php', 'app/Models/User.php'],
+    requiredFiles: ['app/Http/Controllers/TicketController.php', 'app/Models/User.php'],
     evidence: [
       {
-        file: 'app/Http/Controllers/LeadController.php',
-        needle: 'public function userHasLeadAccess',
+        file: 'app/Http/Controllers/TicketController.php',
+        needle: 'public function userHasTicketAccess',
       },
-      { file: 'app/Http/Controllers/LeadController.php', needle: "return 'admin';" },
-      { file: 'app/Http/Controllers/LeadController.php', needle: 'public function maskContact' },
+      { file: 'app/Http/Controllers/TicketController.php', needle: "return 'admin';" },
+      { file: 'app/Http/Controllers/TicketController.php', needle: 'public function maskContact' },
       { file: 'app/Models/User.php', needle: 'public function isPaid' },
     ],
   },
   {
-    id: 'lead-edit-en-admin-reason',
-    fixture: 'lead-gate',
-    task: 'add an access_reason admin branch to LeadController',
+    id: 'ticket-edit-en-admin-reason',
+    fixture: 'ticket-gate',
+    task: 'add an access_source admin branch to TicketController',
     category: 'edit',
     language: 'en',
     hint: 'natural',
@@ -316,30 +316,30 @@ export const PACK_TASKS: PackTaskSpec[] = [
     budgetBound: false,
     expectedPackMode: 'edit',
     expectedFiles: [
-      'app/Http/Controllers/LeadController.php',
+      'app/Http/Controllers/TicketController.php',
       'app/Models/User.php',
-      'tests/Feature/LeadContactGateTest.php',
+      'tests/Feature/TicketContactGateTest.php',
     ],
     requiredFiles: [
-      'app/Http/Controllers/LeadController.php',
-      'tests/Feature/LeadContactGateTest.php',
+      'app/Http/Controllers/TicketController.php',
+      'tests/Feature/TicketContactGateTest.php',
     ],
     evidence: [
       {
-        file: 'app/Http/Controllers/LeadController.php',
-        needle: 'public function accessReason',
+        file: 'app/Http/Controllers/TicketController.php',
+        needle: 'public function accessSource',
       },
       { file: 'app/Models/User.php', needle: 'public function isAdmin' },
       {
-        file: 'tests/Feature/LeadContactGateTest.php',
-        needle: 'testAdminOpensLeadContactsWithAdminReason',
+        file: 'tests/Feature/TicketContactGateTest.php',
+        needle: 'testAdminOpensTicketContactsWithAdminReason',
       },
     ],
   },
   {
-    id: 'lead-edit-ru-subscription',
-    fixture: 'lead-gate',
-    task: 'fix доступ к контактам лидов для пользователей без подписки в LeadController',
+    id: 'ticket-edit-ru-subscription',
+    fixture: 'ticket-gate',
+    task: 'fix доступ к контактам тикетов для пользователей без подписки в TicketController',
     category: 'edit',
     language: 'ru',
     hint: 'natural',
@@ -347,36 +347,36 @@ export const PACK_TASKS: PackTaskSpec[] = [
     budgetBound: false,
     expectedPackMode: 'edit',
     expectedFiles: [
-      'app/Http/Controllers/LeadController.php',
+      'app/Http/Controllers/TicketController.php',
       'app/Models/User.php',
-      'tests/Feature/LeadContactGateTest.php',
+      'tests/Feature/TicketContactGateTest.php',
     ],
-    requiredFiles: ['app/Http/Controllers/LeadController.php'],
+    requiredFiles: ['app/Http/Controllers/TicketController.php'],
     evidence: [
       { file: 'app/Models/User.php', needle: 'public function isPaid' },
       {
-        file: 'app/Http/Controllers/LeadController.php',
-        needle: 'public function userHasLeadAccess',
+        file: 'app/Http/Controllers/TicketController.php',
+        needle: 'public function userHasTicketAccess',
       },
-      { file: 'app/Http/Controllers/LeadController.php', needle: 'maskContact' },
+      { file: 'app/Http/Controllers/TicketController.php', needle: 'maskContact' },
     ],
   },
   {
-    id: 'lead-edit-tight-budget',
-    fixture: 'lead-gate',
-    task: 'fix LeadController access check for admin users',
+    id: 'ticket-edit-tight-budget',
+    fixture: 'ticket-gate',
+    task: 'fix TicketController access check for admin users',
     category: 'edit',
     language: 'en',
     hint: 'natural',
     tokenBudget: 900,
     budgetBound: true,
     expectedPackMode: 'edit',
-    expectedFiles: ['app/Http/Controllers/LeadController.php', 'app/Models/User.php'],
-    requiredFiles: ['app/Http/Controllers/LeadController.php'],
+    expectedFiles: ['app/Http/Controllers/TicketController.php', 'app/Models/User.php'],
+    requiredFiles: ['app/Http/Controllers/TicketController.php'],
     evidence: [
       {
-        file: 'app/Http/Controllers/LeadController.php',
-        needle: 'public function accessReason',
+        file: 'app/Http/Controllers/TicketController.php',
+        needle: 'public function accessSource',
       },
       { file: 'app/Models/User.php', needle: 'public function isAdmin' },
     ],

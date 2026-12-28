@@ -562,11 +562,11 @@ describe('isExploratoryShell', () => {
 describe('looksLikeEditTask', () => {
   it('detects edit requests (EN + RU) and keeps comprehension questions as answers', () => {
     for (const prompt of [
-      'add a helper to LeadController',
+      'add a helper to TicketController',
       'fix the DiscountHelper clamp bug',
-      'update the lead access gate and add a test',
+      'update the ticket access gate and add a test',
       'исправь баг в DiscountHelper',
-      'добавь константу AVITO в EventLead',
+      'добавь константу AVITO в EventTicket',
       'refactor the controller',
       // Common edit verbs beyond the original list.
       'Replace the timeout in Config with 30',
@@ -574,7 +574,7 @@ describe('looksLikeEditTask', () => {
       'Set the timeout to 30',
       'Ensure the response includes the status',
       'Move the helper into src/utils.ts',
-      'Return 404 when the lead is missing',
+      'Return 404 when the ticket is missing',
       'Allow admins to read contacts',
       'Enable the clockwork flag',
       'Disable the legacy route',
@@ -590,11 +590,11 @@ describe('looksLikeEditTask', () => {
       assert.equal(looksLikeEditTask(prompt), true, prompt);
     }
     for (const prompt of [
-      'explain how the lead access gate works',
+      'explain how the ticket access gate works',
       'why does DiscountHelper clamp values?',
       'ничего не меняй, объясни работу гейта',
       'explain the gate, do not modify any files',
-      'only explain how access_reason is computed',
+      'only explain how access_source is computed',
       // Word boundaries: substrings inside ordinary nouns must not match.
       'explain how the address validation works',
       'what does the prefix flag do',
@@ -642,8 +642,8 @@ describe('looksLikeEditTask', () => {
 
   it('still detects edit requests with imperative cues and task-spec prefixes', () => {
     for (const prompt of [
-      'Please add a helper to LeadController',
-      'Can you update the lead access gate?',
+      'Please add a helper to TicketController',
+      'Can you update the ticket access gate?',
       'I need you to implement the admin branch',
       'We should rename the constant',
       'also add a feature test for the admin role',
@@ -653,13 +653,13 @@ describe('looksLikeEditTask', () => {
       'Target: extend the access gate with role=admin',
       'How do I... update the gate to allow admins',
       // Header plus multi-line bullet/numbered list.
-      'Task:\n- add a helper to LeadController\n- update the tests',
+      'Task:\n- add a helper to TicketController\n- update the tests',
       'Steps:\n1. add a route\n2. fix the handler',
       'Task:\n  - also add a feature test\n  - then update the docs',
       'Also add a helper to the gate',
-      'Then fix the handler in LeadController',
+      'Then fix the handler in TicketController',
       'Just update the clamp in DiscountHelper',
-      'Task:\nadd a helper to LeadController',
+      'Task:\nadd a helper to TicketController',
       // Request marker followed by a connector.
       'Please also add a helper to the gate',
       'Can you also update the access gate?',

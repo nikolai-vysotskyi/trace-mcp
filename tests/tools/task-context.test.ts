@@ -419,29 +419,29 @@ describe('getTaskContext', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════
-// Scenario C regressions — Laravel lead-gate fixture
+// Scenario C regressions — Laravel ticket-gate fixture
 // ═══════════════════════════════════════════════════════════════════
 
-const LEAD_GATE_DIR = path.resolve(__dirname, '../../rust/fixtures/lead-gate');
+const TICKET_GATE_DIR = path.resolve(__dirname, '../../rust/fixtures/ticket-gate');
 
 // Russian "understand" task (Scenario C prompt 1). The only Latin tokens are
 // `Laravel` and `API`, both generic, so nothing matches entities or FTS.
-const LEAD_GATE_FIND_TASK =
-  'В Laravel-бэкенде мероприятия собирают лиды, но доступ организатора к контактам лида ' +
-  'ограничен. Найти гейт доступа к контактам лида: файлы, классы, методы, условия открытия ' +
+const TICKET_GATE_FIND_TASK =
+  'В Laravel-бэкенде мероприятия собирают тикеты, но доступ организатора к контактам тикета ' +
+  'ограничен. Найти гейт доступа к контактам тикета: файлы, классы, методы, условия открытия ' +
   'доступа, какие поля ответа API маскируются без доступа, в каких методах контроллера и на ' +
   'каких маршрутах проверяется доступ.';
 
 // Scenario C prompt 2: names a route, a field, a file and the literal value
 // `subscription` that every method in the off-target
 // `PaymentNotificationServiceTest` also contains.
-const LEAD_GATE_EXTEND_TASK =
-  'Расширь гейт доступа к контактам лидов в бэкенде: доступ должен открываться также ' +
-  'администраторам (role=admin), а в ответе GET /api/my/leads добавь поле access_reason со ' +
+const TICKET_GATE_EXTEND_TASK =
+  'Расширь гейт доступа к контактам тикетов в бэкенде: доступ должен открываться также ' +
+  'администраторам (role=admin), а в ответе GET /api/my/tickets добавь поле access_source со ' +
   'значениями subscription, vip, admin или none. Обнови или добавь feature-тест в ' +
-  'tests/Feature/LeadContactGateTest.php';
+  'tests/Feature/TicketContactGateTest.php';
 
-describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
+describe('getTaskContext scenario C regressions (ticket-gate fixture)', () => {
   let store: Store;
 
   beforeAll(async () => {
@@ -451,18 +451,18 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
     registry.registerFrameworkPlugin(new LaravelPlugin());
 
     const config: TraceMcpConfig = {
-      root: LEAD_GATE_DIR,
+      root: TICKET_GATE_DIR,
       include: ['app/**/*.php', 'routes/**/*.php', 'tests/**/*.php'],
       exclude: ['vendor/**', 'node_modules/**'],
       plugins: [],
     };
-    const pipeline = new IndexingPipeline(store, registry, config, LEAD_GATE_DIR);
+    const pipeline = new IndexingPipeline(store, registry, config, TICKET_GATE_DIR);
     await pipeline.indexAll();
   });
 
   it('returns a non-empty compact overview for an understand task with only generic tokens', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
-      task: LEAD_GATE_FIND_TASK,
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
+      task: TICKET_GATE_FIND_TASK,
       tokenBudget: 8000,
     });
     expect(result.intent).toBe('understand');
@@ -500,8 +500,8 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
   });
 
   it('prefers named entities over off-target subscription tests and stays inside the budget', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
-      task: LEAD_GATE_EXTEND_TASK,
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
+      task: TICKET_GATE_EXTEND_TASK,
       tokenBudget: 8000,
     });
     expect(result.intent).toBe('new_feature');
@@ -511,11 +511,11 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
     const { primary, dependencies } = result.sections;
     const primaryNames = primary.map((item) => item.name);
     expect(primaryNames).toContain('index');
-    expect(primaryNames).toContain('LeadController');
-    expect(primaryNames).toContain('LeadContactGateTest');
+    expect(primaryNames).toContain('TicketController');
+    expect(primaryNames).toContain('TicketContactGateTest');
     const indexItem = primary.find((item) => item.name === 'index');
-    expect(indexItem?.filePath).toBe('app/Http/Controllers/LeadController.php');
-    expect(dependencies.map((item) => item.name)).toContain('userHasLeadAccess');
+    expect(indexItem?.filePath).toBe('app/Http/Controllers/TicketController.php');
+    expect(dependencies.map((item) => item.name)).toContain('userHasTicketAccess');
 
     // The off-target test suite (`testSubscription*` methods matching the
     // literal `subscription` in the task) must not appear in any section.
@@ -539,11 +539,11 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
   });
 
   it('truncates an oversized symbol body with a marker instead of dumping it', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
-      task: LEAD_GATE_EXTEND_TASK,
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
+      task: TICKET_GATE_EXTEND_TASK,
       tokenBudget: 8000,
     });
-    const controller = result.sections.primary.find((item) => item.name === 'LeadController');
+    const controller = result.sections.primary.find((item) => item.name === 'TicketController');
     expect(controller).toBeDefined();
     expect(controller!.tokens).toBeLessThanOrEqual(450);
     expect(controller!.content).toContain('[body truncated');
@@ -551,41 +551,41 @@ describe('getTaskContext scenario C regressions (lead-gate fixture)', () => {
   });
 
   it('pads a sparse FTS hit without entity hints to the overview minimum', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
       task: 'access',
       tokenBudget: 8000,
     });
     expect(result.intent).toBe('understand');
-    // `access` is not an entity hint but prefix-matches `accessReason`; the
+    // `access` is not an entity hint but prefix-matches `accessSource`; the
     // supplement still pads to OVERVIEW_MIN_SEEDS (5) rather than stopping at
     // the single FTS hit (mirrors Rust).
     expect(result.seedCount).toBeGreaterThanOrEqual(5);
     const names = result.sections.primary.map((item) => item.name);
-    expect(names).toContain('accessReason');
+    expect(names).toContain('accessSource');
     expect(result.sections.primary.length).toBeGreaterThanOrEqual(5);
   });
 
   it('resolves a named route to its controller method and gate dependency', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
-      task: 'GET /api/my/leads — где проверяется доступ?',
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
+      task: 'GET /api/my/tickets — где проверяется доступ?',
       tokenBudget: 8000,
     });
     const primaryNames = result.sections.primary.map((item) => item.name);
-    expect(primaryNames).toContain('LeadController');
+    expect(primaryNames).toContain('TicketController');
     expect(primaryNames).toContain('index');
-    expect(result.sections.dependencies.map((item) => item.name)).toContain('userHasLeadAccess');
+    expect(result.sections.dependencies.map((item) => item.name)).toContain('userHasTicketAccess');
   });
 
   it('resolves a named test file to its class and nothing off-target', async () => {
-    const result = await getTaskContext(store, LEAD_GATE_DIR, {
-      task: 'tests/Feature/LeadContactGateTest.php',
+    const result = await getTaskContext(store, TICKET_GATE_DIR, {
+      task: 'tests/Feature/TicketContactGateTest.php',
       tokenBudget: 8000,
     });
     expect(result.seedCount).toBeGreaterThanOrEqual(1);
-    expect(result.sections.primary.map((item) => item.name)).toContain('LeadContactGateTest');
+    expect(result.sections.primary.map((item) => item.name)).toContain('TicketContactGateTest');
     const allItems = Object.values(result.sections).flat();
     expect(
-      allItems.every((item) => item.filePath === 'tests/Feature/LeadContactGateTest.php'),
+      allItems.every((item) => item.filePath === 'tests/Feature/TicketContactGateTest.php'),
     ).toBe(true);
     expect(allItems.some((item) => item.filePath.includes('PaymentNotificationService'))).toBe(
       false,
