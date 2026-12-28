@@ -36,6 +36,8 @@ interface OneshotCliOptions {
   consentPersist?: boolean;
   /** Commander maps `--no-auto-key` to `autoKey: false`. */
   autoKey?: boolean;
+  /** Commander maps `--no-stream` to `stream: false`. */
+  stream?: boolean;
   apiKeyEnv?: string;
   json?: boolean;
 }
@@ -125,6 +127,7 @@ export const oneshotCommand = new Command('oneshot')
     '--no-auto-key',
     'Do not read the local active OpenCode credential for opencode.ai base URLs',
   )
+  .option('--no-stream', 'Request one plain JSON response instead of a streamed (SSE) one')
   .option(
     '--api-key-env <NAME>',
     'Environment variable holding the API key (default: TRACE_MCP_ONESHOT_API_KEY, then OPENCODE_API_KEY)',
@@ -233,7 +236,9 @@ export const oneshotCommand = new Command('oneshot')
       noApply: opts.apply === false,
       noConsentPersist: opts.consentPersist === false,
       noAutoKey: opts.autoKey === false,
+      noStream: opts.stream === false,
       apiKeyEnv: opts.apiKeyEnv,
+      onHeartbeat: (line) => process.stderr.write(`${line}\n`),
       onConsentNotice:
         opts.json === true ? undefined : (notice) => process.stderr.write(`${notice}\n`),
     });

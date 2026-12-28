@@ -78,6 +78,13 @@ export interface RunOneshotOptions {
   noConsentPersist?: boolean;
   /** Receives the one-line human-mode consent notice (never called for --json). */
   onConsentNotice?: (notice: string) => void;
+  /** Use one non-streaming POST instead of the default SSE stream (--no-stream). */
+  noStream?: boolean;
+  /**
+   * Receives a progress line every TRACE_MCP_ONESHOT_HEARTBEAT_MS (default 15000,
+   * 0 disables) while a model request is in flight. The CLI writes it to stderr.
+   */
+  onHeartbeat?: (line: string) => void;
   /** Request timeout in ms (default: 600000; env TRACE_MCP_ONESHOT_TIMEOUT_MS overrides). */
   timeoutMs?: number;
   /** Stable OpenCode Go session id (default: TRACE_MCP_ONESHOT_SESSION_ID or a per-run UUID). */

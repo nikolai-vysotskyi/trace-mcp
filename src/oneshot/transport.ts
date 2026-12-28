@@ -18,6 +18,11 @@ export interface OneshotHttpPostRequest {
   timeoutMs: number;
   /** SSRF guard options; local base URLs may opt into private networks. */
   guard?: SsrfGuardOptions;
+  /**
+   * Sees each body chunk as it arrives. Return true to finish the response early
+   * (the body read so far is returned); throw to abort the request with that error.
+   */
+  onChunk?: (chunk: Buffer, status: number) => boolean;
 }
 
 export interface OneshotHttpPostResponse {
@@ -70,18 +75,25 @@ export async function httpPost(req: OneshotHttpPostRequest): Promise<OneshotHttp
     const request = transport.request(parsed, { method: 'POST', headers, agent: false }, (res) => {
       responseStream = res;
       const chunks: Buffer[] = [];
-      res.on('data', (chunk: Buffer | string) => {
-        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      const status = res.statusCode ?? 0;
+      const finish = (): void =>
+        settle(() => resolve({ status, body: Buffer.concat(chunks).toString('utf8') }));
+      res.on('data', (data: Buffer | string) => {
+        if (settled) return;
+        const chunk = typeof data === 'string' ? Buffer.from(data) : data;
+        chunks.push(chunk);
+        try {
+          if (req.onChunk?.(chunk, status) !== true) return;
+          finish();
+        } catch (err) {
+          settle(() => reject(err));
+        }
+        request.destroy();
       });
-      res.on('end', () => {
-        settle(() =>
-          resolve({
-            status: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString('utf8'),
-          }),
-        );
-      });
-      res.on('error', (err) => settle(() => reject(err)));
+      res.on('end', finish);
+      res.on('error', (err) =>
+        settle(() => reject(new Error(`response ended prematurely: ${err.message}`))),
+      );
       res.on('close', () => {
         if (!res.complete) settle(() => reject(new Error('response ended prematurely')));
       });
