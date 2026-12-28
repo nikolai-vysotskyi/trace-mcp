@@ -14,7 +14,7 @@ updated: 2026-12-27
 
   <!-- ── Primary Meta ── -->
   <title>trace-mcp — code graph MCP server for AI coding agents</title>
-  <meta name="description" content="A code graph MCP server with trace-mcp oneshot. Build new pages and make focused edits with a verified patch and your Claude Code or Codex CLI login.">
+  <meta name="description" content="Use fewer tokens to prepare PR reviews and build new pages. trace-mcp is a local-first code graph MCP server with a Rust engine and verified oneshot patches.">
   <meta name="keywords" content="ai execution layer, recomputation, context bloat, token reduction, ai agents, mcp, model context protocol, code intelligence, code graph, llm developer tools, agent observability, agent optimization, claude code, cursor, windsurf, dependency graph, tree-sitter, lsp">
   <meta name="author" content="Nikolai Vysotskyi">
   <meta name="robots" content="index, follow, max-image-preview:large">
@@ -56,7 +56,7 @@ updated: 2026-12-27
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://trace-mcp.com/">
   <meta property="og:title" content="trace-mcp — code graph MCP server for AI coding agents">
-  <meta property="og:description" content="Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login.">
+  <meta property="og:description" content="Use fewer tokens to prepare PR reviews and build new pages. trace-mcp is a local-first code graph MCP server with a Rust engine and verified oneshot patches.">
   <meta property="og:image" content="https://trace-mcp.com/og-image.png">
   <meta property="og:image:secure_url" content="https://trace-mcp.com/og-image.png">
   <meta property="og:image:type" content="image/png">
@@ -67,7 +67,7 @@ updated: 2026-12-27
   <!-- ── Twitter / X Card ── -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="trace-mcp — code graph MCP server for AI coding agents">
-  <meta name="twitter:description" content="Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login.">
+  <meta name="twitter:description" content="Use fewer tokens to prepare PR reviews and build new pages. trace-mcp is a local-first code graph MCP server with a Rust engine and verified oneshot patches.">
   <meta name="twitter:image" content="https://trace-mcp.com/og-image.png">
   <meta name="twitter:image:alt" content="trace-mcp graph explorer visualizing symbol connections across a codebase">
 
@@ -78,17 +78,17 @@ updated: 2026-12-27
     "@type": "SoftwareApplication",
     "name": "trace-mcp",
     "alternateName": "trace-mcp — code graph MCP server for AI coding agents",
-    "description": "Build new pages and make focused edits with trace-mcp oneshot. One model call, a verified patch, and support for your Claude Code or Codex CLI login. Framework-aware code graph and impact analysis over MCP.",
+    "description": "Use fewer tokens to prepare PR reviews and build new pages. trace-mcp is a local-first code graph MCP server with a Rust engine and verified oneshot patches. Framework-aware code graph and impact analysis over MCP.",
     "url": "https://trace-mcp.com/",
     "image": "https://trace-mcp.com/og-image.png",
     "applicationCategory": "DeveloperApplication",
     "applicationSubCategory": "Code Intelligence",
     "operatingSystem": "macOS, Linux, Windows",
-    "softwareRequirements": "Node.js 22+",
+    "softwareRequirements": "Node.js 22+ for the npm CLI",
     "downloadUrl": "https://github.com/nikolai-vysotskyi/trace-mcp/releases/latest",
     "installUrl": "https://www.npmjs.com/package/trace-mcp",
     "codeRepository": "https://github.com/nikolai-vysotskyi/trace-mcp",
-    "programmingLanguage": "TypeScript",
+    "programmingLanguage": ["Rust", "TypeScript"],
     "softwareVersion": {{ site.data.release.version | jsonify }},
     "releaseNotes": "https://github.com/nikolai-vysotskyi/trace-mcp/releases/tag/v{{ site.data.release.version }}",
     "dateModified": {{ page.updated | jsonify }},
@@ -626,7 +626,7 @@ updated: 2026-12-27
 
     /* ── Hero ──────────────────────────────────────────────────────── */
     .hero {
-      padding: clamp(48px, 5.5vw, 76px) 0 clamp(40px, 4.5vw, 60px);
+      padding: clamp(36px, 4.5vw, 64px) 0 clamp(28px, 3.5vw, 48px);
       border-top: 0;
       position: relative;
     }
@@ -654,40 +654,21 @@ updated: 2026-12-27
       font-weight: 535;
       letter-spacing: -0.048em;
       color: var(--heading);
-      max-width: 11.5ch;
+      max-width: 14ch;
       margin-left: -0.045em;
       text-wrap: balance;
       overflow-wrap: break-word;
     }
-    .hero-cta { margin-top: 30px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .hero-lede {
-      margin-top: 18px;
-      max-width: 46ch;
-      font-size: clamp(15.5px, 1.35vw, 18px);
+    .hero-cta { margin-top: 30px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .hero-engine {
+      display: grid;
+      justify-items: start;
+      gap: 4px;
+      margin-top: 22px;
+      font-size: 13px;
       line-height: 1.5;
       color: var(--dim);
       text-wrap: pretty;
-    }
-    .hero-lede strong { color: var(--heading); font-weight: 560; }
-    .hero-lede a {
-      color: var(--heading);
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 3px;
-    }
-    .hero-trust {
-      margin-top: 14px;
-      font-size: 12.5px;
-      line-height: 1.5;
-      color: var(--subtle);
-    }
-    .hero-trust a { color: var(--dim); text-decoration: underline; text-underline-offset: 2px; }
-    .hero-utility {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px 16px;
-      margin-top: 12px;
     }
     .hero-install {
       display: inline-flex;
@@ -718,7 +699,6 @@ updated: 2026-12-27
     .hero-install.is-primary code { color: var(--bg); }
     .hero-install.is-primary .copy { color: color-mix(in oklab, var(--bg) 82%, var(--heading)); border-left-color: color-mix(in oklab, var(--bg) 25%, transparent); }
     .hero-install.is-primary:hover .copy { color: var(--bg); }
-    .hero-headline + .hero-utility { margin-top: 30px; }
     .hero-install .prompt { color: var(--subtle); }
     .hero-install code { color: var(--heading); font-size: inherit; background: none; padding: 0; border-radius: 0; white-space: nowrap; }
     .hero-install .copy {
@@ -766,7 +746,7 @@ updated: 2026-12-27
       position: relative;
       isolation: isolate;
       color: var(--heading);
-      max-width: 500px;
+      max-width: 390px;
       width: 100%;
       margin-inline: auto;
     }
@@ -886,7 +866,6 @@ updated: 2026-12-27
     }
 
     /* ── App window frame (banner + gallery use the same rule) ────── */
-    .app-banner { padding: 0 0 clamp(44px, 5vw, 64px); border-top: 0; }
     .app-frame {
       position: relative;
       border: 1px solid var(--border);
@@ -926,7 +905,6 @@ updated: 2026-12-27
     [data-theme="dark"] img.theme-light-only { display: none !important; }
 
     /* ── Product demo video (graph explorer walkthrough) ──────────── */
-    html:not(.js) .video-demo .video-player { display: none; }
     .video-demo .video-player {
       display: block;
       width: 100%;
@@ -935,13 +913,8 @@ updated: 2026-12-27
       border-radius: 8px;
       background: #0a0d13;
       object-fit: contain;
-      pointer-events: none;
     }
-    .video-demo .video-player::-webkit-media-controls { display: none !important; }
     .video-demo .video-player:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    @media (max-width: 760px) {
-      .video-demo .video-player { aspect-ratio: 4 / 5; border-radius: 9px; }
-    }
 
     /* ── Generic section rhythm + headings ────────────────────────── */
     section {
@@ -983,70 +956,83 @@ updated: 2026-12-27
       .section-meta-tag { padding-top: 0; }
     }
 
-    /* ── Metrics strip ─────────────────────────────────────────────── */
-    section.metrics-strip { padding: clamp(40px, 4.6vw, 56px) 0; border-top: 0; }
+    /* ── Savings ──────────────────────────────────────────────────── */
+    .hero-headline span { display: block; color: var(--accent); }
+    section.metrics-strip { padding: 0 0 clamp(24px, 3vw, 40px); border-top: 0; }
     .metrics-strip-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      border-top: 1px solid var(--rule);
-      border-bottom: 1px solid var(--rule);
+      grid-template-columns: 1fr 1fr 1.2fr;
+      border-block: 1px solid var(--rule);
     }
-    .metrics-strip-item {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 24px 28px;
-      border-left: 1px solid var(--rule);
-    }
+    .metrics-strip-item { min-width: 0; padding: 24px clamp(16px, 2.3vw, 32px); }
+    .metrics-strip-item + .metrics-strip-item { border-left: 1px solid var(--rule); }
+    .metrics-strip-item:first-child { padding-left: 0; }
+    .metrics-strip-item:last-child { padding-right: 0; }
     .metrics-strip-value {
-      font-size: clamp(32px, 3.7vw, 46px);
-      font-weight: 530;
-      letter-spacing: -0.045em;
+      display: block;
+      margin-bottom: 9px;
+      font-size: clamp(32px, 4vw, 58px);
+      font-weight: 560;
+      letter-spacing: -0.055em;
       color: var(--heading);
-      line-height: 1.04;
+      line-height: 1;
       font-variant-numeric: tabular-nums;
     }
-    .metrics-strip-label {
-      font-size: 13.5px;
-      line-height: 1.5;
+    .metrics-strip-up { font-size: 0.46em; letter-spacing: -0.03em; }
+    .metrics-strip-label { font-size: 15px; font-weight: 620; color: var(--heading); }
+    .metrics-method, .metrics-strip-foot {
       color: var(--dim);
-      max-width: 34ch;
-      text-wrap: pretty;
-    }
-    .metrics-strip-item:nth-child(1) { grid-column: 1; grid-row: 1; border-left: 0; padding-left: 0; }
-    .metrics-strip-item:nth-child(3) { grid-column: 2; grid-row: 1; }
-    .metrics-strip-item:nth-child(4) { grid-column: 3; grid-row: 1; padding-right: 0; }
-    .metrics-strip-proof {
-      grid-column: 1 / -1;
-      grid-row: 2;
-      display: grid;
-      gap: 12px;
-      padding: 22px 0;
-      border-top: 1px solid var(--rule);
-    }
-    .metrics-evidence, .metrics-boundary {
-      max-width: 900px;
-      font-size: 15px;
-      line-height: 1.6;
-      color: var(--ink);
-      text-wrap: pretty;
-    }
-    .metrics-boundary { color: var(--dim); }
-    .metrics-caveat {
-      max-width: 900px;
-      font-size: 12.5px;
-      line-height: 1.55;
-      color: var(--subtle);
-      text-wrap: pretty;
-    }
-    .metrics-strip-foot {
-      margin-top: 18px;
       font-size: 13px;
-      line-height: 1.6;
-      color: var(--subtle);
-      max-width: 940px;
+      line-height: 1.55;
+      text-wrap: pretty;
     }
-    .metrics-strip-foot + .metrics-strip-foot { margin-top: 10px; }
+    .metrics-method { margin-top: 4px; }
+    .metrics-strip-foot { margin-top: 12px; max-width: 92ch; }
+    .metrics-strip-foot + .metrics-strip-foot { margin-top: 0; }
+    .metrics-strip-foot summary { min-height: 44px; align-content: center; }
+
+    /* ── Graph walkthrough ─────────────────────────────────────────── */
+    .graph-walkthrough { padding: clamp(36px, 5vw, 72px) 0; }
+    .graph-walkthrough-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.62fr);
+      align-items: center;
+      gap: clamp(24px, 4vw, 56px);
+    }
+    .graph-walkthrough .section-title { font-size: clamp(30px, 3.1vw, 44px); text-wrap: pretty; }
+    .graph-steps { list-style: none; margin: 18px 0 0; padding: 0; }
+    .graph-steps li + li { border-top: 1px solid var(--rule); }
+    .graph-step {
+      display: grid;
+      grid-template-columns: 24px minmax(0, 1fr);
+      gap: 10px;
+      width: 100%;
+      padding: 12px 8px;
+      text-align: left;
+      color: var(--subtle);
+      background: transparent;
+      border: 0;
+      border-radius: 6px;
+      font: inherit;
+    }
+    .graph-step:not(:disabled) { cursor: pointer; }
+    .graph-step[aria-current="step"], .graph-step:not(:disabled):hover { background: var(--surface); }
+    .graph-step[aria-current="step"] .graph-step-number { color: var(--accent); }
+    .graph-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .graph-step-number { font: 700 12px/1.9 var(--font-mono); }
+    .graph-step strong { display: block; font-size: 15px; color: var(--heading); }
+    .graph-step small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--dim); }
+    .video-demo { margin: 0; min-width: 0; }
+    .video-demo .video-player { aspect-ratio: 1200 / 550; }
+    @media (max-width: 760px) {
+      .metrics-strip-grid { grid-template-columns: minmax(0, 1fr); }
+      .metrics-strip .metrics-strip-item { padding: 12px 0; }
+      .metrics-strip-item + .metrics-strip-item { border-left: 0; border-top: 1px solid var(--rule); }
+      .metrics-strip-value { font-size: 40px; }
+      .graph-walkthrough-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+      .graph-steps { margin-top: 12px; }
+      .video-demo .video-player { aspect-ratio: 768 / 800; }
+    }
 
     /* ── Benchmarks ────────────────────────────────────────────────── */
     #benchmarks {
@@ -1058,7 +1044,26 @@ updated: 2026-12-27
     [data-theme="dark"] #benchmarks { --lower: #52e79c; --higher: #ff9974; }
     .bench-top, .bench-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
     .bench-top h2 { font-size: clamp(24px, 2.6vw, 36px); line-height: 1.12; letter-spacing: -.04em; color: var(--heading); }
-    #bench-nokia-model {
+    .bench-task {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(130px, 190px);
+      align-items: center;
+      gap: clamp(16px, 4vw, 48px);
+      margin-block: 16px 24px;
+      padding: clamp(14px, 2.5vw, 24px);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+    }
+    .bench-task blockquote { margin: 8px 0 0; font-size: clamp(16px, 2vw, 20px); color: var(--heading); }
+    .bench-task p + p { margin-top: 12px; }
+    .bench-caption, .bench-sort label, .bench-quality { font-size: 13px; color: var(--dim); }
+    .bench-reference { margin: 0; text-align: center; }
+    .bench-reference img { display: block; width: auto; height: 144px; margin: 0 auto 8px; border-radius: 6px; }
+    .bench-reference a, .bench-task p a, .bench-quality-note a { color: var(--accent); text-decoration: underline; }
+    .bench-filters:not([hidden]) { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+    .bench-sort label { display: block; margin-bottom: 2px; }
+    .bench-filters select {
       min-height: 44px;
       padding: 8px 14px;
       background: var(--surface);
@@ -1072,6 +1077,10 @@ updated: 2026-12-27
     #nokia-model-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
     .bench-pair { min-width: 0; }
     .bench-pair h4 { border-bottom: 2px solid var(--rule); padding-bottom: 6px; text-align: center; font-size: 17px; }
+    .bench-quality { border-bottom: 1px solid var(--rule); padding-block: 8px; }
+    .bench-quality summary { cursor: pointer; color: var(--heading); font-weight: 600; }
+    .bench-quality ol { margin: 6px 0 0; padding-inline-start: 20px; }
+    .bench-quality-note { margin: 8px 0 12px; }
     .bench-shots { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: 10px 0; }
     .bench-shots strong { display: block; font-size: 13px; color: var(--dim); margin-bottom: 4px; }
     .bench-shots div:last-child strong { color: var(--lower); }
@@ -1116,7 +1125,10 @@ updated: 2026-12-27
       .bench-note summary { padding: 8px 0; top: 4px; }
       .bench-links { font-size: 13px; gap: 6px 12px; }
       #benchmarks .container { max-width: 600px; padding-inline: 14px; }
-      #bench-nokia-model { width: 100%; }
+      .bench-filters:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bench-filters select { width: 100%; min-width: 0; padding-inline: 6px; font-size: 14px; }
+      .bench-task { grid-template-columns: minmax(0, 1fr) 90px; }
+      .bench-reference img { height: 108px; }
       #nokia-model-results { display: block; }
       .bench-pair:not(.active), .bench-pair h4 { display: none; }
       .bench-efforts { display: flex; gap: 4px; }
@@ -1140,6 +1152,94 @@ updated: 2026-12-27
       .bench-shots img, .bench-failed { max-height: 21vh; object-fit: contain; background: var(--surface); }
       .bench-note { margin-top: 6px; padding-top: 8px; }
       .bench-note summary { top: 0; }
+    }
+
+    /* ── Laravel benchmark ─────────────────────────────────────────── */
+    #laravel-benchmark { padding-block: 40px; font-variant-numeric: tabular-nums; }
+    .koel-brief {
+      margin-block: 16px 16px;
+      padding: clamp(14px, 2.5vw, 24px);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+    }
+    .koel-brief p { max-width: 84ch; text-wrap: pretty; }
+    .koel-brief p + p { margin-top: 10px; }
+    .koel-table-wrap { border: 1px solid var(--rule); border-radius: var(--radius-lg); overflow: hidden; }
+    .koel-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    .koel-table th, .koel-table td { padding: 12px 16px; vertical-align: middle; }
+    .koel-table thead th {
+      background: var(--surface);
+      border-bottom: 1px solid var(--rule);
+      color: var(--dim);
+      font-size: 12.5px;
+      font-weight: 550;
+      line-height: 1.35;
+      text-align: right;
+    }
+    .koel-table thead th:first-child { text-align: left; }
+    .koel-table tbody th { color: var(--heading); font-size: 15px; font-weight: 600; text-align: left; white-space: nowrap; }
+    .koel-table tbody td { color: var(--heading); font-weight: 600; text-align: right; white-space: nowrap; }
+    .koel-table tbody tr + tr > * { border-top: 1px solid var(--rule); }
+    .koel-runs { color: var(--dim); font-weight: 500; }
+    .koel-dagger { color: var(--dim); font-weight: 500; }
+    .koel-cell-label { display: none; }
+    .koel-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .koel-notes {
+      max-width: 96ch;
+      margin-top: 14px;
+      color: var(--dim);
+      font-size: 13px;
+      line-height: 1.55;
+      text-wrap: pretty;
+    }
+    .koel-notes p + p { margin-top: 10px; }
+    .koel-notes a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+    @media (max-width: 1000px) {
+      #laravel-benchmark { padding-block: 18px; }
+      #laravel-benchmark .container { max-width: 600px; padding-inline: 14px; }
+      .koel-brief { margin-block: 12px; }
+      .koel-notes { font-size: clamp(12.5px, 3.4vw, 14px); }
+      .koel-table-wrap { border: 0; border-radius: 0; overflow: visible; }
+      .koel-table, .koel-table tbody, .koel-table tr, .koel-table th, .koel-table td { display: block; }
+      .koel-table thead { display: none; }
+      .koel-table tbody { display: grid; gap: 10px; }
+      .koel-table tbody tr {
+        border: 1px solid var(--rule);
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        padding: 4px 14px;
+      }
+      .koel-table tbody th { border-bottom: 1px solid var(--rule); padding: 10px 0; font-size: 16px; white-space: normal; }
+      .koel-table tbody td {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 8px 0;
+        text-align: right;
+      }
+      .koel-table tbody tr + tr > * { border-top: 0; }
+      .koel-table tbody td + td { border-top: 1px solid var(--rule); }
+      .koel-cell-label {
+        display: block;
+        flex: 1 1 auto;
+        color: var(--dim);
+        font-size: 12.5px;
+        font-weight: 500;
+        line-height: 1.35;
+        text-align: left;
+        white-space: normal;
+      }
+      .koel-cell-value { flex: 0 0 auto; }
     }
 
     /* ── Client guides ─────────────────────────────────────────────── */
@@ -1267,8 +1367,15 @@ updated: 2026-12-27
     }
     .stat-value .unit { font-size: 0.42em; color: var(--dim); margin-left: 3px; font-weight: 450; letter-spacing: 0; }
     .stat-trend { margin-top: 10px; font-size: 12.5px; color: var(--dim); line-height: 1.45; max-width: 24ch; }
-    .stats-note { padding: 18px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--subtle); }
-    .stats-note strong { color: var(--heading); }
+    .stats-quality {
+      max-width: 96ch;
+      margin-top: 18px;
+      color: var(--dim);
+      font-size: 13px;
+      line-height: 1.55;
+      text-wrap: pretty;
+    }
+    .stats-quality a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
     /* ── Problem list ──────────────────────────────────────────────── */
     .pain-list { display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
@@ -2056,12 +2163,7 @@ updated: 2026-12-27
       .hero-grid { grid-template-columns: 1fr; gap: 26px; }
       .hero-copy { text-align: left; }
       .hero-headline { max-width: 14ch; }
-      .mark-study { max-width: 320px; margin-top: 4px; }
-      .metrics-strip-grid { display: flex; flex-direction: column; border-bottom: 0; }
-      .metrics-strip-item { order: 1; border-left: 0; padding: 16px 0; border-bottom: 1px solid var(--rule); flex-direction: row; align-items: baseline; gap: 14px; }
-      .metrics-strip-item .metrics-strip-value { flex: 0 0 auto; min-width: 112px; }
-      .metrics-strip-label { max-width: none; }
-      .metrics-strip-proof { order: 2; border-bottom: 1px solid var(--rule); border-top: 0; padding: 16px 0 18px; }
+      .hero .mark-study { display: none; }
       .stats-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
       .stat { padding: 20px 20px; border-left: 1px solid var(--rule); border-top: 1px solid var(--rule); }
       .stat:nth-child(odd) { border-left: 0; padding-left: 0; }
@@ -2123,21 +2225,11 @@ updated: 2026-12-27
       .nav-install { padding: 8px 12px; min-height: 40px; }
       .nav-menu summary { width: 40px; height: 40px; }
       .theme-toggle { width: 40px; height: 40px; border-radius: 8px; }
-      .hero { padding-top: 40px; }
+      .hero { padding-top: 30px; padding-bottom: 24px; }
       .hero-headline { font-size: clamp(40px, 11vw, 54px); max-width: 100%; }
       .hero-cta { margin-top: 24px; }
-      .hero-cta .btn { flex: 1; min-height: 46px; }
-      .hero-utility { gap: 8px 14px; }
-      .hero-install { width: 100%; justify-content: space-between; padding-left: 12px; }
-      .hero-install .copy { margin-left: auto; }
-      .mark-study { max-width: 250px; }
       .app-frame { padding: 6px; border-radius: 12px; }
       .app-frame img { border-radius: 7px; }
-      .app-banner .app-frame-meta { font-size: 10px; gap: 7px; padding: 8px 4px 8px; }
-      section.metrics-strip { padding: 28px 0 34px; }
-      .metrics-strip-value { font-size: 30px; }
-      .metrics-strip-label { font-size: 12.5px; }
-      .metrics-strip-foot { font-size: 12px; line-height: 1.55; margin-top: 14px; }
       .trust-badges { gap: 12px 18px; }
       .trust-badge-mark { min-width: 28px; height: 28px; font-size: 10.5px; }
       .stats-panel { grid-template-columns: 1fr 1fr; }
@@ -2168,8 +2260,6 @@ updated: 2026-12-27
       .footer-col a { font-size: 12.5px; padding: 1.5px 0; }
       .footer-bottom { font-size: 11.5px; }
       .supporter-logo img { height: 36px; }
-      .app-banner .app-frame img { height: clamp(260px, 76vw, 340px); object-fit: cover; object-position: 70% 50%; }
-      .app-banner .app-frame-meta { font-size: 10px; gap: 7px; padding: 8px 4px 8px; }
       section.downloads { padding: 54px 0 56px; }
       .downloads-head { margin-bottom: 22px; }
       .downloads-version { margin-bottom: 12px; }
@@ -2187,10 +2277,6 @@ updated: 2026-12-27
       .stat { padding: 16px 12px; }
       .stat-value { font-size: 32px; }
       .stat-trend { font-size: 12px; }
-      .metrics-strip-item { padding: 14px 0; gap: 12px; }
-      .metrics-strip-proof { padding: 14px 0 16px; gap: 10px; }
-      .metrics-evidence, .metrics-boundary { font-size: 14px; line-height: 1.55; }
-      .metrics-strip-foot + .metrics-strip-foot { margin-top: 8px; }
       .pain-item { padding: 16px 0; }
       .pain-text { font-size: 17px; line-height: 1.45; }
       .pain-punchline { margin-top: 24px; }
@@ -2227,6 +2313,11 @@ updated: 2026-12-27
     /* Without JavaScript the theme switch and copy affordance are inert:
        keep content readable and hide the controls that would do nothing. */
     html:not(.js) .theme-toggle { display: none; }
+    @media (max-width: 480px) {
+      .hero-cta .btn, .hero-install { width: 100%; }
+      .hero-install { justify-content: space-between; padding-left: 12px; }
+      .hero-install .copy { margin-left: auto; }
+    }
     html:not(.js) .hero-install { cursor: default; padding-right: 14px; }
     html:not(.js) .hero-install .copy { display: none; }
 
@@ -2348,15 +2439,8 @@ updated: 2026-12-27
     <div class="container hero-grid">
       <div class="hero-copy">
         <h1 class="hero-headline">
-          One model call. A verified patch.
+          Use far <span>fewer tokens.</span>
         </h1>
-
-        <p class="hero-lede">
-          trace-mcp indexes what your agent keeps re-reading, and serves the answer instead.
-          Build new pages or make focused edits with <code>trace-mcp oneshot</code>
-          and your Claude Code or Codex CLI login.
-          <a href="#benchmarks">See the paired demos and savings &rarr;</a>
-        </p>
 
         <div class="hero-cta">
           <!-- Rendered for everyone and pointed at the releases page, not hidden behind
@@ -2367,9 +2451,6 @@ updated: 2026-12-27
              rel="noopener" class="btn btn-primary btn-lg" data-dmg>
             <span data-dmg-label>Download</span> <span class="arrow arrow-down">&darr;</span>
           </a>
-        </div>
-
-        <div class="hero-utility">
           <button type="button" class="hero-install">
             <span class="prompt" aria-hidden="true">$</span>
             <code>npm install -g trace-mcp</code>
@@ -2383,7 +2464,10 @@ updated: 2026-12-27
           <span class="hero-platform-sep" aria-hidden="true">/</span>
           <a class="hero-platform" href="#install" title="Install on Linux via npm">Linux</a>
         </div>
-        <p class="hero-trust">Open source (MIT) &middot; Node.js 22+ &middot; local-first &middot; one anonymous daily ping, <a href="/privacy.html">opt out &rarr;</a></p>
+        <p class="hero-engine">
+          <span>MIT &middot; Open source</span>
+          <span>Now on Rust: <a href="/benchmarks.html#rust-engine-performance" title="Cold-index peak RAM and incremental indexing benchmarks">29&times; lower peak RAM, 20&times; faster indexing</a></span>
+        </p>
       </div>
 
       <div class="mark-study" aria-hidden="true">
@@ -2430,6 +2514,31 @@ updated: 2026-12-27
     </div>
   </section>
 
+  <section class="metrics-strip" id="savings" aria-label="Token and cost savings">
+    <div class="container">
+      {% assign field_savings = site.data.savings | default: site.data.homepage_savings %}
+      {% assign nokia = site.data.nokia_homepage_benchmark %}
+      {% assign field_millions = field_savings.tokens | divided_by: 1000000.0 | floor %}
+      <div class="metrics-strip-grid">
+        <div class="metrics-strip-item">
+          <span class="metrics-strip-value"><span class="metrics-strip-up">Up to</span> {{ nokia.prefill_up_to_pct }}%</span>
+          <p class="metrics-strip-label">prefill savings</p>
+          <p class="metrics-method"><a href="/benchmarks.html#nokia-build-savings">{{ nokia.prefill_pairs }} from-scratch Nokia pairs</a></p>
+        </div>
+        <div class="metrics-strip-item">
+          <span class="metrics-strip-value">{{ nokia.cost_total_pct | divided_by: 10.0 | floor | times: 10 }}%+</span>
+          <p class="metrics-strip-label">Lower cost</p>
+          <p class="metrics-method"><a href="/benchmarks.html#nokia-build-savings">{{ nokia.cost_pairs }} priced Nokia pairs</a></p>
+        </div>
+        <div class="metrics-strip-item">
+          <span class="metrics-strip-value">{{ field_millions }}M+</span>
+          <p class="metrics-strip-label">Tokens saved (estimate)</p>
+          <p class="metrics-method"><a href="{{ field_savings.source | default: '/privacy.html#the-daily-ping' }}">Anonymous pings · vs. file reads</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ── COMPATIBILITY BAND ── -->
   <section class="agents-band" aria-labelledby="agents-band-label">
     <div class="container">
@@ -2467,21 +2576,37 @@ updated: 2026-12-27
     </div>
   </section>
 
-  <!-- ── APP VIEW ── -->
-  <section class="app-banner">
-    <div class="container">
-      <figure class="app-frame video-demo" aria-label="trace-mcp product demo video">
-        <div class="app-frame-meta">
-          <span><span class="tag">trace-mcp</span> / graph explorer</span>
-          <span class="divider"></span>
-          <span>symbols &middot; edges &middot; live</span>
-        </div>
-        <video class="video-player" id="trace-demo-video" muted loop playsinline preload="metadata" disablepictureinpicture disableremoteplayback
-               data-src-desktop="videos/demo-desktop.mp4?v=6"
-               data-src-mobile="videos/demo-mobile.mp4?v=6"
-               data-poster-desktop="images/demo-poster-desktop.webp?v=6"
-               data-poster-mobile="images/demo-poster-mobile.webp?v=6"
-               aria-label="trace-mcp demo video: your agent writes the code, trace-mcp reindexes it, your agent searches the graph with one MCP call">
+  <section class="graph-walkthrough" aria-labelledby="graph-walkthrough-title">
+    <div class="container graph-walkthrough-grid">
+      <div>
+        <h2 class="section-title" id="graph-walkthrough-title">From edit to impact</h2>
+        <ol class="graph-steps">
+          <li>
+            <button class="graph-step" type="button" data-demo-time="0" aria-controls="trace-demo-video" disabled>
+              <span class="graph-step-number" aria-hidden="true">01</span>
+              <span><strong>Your agent edits the code</strong><small>Here it adds a field to the User model.</small></span>
+            </button>
+          </li>
+          <li>
+            <button class="graph-step" type="button" data-demo-time="4" aria-controls="trace-demo-video" disabled>
+              <span class="graph-step-number" aria-hidden="true">02</span>
+              <span><strong>trace-mcp updates the graph</strong><small>The local index refreshes changed symbols and their connections.</small></span>
+            </button>
+          </li>
+          <li>
+            <button class="graph-step" type="button" data-demo-time="6.5" aria-controls="trace-demo-video" disabled>
+              <span class="graph-step-number" aria-hidden="true">03</span>
+              <span><strong>One lookup shows what depends on it</strong><small>The result lists affected symbols, tests and decisions.</small></span>
+            </button>
+          </li>
+        </ol>
+      </div>
+      <figure class="app-frame video-demo">
+        <figcaption class="app-frame-meta"><span class="tag">Graph explorer</span></figcaption>
+        <video class="video-player" id="trace-demo-video" controls muted playsinline preload="metadata"
+               src="videos/demo-desktop.mp4?v=7" poster="images/demo-poster-desktop.webp?v=7"
+               data-src-mobile="videos/demo-mobile.mp4?v=7" data-poster-mobile="images/demo-poster-mobile.webp?v=7"
+               aria-label="Graph explorer walkthrough showing an edit, an index refresh and an impact lookup">
           Your browser does not support the video element.
         </video>
         <noscript>
@@ -2492,69 +2617,36 @@ updated: 2026-12-27
     </div>
   </section>
 
-  <!-- ── METRICS STRIP ── -->
-  <section class="metrics-strip">
-    <div class="container">
-      <div class="metrics-strip-grid">
-        <div class="metrics-strip-item">
-          <span class="metrics-strip-value">{{ site.data.pr_context_bench.median_savings_pct }}%</span>
-          <span class="metrics-strip-label">Fewer input tokens per PR review (median across {{ site.data.pr_context_bench.pr_count }} merged PRs in {{ site.data.pr_context_bench.repo_count }} external open-source repositories)</span>
-        </div>
-      <div class="metrics-strip-proof">
-        <p class="metrics-evidence">
-          In blind scoring of the same PRs, reviews correctly described
-          <span class="accent-text">{{ site.data.pr_context_quality.trace_understood }}</span> of changes with trace-mcp vs.
-          <span class="accent-text">{{ site.data.pr_context_quality.baseline_understood }}</span> with full files.
-          False positives per PR rose to <span class="accent-text">{{ site.data.pr_context_quality.trace_false_positives }}</span>
-          from <span class="accent-text">{{ site.data.pr_context_quality.baseline_false_positives }}</span>.
-          <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">Both met the preset quality thresholds</a>.
-        </p>
-        <p class="metrics-caveat">
-          Quality test &middot; {{ site.data.pr_context_quality.generated_at | date: "%-d %B %Y" }}, build 3.23.2, earlier prompts.
-          We haven&rsquo;t retested the <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">new context format</a>.
-        </p>
-        <p class="metrics-boundary">
-          trace-mcp changes settings you could edit yourself and leaves client files, binaries and traffic alone.
-          One exception you can decline: Max, the default Claude Code tier, runs the <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">third-party tweakcc patcher</a> on Claude Code&rsquo;s system prompts, and <code>trace init --yes</code> does so without asking. Base, Standard or <code>--skip-hooks</code> avoids it.
-        </p>
-      </div>
-        <!-- TRA-2265: the first screen stays one claim and one action. The measured
-             saving, its quality comparison and the installation boundary live together
-             below the hero, where they remain visible without pushing out the CTA. -->
-        <div class="metrics-strip-item">
-          <span class="metrics-strip-value">{{ site.data.response_tokens.reduction_pct }}%</span>
-          <span class="metrics-strip-label">Fewer tokens across {{ site.data.response_tokens.calls_weighted }} calls on one machine (measured responses vs. estimated file-reading baseline)</span>
-        </div>
-        <div class="metrics-strip-item">
-          <span class="metrics-strip-value">{{ site.data.response_tokens.tools_costing_more }} of {{ site.data.response_tokens.tools_with_baseline }}</span>
-          <span class="metrics-strip-label">Tools that used <em>more</em> tokens than estimated file reads. Only tools with a baseline are included.</span>
-        </div>
-      </div>
-      <!-- TRA-647: the first tile is the only figure here taken on code we do not
-           own, so it leads and it says where it came from. The other two are our
-           own instrumentation and are labelled as such rather than dropped. -->
-      <p class="metrics-strip-foot"><a href="/pr-context-benchmark.html">PR benchmark</a> includes pinned commits, the script and {{ site.data.pr_context_bench.loss_count }} cases where it cost more, saved under half or missed a changed symbol. <a href="/reduce-claude-code-token-usage.html#what-we-claim-and-what-we-have-measured">Tool results</a> cover {{ site.data.response_tokens.tools_measured }} tools on our own repo, including cases with near-zero savings.</p>
-      <!-- TRA-920: a benchmark number without the build it was taken at decays
-           into a claim about code nobody is running. Both stamps render from the
-           generated data files; `historical` in docs/_data/measurements.yml is
-           what turns the older one into a dated result instead of a claim. -->
-      <details class="metrics-strip-foot">
-        <summary>Evidence, test plans and build dates</summary>
-        <p><a href="/perf/prereg-pr-context/">PR test plan</a> &middot; {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}.
-          <a href="/perf/prereg-response-tokens/">Tool test plan</a> (missed target) &middot; {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
-      </details>
-    </div>
-  </section>
-
   <!-- ── BENCHMARKS ── -->
   <section id="benchmarks" aria-labelledby="bench-title">
     <div class="container">
       <div class="bench-top">
         <h2 id="bench-title">Nokia 3310 from one prompt</h2>
-        <select id="bench-nokia-model" aria-label="Benchmark model" aria-controls="bench-nokia" hidden></select>
+      </div>
+      <div class="bench-task">
+        <div>
+          <p>The task was to build a Nokia 3310 in the browser with a pixel display, playable Snake, SMS composition, and a ringtone visualizer.</p>
+          <p class="bench-caption">Text-only benchmark prompt · English translation of the <a href="{{ site.github.repository_url }}/blob/master/benchmarks/reproduce/nokia.json">Russian input</a></p>
+          <blockquote>Create a Nokia 3310 with a pixel display, a Snake game, SMS composition, and a visualizer for a classic ringtone.</blockquote>
+        </div>
+        <figure class="bench-reference">
+          <img src="/images/nokia-3310-blue.webp" width="336" height="796" alt="Blue Nokia 3310 handset with a monochrome display and physical keypad" loading="lazy">
+          <figcaption class="bench-caption">Visual reference<br><a href="https://commons.wikimedia.org/wiki/File:Nokia_3310_blue.jpg">Michael Brandtner (Discostu) · Public domain</a></figcaption>
+        </figure>
+      </div>
+      <div class="bench-filters" hidden>
+        <select id="bench-nokia-model" aria-label="Benchmark model" aria-controls="bench-nokia"></select>
+        <div class="bench-sort">
+          <label for="bench-nokia-order">Sort efforts by</label>
+          <select id="bench-nokia-order" aria-controls="bench-nokia">
+            <option value="quality">Validation gain</option>
+            <option value="effort">Effort level</option>
+          </select>
+        </div>
       </div>
       <div id="bench-nokia">
         <h3 id="bench-nokia-title" aria-live="polite"></h3>
+        <p class="bench-caption bench-quality-note">Quality ranking uses <a href="{{ site.github.repository_url }}/blob/master/benchmarks/nokia-effort/manifest.json">recorded output validation</a>. It checks that the page loads and the code contains the requested features. The matrix shows the earlier 27 Dec runs for every model, including Codex (trace-mcp 4.1.0); the headline savings also include the newer 28 Dec Codex runs (trace-mcp 4.3.0).</p>
         <div class="bench-efforts" role="group" aria-label="Reasoning effort"></div>
         <div id="nokia-model-results"></div>
       </div>
@@ -2571,9 +2663,64 @@ updated: 2026-12-27
           </div>
         </details>
       </div>
+      {% assign field_savings = site.data.savings | default: site.data.homepage_savings %}
+      <details class="metrics-strip-foot metrics-strip-proof">
+        <summary>Earlier measurements and install details</summary>
+        <p>{{ field_savings.tokens_display }} estimated tokens saved against an estimated file-reading baseline as of {{ field_savings.refreshed | date: "%-d %B %Y" }}. Estimated value at the {{ field_savings.price_model }} input rate (&#36;{{ field_savings.price_usd_per_mtok }} per million) is {{ field_savings.usd_display }}. <a href="/privacy.html#the-daily-ping">How the daily ping works</a> and <a href="/privacy.html">how to opt out</a>.</p>
+        <p><a href="/perf/prereg-pr-context/">PR-review test plan</a> &middot; build {{ site.data.pr_context_bench.measured_build.version }} (<code>{{ site.data.pr_context_bench.measured_build.commit }}</code>), {{ site.data.pr_context_bench.generated_at | date: "%-d %B %Y" }}{% if site.data.measurements.pr_context.historical %} (historical build){% endif %}. See <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">review quality scores and the context format they tested</a>.</p>
+        <p><a href="/perf/prereg-response-tokens/">Tool-response test plan</a> &middot; build {{ site.data.response_tokens.measured_build.version }} (<code>{{ site.data.response_tokens.measured_build.commit }}</code>), {{ site.data.response_tokens.measured_at | date: "%-d %B %Y" }}{% if site.data.measurements.response_tokens.historical %} (historical build){% endif %}.</p>
+        <p>Max, the default Claude Code tier, can patch system prompts with <a href="/what-trace-init-installs.html#the-tweakcc-pairing-and-the-line-it-sits-next-to">tweakcc</a>. <code>trace init --yes</code> does this without prompting. Base, Standard or <code>--skip-hooks</code> avoids it.</p>
+      </details>
     </div>
     <script type="application/json" id="bench-nokia-pairs">{{ site.data.nokia_effort_matrix.runs | jsonify }}</script>
     <script src="/assets/js/home-effort.js" defer></script>
+  </section>
+
+  <!-- ── LARAVEL BENCHMARK ── -->
+  <section id="laravel-benchmark" aria-labelledby="laravel-title">
+    <div class="container">
+      <div class="bench-top">
+        <h2 id="laravel-title">Editing an existing Laravel app</h2>
+      </div>
+      <div class="koel-brief">
+        <p>Koel is a public Laravel music server. On a pinned checkout we tried two benchmark-designed changes. One sorts embedded lyric timestamps. The other adds a 90-day listening period across the backend. Each attempt was scored with the same executable checks.</p>
+        <p class="bench-caption">DeepSeek V4.1 Flash at low effort, via OpenCode Go. Each cell shows successful runs and median prefill tokens across attempts. Prefill includes cached input.</p>
+      </div>
+      <div class="koel-table-wrap">
+        <table class="koel-table">
+          <caption class="koel-sr">Successful runs and median prefill tokens by approach for the two Koel tasks</caption>
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">Baseline</th>
+              <th scope="col">Agent with trace MCP available</th>
+              <th scope="col">CLI oneshot</th>
+              <th scope="col">MCP agent + oneshot delegation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Lyrics order</th>
+              <td><span class="koel-cell-label">Baseline</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 17,703</span></td>
+              <td><span class="koel-cell-label">Agent with trace MCP available</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 20,638</span></td>
+              <td><span class="koel-cell-label">CLI oneshot</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 13,714</span></td>
+              <td><span class="koel-cell-label">MCP agent + oneshot delegation</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 27,357</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Listening quarter</th>
+              <td><span class="koel-cell-label">Baseline</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 96,792</span></td>
+              <td><span class="koel-cell-label">Agent with trace MCP available</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 97,054</span></td>
+              <td><span class="koel-cell-label">CLI oneshot</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 18,256</span></td>
+              <td><span class="koel-cell-label">MCP agent + oneshot delegation</span><span class="koel-cell-value"><span class="koel-runs">3/3</span> · 126,079 <span class="koel-dagger">†</span></span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="koel-notes">
+        <p>The CLI oneshot column uses the fixed pack and verification build (<a href="https://github.com/nikolai-vysotskyi/trace-mcp/pull/2260">PR #2260</a>); the other cells are from the earlier run. The delegation column is a benchmark workflow. The agent calls trace MCP, delegates a patch to the released oneshot CLI, then can continue editing. Two tasks on one repository give task-level evidence. † Prefill uses fewer runs where provider usage was unavailable.</p>
+        <p>In the separate Claude Code comparison, oneshot after the same fix passed both tasks 3/3 with Haiku 5.5 and Sonnet 5.6 (median prefill: Lyrics order 21,511 / 21,492; Listening quarter 14,345 / 14,325). Claude Code alone passed both tasks 3/3 with both models. <a href="https://github.com/nikolai-vysotskyi/trace-mcp/pull/2257">Claude Code comparison and methodology</a></p>
+      </div>
+    </div>
   </section>
 
   <!-- ── TWO DOORS ──
@@ -2655,10 +2802,6 @@ updated: 2026-12-27
           <div class="stat-value" data-count="{{ site.data.counts.tools }}">{{ site.data.counts.tools }}</div>
           <div class="stat-trend">read-only or audited</div>
         </div>
-        <!-- TRA-647: the other three tiles are counted facts, so the fourth was the
-             only estimate rendered in the page's largest type — and it out-shouted
-             the measured figure in the metrics strip. The estimator claim keeps
-             its place in the metrics strip above. -->
         <div class="stat">
           <!-- Short enough to stay on one line in the 2-up mobile grid, where a
                wrapping label pushes this tile's value out of line with its row. -->
@@ -2667,21 +2810,16 @@ updated: 2026-12-27
           <div class="stat-trend">median over {{ site.data.pr_context_bench.pr_count }} merged PRs, code we don&rsquo;t own</div>
         </div>
       </div>
-      {%- comment -%}
-        Renders only once scripts/refresh-savings.mjs has produced the data file. It
-        refuses to when the window is too short to sanitize, so an absent file means
-        "not publishable yet", not "forgot to run it". Never inline these numbers as
-        literals — they would outlive the next refresh.
-      {%- endcomment -%}
-      {% if site.data.savings %}
-      <p class="stats-note">
-        <strong>{{ site.data.savings.tokens_display }} tokens saved</strong> across installs that
-        share usage, as of {{ site.data.savings.refreshed }} &mdash; {{ site.data.savings.usd_display }}
-        at the <code>{{ site.data.savings.price_model }}</code> input rate
-        (${{ site.data.savings.price_usd_per_mtok }}/Mtok). Self-reported by anonymous, opt-out
-        pings, not audited; <a href="/telemetry.html">how this is measured</a>.
+      <p class="stats-quality">
+        In blind scoring of the same PRs, reviews correctly described
+        <span class="accent-text">{{ site.data.pr_context_quality.trace_understood }}</span> of changes with trace-mcp vs.
+        <span class="accent-text">{{ site.data.pr_context_quality.baseline_understood }}</span> with full files.
+        False positives per PR rose to <span class="accent-text">{{ site.data.pr_context_quality.trace_false_positives }}</span>
+        from <span class="accent-text">{{ site.data.pr_context_quality.baseline_false_positives }}</span>.
+        <a href="/pr-context-benchmark.html#does-the-thinner-context-produce-a-worse-review">Both met the preset quality thresholds</a>.
+        Quality test &middot; {{ site.data.pr_context_quality.generated_at | date: "%-d %B %Y" }}, build 3.23.2, earlier prompts;
+        the new context format hasn&rsquo;t been retested.
       </p>
-      {% endif %}
     </div>
   </section>
 
@@ -3041,7 +3179,7 @@ updated: 2026-12-27
         <div class="section-meta-tag"><span class="label">010 / Security</span></div>
         <div>
           <h2 class="section-title">What stays local <span class="em">and what leaves?</span></h2>
-          <p class="section-lede">Runs on your machine. Code stays local unless you opt into a cloud provider or <code>trace oneshot</code>; one anonymous daily ping is the only default egress (<a href="/privacy.html">privacy</a>). Refactors are reversible. Destructive operations require explicit confirmation.</p>
+          <p class="section-lede">The Rust engine runs on your machine. Code stays local unless you opt into a cloud provider or <code>trace oneshot</code>. The anonymous daily ping is on by default. <a href="/privacy.html">See how to opt out</a>. Refactors are reversible. Destructive operations require explicit confirmation.</p>
         </div>
       </div>
 
@@ -3176,7 +3314,7 @@ updated: 2026-12-27
         <div class="section-meta-tag"><span class="label">012 / Install</span></div>
         <div>
           <h2 class="section-title">Three commands. <span class="em">No config, no signup.</span></h2>
-          <p class="section-lede">Install globally, wire trace-mcp into your AI agent, then register each project. Requires Node.js 22+. No API keys needed for local use &mdash; embeddings ship with the binary and indexing stays local; opt-in model paths are consent-gated.</p>
+          <p class="section-lede">Install globally, wire trace-mcp into your AI agent, then register each project. The npm CLI requires Node.js 22+. No API keys needed for local use &mdash; embeddings ship with the binary and indexing stays local; opt-in model paths are consent-gated.</p>
         </div>
       </div>
 
@@ -3187,7 +3325,7 @@ updated: 2026-12-27
             <div class="qs-step-body">
               <h3>/ Install Globally</h3>
               <div class="qs-cmd">npm install -g trace-mcp</div>
-              <p>Installs the <code>trace</code> CLI from the <code>trace-mcp</code> package (the older <code>trace-mcp</code> command keeps working). ~30 seconds. Requires Node.js 22 or newer. Prefer pnpm or yarn? <code>pnpm add -g trace-mcp</code> / <code>yarn global add trace-mcp</code> work too.</p>
+              <p>Installs the <code>trace</code> CLI from the <code>trace-mcp</code> package (the older <code>trace-mcp</code> command keeps working). ~30 seconds. The npm CLI requires Node.js 22 or newer. Prefer pnpm or yarn? <code>pnpm add -g trace-mcp</code> / <code>yarn global add trace-mcp</code> work too.</p>
             </div>
           </div>
           <div class="qs-step reveal">
@@ -3386,7 +3524,7 @@ updated: 2026-12-27
         <span class="em">query for the rest of the session.</span>
       </h2>
       <p class="cta-sub">
-        <a href="/reduce-claude-code-token-usage.html">{{ site.data.response_tokens.reduction_pct }}% fewer tokens across {{ site.data.response_tokens.calls_weighted }} measured tool calls</a>, and up to ~99% per call on structured tasks in a synthetic benchmark. One install, and every MCP-capable agent in the project gets the same graph.
+        <a href="/reduce-claude-code-token-usage.html">{{ site.data.response_tokens.reduction_pct }}% fewer tokens across {{ site.data.response_tokens.calls_weighted }} measured tool calls on one machine</a> vs. estimated file reads. A synthetic benchmark found up to ~99% savings per call on structured tasks. One install, and every MCP-capable agent in the project gets the same graph.
       </p>
       <div class="cta-buttons">
         <a href="#install" class="btn btn-primary">
@@ -3580,55 +3718,47 @@ updated: 2026-12-27
     items.forEach((el) => observer.observe(el));
   })();
 
-  // Product demo video: pick the desktop or mobile cut, autoplay muted like a
-  // looping product clip (or stay on the poster for prefers-reduced-motion).
+  // Keep playback controls available and let the chapter list seek the clip.
   (function videoDemo() {
     const video = document.getElementById('trace-demo-video');
     if (!video) return;
+    const steps = Array.from(document.querySelectorAll('.graph-step'));
     const mobileQuery = window.matchMedia('(max-width: 760px)');
-    let currentSrc = '';
+    const desktopSource = video.getAttribute('src');
+    const desktopPoster = video.getAttribute('poster');
     const syncSource = () => {
-      const mobile = mobileQuery.matches;
-      const src = mobile ? video.dataset.srcMobile : video.dataset.srcDesktop;
-      const poster = mobile ? video.dataset.posterMobile : video.dataset.posterDesktop;
-      if (!src || src === currentSrc) return;
-      const wasPlaying = !video.paused && !video.ended;
-      currentSrc = src;
-      if (poster) video.poster = poster;
+      const src = mobileQuery.matches ? video.dataset.srcMobile : desktopSource;
+      if (video.getAttribute('src') === src) return;
+      const time = video.currentTime;
+      const playing = !video.paused && !video.ended;
+      video.poster = mobileQuery.matches ? video.dataset.posterMobile : desktopPoster;
+      video.addEventListener('loadedmetadata', () => {
+        if (time > 0) video.currentTime = Math.min(time, video.duration);
+        if (playing) video.play().catch(() => {});
+      }, { once: true });
       video.src = src;
-      video.load();
-      if (!reduceMotion && (wasPlaying || video.autoplay)) {
-        const p = video.play();
-        if (p && p.catch) p.catch(() => {});
-      }
     };
-    video.muted = true;
-    video.defaultMuted = true;
-    video.playsInline = true;
+    const syncStep = () => {
+      const active = video.paused && video.currentTime === 0
+        ? undefined
+        : steps.findLast((step) => video.currentTime >= Number(step.dataset.demoTime));
+      steps.forEach((step) => {
+        if (step === active) step.setAttribute('aria-current', 'step');
+        else step.removeAttribute('aria-current');
+      });
+    };
+    const enableSteps = (enabled) => steps.forEach((step) => { step.disabled = !enabled; });
+    video.addEventListener('loadedmetadata', () => enableSteps(true));
+    video.addEventListener('emptied', () => enableSteps(false));
     syncSource();
+    enableSteps(video.readyState >= 1);
     mobileQuery.addEventListener?.('change', syncSource);
-    if (reduceMotion) {
-      video.removeAttribute('autoplay');
-      return;
-    }
-    video.autoplay = true;
-    video.loop = true;
-    const start = () => {
-      const p = video.play();
-      if (p && p.catch) p.catch(() => {});
-    };
-    start();
-    // Keep the silent loop running while readers scroll; pause only in a hidden tab.
-    let hiddenWasPlaying = false;
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        hiddenWasPlaying = !video.paused && !video.ended;
-        if (hiddenWasPlaying) video.pause();
-      } else if (hiddenWasPlaying) {
-        hiddenWasPlaying = false;
-        start();
-      }
-    });
+    ['play', 'pause', 'seeked', 'timeupdate'].forEach((event) => video.addEventListener(event, syncStep));
+    steps.forEach((step) => step.addEventListener('click', () => {
+      video.currentTime = Number(step.dataset.demoTime);
+      video.play().catch(() => {});
+      syncStep();
+    }));
   })();
 
   // Stat counters
@@ -3750,7 +3880,7 @@ updated: 2026-12-27
       // Linux, and anything else the release has no installer for: the npm command
       // is the install path there, so it becomes the hero's primary action. A
       // button to a releases page full of .dmg and .exe is not an offer.
-      btn.closest('.hero-cta')?.remove();
+      btn.remove();
       const install = document.querySelector('.hero-install');
       if (install) install.classList.add('is-primary');
       return;

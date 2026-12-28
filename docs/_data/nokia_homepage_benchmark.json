@@ -1,0 +1,136 @@
+{
+  "prefill_pairs": 16,
+  "prefill_median_pct": 99.17,
+  "prefill_total_pct": 98.8,
+  "prefill_up_to_pct": 99.7,
+  "cost_pairs": 14,
+  "cost_total_pct": 52.0,
+  "pairs": [
+    {
+      "model": "claude-haiku-5-5",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 131725, "usd": 0.26437 },
+      "without": { "passed": true, "prefill": 2350161, "usd": 0.271079 }
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 1818, "usd": 0.027179 },
+      "without": { "passed": true, "prefill": 191115, "usd": 0.02817 }
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "with": { "passed": true, "prefill": 3640, "usd": 0.033815 },
+      "without": { "passed": true, "prefill": 253705, "usd": 0.038745 }
+    },
+    {
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 1795, "usd": 1.007605 },
+      "without": { "passed": true, "prefill": 972852, "usd": 2.558131 }
+    },
+    {
+      "model": "claude-opus-5-6",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 1796, "usd": 0.62802 },
+      "without": { "passed": true, "prefill": 468633, "usd": 1.319896 }
+    },
+    {
+      "model": "claude-opus-5-6",
+      "effort": "medium",
+      "with": { "passed": true, "prefill": 1795, "usd": 0.670265 },
+      "without": { "passed": true, "prefill": 543587, "usd": 1.530559 }
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 1799, "usd": 0.367282 },
+      "without": { "passed": true, "prefill": 626782, "usd": 0.665625 }
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 3661, "usd": 0.304743 },
+      "without": { "passed": true, "prefill": 167862, "usd": 0.263878 }
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "effort": "medium",
+      "with": { "passed": true, "prefill": 1800, "usd": 0.242852 },
+      "without": { "passed": true, "prefill": 585203, "usd": 0.548564 }
+    },
+    {
+      "model": "gpt-6-luna",
+      "effort": "high",
+      "with": { "passed": false, "prefill": 23383, "usd": 0.00539352 },
+      "without": { "passed": false, "prefill": 116475, "usd": 0.00501344 }
+    },
+    {
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 23692, "usd": 0.00356164 },
+      "without": { "passed": false, "prefill": 56537, "usd": 0.00110377 }
+    },
+    {
+      "model": "gpt-6-luna",
+      "effort": "medium",
+      "with": { "passed": false, "prefill": 10459, "usd": 0.00148662 },
+      "without": { "passed": false, "prefill": 60404, "usd": 0.00349798 }
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 12221, "usd": 0.207982 },
+      "without": { "passed": true, "prefill": 1842330, "usd": 0.6154724 }
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 12221, "usd": 0.0932044 },
+      "without": { "passed": true, "prefill": 138841, "usd": 0.1007986 }
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "with": { "passed": true, "prefill": 12221, "usd": 0.129622 },
+      "without": { "passed": true, "prefill": 364730, "usd": 0.2219928 }
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 34720, "usd": 0.8994128 },
+      "without": { "passed": true, "prefill": 1748905, "usd": 2.16633 }
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "effort": "low",
+      "with": { "passed": false, "prefill": 26795, "usd": 0.3486128 },
+      "without": { "passed": true, "prefill": 62108, "usd": 0.2485492 }
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "effort": "medium",
+      "with": { "passed": true, "prefill": 10282, "usd": 0.4066224 },
+      "without": { "passed": true, "prefill": 399003, "usd": 0.6775004 }
+    },
+    {
+      "model": "qwen4",
+      "effort": "high",
+      "with": { "passed": true, "prefill": 835, "usd": null },
+      "without": { "passed": true, "prefill": 8633465, "usd": null }
+    },
+    {
+      "model": "qwen4",
+      "effort": "low",
+      "with": { "passed": true, "prefill": 835, "usd": null },
+      "without": { "passed": true, "prefill": 116220, "usd": null }
+    },
+    {
+      "model": "qwen4",
+      "effort": "xhigh",
+      "with": { "passed": false, "prefill": 2657, "usd": null },
+      "without": { "passed": true, "prefill": 14682909, "usd": null }
+    }
+  ]
+}

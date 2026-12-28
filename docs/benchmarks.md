@@ -12,6 +12,32 @@ schema: benchmarks
 
 Across the six published model pairs, the one-shot arm used **80–95% fewer total tokens**. Claude Code reported **about 45–64% lower cost**. The sample is small: two runs per Claude arm and one per Codex arm. Claude used its default effort (medium), and Codex used medium. The 4.1.0 results used a local CLI bridge. The baseline was the stock Claude Code or Codex agent.
 
+## Nokia build savings
+
+The [paired dataset](https://github.com/nikolai-vysotskyi/trace-mcp/blob/master/docs/_data/nokia_homepage_benchmark.json)
+uses the latest run for each model, effort level and arm. Each run builds the
+same Nokia 3310 page from an empty project. A pair counts when both arms pass
+their run's page and feature checks. Five of 21 pairs did not pass in both arms
+and are excluded from these savings. See the [effort matrix](/effort.html) for
+the task and example outputs. That matrix shows the earlier 27 December runs
+for every model, including Codex; the savings above also include the newer
+28 December Codex runs.
+
+- **Prefill:** Median reduction of **99.17%** across 16 passing pairs, ranging from 91.20% to 99.99%. Input across those pairs, including cached input, fell from 19,403,394 to 233,164 tokens, a **98.80%** reduction in the total. The homepage's **up to 99.7%** is the largest combined saving for a priced Claude or GPT model across its passing efforts: Claude Opus 5.6 at 99.73% for low, medium and high effort together. The best priced single pair saved 99.82%; a local Qwen4 pair saved 99.99%.
+- **Cost:** Total reported or list-price-equivalent cost fell from **$11.01 to $5.28** across 14 priced passing pairs, a **52.00%** reduction. Claude Code reported its own costs. Codex costs use API-equivalent pricing. The two unpriced local Qwen pairs count only toward prefill.
+
+The 27 December Claude and local Qwen runs used trace-mcp 4.1.0. The newer
+28 December Codex runs used trace-mcp 4.3.0 through the native Codex route.
+This comparison pools results from those builds and applies to from-scratch
+page creation.
+
+## Public-repository edits with MCP
+
+In a separate [Haiku 5.5 benchmark of edits on public repositories](https://github.com/nikolai-vysotskyi/trace-mcp/tree/master/benchmarks/existing-repo),
+using the MCP plugin with the agent used **12% more tokens** and cost **16% more**
+than the stock agent. These runs used the MCP plugin for edits in existing
+repositories, while the Nokia runs used oneshot to build from scratch.
+
 ## Generation, prefill and cost
 
 Each cell shows **without trace-mcp → with `oneshot` 4.1.0** on the Nokia 3310 task. Figures are means per run. Generation includes reasoning. Prefill counts all input, including cached input.
@@ -360,6 +386,30 @@ The per-run driver scripts live in the private benchmark artifact directory (not
 Whole runs are sequential. `--dry-run` validates paths before spending model calls; `eval.json` records the static checks. None of the harnesses touch the live `~/.trace`, `~/.config/opencode` or port 3741.
 
 </details>
+
+## Rust engine performance
+
+On 22 December 2026, the trace-mcp conformance benchmark compared a release
+build of the Rust engine with the TypeScript engine on Apple silicon macOS.
+Both indexed the same 161-file corpus, generated from 20 copies of the shared
+repository fixture.
+
+| Measurement | TypeScript | Rust | Result |
+| --- | ---: | ---: | --- |
+| Cold index peak memory | 589.38 MB | 20.08 MB | 29× lower peak |
+| Incremental index peak memory | 193.02 MB | 12.45 MB | 15× lower peak |
+| Server lifetime peak memory | 193.84 MB | 10.33 MB | 19× lower peak |
+| Incremental indexing | 754 ms | 36.6 ms | 20× faster |
+| Cold indexing | 1,321 ms | 264 ms | 5× faster |
+| Median search latency | 1.36 ms | 0.52 ms | 2.6× faster |
+
+Memory is peak resident set size, read from the operating system at process
+exit. Indexing times are wall-clock measurements. The results apply to this
+fixture and machine. Timing varies with system load.
+
+To reproduce the comparison, build the release `trace-cli` in the Rust
+workspace and run the [conformance benchmark](https://github.com/nikolai-vysotskyi/trace-mcp/tree/master/rust/conformance)
+with `cargo run -p trace-conformance -- perf --rust-bin target/release/trace`.
 
 ## Sources and related
 
