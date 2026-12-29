@@ -379,13 +379,23 @@ function findPackSecrets(
   return found;
 }
 
+/** Hide the random isolated-copy directory so the same failure hashes equally. */
+function normalizeFailureForSignature(text: string): string {
+  return text.replace(/trace-verify-[A-Za-z0-9]+/g, 'trace-verify-<copy>');
+}
+
 /** Stable signature of a retryable verification failure (checks, output, error). */
 function verifyFailureSignature(result: VerifyPatchResult): string {
   const checks = (Array.isArray(result.checks) ? result.checks : [])
     .filter((check) => !check.ok)
-    .map((check) => `${check.name}\u0000${check.exitCode ?? ''}\u0000${check.failure ?? ''}`)
+    .map(
+      (check) =>
+        `${check.name}\u0000${check.exitCode ?? ''}\u0000${normalizeFailureForSignature(check.failure ?? '')}`,
+    )
     .sort();
-  return sha256Hex(JSON.stringify({ error: result.error ?? '', checks }));
+  return sha256Hex(
+    JSON.stringify({ error: normalizeFailureForSignature(result.error ?? ''), checks }),
+  );
 }
 
 interface RunState {
@@ -759,7 +769,6 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     let lastAttempt:
       | { patchHash: string; failureSignature: string; result: VerifyPatchResult }
       | undefined;
-    let pendingFailureSignature: string | undefined;
 
     while (true) {
       const baseUser = buildUserMessage({ task, pack, draft, feedback });
@@ -826,11 +835,9 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
       const { patch } = parsed;
       const patchHash = canonicalPatchHash(patch);
-      if (
-        lastAttempt &&
-        lastAttempt.failureSignature === pendingFailureSignature &&
-        lastAttempt.patchHash === patchHash
-      ) {
+      // lastAttempt is only recorded after a failed verify whose feedback was
+      // sent to the model, so the same patch repeats the same failure.
+      if (lastAttempt && lastAttempt.patchHash === patchHash) {
         const repeatError =
           'the same patch again after the same verification failure; stopping without another attempt';
         state.lastVerify = { ...lastAttempt.result, next: 'agent', error: repeatError };
@@ -921,7 +928,6 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       });
       const failureSignature = verifyFailureSignature(verifyResult);
       lastAttempt = { patchHash, failureSignature, result: verifyResult };
-      pendingFailureSignature = failureSignature;
     }
 
     return buildResult(startedAt, state, false, finalError);
