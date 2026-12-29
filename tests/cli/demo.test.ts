@@ -13,19 +13,18 @@ function tmpDir(prefix: string): string {
   return dir;
 }
 
-class ProcessExitSignal extends Error {
-  code?: number;
-  constructor(code?: number) {
-    super(`process.exit(${code})`);
-    this.code = code;
-  }
-}
-
 function printed(spy: ReturnType<typeof vi.spyOn>): string {
   return spy.mock.calls.map((c) => String(c[0])).join('');
 }
 
+let originalExitCode: number | string | undefined;
+
+beforeEach(() => {
+  originalExitCode = process.exitCode;
+});
+
 afterEach(() => {
+  process.exitCode = originalExitCode;
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   vi.restoreAllMocks();
 });
@@ -70,15 +69,13 @@ describe('offline demo', () => {
   });
 
   it('reports a JSON result with exit 0 for the CLI command', async () => {
+    process.exitCode = 1;
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new ProcessExitSignal(code);
-    }) as never);
 
     await demoCommand.parseAsync(['node', 'trace-mcp-demo']);
 
-    expect(exit).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(0);
     expect(stderr).not.toHaveBeenCalled();
     const json = JSON.parse(printed(stdout).trim());
     expect(json).toMatchObject({
@@ -92,21 +89,16 @@ describe('offline demo', () => {
     expect(typeof json.reason).toBe('string');
   });
 
-  it('exits 2 on extra positional arguments or unknown options', async () => {
+  it('sets exit code 2 on extra positional arguments or unknown options', async () => {
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new ProcessExitSignal(code);
-    }) as never);
 
-    await expect(demoCommand.parseAsync(['node', 'trace-mcp-demo', 'extra'])).rejects.toMatchObject(
-      { code: 2 },
-    );
-    await expect(
-      demoCommand.parseAsync(['node', 'trace-mcp-demo', '--project']),
-    ).rejects.toMatchObject({ code: 2 });
+    await demoCommand.parseAsync(['node', 'trace-mcp-demo', 'extra']);
+    expect(process.exitCode).toBe(2);
 
-    expect(exit).toHaveBeenCalledWith(2);
+    await demoCommand.parseAsync(['node', 'trace-mcp-demo', '--project']);
+    expect(process.exitCode).toBe(2);
+
     expect(stdout).not.toHaveBeenCalled();
     expect(printed(stderr)).toContain('demo takes no arguments');
   });
@@ -134,20 +126,37 @@ describe('offline demo', () => {
     const json = JSON.parse(result.stdout.trim());
     expect(json).toMatchObject({ ok: true, restored: true, model_calls: 0 });
     expect(fs.readdirSync(dataDir)).toEqual([]);
+
+    const extra = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'demo', 'extra'], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        CI: '',
+        TRACE_MCP_TELEMETRY: '',
+        TRACE_MCP_DATA_DIR: dataDir,
+        TRACE_MCP_GA_MEASUREMENT_ID: 'G-TEST',
+        TRACE_MCP_GA_API_SECRET: 'test-secret',
+      },
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    expect(extra.status).toBe(2);
+    expect(extra.stdout).toBe('');
+    expect(extra.stderr).toContain('demo takes no arguments');
+    expect(fs.readdirSync(dataDir)).toEqual([]);
   });
 
-  it('exits 1 with a JSON error when the demo self-check cannot run', async () => {
+  it('sets exit code 1 with a JSON error when the demo self-check cannot run', async () => {
+    process.exitCode = 0;
     const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new ProcessExitSignal(code);
-    }) as never);
     const notADirectory = path.join(tmpDir('trace-demo-file-'), 'file');
     fs.writeFileSync(notADirectory, 'x');
 
-    await expect(runDemoCommand({ tmpRoot: notADirectory })).rejects.toMatchObject({ code: 1 });
+    await runDemoCommand({ tmpRoot: notADirectory });
 
-    expect(exit).toHaveBeenCalledWith(1);
+    expect(process.exitCode).toBe(1);
     const json = JSON.parse(printed(stdout).trim());
     expect(json).toMatchObject({ ok: false, model_calls: 0 });
     expect(typeof json.error).toBe('string');

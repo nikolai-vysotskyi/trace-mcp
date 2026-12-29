@@ -240,11 +240,11 @@ export async function runDemo(opts: DemoOptions = {}): Promise<DemoResult> {
   }
 }
 
-/** Print the demo result and exit non-zero when the self-check failed. */
+/** Print the demo result and set a non-zero exit code when the self-check failed. */
 export async function runDemoCommand(opts: DemoOptions = {}): Promise<void> {
   const result = await runDemo(opts);
   process.stdout.write(`${JSON.stringify(result)}\n`);
-  if (!result.ok) process.exit(1);
+  process.exitCode = result.ok ? 0 : 1;
 }
 
 export const demoCommand = new Command('demo')
@@ -254,7 +254,8 @@ export const demoCommand = new Command('demo')
   .action(async (_options: Record<string, unknown>, command: Command) => {
     if (command.args.length > 0) {
       process.stderr.write(`error: demo takes no arguments (got: ${command.args.join(' ')})\n`);
-      process.exit(2);
+      process.exitCode = 2;
+      return;
     }
     await runDemoCommand();
   });
