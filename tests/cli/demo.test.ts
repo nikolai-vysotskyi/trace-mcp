@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -108,6 +109,31 @@ describe('offline demo', () => {
     expect(exit).toHaveBeenCalledWith(2);
     expect(stdout).not.toHaveBeenCalled();
     expect(printed(stderr)).toContain('demo takes no arguments');
+  });
+
+  it('runs through the real CLI entrypoint without touching telemetry state', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..');
+    const dataDir = tmpDir('trace-demo-cli-data-');
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'demo'], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        NODE_OPTIONS: '',
+        CI: '',
+        TRACE_MCP_TELEMETRY: '',
+        TRACE_MCP_DATA_DIR: dataDir,
+        TRACE_MCP_GA_MEASUREMENT_ID: 'G-TEST',
+        TRACE_MCP_GA_API_SECRET: 'test-secret',
+      },
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).not.toContain('trace-mcp sends one anonymous ping');
+    const json = JSON.parse(result.stdout.trim());
+    expect(json).toMatchObject({ ok: true, restored: true, model_calls: 0 });
+    expect(fs.readdirSync(dataDir)).toEqual([]);
   });
 
   it('exits 1 with a JSON error when the demo self-check cannot run', async () => {

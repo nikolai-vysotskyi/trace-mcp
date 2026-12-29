@@ -406,11 +406,14 @@ program
   // publish (TRA-887). Server startup prints the same line as a fallback for
   // installs that never touch the CLI; the shared `noticeShown` flag means
   // whichever runs first is the only one that speaks. Skipped for
-  // `classify-env`, which the shell guard runs on every tool call.
+  // `classify-env`, which the shell guard runs on every tool call, and for
+  // `demo`, which promises to write nothing outside its temporary directory.
   .hook('preAction', async (_program, actionCommand) => {
     // Deferred: usage-ping pulls config/savings, and `--version`/`--help` or
     // `classify-env` (run on every guarded shell call) never need it.
-    if (actionCommand.name() !== 'classify-env') {
+    const telemetryExempt =
+      actionCommand.name() === 'classify-env' || actionCommand.name() === 'demo';
+    if (!telemetryExempt) {
       const { printTelemetryNoticeOnce } = await import('./telemetry/usage-ping.js');
       printTelemetryNoticeOnce();
     }
