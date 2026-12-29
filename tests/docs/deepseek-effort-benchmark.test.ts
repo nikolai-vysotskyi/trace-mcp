@@ -51,6 +51,46 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
     expect(benchmarks).toContain('trace-mcp` 4.3.0');
   });
 
+  it('backs the homepage max/with cell with the committed split-files manifest', () => {
+    const root = join(import.meta.dirname, '..', '..');
+    const manifest = JSON.parse(
+      readFileSync(
+        join(root, 'benchmarks', 'nokia-deepseek', '2026-12-29-max-split', 'manifest.json'),
+        'utf8',
+      ),
+    ) as {
+      measurement: { oneshot_args: string; trace_mcp: string };
+      runs: Array<Record<string, unknown>>;
+    };
+    const data = JSON.parse(
+      readFileSync(join(root, 'docs', '_data', 'nokia_deepseek_effort.json'), 'utf8'),
+    ) as { runs: Array<Record<string, unknown>> };
+    const runs = manifest.runs;
+    expect(manifest.measurement.oneshot_args).toBe('--split-files');
+    expect(manifest.measurement.trace_mcp).toBe('4.5.0');
+    expect(runs).toHaveLength(3);
+    expect(
+      runs.every(
+        (run) =>
+          run.effort === 'max' &&
+          run.arm === 'with' &&
+          run.passed === true &&
+          run.usage_known === true &&
+          run.priced === true &&
+          run.timed_out === false,
+      ),
+    ).toBe(true);
+    const median = (values: number[]) =>
+      values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    const row = data.runs.find((run) => run.effort === 'max' && run.arm === 'with')!;
+    expect(row.status).toBe('ok');
+    expect(row.passed).toBe(runs.filter((run) => run.passed === true).length);
+    expect(row.known).toBe(runs.filter((run) => run.usage_known === true).length);
+    expect(row.output_tokens).toBe(median(runs.map((run) => run.output_tokens as number)));
+    expect(row.prefill_tokens).toBe(median(runs.map((run) => run.input_tokens as number)));
+    expect(row.cost_usd).toBeCloseTo(median(runs.map((run) => run.cost_usd as number)), 10);
+  });
+
   it('scopes the section footer to the 27 Dec matrix and documents the DeepSeek cohorts', () => {
     const note = document.querySelector('#benchmarks .bench-note');
     expect(note).not.toBeNull();

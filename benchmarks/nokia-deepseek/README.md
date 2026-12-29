@@ -12,6 +12,14 @@ Both cohorts compare the stock OpenCode CLI (`without`) with `trace-mcp oneshot 
 request at the cell's effort for each oneshot run. They are separate measurements and are not
 pooled.
 
+The homepage's `max/with` cell uses a later rerun of that cell,
+[`2026-12-29-max-split/manifest.json`](2026-12-29-max-split/manifest.json): three runs on
+`trace-mcp` 4.5.0 + PR #2268 in `--split-files` mode (180-minute cap, harness `27270628`).
+All three passed with usage and cost recorded: median output 251,934 tokens, input 17,326
+tokens and cost $0.1526878. The single-call `4.3.0` baseline failed 0/3 on `max/with` in both earlier cohorts — two HTTP
+504s after retries and one 180-minute timeout on 29 Dec, and three 45-minute timeouts on
+28 Dec. This rerun is not pooled with either cohort.
+
 ```
 BENCH_OPENCODE_AUTH_DB=<copy of opencode.db> node benchmarks/reproduce/run.mjs nokia-deepseek \
   --trace <trace-mcp 4.3.0 build> --runs 3 --timeout-min 45            # 2026-12-28
@@ -41,6 +49,12 @@ BENCH_OPENCODE_AUTH_DB=<copy of opencode.db> node benchmarks/reproduce/run.mjs n
 | high | with | 1/3 | 4,269.5 | 125,483 (1) | $0.0754 (1) | 10, —, — |
 | max | without | 1/3 | 2,427.7 | 263,632 (2) | $0.4141 (2) | 1, 0, 0 |
 | max | with | 0/3 | 4,897.2 | — | unknown (0) | — |
+
+2026-12-29 max/with rerun (`trace-mcp` 4.5.0 + PR #2268, `--split-files`, 180-minute cap):
+
+| Effort | Arm | Passed | Median wall, s | Median output tok (known n) | Median cost, known runs (n) |
+| --- | --- | --- | --- | --- | --- |
+| max | with | 3/3 | 786.3 | 251,934 (3) | $0.1527 (3) |
 
 `—` means no value (unknown usage, no page or no screenshot). Visual scores are listed in run
 order r1, r2, r3 on the fresh-load 1280x960 screenshot with the fixed 0–10 rubric (silhouette,
@@ -80,3 +94,5 @@ and every run's per-call usage, retries, defects and visual breakdown in `runs`.
 is the commit the runner recorded when the runs were made: the 180-minute cohort used `a48c57eb`
 on a working branch, and the harness files from it are added by the first commit of this branch
 (rebased onto `db005954`); `BENCH_ONESHOT_ARGS` was added afterwards and is not part of those runs.
+The `2026-12-29-max-split` manifest carries the same per-run records, with its own `versions`
+and `measurement` blocks (`--split-files`, 180-minute cap).
