@@ -49,6 +49,10 @@ const LAZY_COMMANDS: readonly LazyCommandEntry[] = [
     load: async () => [(await import('./init.js')).initCommand],
   },
   {
+    names: ['demo'],
+    load: async () => [(await import('./demo.js')).demoCommand],
+  },
+  {
     names: ['upgrade'],
     load: async () => [(await import('./upgrade.js')).upgradeCommand],
   },

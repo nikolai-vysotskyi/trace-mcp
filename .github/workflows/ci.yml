@@ -435,6 +435,9 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Offline demo smoke
+        run: node dist/cli.js demo
+
       - name: Typecheck (tsc --noEmit)
         # Guards against type rot: tsup/esbuild AND vitest transpile WITHOUT
         # typechecking, so type errors otherwise ship silently — in 2026-07 tsc
