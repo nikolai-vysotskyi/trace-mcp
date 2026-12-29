@@ -991,7 +991,7 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(server.requests).toHaveLength(1);
   });
 
-  it('returns a clear timeout error', async () => {
+  it('returns a clear timeout error after a failed split fallback planning call', async () => {
     const root = repo();
     seedIndex(root, []);
     const server = await mockServer({
@@ -1011,7 +1011,9 @@ describe('oneshot runner — edit mode and errors', () => {
     if (result.packId) packIds.push(result.packId);
 
     expect(result.ok).toBe(false);
-    expect(result.modelCalls).toBe(1);
+    // The single huge call is not retried; the fallback planning call times out too.
+    expect(result.modelCalls).toBe(2);
+    expect(server.requests).toHaveLength(2);
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('timed out');
     expect(result.error).toContain('40ms');
@@ -1040,7 +1042,8 @@ describe('oneshot runner — edit mode and errors', () => {
     if (result.packId) packIds.push(result.packId);
 
     expect(result.ok).toBe(false);
-    expect(result.modelCalls).toBe(1);
+    expect(result.modelCalls).toBe(2);
+    expect(server.requests).toHaveLength(2);
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('timed out after 40ms');
     expect(Date.now() - started).toBeLessThan(2000);

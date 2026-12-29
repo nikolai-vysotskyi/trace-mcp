@@ -40,6 +40,32 @@ export {
   type OneshotHttpPostRequest,
   type OneshotHttpPostResponse,
 } from './transport.js';
+export {
+  DEFAULT_ONESHOT_FILE_CONCURRENCY,
+  DEFAULT_SPLIT_FILE_MAX_CHARS,
+  MAX_ONESHOT_FILE_CONCURRENCY,
+  MAX_SPLIT_CONTRACT_CHARS,
+  MAX_SPLIT_FILE_PARTS,
+  MAX_SPLIT_PLAN_FILES,
+  MIN_ONESHOT_FILE_CONCURRENCY,
+  ONESHOT_SPLIT_FILE_SYSTEM_PROMPT,
+  ONESHOT_SPLIT_PLANNER_SYSTEM_PROMPT,
+  buildSplitFileSystemPrompt,
+  buildSplitFileUserMessage,
+  buildSplitPlannerUserMessage,
+  generateSplitFiles,
+  isMultiFileCreatePack,
+  isTimeoutOrGatewayError,
+  parseSplitPlan,
+  resolveOneshotFileConcurrency,
+  type SplitFilePlan,
+  type SplitFilePromptOptions,
+  type SplitGenerationFailure,
+  type SplitGenerationOptions,
+  type SplitGenerationResult,
+  type SplitGenerationSuccess,
+  type SplitPlan,
+} from './split.js';
 export { accumulateUsage, createOneshotTokens } from './usage.js';
 export {
   OneshotModelError,
