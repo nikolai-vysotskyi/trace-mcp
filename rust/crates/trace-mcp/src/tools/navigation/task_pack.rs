@@ -4944,61 +4944,64 @@ pub(super) fn compute_task_pack_with(
         &pack_paths,
     );
     let mut check_sources = Map::new();
-    let mut hash_candidates: BTreeSet<String> = BTreeSet::new();
-    for entry in &protected_paths {
-        if !entry.contains('*') && !entry.contains('?') {
-            if let Some(norm) = normalize_pack_rel_path(entry.trim_end_matches('/')) {
-                hash_candidates.insert(norm);
+    // Understand packs never run verify_patch; leave their token budget to files.
+    if mode != "understand" {
+        let mut hash_candidates: BTreeSet<String> = BTreeSet::new();
+        for entry in &protected_paths {
+            if !entry.contains('*') && !entry.contains('?') {
+                if let Some(norm) = normalize_pack_rel_path(entry.trim_end_matches('/')) {
+                    hash_candidates.insert(norm);
+                }
             }
         }
-    }
-    for state in &states {
-        if state.status == "existing" {
-            let empty = BTreeSet::new();
-            if protected_paths.contains(&state.path)
-                || pack_protected_check_kind(&state.path, &empty).is_some()
-            {
-                hash_candidates.insert(state.path.clone());
+        for state in &states {
+            if state.status == "existing" {
+                let empty = BTreeSet::new();
+                if protected_paths.contains(&state.path)
+                    || pack_protected_check_kind(&state.path, &empty).is_some()
+                {
+                    hash_candidates.insert(state.path.clone());
+                }
             }
         }
-    }
-    for candidate in [
-        "package.json",
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-        "tsconfig.json",
-        "jsconfig.json",
-        "pytest.ini",
-        "conftest.py",
-        "build.rs",
-        "Cargo.toml",
-        "Cargo.lock",
-        "pyproject.toml",
-        "composer.json",
-        "composer.lock",
-        "go.mod",
-        "go.sum",
-        "Makefile",
-        ".trace-mcp.json",
-        ".trace.json",
-    ] {
-        hash_candidates.insert(candidate.to_string());
-    }
-    for rel in hash_candidates {
-        let mut abs = root_path.to_path_buf();
-        for part in rel.split('/') {
-            abs.push(part);
+        for candidate in [
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+            "tsconfig.json",
+            "jsconfig.json",
+            "pytest.ini",
+            "conftest.py",
+            "build.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "pyproject.toml",
+            "composer.json",
+            "composer.lock",
+            "go.mod",
+            "go.sum",
+            "Makefile",
+            ".trace-mcp.json",
+            ".trace.json",
+        ] {
+            hash_candidates.insert(candidate.to_string());
         }
-        if !abs.is_file() {
-            continue;
-        }
-        if let Ok(bytes) = fs::read(&abs) {
-            // Match the TS snapshot: hash the UTF-8 text, not raw bytes.
-            let text = String::from_utf8_lossy(&bytes);
-            check_sources.insert(rel, Value::String(common::sha256_hex(text.as_bytes())));
+        for rel in hash_candidates {
+            let mut abs = root_path.to_path_buf();
+            for part in rel.split('/') {
+                abs.push(part);
+            }
+            if !abs.is_file() {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(&abs) {
+                // Match the TS snapshot: hash the UTF-8 text, not raw bytes.
+                let text = String::from_utf8_lossy(&bytes);
+                check_sources.insert(rel, Value::String(common::sha256_hex(text.as_bytes())));
+            }
         }
     }
 

@@ -4017,17 +4017,20 @@ export async function getTaskPack(
     '.trace.json',
   ];
   const checkSources: Record<string, string> = {};
-  for (const rel of protectedFilesToHash(
-    rootCheckCandidates,
-    states.filter((state) => state.status === 'existing'),
-    protectedPaths,
-  )) {
-    const abs = path.join(root, ...rel.split('/'));
-    try {
-      if (!fs.statSync(abs).isFile()) continue;
-      checkSources[rel] = sha256Hex(fs.readFileSync(abs, 'utf8'));
-    } catch {
-      /* not on disk: no snapshot to pin */
+  // Understand packs never run verify_patch; leave their token budget to files.
+  if (mode !== 'understand') {
+    for (const rel of protectedFilesToHash(
+      rootCheckCandidates,
+      states.filter((state) => state.status === 'existing'),
+      protectedPaths,
+    )) {
+      const abs = path.join(root, ...rel.split('/'));
+      try {
+        if (!fs.statSync(abs).isFile()) continue;
+        checkSources[rel] = sha256Hex(fs.readFileSync(abs, 'utf8'));
+      } catch {
+        /* not on disk: no snapshot to pin */
+      }
     }
   }
 
