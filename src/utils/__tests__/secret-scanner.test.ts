@@ -77,6 +77,30 @@ describe('secret-scanner', () => {
       ]);
     });
 
+    it('detects prefixed quoted assignments (identifier-safe boundaries)', () => {
+      const values = [
+        ['DB_PASSWORD', 'S3cr3tPassw0rd!'],
+        ['GITHUB_TOKEN', 'A1b2C3d4E5f6G7h8I9j0'],
+        ['MY_API_KEY', 'A1b2C3d4E5f6G7h8I9j0'],
+        ['AWS_SECRET_ACCESS_KEY', 'A1b2C3d4E5f6G7h8I9j0'],
+      ] as const;
+      const text = values.map(([name, value]) => `${name}="${value}"`).join('\n');
+      const findings = scanSecrets(text);
+      expect(findings).toEqual(
+        values.map(([, value], index) => ({
+          kind: 'assignment-secret',
+          line: index + 1,
+          length: value.length,
+        })),
+      );
+    });
+
+    it('detects unquoted .env-style assignments', () => {
+      const value = 'q9Xv7Lm2pR4sT8uV';
+      const findings = scanSecrets(`# config\nJWT_SECRET=${value}\n`);
+      expect(findings).toEqual([{ kind: 'assignment-secret', line: 2, length: value.length }]);
+    });
+
     it('reports a PEM private key with its 1-based start line', () => {
       const pem = [
         '-----BEGIN RSA PRIVATE KEY-----',
@@ -130,6 +154,16 @@ describe('secret-scanner', () => {
       expect(scanSecrets(text)).toEqual([]);
     });
 
+    it('ignores code that reads a secret from the environment', () => {
+      const text = [
+        'const apiKey = process.env.OPENAI_API_KEY;',
+        'apiKey = process.env.OPENAI_API_KEY;',
+        'api_key = os.environ["OPENAI_API_KEY"]',
+        'password: string',
+      ].join('\n');
+      expect(scanSecrets(text)).toEqual([]);
+    });
+
     it('returns nothing for ordinary source text', () => {
       expect(scanSecrets('const answer = 42;\nconsole.log(answer);\n')).toEqual([]);
       expect(scanSecrets('')).toEqual([]);
@@ -147,6 +181,13 @@ describe('secret-scanner', () => {
     it('masks only the value of an assignment and keeps the key name', () => {
       const out = redactSecrets('PASSWORD = "Tr0ub4dor&3hunter2"\n');
       expect(out).toBe('PASSWORD = "<redacted:assignment-secret>"\n');
+    });
+
+    it('masks prefixed quoted and unquoted env-style assignments', () => {
+      const out = redactSecrets('DB_PASSWORD="S3cr3tPassw0rd!"\nJWT_SECRET=q9Xv7Lm2pR4sT8uV\n');
+      expect(out).toBe(
+        'DB_PASSWORD="<redacted:assignment-secret>"\nJWT_SECRET=<redacted:assignment-secret>\n',
+      );
     });
 
     it('masks only the password in URL credentials', () => {

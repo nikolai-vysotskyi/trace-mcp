@@ -100,8 +100,18 @@ const SECRET_PATTERNS: SecretPattern[] = [
   {
     kind: 'assignment-secret',
     regex:
-      /\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token)\b['"]?\s*[:=]\s*(['"`])([^'"`\n]{8,})\1/dgi,
+      /(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token)(?![A-Za-z0-9])['"]?\s*[:=]\s*(['"`])([^'"`\n]{8,})\1/dgi,
     valueGroup: 2,
+  },
+  {
+    // Bare config/.env assignments anchored at the line start: catches
+    // prefixed names (DB_PASSWORD=, MY_API_KEY=) and unquoted values without
+    // matching code such as `const apiKey = process.env...`. Uppercase-only
+    // keeps lowercase code assignments out of this branch.
+    kind: 'assignment-secret',
+    regex:
+      /^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9]+[_.-])*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN)(?:[_.-][A-Z0-9]+)*[ \t]*[:=][ \t]*([^\s'"`]{8,})/dg,
+    valueGroup: 1,
   },
 ];
 
@@ -169,7 +179,10 @@ function charClassCount(value: string): number {
 function isMeaningfulMatch(def: SecretPattern, value: string): boolean {
   if (!isMeaningfulValue(value)) return false;
   if (def.kind === 'assignment-secret') {
-    return value.length >= 16 && charClassCount(value) >= 2;
+    // Long enough with 2 character classes, or slightly shorter when the
+    // value mixes 3+ classes (e.g. S3cr3tPassw0rd!).
+    const classes = charClassCount(value);
+    return (value.length >= 16 && classes >= 2) || (value.length >= 12 && classes >= 3);
   }
   if (def.kind === 'url-credentials') return value.length >= 4;
   return true;
