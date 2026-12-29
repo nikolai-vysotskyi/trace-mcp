@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.6.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.5.0...v4.6.0) (2026-12-29)
+
+
+### Features
+
+* **benchmarks:** add DeepSeek V4.1 Flash Nokia harness and cohort dataset ([#2270](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2270)) ([2727062](https://github.com/nikolai-vysotskyi/trace-mcp/commit/27270628f789462755f39c4b845f925f873fdcb9))
+* **cli:** add offline demo and agent contract docs ([#2273](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2273)) ([dc48008](https://github.com/nikolai-vysotskyi/trace-mcp/commit/dc480086dd318c01931325fd4867650058c9bab2))
+* **oneshot:** contract-led parallel file generation with 504 fallback ([#2268](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2268)) ([e3c8194](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e3c8194d54ff787cff1c876d29ee47c7e7b23681))
+* **oneshot:** sanitize CLI env, preflight claude auth, classify failures ([#2272](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2272)) ([aa93146](https://github.com/nikolai-vysotskyi/trace-mcp/commit/aa93146415f42583c9a4e401944e3525c5519687))
+* **oneshot:** scan pack content for secrets and harden check env/logs ([#2275](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2275)) ([b0f20e8](https://github.com/nikolai-vysotskyi/trace-mcp/commit/b0f20e8c9c57f05db3924727bb54ec552770ce58))
+* **oneshot:** stream model responses and emit heartbeats ([#2266](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2266)) ([db00595](https://github.com/nikolai-vysotskyi/trace-mcp/commit/db0059548c88ee6adf967eaeae1117ffa4283840))
+* **verification:** protect check definitions from delegated patches ([#2276](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2276)) ([97393e5](https://github.com/nikolai-vysotskyi/trace-mcp/commit/97393e5ede7a474b0f03183e6929d467794886fd))
+* **verification:** unjudged infra failures, zero-test gate, and oneshot retry dedup ([#2274](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2274)) ([e6969b5](https://github.com/nikolai-vysotskyi/trace-mcp/commit/e6969b5a80399ae8097909fcc2642b9ee6bdf04c))
+
+
+### Bug Fixes
+
+* **oneshot:** make temp-dir cleanup best-effort on Windows ([#2278](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2278)) ([c2b788f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/c2b788f738d814fe883e6beea9a6a2733ef9af25))
+
+
+### Documentation
+
+* **benchmarks:** publish split-files max/with DeepSeek result ([#2271](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2271)) ([16b86ee](https://github.com/nikolai-vysotskyi/trace-mcp/commit/16b86ee91a814de737fdc66186aab63480f63a59))
+* **homepage:** simplify Nokia effort block and add DeepSeek results ([#2269](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2269)) ([3e2dc83](https://github.com/nikolai-vysotskyi/trace-mcp/commit/3e2dc835fe69f91a7601f438097784cd6dc2c588))
+
 ## [4.5.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.4.2...v4.5.0) (2026-12-28)
 
 
