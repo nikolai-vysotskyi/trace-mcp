@@ -771,7 +771,8 @@ The `tools.*` section controls what the MCP server injects into every session �
     "timeout_ms": 60000,      // 1000..600000; per-check default (capped at 180000)
     "checks": [               // shell commands run in the isolated copy
       { "name": "tests", "command": "npm test", "timeout_ms": 120000 }
-    ]
+    ],
+    "protected_paths": []     // extra globs/prefixes a patch may never edit
   }
 }
 ```
@@ -783,6 +784,9 @@ The `tools.*` section controls what the MCP server injects into every session �
 | `verify.run_detected` | `true` | Include conservative auto-detected checks: syntax checks (`node --check`, `php -l`, `python3 -m py_compile`, `gofmt -e`) and, when `node_modules` exists, `package.json` scripts (`test`, `lint`, `typecheck`, `build`, `check`) via the detected package manager. For a page created from scratch the TypeScript server also runs `web-quality` (static page checks), `web-sound`, `web-load` and `web-layout` (see below) |
 | `verify.timeout_ms` | `60000` | Per-check default timeout in ms (1000..600000; each check is capped at 180000) |
 | `verify.checks` | `[]` | `[{ name, command, timeout_ms? }]` — `command` is a shell string run in the isolated copy |
+| `verify.protected_paths` | `[]` | Extra globs/prefixes (relative to the project root) a `verify_patch` may never edit, on top of the automatic check/test/manifest protection |
+
+**Check protection.** A delegated patch never edits the checks that judge it. Paths that define tests, check helpers or build/test config — test files and directories, `package.json`, lockfiles, `tsconfig*.json`, `pytest.ini`, `conftest.py`, `build.rs`, `*.config.*`, `.trace-mcp.json`/`.trace.json`, literal helper scripts named by check commands or `package.json` scripts, and everything in `verify.protected_paths` — stay readable in the pack (`files`) but are left out of `allowedPaths` and rejected if a patch tries to create or change them. Dot-paths (`.github/`, `.claude/`, `.husky/`, `.mcp.json`, …) are rejected in create mode too, even under the `*` wildcard. A greenfield create patch may still scaffold a new manifest such as `package.json` for the first time. The pack also records sha256 digests of the protected check-defining files present at build time (`checkSources`) and verification refuses to run if any changed afterwards.
 
 **Trust boundary.** `verify.checks[].command` is executed through the system shell (`/bin/sh -c`, or `cmd.exe /c` on Windows) inside the throwaway copy with your user's permissions — treat it with the same trust as a script in your own `package.json`. The runner never installs dependencies and never makes network calls by itself; only configure commands you would run in your own shell. Per-project overrides work like every other section (`projects["/abs/root"]` in the global config, or a project-local `.trace-mcp.json`).
 

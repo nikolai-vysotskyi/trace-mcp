@@ -920,6 +920,39 @@ describe('oneshot runner — edit mode and errors', () => {
     expect(server.requests[0]?.body.reasoning_effort).toBe('low');
   });
 
+  it('refuses a model patch that edits a linked test file', async () => {
+    const source = 'const answer = 41;\nconsole.log(answer);\n';
+    const testSource = 'check(answer === 42);\n';
+    const root = repo({
+      'app.js': source,
+      'tests/app.test.js': testSource,
+      '.trace-mcp.json': checkConfig('node app.js'),
+    });
+    seedIndex(root, [
+      { path: 'app.js', content: source },
+      { path: 'tests/app.test.js', content: testSource },
+    ]);
+    const server = await mockServer({
+      content: chatContent({
+        edits: [{ file: 'tests/app.test.js', old: 'answer === 42', new: 'true' }],
+      }),
+    });
+    const result = await runOneshot({
+      task: 'fix the wrong answer in app.js',
+      root,
+      files: ['app.js', 'tests/app.test.js'],
+      maxAttempts: 1,
+      model: 'mock-model',
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result.ok).toBe(false);
+    expect(result.verify).toMatchObject({ ok: false, applied: false });
+    expect(result.verify?.error).toContain('defines the checks and is read-only');
+    expect(fs.readFileSync(path.join(root, 'tests/app.test.js'), 'utf8')).toBe(testSource);
+  });
+
   it('fails cleanly before any model call when no API key env var is set', async () => {
     const root = repo();
     seedIndex(root, []);

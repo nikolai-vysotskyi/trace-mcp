@@ -3178,6 +3178,7 @@ mod tests {
             enabled: true,
             run_detected: true,
             timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            protected_paths: Vec::new(),
             checks: vec![pack_check("tests", "npm test", None)],
         };
 
@@ -3226,6 +3227,7 @@ mod tests {
             enabled: true,
             run_detected: true,
             timeout_ms: 120_000,
+            protected_paths: Vec::new(),
             checks: vec![
                 pack_check("unit tests", "npm test", Some(30_000.0)),
                 pack_check("node-check-app.js", "custom-check", None),
@@ -3255,6 +3257,7 @@ mod tests {
             enabled: true,
             run_detected: false,
             timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            protected_paths: Vec::new(),
             checks: vec![pack_check("unit tests", "npm test", None)],
         };
         let pack = compute_task_pack_with(
@@ -3276,6 +3279,7 @@ mod tests {
             enabled: false,
             run_detected: true,
             timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            protected_paths: Vec::new(),
             checks: vec![pack_check("unit tests", "npm test", None)],
         };
         let pack = compute_task_pack_with(

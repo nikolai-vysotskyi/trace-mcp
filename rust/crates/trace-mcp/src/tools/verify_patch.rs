@@ -11,7 +11,7 @@
 //! match. The real workspace is never touched during verification and failed
 //! attempts never write to it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,7 +27,11 @@ use trace_config::config::{load_config, VerifyConfig};
 use trace_config::paths::Paths;
 use trace_core::{Result, TraceError};
 
-use crate::tools::{navigation::pack_is_restricted_path, Tool, ToolContext};
+use crate::tools::navigation::{
+    pack_is_automation_path, pack_is_restricted_path, pack_protected_check_kind,
+    pack_protected_check_paths,
+};
+use crate::tools::{Tool, ToolContext};
 
 const VERIFY_PATCH_DESCRIPTION: &str = "Apply a patch in an isolated copy, run detected/configured checks, and return compact results. Optionally applies to the workspace only if all checks pass.";
 
@@ -264,7 +268,25 @@ fn run_verify_patch(
         }
     }
 
-    let parsed = match parse_patch(patch_value, &pack, &ctx.project_root) {
+    let pack_checks: Vec<Value> = pack
+        .get("checks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let pack_paths = pack_file_paths(&pack);
+    let extra_commands: Vec<String> = vcfg
+        .checks
+        .iter()
+        .map(|check| check.command.clone())
+        .collect();
+    let protected_paths = pack_protected_check_paths(
+        &pack_checks,
+        &extra_commands,
+        &vcfg.protected_paths,
+        &ctx.project_root,
+        &pack_paths,
+    );
+    let parsed = match parse_patch(patch_value, &pack, &ctx.project_root, &protected_paths) {
         Ok(parsed) => parsed,
         Err(message) => {
             return Ok(error_response(
@@ -333,6 +355,22 @@ fn run_verify_patch(
         );
         if let Some(obj) = response.as_object_mut() {
             obj.insert("missingFiles".into(), json!(missing));
+        }
+        return Ok(response);
+    }
+
+    if let Some(changed) = first_changed_check_source(&pack, &scratch.tree) {
+        let mut response = error_response(
+            pack_id,
+            attempts,
+            max_attempts,
+            &truncate_chars(
+                &format!("check source changed since pack was built: {changed}"),
+                FAILURE_CHARS,
+            ),
+        );
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("next".into(), json!("agent"));
         }
         return Ok(response);
     }
@@ -628,10 +666,58 @@ struct ParsedPatch {
     exclusive_paths: BTreeSet<String>,
 }
 
+fn pack_file_paths(pack: &Value) -> HashSet<String> {
+    let mut out = HashSet::new();
+    match pack.get("files") {
+        Some(Value::Array(items)) => {
+            for item in items {
+                if let Some(path) = item.get("path").and_then(Value::as_str) {
+                    if let Some(norm) = normalize_rel_path(path) {
+                        out.insert(norm);
+                    }
+                }
+            }
+        }
+        Some(Value::Object(map)) => {
+            for path in map.keys() {
+                if let Some(norm) = normalize_rel_path(path) {
+                    out.insert(norm);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// First check-defining file whose content differs from the pack snapshot.
+fn first_changed_check_source(pack: &Value, root: &Path) -> Option<String> {
+    let sources = pack.get("checkSources")?.as_object()?;
+    for (rel, expected) in sources {
+        let expected = expected.as_str()?;
+        let Some(norm) = normalize_rel_path(rel) else {
+            continue;
+        };
+        let abs = root.join(norm.split('/').collect::<PathBuf>());
+        let Ok(content) = fs::read(&abs) else {
+            return Some(norm);
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(&content);
+        let digest = format!("{:x}", hasher.finalize());
+        if digest != expected {
+            return Some(norm);
+        }
+    }
+    None
+}
+
 fn validate_patch_path(
     raw: &str,
     allowed: &BTreeSet<String>,
     root: &Path,
+    protected: &BTreeSet<String>,
+    create_mode: bool,
 ) -> std::result::Result<String, String> {
     let normalized = normalize_rel_path(raw).ok_or_else(|| format!("invalid path: {raw}"))?;
     if normalized != raw {
@@ -642,6 +728,26 @@ fn validate_patch_path(
         .any(|part| part.eq_ignore_ascii_case(".git"))
     {
         return Err(format!("path not allowed: {raw}"));
+    }
+    if pack_is_restricted_path(&normalized) && !allowed.contains(&normalized) {
+        return Err(format!("path not allowed: {raw}"));
+    }
+    if pack_is_automation_path(&normalized) {
+        return Err(format!("path not allowed (automation dot-path): {raw}"));
+    }
+    if let Some(kind) = pack_protected_check_kind(&normalized, protected) {
+        let exists = root
+            .join(normalized.split('/').collect::<PathBuf>())
+            .symlink_metadata()
+            .is_ok();
+        let scaffold = kind == "manifest" && create_mode && !exists;
+        if !scaffold {
+            return Err(if kind == "manifest" {
+                format!("path defines the project checks and is read-only: {raw}")
+            } else {
+                format!("path defines the checks and is read-only: {raw}")
+            });
+        }
     }
     let explicitly_allowed = allowed.contains(&normalized);
     if !explicitly_allowed {
@@ -660,11 +766,16 @@ fn parse_patch(
     value: &Value,
     pack: &Value,
     root: &Path,
+    protected: &BTreeSet<String>,
 ) -> std::result::Result<ParsedPatch, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| "patch must be an object".to_string())?;
     let allowed = pack_allowed_paths(pack);
+    let create_mode = pack
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"));
 
     let mut files = BTreeMap::new();
     if let Some(files_value) = obj.get("files") {
@@ -672,7 +783,8 @@ fn parse_patch(
             Value::Null => {}
             Value::Object(map) => {
                 for (raw_path, content) in map {
-                    let path = validate_patch_path(raw_path, &allowed, root)?;
+                    let path =
+                        validate_patch_path(raw_path, &allowed, root, protected, create_mode)?;
                     let Some(text) = content.as_str() else {
                         return Err(format!("patch.files.{raw_path} must be a string"));
                     };
@@ -707,7 +819,8 @@ fn parse_patch(
                     if old.is_empty() {
                         return Err(format!("patch.edits.{index}.old must not be empty"));
                     }
-                    let file = validate_patch_path(raw_file, &allowed, root)?;
+                    let file =
+                        validate_patch_path(raw_file, &allowed, root, protected, create_mode)?;
                     edits.push(EditOp {
                         file,
                         old: old.to_string(),
@@ -723,10 +836,6 @@ fn parse_patch(
     for edit in &edits {
         changed.insert(edit.file.clone());
     }
-    let create_mode = pack
-        .get("mode")
-        .and_then(Value::as_str)
-        .is_some_and(|mode| mode.eq_ignore_ascii_case("create"));
     let exclusive_paths = changed
         .iter()
         .filter(|path| {
@@ -2268,6 +2377,7 @@ mod tests {
             &json!({"files": {"new.js": "console.log(1);"}}),
             &pack,
             dir.path(),
+            &BTreeSet::new(),
         )
         .unwrap();
         let destination = dir.path().join("new.js");

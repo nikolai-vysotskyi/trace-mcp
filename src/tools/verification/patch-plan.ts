@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { protectedCheckKind } from './check-paths.js';
 import {
   isAutomationPath,
   isRestrictedPackPath,
@@ -164,24 +165,61 @@ export function allowedPathsFor(pack: TaskPack): Set<string> {
   return allowed;
 }
 
-function pathAllowedByPack(opts: ValidatePatchOptions, norm: string, isEdit: boolean): boolean {
-  if (norm.split('/').some((part) => part.toLowerCase() === '.git')) return false;
-  // Before the allowlist: an agent can put any path into a pack's `files`.
-  if (opts.anyProjectFile && isAutomationPath(norm)) return false;
-  if (opts.allowed.has(norm)) return true;
+function pathDeniedReason(
+  opts: ValidatePatchOptions,
+  norm: string,
+  isEdit: boolean,
+): string | null {
+  if (norm.split('/').some((part) => part.toLowerCase() === '.git')) {
+    return `path not allowed: ${norm}`;
+  }
+  // Keep the historical "path not allowed" error for credential/env paths.
+  if (isRestrictedPackPath(norm) && !opts.allowed.has(norm)) {
+    return `path not allowed: ${norm}`;
+  }
+  // Dot-paths (agent settings, hooks, CI, editor config) are never created or
+  // rewritten by a delegated patch, even under a create-mode wildcard.
+  if (isAutomationPath(norm)) {
+    return `path not allowed (automation dot-path): ${norm}`;
+  }
+  // A pack listing a check/test/config file only exposes it as read-only
+  // context; changing the checks must be a human decision.
+  const protectedKind = protectedCheckKind(norm, opts.protectedPaths);
+  if (protectedKind) {
+    const isCreate = (opts.mode ?? '').toLowerCase() === 'create';
+    const abs = resolveInsideRoot(opts.root, norm);
+    let exists = false;
+    if (abs) {
+      try {
+        fs.lstatSync(abs);
+        exists = true;
+      } catch {
+        exists = false;
+      }
+    }
+    const scaffoldInCreate = protectedKind === 'manifest' && isCreate && !isEdit && !exists;
+    if (!scaffoldInCreate) {
+      return protectedKind === 'manifest'
+        ? `path defines the project checks and is read-only: ${norm}`
+        : `path defines the checks and is read-only: ${norm}`;
+    }
+  }
+  if (opts.allowed.has(norm)) return null;
   if (opts.anyProjectFile && isUnlistedPathEditable(norm)) {
     // An exact edit proves the caller has seen the text it replaces.
-    if (isEdit) return true;
-  } else if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) return false;
+    if (isEdit) return null;
+  } else if (!opts.allowed.has('*') || isRestrictedPackPath(norm)) {
+    return `path not allowed: ${norm}`;
+  }
   const contained = resolveContainedPath(opts.root, norm);
   // Let the explicit containment check below report escapes/symlink issues.
-  if (!contained.ok) return true;
+  if (!contained.ok) return null;
   // A wildcard only covers *new* files; existing unlisted files stay denied.
   try {
     fs.lstatSync(contained.abs);
-    return false;
+    return `path not allowed: ${norm}`;
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -190,6 +228,10 @@ export interface ValidatePatchOptions {
   allowed: Set<string>;
   /** Also accept exact edits to unlisted source files, and new source files. */
   anyProjectFile?: boolean;
+  /** Literal/glob paths from check commands and `verify.protected_paths`. */
+  protectedPaths?: ReadonlySet<string> | readonly string[];
+  /** Pack mode; create mode may create new manifest files for the first time. */
+  mode?: string;
 }
 
 type ValidatedPatch = {
@@ -219,8 +261,10 @@ export function validatePatch(
       }
       const norm = normalizeRelPath(rawPath);
       if (!norm) return { ok: false, error: `invalid path: ${rawPath}` };
-      if (!pathAllowedByPack(opts, norm, false))
-        return { ok: false, error: `path not allowed: ${rawPath}` };
+      const denied = pathDeniedReason(opts, norm, false);
+      if (denied) {
+        return { ok: false, error: denied.replace(norm, () => rawPath) };
+      }
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) return { ok: false, error: `path escapes project root: ${rawPath}` };
       files.push([norm, content]);
@@ -238,8 +282,10 @@ export function validatePatch(
       const e = item as Record<string, unknown>;
       const norm = normalizeRelPath(e.file);
       if (!norm) return { ok: false, error: `invalid path: ${String(e.file)}` };
-      if (!pathAllowedByPack(opts, norm, true))
-        return { ok: false, error: `path not allowed: ${String(e.file)}` };
+      const denied = pathDeniedReason(opts, norm, true);
+      if (denied) {
+        return { ok: false, error: denied.replace(norm, () => String(e.file)) };
+      }
       const contained = resolveContainedPath(opts.root, norm);
       if (!contained.ok) {
         return { ok: false, error: `path escapes project root: ${String(e.file)}` };

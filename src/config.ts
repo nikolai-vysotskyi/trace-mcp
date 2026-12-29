@@ -437,6 +437,15 @@ const VerifyConfigSchema = z
     run_detected: z.boolean().default(true),
     timeout_ms: z.number().int().min(1000).max(600000).default(60000),
     checks: z.array(VerifyCheckSchema).default([]),
+    /**
+     * Extra paths (globs/prefixes, relative to the project root) that a pack
+     * patch may never change: check helpers, fixtures, configs not named by a
+     * check command. Check/test/manifest files are protected automatically.
+     */
+    protected_paths: z
+      .array(z.string().min(1).max(512))
+      .default([])
+      .describe('Paths a verify_patch may never edit (globs/prefixes, check helpers, fixtures)'),
   })
   .prefault({});
 

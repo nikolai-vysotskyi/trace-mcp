@@ -62,6 +62,7 @@ interface PackOptions {
   failedAttempts?: number;
   mode?: string;
   allowedPaths?: string[];
+  checkSources?: Record<string, string>;
   root?: string;
 }
 
@@ -87,6 +88,7 @@ function writeTestPack(opts: PackOptions, packId = newPackId()): string {
     attempts: opts.attempts ?? 0,
     failedAttempts: opts.failedAttempts ?? 0,
     ...(opts.allowedPaths ? { allowedPaths: opts.allowedPaths } : {}),
+    ...(opts.checkSources ? { checkSources: opts.checkSources } : {}),
     patchContract: {
       files: 'map path -> full new content',
       edits: 'array of {file, old, new}',
@@ -1285,6 +1287,154 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     expect(await run({ ...app, ...added })).toMatchObject({ ok: true, applied: true });
     expect(fs.readFileSync(path.join(root, 'styles/theme.css'), 'utf8')).toBe('a{}\n');
     expect(fs.readFileSync(path.join(root, 'README.md'), 'utf8')).toBe('mine\n');
+  });
+
+  it('keeps check/test/config files read-only even when the pack lists them', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', 'const a = 1;\n');
+    writeFile(root, 'tools/verify.js', 'process.exit(0);\n');
+    writeFile(root, 'tests/foo.test.ts', 'test("x", () => {});\n');
+    writeFile(root, 'package.json', JSON.stringify({ scripts: { test: 'node tools/verify.js' } }));
+    const packId = writeTestPack({
+      files: [
+        { path: 'tests/foo.test.ts' },
+        { path: 'tools/verify.js' },
+        { path: 'package.json' },
+        { path: 'app.js' },
+      ],
+      checks: [{ name: 'npm test', command: 'npm test', timeoutMs: 10000 }],
+      root,
+    });
+    const deps = {
+      projectRoot: root,
+      config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+      anyProjectFile: true,
+    };
+    const runVerify = (projectRoot: string, id: string, patch: unknown, verifyDeps: typeof deps) =>
+      verifyPatch({ packId: id, patch, applyOnPass: true }, { ...verifyDeps, projectRoot });
+    const edit = (file: string, old: string, next: string) => ({
+      edits: [{ file, old, new: next }],
+    });
+    for (const patch of [
+      edit('tests/foo.test.ts', 'test(', 'xit('),
+      edit('tools/verify.js', 'exit(0)', 'exit(1)'),
+      edit('package.json', 'node tools/verify.js', 'node -e "process.exit(1)"'),
+      { files: { 'tests/foo.test.ts': 'test("x", () => {});\n' } },
+      { files: { 'tools/verify.js': 'process.exit(0);\n' } },
+      { files: { 'package.json': '{"scripts":{"test":"true"}}\n' } },
+    ]) {
+      const result = await runVerify(root, packId, patch, deps);
+      expect(result, JSON.stringify(patch)).toMatchObject({ ok: false, applied: false });
+      expect(result.error, JSON.stringify(patch)).toMatch(/defines the/);
+    }
+    // The ordinary source file the task edits still passes.
+    const ok = await runVerify(root, packId, edit('app.js', 'a = 1', 'a = 2'), deps);
+    expect(ok).toMatchObject({ ok: true, applied: true });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('const a = 2;\n');
+  });
+
+  it('refuses a patch when a check-defining file changed after the pack was built', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', 'const a = 1;\n');
+    writeFile(root, 'tools/verify.js', 'process.exit(0);\n');
+    writeFile(root, 'package.json', JSON.stringify({ scripts: { test: 'node tools/verify.js' } }));
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }, { path: 'package.json' }],
+      checks: [{ name: 'npm test', command: 'npm test', timeoutMs: 10000 }],
+      checkSources: {
+        'package.json': sha256Hex(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
+        'tools/verify.js': sha256Hex('process.exit(0);\n'),
+      },
+    });
+    // A manifest/helper edit between pack build and verify must not redefine checks.
+    writeFile(
+      root,
+      'package.json',
+      JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }),
+    );
+    const result = await verifyPatch(
+      {
+        packId,
+        patch: { edits: [{ file: 'app.js', old: 'a = 1', new: 'a = 2' }] },
+        applyOnPass: true,
+      },
+      {
+        projectRoot: root,
+        config: { verify: { run_detected: false, timeout_ms: 10000, checks: [] } },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(result.error).toContain('check source changed since pack was built: package.json');
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe('const a = 1;\n');
+  });
+
+  it('honors verify.protected_paths for helpers not named by a check command', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', 'const a = 1;\n');
+    writeFile(root, 'fixtures/input.txt', 'x\n');
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }, { path: 'fixtures/input.txt' }],
+      checks: [{ name: 'ok', command: ['node', '-e', 'process.exit(0)'] }],
+    });
+    const run = (patch: unknown) =>
+      verifyPatch(
+        { packId, patch, applyOnPass: true },
+        {
+          projectRoot: root,
+          config: {
+            verify: {
+              run_detected: false,
+              timeout_ms: 10000,
+              checks: [],
+              protected_paths: ['fixtures/'],
+            },
+          },
+        },
+      );
+    const blocked = await run({ files: { 'fixtures/input.txt': 'y\n' } });
+    expect(blocked).toMatchObject({ ok: false, applied: false });
+    expect(blocked.error).toContain('defines the checks and is read-only');
+    const ok = await run({ edits: [{ file: 'app.js', old: 'a = 1', new: 'a = 2' }] });
+    expect(ok).toMatchObject({ ok: true, applied: true });
+  });
+
+  it('blocks dot-paths in create mode even without anyProjectFile', async () => {
+    const root = tmp();
+    writeFile(root, 'README.md', 'mine\n');
+    const run = (files: Record<string, string>) =>
+      verifyPatch(
+        {
+          packId: writeTestPack({
+            files: [{ path: 'app.js', status: 'new' }],
+            checks: [],
+            mode: 'create',
+            root,
+          }),
+          patch: { files },
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: true, timeout_ms: 10000, checks: [] } },
+        },
+      );
+    const app = { 'app.js': 'const a = 1;\n' };
+    for (const file of [
+      '.claude/settings.json',
+      '.github/workflows/x.yml',
+      '.husky/pre-commit',
+      '.mcp.json',
+      '.vscode/tasks.json',
+    ]) {
+      const result = await run({ ...app, [file]: '{}\n' });
+      expect(result, file).toMatchObject({ ok: false, applied: false });
+      expect(result.error, file).toContain('automation dot-path');
+      expect(fs.existsSync(path.join(root, file)), file).toBe(false);
+    }
+    // A new manifest scaffold is still allowed on first creation.
+    const created = await run({ ...app, 'package.json': '{"scripts":{}}\n' });
+    expect(created).toMatchObject({ ok: true, applied: true });
+    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe('{"scripts":{}}\n');
   });
 
   it('checks Go syntax with gofmt, which ships with Go', () => {

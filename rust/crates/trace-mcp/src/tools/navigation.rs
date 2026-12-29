@@ -38,6 +38,9 @@ pub use symbol::GetSymbolTool;
 pub use task_context::GetTaskContextTool;
 pub use task_pack::format_pack_for_model;
 pub(super) use task_pack::pack_is_restricted_path;
+pub(super) use task_pack::{
+    pack_is_automation_path, pack_protected_check_kind, pack_protected_check_paths,
+};
 
 use serde_json::Value;
 

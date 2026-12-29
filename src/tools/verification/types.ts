@@ -53,6 +53,12 @@ export interface TaskPack {
   lastResult?: VerifyPatchResult;
   /** Checks found to fail without any patch; not run again for this pack. */
   skippedChecks?: string[];
+  /**
+   * sha256 of check-defining files (tests, manifests, helper scripts named by
+   * checks) captured when the pack was built. Verification refuses a patch if
+   * any of them changed in the workspace since.
+   */
+  checkSources?: Record<string, string>;
   [key: string]: unknown;
 }
 

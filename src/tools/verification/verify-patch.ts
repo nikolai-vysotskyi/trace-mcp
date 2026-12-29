@@ -24,6 +24,7 @@ import {
   runChecks,
   toCompactCheck,
 } from './checks.js';
+import { protectedCheckPaths } from './check-paths.js';
 import { type IsolatedCopy, createIsolatedCopy, createPhpLintCopy } from './isolated-copy.js';
 import { isProvingCheck, testChecksByName } from './test-checks.js';
 import { isValidPackId, packFilePath, readPack, writePack, writeVerifyLog } from './pack-store.js';
@@ -175,6 +176,23 @@ function readTextIfExists(absPath: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** First check-defining file whose content differs from the pack snapshot. */
+function firstChangedCheckSource(
+  checkSources: Record<string, string> | undefined,
+  root: string,
+): string | null {
+  if (!checkSources || typeof checkSources !== 'object') return null;
+  for (const [rel, expected] of Object.entries(checkSources)) {
+    if (typeof expected !== 'string') continue;
+    const norm = normalizeRelPath(rel);
+    if (!norm) continue;
+    const contained = resolveContainedPath(root, norm);
+    const content = contained.ok ? readTextIfExists(contained.abs) : null;
+    if (content === null || sha256Hex(content) !== expected) return norm;
+  }
+  return null;
 }
 
 function pathExists(absPath: string): boolean {
@@ -371,10 +389,24 @@ export async function verifyPatch(
   }
 
   const allowed = allowedPathsFor(pack);
+  const protectedPaths = protectedCheckPaths({
+    root,
+    checks: pack.checks,
+    verifyChecks: verifyConfig.checks,
+    protectedPaths: verifyConfig.protected_paths,
+    packPaths: Array.isArray(pack.files) ? pack.files.map((file) => String(file?.path ?? '')) : [],
+  });
+  const mode = String(pack.mode ?? '');
 
   // Validate the patch structure and path allowlist before copying anything.
   const { anyProjectFile } = deps;
-  const precheck = validatePatch(input.patch, { root, allowed, anyProjectFile });
+  const precheck = validatePatch(input.patch, {
+    root,
+    allowed,
+    anyProjectFile,
+    protectedPaths,
+    mode,
+  });
   if (!precheck.ok) return validationFailure(packId, precheck.error, priorAttempts, maxAttempts);
 
   let copy: IsolatedCopy | undefined;
@@ -392,7 +424,13 @@ export async function verifyPatch(
       const contained = resolveContainedPath(copy.dir, rel);
       preImages.set(rel, contained.ok ? readTextIfExists(contained.abs) : null);
     }
-    const planned = planPatch(preImages, input.patch, { root: copy.dir, allowed, anyProjectFile });
+    const planned = planPatch(preImages, input.patch, {
+      root: copy.dir,
+      allowed,
+      anyProjectFile,
+      protectedPaths,
+      mode,
+    });
     if (!planned.ok) return validationFailure(packId, planned.error, priorAttempts, maxAttempts);
     const { changedFiles, writes } = planned.plan;
 
@@ -411,6 +449,22 @@ export async function verifyPatch(
     const copyWriteError = writePlannedToCopy(copy.dir, writes, exclusivePaths);
     if (copyWriteError)
       return validationFailure(packId, copyWriteError, priorAttempts, maxAttempts);
+
+    // Check definitions must match the snapshot captured when the pack was
+    // built: a manifest/test/helper changed between pack and verify would
+    // otherwise silently rewrite what "passing" means.
+    const changedCheckSource = firstChangedCheckSource(pack.checkSources, copy.dir);
+    if (changedCheckSource) {
+      return {
+        ...validationFailure(
+          packId,
+          `check source changed since pack was built: ${changedCheckSource}`,
+          priorAttempts,
+          maxAttempts,
+        ),
+        next: 'agent',
+      };
+    }
 
     const skipped = new Set(pack.skippedChecks ?? []);
     const checks = resolveChecks(pack, verifyConfig, changedFiles, copy.dir, {
@@ -579,7 +633,13 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const realPlan = planPatch(realPreImages, input.patch, { root, allowed, anyProjectFile });
+    const realPlan = planPatch(realPreImages, input.patch, {
+      root,
+      allowed,
+      anyProjectFile,
+      protectedPaths,
+      mode,
+    });
     if (!realPlan.ok) {
       const result: VerifyPatchResult = {
         ok: false,
