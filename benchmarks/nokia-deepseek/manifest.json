@@ -1,5 +1,5 @@
 {
-  "_comment": "Per-run data for the DeepSeek V4.1 Flash reasoning-effort Nokia comparison: the 2026-12-28 low/high/max cohort (45-minute cap) and the 2026-12-29 high/max cohort (180-minute cap). Figures are copied from the recorded gateway responses; unknown usage is null and never estimated. Lower bounds of runs whose final usage is unknown sit in partial_usage and are not totals.",
+  "_comment": "Per-run data for the DeepSeek V4.1 Flash reasoning-effort Nokia comparison: the 2026-12-28 low/high/max cohort (45-minute cap) and the 2026-12-29 high/max cohort (180-minute cap). Figures are copied from the recorded gateway responses; unknown usage is null and never estimated. Lower bounds of runs whose final usage is unknown sit in partial_usage and are not totals. The later 2026-12-29 max/with --split-files rerun on trace-mcp 4.5.0 + PR #2268 is a separate dataset in 2026-12-29-max-split/manifest.json and is not included here.",
   "method": {
     "task": "Original 198-byte Russian Nokia 3310 prompt plus the shared originality constraint, empty project; same page check and 0-10 visual rubric as the 28 Dec cohort.",
     "model": "opencode-go/deepseek-v4.1-flash (deepseek-v4.1-flash)",
