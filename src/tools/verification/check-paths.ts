@@ -131,6 +131,22 @@ const HELPER_NAME_RE =
 const CONFIG_FILE_RE = /\.config\.[cm]?[jt]sx?$|\.config\.json$/;
 const TSCONFIG_RE = /^tsconfig(\..+)?\.json$/;
 
+/** Linear trailing-slash trim (avoids regex backtracking on untrusted paths). */
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end -= 1;
+  return value.slice(0, end);
+}
+
+/** Linear surrounding-quote trim for command tokens. */
+function stripSurroundingQuotes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value[start] === '"' || value[start] === "'")) start += 1;
+  while (end > start && (value[end - 1] === '"' || value[end - 1] === "'")) end -= 1;
+  return value.slice(start, end);
+}
+
 export function normalizeProtectedPath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   if (raw.length === 0 || raw.length > 1024) return null;
@@ -182,12 +198,12 @@ export function matchesProtectedEntry(relPath: string, entry: string): boolean {
   const raw = entry.trim().replace(/\\/g, '/');
   if (raw.length === 0) return false;
   if (/[*?]/.test(raw)) {
-    const pattern = raw.replace(/^\.\//, '').replace(/^\//, '').replace(/\/+$/, '');
+    const pattern = stripTrailingSlashes(raw.replace(/^\.\//, '').replace(/^\//, ''));
     if (pattern.length === 0) return false;
     const re = globToRegExp(pattern);
     return re.test(relPath) || re.test(`${relPath}/`);
   }
-  const norm = normalizeProtectedPath(raw.replace(/\/+$/, ''));
+  const norm = normalizeProtectedPath(stripTrailingSlashes(raw));
   if (!norm) return false;
   return relPath === norm || relPath.startsWith(`${norm}/`);
 }
@@ -263,7 +279,7 @@ function stripTokenDecorations(token: string): string {
   // Position suffixes: `tests/foo.test.ts:42:7`.
   out = out.replace(/:\d+(?::\d+)?$/, '');
   // Surrounding quotes from simple command splitting.
-  out = out.replace(/^["']+|["']+$/g, '');
+  out = stripSurroundingQuotes(out);
   return out;
 }
 
@@ -326,7 +342,7 @@ function tokensForCommand(command: unknown): CommandToken[] {
     const token = stripTokenDecorations(word);
     if (!isPathLikeToken(token)) continue;
     const directory = token.endsWith('/') || !/\.[A-Za-z0-9]+$/.test(token);
-    const normalized = normalizeProtectedPath(token.replace(/\/+$/, ''));
+    const normalized = normalizeProtectedPath(stripTrailingSlashes(token));
     if (!normalized) continue;
     out.push({
       path: normalized,
@@ -537,7 +553,7 @@ export function protectedCheckPaths(sources: ProtectedCheckSources): Set<string>
     if (/[*?]/.test(trimmed)) {
       out.add(trimmed);
     } else {
-      const norm = normalizeProtectedPath(trimmed.replace(/\/+$/, ''));
+      const norm = normalizeProtectedPath(stripTrailingSlashes(trimmed));
       if (norm) out.add(norm);
     }
   }
