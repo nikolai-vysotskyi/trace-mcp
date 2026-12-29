@@ -1047,7 +1047,7 @@ fn pack_is_helper_like_path(rel_path: &str) -> bool {
     }
     let base = segments.last().copied().unwrap_or("");
     let tokens: Vec<&str> = base
-        .split(|c| c == '-' || c == '_' || c == '.')
+        .split(['-', '_', '.'])
         .filter(|t| !t.is_empty())
         .collect();
     tokens.iter().any(|token| PACK_HELPER_WORDS.contains(token))
@@ -1199,7 +1199,7 @@ fn pack_path_like_token(token: &str) -> bool {
     }
     let has_slash = token.contains('/') || token.contains('\\');
     let has_ext = token.rsplit('.').next().is_some_and(|ext| {
-        ext.len() > 0 && ext != token && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        !ext.is_empty() && ext != token && ext.chars().all(|c| c.is_ascii_alphanumeric())
     });
     if !has_slash && !has_ext {
         let lower = token.to_lowercase();
