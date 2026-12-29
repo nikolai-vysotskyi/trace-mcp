@@ -202,18 +202,21 @@ describe('head-to-head benchmark comparison', () => {
         summary: 'Validation: Gain (2/3 → 3/3)',
         changes: ['−48%', '−100.0%', '−72%'],
         known: 'n=3 without, n=3 with',
+        cohort: 'Cohort: 28 Dec 2026.',
         images: 2,
       },
       high: {
         summary: 'Validation: Regression (2/3 → 1/3)',
         changes: ['−49%', '−100.0%', '−86%'],
         known: 'n=1 without, n=1 with',
+        cohort: 'Cohort: 29 Dec 2026.',
         images: 2,
       },
       max: {
         summary: 'Validation: Regression (1/3 → 0/3)',
         changes: ['', '', ''],
         known: 'n=2 without, n=0 with',
+        cohort: 'Cohort: 29 Dec 2026.',
         images: 1,
       },
     } as const;
@@ -232,7 +235,9 @@ describe('head-to-head benchmark comparison', () => {
       ).toEqual(['Without', 'With trace-mcp']);
       expect(active.querySelectorAll('.bench-shots a').length).toBe(0);
       expect(active.querySelectorAll('.bench-shots img').length).toBe(expected[effort].images);
-      expect(active.querySelector('.bench-known')?.textContent).toContain(expected[effort].known);
+      const knownNote = active.querySelector('.bench-known')?.textContent ?? '';
+      expect(knownNote).toContain(expected[effort].known);
+      expect(knownNote).toContain(expected[effort].cohort);
       const rows = [...active.querySelectorAll<HTMLTableRowElement>('tbody tr')];
       expect(rows.map((row) => row.querySelector('th')?.textContent)).toEqual([
         'Generation',

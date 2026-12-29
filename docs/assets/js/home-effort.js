@@ -142,12 +142,35 @@
     return details;
   }
 
+  const MONTHS = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  function cohortLabel(cohort) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cohort ?? '');
+    if (!match) return cohort;
+    return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]} ${match[1]}`;
+  }
+
   function knownNote(without, withTrace) {
     if (without?.known == null && withTrace?.known == null) return null;
     const note = element(
       'p',
       `Known values: n=${without?.known ?? 0} without, n=${withTrace?.known ?? 0} with (of ${without?.total ?? withTrace?.total ?? 3} runs each).`,
     );
+    const cohort = without?.cohort ?? withTrace?.cohort;
+    if (cohort) note.textContent += ` Cohort: ${cohortLabel(cohort)}.`;
     const detail = without?.known_note ?? withTrace?.known_note;
     if (detail) note.textContent += ` ${detail}.`;
     note.className = 'bench-caption bench-known';

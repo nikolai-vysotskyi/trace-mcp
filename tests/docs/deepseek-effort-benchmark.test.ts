@@ -50,4 +50,22 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
     expect(benchmarks).toContain('Seven of 18 runs hit the 45-minute cap');
     expect(benchmarks).toContain('trace-mcp` 4.3.0');
   });
+
+  it('scopes the section footer to the 27 Dec matrix and documents the DeepSeek cohorts', () => {
+    const note = document.querySelector('#benchmarks .bench-note');
+    expect(note).not.toBeNull();
+    expect(note?.querySelector(':scope > span')?.textContent).toBe(
+      '27 Dec matrix: one run per cell · DeepSeek: three runs per cell',
+    );
+    const details = text(note?.querySelector('details'));
+    for (const phrase of [
+      '27 Dec 2026 matrix for the seven single-run models',
+      'trace-mcp 4.1.0 oneshot',
+      'DeepSeek V4.1 Flash: three runs per cell with trace-mcp 4.3.0 via OpenCode Go',
+      'Low is from the 28 Dec 2026 cohort (45-minute cap)',
+      'high and max are from the 29 Dec 2026 cohort (180-minute cap)',
+    ]) {
+      expect(details, phrase).toContain(phrase);
+    }
+  });
 });
