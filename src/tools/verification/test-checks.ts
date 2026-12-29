@@ -30,6 +30,42 @@ export function isProvingCheck(name: string): boolean {
   );
 }
 
+const TEST_LIKE_CHECK_NAME =
+  /(?:^|[\s:._/-])(?:tests?|pytest|phpunit|pest|jest|vitest|mocha|ava|tap)(?:$|[\s:._/-])/i;
+
+/** A check whose name says it runs tests (auto `test:` checks or a configured test runner). */
+export function isTestLikeCheckName(name: string): boolean {
+  if (typeof name !== 'string') return false;
+  if (name.startsWith(TEST_CHECK_PREFIX)) return true;
+  return TEST_LIKE_CHECK_NAME.test(name);
+}
+
+const ZERO_TEST_MARKERS: RegExp[] = [
+  // cargo test prints `running 0 tests` and/or `test result: ok. 0 passed; ...`
+  /\btest result: ok\. 0 passed\b/,
+  /^\s*running 0 tests\s*$/m,
+  // phpunit / pest exit 0 with these messages when no test is collected
+  /No tests executed!/,
+  /\bNo tests found\b/,
+  // node --test TAP (and spec reporter) summary
+  /^\s*(?:#|ℹ)\s*tests\s+0\s*$/m,
+];
+
+/**
+ * Known test runners exit 0 when they collect zero tests. Treat that as a
+ * failed check instead of proof of the patch. Only narrow runner markers on
+ * test-like check names count; arbitrary output mentioning "0 tests" does not.
+ */
+export function zeroTestsFailure(name: string, stdout: string, stderr = ''): string | null {
+  if (!isTestLikeCheckName(name)) return null;
+  const output = `${stdout}\n${stderr}`.replace(/\u001b\[[0-9;]*m/g, '');
+  if (!output.trim()) return null;
+  for (const marker of ZERO_TEST_MARKERS) {
+    if (marker.test(output)) return 'ran 0 tests';
+  }
+  return null;
+}
+
 function listTestFiles(treeDir: string, pattern: RegExp): string[] {
   const out: string[] = [];
   const walk = (rel: string): void => {

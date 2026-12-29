@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isSensitiveEnvName, redactSecrets } from '../../utils/secret-scanner.js';
 import { normalizeRelPath } from './patch-plan.js';
-import { detectTestChecks } from './test-checks.js';
+import { detectTestChecks, zeroTestsFailure } from './test-checks.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
 import { detectWebQualityChecks } from './web-checks.js';
 import { NOT_JUDGED_PREFIX } from './web-load-check.js';
@@ -69,6 +69,7 @@ export interface ExecutedCheck extends CheckResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  spawnError?: string;
   durationMs: number;
   commandLabel: string;
 }
@@ -812,10 +813,18 @@ export function runCheck(check: ResolvedCheck, cwd: string): Promise<ExecutedChe
         stdout: stdout.text,
         stderr: stderr.text,
         timedOut,
+        ...(spawnError ? { spawnError } : {}),
         durationMs: Date.now() - started,
         commandLabel: commandLabel(command),
       };
-      if (!result.ok) {
+      if (result.ok) {
+        const zeroTests = zeroTestsFailure(name, stdout.text, stderr.text);
+        if (zeroTests) {
+          result.ok = false;
+          result.zeroTests = true;
+          result.failure = zeroTests;
+        }
+      } else {
         result.failure = compactFailure({
           timedOut,
           timeoutMs,
@@ -924,6 +933,8 @@ export function formatAttemptLog(
 export function toCompactCheck(r: ExecutedCheck): CheckResult {
   const out: CheckResult = { name: r.name, ok: r.ok, exitCode: r.exitCode };
   if (!r.ok && r.failure) out.failure = r.failure;
+  if (r.timedOut) out.timedOut = true;
+  if (r.zeroTests) out.zeroTests = true;
   if (r.ok && r.stdout.startsWith(NOT_JUDGED_PREFIX)) {
     out.note = r.stdout.trim().slice(0, MAX_FAILURE_CHARS);
   }

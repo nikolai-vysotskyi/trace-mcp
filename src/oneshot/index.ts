@@ -14,6 +14,7 @@ export {
 } from './runner.js';
 export {
   MAX_RESPONSE_CHARS,
+  canonicalPatchHash,
   extractJsonObject,
   findTruncatedFileRewrites,
   parsePatchResponse,

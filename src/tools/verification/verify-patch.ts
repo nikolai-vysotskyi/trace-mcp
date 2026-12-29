@@ -23,6 +23,7 @@ import {
   resolvePhpInterpreter,
   runChecks,
   toCompactCheck,
+  type ExecutedCheck,
 } from './checks.js';
 import { protectedCheckPaths } from './check-paths.js';
 import { type IsolatedCopy, createIsolatedCopy, createPhpLintCopy } from './isolated-copy.js';
@@ -102,6 +103,20 @@ export async function checksFailingWithoutPatch(
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const SOFT_WEB_CHECKS = new Set([WEB_LAYOUT_CHECK_NAME, WEB_SOUND_CHECK_NAME]);
+
+/** A check that could not finish or start says nothing about the patch. */
+function isInfrastructureFailure(check: ExecutedCheck): boolean {
+  return check.timedOut || check.spawnError !== undefined || check.exitCode === 127;
+}
+
+function describeInfrastructureFailures(failed: ExecutedCheck[]): string {
+  const parts = failed.map((check) => {
+    if (check.timedOut) return `check ${check.name} ${check.failure ?? 'timed out'}`;
+    const detail = check.failure ? `: ${check.failure}` : '';
+    return `check ${check.name} could not start (exit ${check.exitCode ?? 127})${detail}`;
+  });
+  return `${parts.join('; ')}; the patch was not judged`;
+}
 
 function toNonNegInt(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return Math.floor(value);
@@ -490,16 +505,39 @@ export async function verifyPatch(
     } catch {
       logRef = undefined;
     }
-    const failed = new Set(executed.filter((r) => !r.ok).map((r) => r.name));
+    // A timeout or a check that could not start is not a faulty patch: report
+    // it for an agent to inspect without spending a retry against the patch.
+    const failedExecuted = executed.filter((r) => !r.ok);
+    if (failedExecuted.length > 0 && failedExecuted.every(isInfrastructureFailure)) {
+      const allCouldNotStart = executed.every((r) => r.exitCode === 127);
+      const result: VerifyPatchResult = {
+        ok: false,
+        packId,
+        attempt,
+        maxAttempts,
+        checks: executed.map(toCompactCheck),
+        changedFiles,
+        ...(logRef ? { logRef } : {}),
+        ...(skipped.size > 0 ? { skippedChecks: [...skipped] } : {}),
+        applied: false,
+        error: allCouldNotStart ? 'no_checks' : describeInfrastructureFailures(failedExecuted),
+        next: 'agent',
+      };
+      pack.attempts = attempt;
+      pack.failedAttempts = priorFailed;
+      pack.lastResult = result;
+      persistPack(packId, pack);
+      return result;
+    }
+    const failed = new Set(failedExecuted.map((r) => r.name));
     if (deps.skipFailingBaseline && failed.size > 0 && !pack.skippedChecks && !createMode) {
       pack.skippedChecks = await checksFailingWithoutPatch(pack, failed, root, verifyConfig);
       for (const name of pack.skippedChecks) skipped.add(name);
       persistPack(packId, pack);
       executed = executed.filter((r) => !skipped.has(r.name));
     }
-    // Nothing judged the patch: every check is broken without it, or could not
-    // start (exit 127, tool not installed). Retrying would only burn attempts.
-    if (executed.every((r) => r.exitCode === 127)) return noChecks();
+    // Every check was skipped as failing without the patch.
+    if (executed.length === 0) return noChecks();
     const compactChecks = executed.map(toCompactCheck);
     // A working page with a layout flaw or without its sound beats no page: on
     // the last attempt the flaw is a note, not a failure.

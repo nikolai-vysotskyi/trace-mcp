@@ -1517,27 +1517,148 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
-    'reports no_checks when no check could start, and still fails when one did',
+    'reports no_checks when no check could start, and does not retry a missing tool',
     async () => {
       const root = tmp();
       writeFile(root, 'a.txt', 'one\n');
       const missing = { name: 'missing', command: 'trace-mcp-no-such-tool' };
-      const run = (checks: PackOptions['checks']) =>
-        verifyPatch(
+      const run = (checks: PackOptions['checks']) => {
+        const packId = writeTestPack({ files: [{ path: 'a.txt' }], checks, root });
+        return verifyPatch(
           {
-            packId: writeTestPack({ files: [{ path: 'a.txt' }], checks, root }),
+            packId,
             patch: { edits: [{ file: 'a.txt', old: 'one', new: 'two' }] },
             applyOnPass: true,
           },
           { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
         );
-      expect(await run([missing])).toMatchObject({ ok: false, error: 'no_checks', applied: false });
+      };
+      expect(await run([missing])).toMatchObject({
+        ok: false,
+        error: 'no_checks',
+        applied: false,
+        next: 'agent',
+      });
       const mixed = await run([missing, { name: 'ok', command: 'exit 0' }]);
-      expect(mixed).toMatchObject({ ok: false, next: 'fix', applied: false });
-      expect(mixed.error).toBeUndefined();
+      expect(mixed).toMatchObject({ ok: false, next: 'agent', applied: false });
+      expect(mixed.error).toContain('check missing could not start');
+      expect(mixed.error).toContain('the patch was not judged');
       expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('one\n');
     },
   );
+
+  it('does not count a timed-out check as a failed patch attempt', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }],
+      checks: [
+        {
+          name: 'slow',
+          command: ['node', '-e', 'setTimeout(() => {}, 5000)'],
+          timeoutMs: 1000,
+        },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: editAppPatch(), applyOnPass: true },
+      { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(result.error).toBe('check slow timed out after 1000ms; the patch was not judged');
+    expect(result.checks?.[0]).toMatchObject({
+      name: 'slow',
+      ok: false,
+      timedOut: true,
+    });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+    const persisted = readPack(packId) as Record<string, unknown>;
+    expect(persisted.attempts).toBe(1);
+    expect(persisted.failedAttempts).toBe(0);
+  }, 15_000);
+
+  it('still returns next fix when a genuine failure accompanies a timeout', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }],
+      checks: [
+        { name: 'slow', command: ['node', '-e', 'setTimeout(() => {}, 5000)'], timeoutMs: 1000 },
+        { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 10_000 },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: { files: { 'app.js': 'function broken( {\n' } }, applyOnPass: true },
+      { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, next: 'fix' });
+    expect(result.checks?.map((c) => c.ok)).toEqual([false, false]);
+    const persisted = readPack(packId) as Record<string, unknown>;
+    expect(persisted.failedAttempts).toBe(1);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+  }, 15_000);
+
+  it.skipIf(process.platform === 'win32')(
+    'does not count a spawn error as a failed patch attempt',
+    async () => {
+      const root = tmp();
+      writeFile(root, 'app.js', APP_SOURCE);
+      const packId = writeTestPack({
+        files: [{ path: 'app.js' }],
+        checks: [
+          {
+            name: 'missing-binary',
+            command: ['trace-mcp-no-such-binary-xyz'],
+            timeoutMs: 10_000,
+          },
+        ],
+      });
+      const result = await verifyPatch(
+        { packId, patch: editAppPatch(), applyOnPass: true },
+        { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+      );
+      expect(result).toMatchObject({ ok: false, applied: false, next: 'agent' });
+      expect(result.error).toBe('no_checks');
+      expect(result.checks?.[0]).toMatchObject({
+        name: 'missing-binary',
+        ok: false,
+        exitCode: 127,
+      });
+      const persisted = readPack(packId) as Record<string, unknown>;
+      expect(persisted.failedAttempts).toBe(0);
+    },
+  );
+
+  it('fails a test-like check that exits 0 without running tests', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }],
+      checks: [
+        {
+          name: 'test:suite',
+          command: ['node', '-e', "console.log('# tests 0')"],
+          timeoutMs: 10_000,
+        },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: editAppPatch(), applyOnPass: true },
+      { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, next: 'fix' });
+    expect(result.checks?.[0]).toMatchObject({
+      name: 'test:suite',
+      ok: false,
+      exitCode: 0,
+      zeroTests: true,
+      failure: 'ran 0 tests',
+    });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+    const persisted = readPack(packId) as Record<string, unknown>;
+    expect(persisted.attempts).toBe(1);
+    expect(persisted.failedAttempts).toBe(1);
+  });
 
   it('keeps check writes into dependency dirs inside the copy and away from the workspace', async () => {
     const root = tmp();
