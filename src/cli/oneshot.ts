@@ -95,6 +95,9 @@ function emit(result: ReturnType<typeof emptyOneshotFailure>, json: boolean): vo
   }
 }
 
+// The pre-send scanner flag/allow-list names contain "secret"; they are CLI
+// option names and descriptions, not credentials.
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret
 export const oneshotCommand = new Command('oneshot')
   .description(
     'Headless one-shot runner: build a task pack, get ONE model JSON patch, verify_patch it',
