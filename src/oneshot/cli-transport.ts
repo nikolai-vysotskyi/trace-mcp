@@ -291,7 +291,7 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
         let err = '';
         const timer = setTimeout(() => {
           child.kill('SIGKILL');
-          reject(new Error(`model request timed out after ${timeoutMs}ms`));
+          reject(new Error(`model request timed out after ${req.timeoutMs}ms`));
         }, timeoutMs);
         child.stdout.setEncoding('utf8').on('data', (d: string) => {
           out += d;
@@ -316,15 +316,28 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
         child.stdin.on('error', () => {});
         child.stdin.end(stdin);
       });
+    const deadline = Date.now() + req.timeoutMs;
+    const remainingMs = (): number => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`model request timed out after ${req.timeoutMs}ms`);
+      return remaining;
+    };
     if (req.cli === 'claude') {
-      const authTimeout = Math.min(AUTH_STATUS_TIMEOUT_MS, req.timeoutMs || AUTH_STATUS_TIMEOUT_MS);
+      const authTimeout = Math.min(AUTH_STATUS_TIMEOUT_MS, remainingMs());
       await checkClaudeAuth(run, authTimeout);
     }
-    const stdout = await run(cliArgs(req, systemFile)).catch((e: Error) => {
-      // A codex version without one of the lean settings rejects it before any model call.
-      if (req.cli !== 'codex' || !/unknown configuration field/i.test(e.message)) throw e;
-      return run(cliArgs(req, systemFile, false));
-    });
+    const stdout = await (async () => {
+      const firstTimeout = remainingMs();
+      try {
+        return await run(cliArgs(req, systemFile), firstTimeout);
+      } catch (e) {
+        // A codex version without one of the lean settings rejects it before any model call.
+        if (req.cli !== 'codex' || !/unknown configuration field/i.test((e as Error).message)) {
+          throw e;
+        }
+        return run(cliArgs(req, systemFile, false), remainingMs());
+      }
+    })();
     return parseCliOutput(req.cli, stdout);
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });

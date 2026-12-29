@@ -177,7 +177,9 @@ def oneshot_command(trace, base, env, task, model, effort):
     calls = base / "calls"
     calls.mkdir()
     shim = base / "bin/claude-shim"
-    shim.write_text(f'#!/bin/sh\nfor a; do [ "$last" = --system-prompt-file ] && f=$a; last=$a; done\n'
+    shim.write_text(f'#!/bin/sh\n'
+                    f'if [ "$1" = auth ]; then exec "{shutil.which("claude")}" "$@"; fi\n'
+                    f'for a; do [ "$last" = --system-prompt-file ] && f=$a; last=$a; done\n'
                     f'{{ echo "Run {base.name}."; cat "$f"; }} > "{calls}/$$.txt" && mv "{calls}/$$.txt" "$f"\n'
                     f'"{shutil.which("claude")}" "$@" > "{calls}/$$.json"\n'
                     f'code=$?\ncat "{calls}/$$.json"\nexit $code\n')

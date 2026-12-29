@@ -1,5 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -617,6 +624,33 @@ describe('reproducible benchmark accounting', () => {
     expect(deepseek[0]).toBe('nokia_deepseek-v4.1-flash_low_without_r1');
     expect(plan('repos').at(-2)).toBe('48 runs');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'passes claude auth status through the recorder without recording a model call',
+    () => {
+      const tmp = mkdtempSync(path.join(tmpdir(), 'record-cli-'));
+      const calls = path.join(tmp, 'calls');
+      mkdirSync(calls);
+      const claude = path.join(tmp, 'claude');
+      writeFileSync(claude, '#!/bin/sh\nprintf \'{"loggedIn":true}\'\n', { mode: 0o755 });
+      const result = spawnSync(
+        process.execPath,
+        [path.join(import.meta.dirname, 'record-cli.mjs'), 'auth', 'status', '--json'],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ''}`,
+            BENCH_CLI: 'claude',
+            BENCH_CALLS: calls,
+          },
+        },
+      );
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('{"loggedIn":true}');
+      expect(readdirSync(calls)).toEqual([]);
+    },
+  );
 
   it('appends BENCH_ONESHOT_ARGS to oneshot and records them only when set', () => {
     const base = ['node', 'cli.js', 'oneshot', '--json'];

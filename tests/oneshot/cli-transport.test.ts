@@ -342,6 +342,27 @@ console.log(JSON.stringify({ result: 'ok', usage: {} }));`,
     ).toThrow(/Refused/);
   });
 
+  it('shares one timeout budget between the claude auth preflight and the model call', async () => {
+    const bin = fake(
+      'claude-slow-auth',
+      `if (args[0] === 'auth') {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }));
+  process.exit(0);
+}
+await new Promise((resolve) => setTimeout(resolve, 250));
+console.log(JSON.stringify({ result: 'late', usage: {} }));`,
+    );
+    await expect(
+      runCliCompletion({
+        ...request,
+        cli: 'claude',
+        timeoutMs: 400,
+        env: { ...process.env, TRACE_MCP_CLAUDE_BIN: bin },
+      }),
+    ).rejects.toThrow(/model request timed out after 400ms/);
+  });
+
   it('adds a failure category to categorized stderr errors', async () => {
     const codex = fake(
       'codex-429',
