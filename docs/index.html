@@ -1057,12 +1057,11 @@ updated: 2026-12-28
     }
     .bench-task blockquote { margin: 8px 0 0; font-size: clamp(16px, 2vw, 20px); color: var(--heading); }
     .bench-task p + p { margin-top: 12px; }
-    .bench-caption, .bench-sort label, .bench-quality { font-size: 13px; color: var(--dim); }
+    .bench-caption, .bench-quality { font-size: 13px; color: var(--dim); }
     .bench-reference { margin: 0; text-align: center; }
     .bench-reference img { display: block; width: auto; height: 144px; margin: 0 auto 8px; border-radius: 6px; }
-    .bench-reference a, .bench-task p a, .bench-quality-note a { color: var(--accent); text-decoration: underline; }
+    .bench-reference a, .bench-task p a { color: var(--accent); text-decoration: underline; }
     .bench-filters:not([hidden]) { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
-    .bench-sort label { display: block; margin-bottom: 2px; }
     .bench-filters select {
       min-height: 44px;
       padding: 8px 14px;
@@ -1073,14 +1072,12 @@ updated: 2026-12-28
       font: 600 16px var(--font-sans);
     }
     #benchmarks :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-    #bench-nokia-title { margin: 16px 0 10px; font-size: 18px; color: var(--heading); }
     #nokia-model-results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
     .bench-pair { min-width: 0; }
     .bench-pair h4 { border-bottom: 2px solid var(--rule); padding-bottom: 6px; text-align: center; font-size: 17px; }
     .bench-quality { border-bottom: 1px solid var(--rule); padding-block: 8px; }
     .bench-quality summary { cursor: pointer; color: var(--heading); font-weight: 600; }
     .bench-quality ol { margin: 6px 0 0; padding-inline-start: 20px; }
-    .bench-quality-note { margin: 8px 0 12px; }
     .bench-shots { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: 10px 0; }
     .bench-shots strong { display: block; font-size: 13px; color: var(--dim); margin-bottom: 4px; }
     .bench-shots div:last-child strong { color: var(--lower); }
@@ -1118,14 +1115,13 @@ updated: 2026-12-28
     .bench-efforts { display: none; }
     @media (max-width: 1000px) {
       #benchmarks { padding-block: 18px; }
-      #bench-nokia-title { display: none; }
       .bench-top { gap: 8px; margin-bottom: 8px; }
       .bench-top h2 { font-size: clamp(20px, 6.2vw, 24px); }
       .bench-note { gap: 0 10px; margin-top: 10px; font-size: clamp(12px, 3.5vw, 14px); }
       .bench-note summary { padding: 8px 0; top: 4px; }
       .bench-links { font-size: 13px; gap: 6px 12px; }
       #benchmarks .container { max-width: 600px; padding-inline: 14px; }
-      .bench-filters:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bench-filters:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); }
       .bench-filters select { width: 100%; min-width: 0; padding-inline: 6px; font-size: 14px; }
       .bench-task { grid-template-columns: minmax(0, 1fr) 90px; }
       .bench-reference img { height: 108px; }
@@ -1154,8 +1150,8 @@ updated: 2026-12-28
       .bench-note summary { top: 0; }
     }
 
-    /* ── Laravel and DeepSeek benchmarks ──────────────────────────── */
-    #laravel-benchmark, #deepseek-benchmark { padding-block: 40px; font-variant-numeric: tabular-nums; }
+    /* ── Laravel benchmarks ───────────────────────────────────────── */
+    #laravel-benchmark { padding-block: 40px; font-variant-numeric: tabular-nums; }
     .koel-brief {
       margin-block: 16px 16px;
       padding: clamp(14px, 2.5vw, 24px);
@@ -1204,52 +1200,9 @@ updated: 2026-12-28
     .koel-notes p + p { margin-top: 10px; }
     .koel-notes a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
-    /* ── DeepSeek effort benchmark ─────────────────────────────────── */
-    #deepseek-benchmark { --lower: #087345; --higher: #a63a08; }
-    [data-theme="dark"] #deepseek-benchmark { --lower: #52e79c; --higher: #ff9974; }
-    #deepseek-benchmark .koel-table tbody td,
-    #deepseek-benchmark .koel-table thead th,
-    #deepseek-benchmark .koel-cell-value { white-space: normal; }
-    .ds-delta {
-      display: inline-block;
-      margin-left: 2px;
-      padding: 2px 5px;
-      border-radius: 4px;
-      background: color-mix(in srgb, currentColor 10%, transparent);
-      color: var(--dim);
-      font-size: 12px;
-      font-weight: 600;
-      vertical-align: 1px;
-    }
-    .ds-delta-good { color: var(--lower); background: color-mix(in srgb, var(--lower) 12%, transparent); }
-    .ds-delta-cap { color: var(--higher); background: color-mix(in srgb, var(--higher) 12%, transparent); }
-    .ds-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
-    .ds-step {
-      padding: 16px 18px;
-      border: 1px solid var(--rule);
-      border-radius: var(--radius-lg);
-      background: var(--surface);
-    }
-    .ds-step h3 {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 6px;
-      font-size: 16px;
-      color: var(--heading);
-    }
-    .ds-step h3 span { font-size: 12px; font-weight: 500; color: var(--dim); }
-    .ds-step-cap h3 span { color: var(--higher); }
-    .ds-step ol { margin: 10px 0 0; padding-inline-start: 18px; color: var(--dim); font-size: 13px; line-height: 1.5; }
-    .ds-step li + li { margin-top: 6px; }
-    .ds-step strong { color: var(--heading); }
     @media (max-width: 1000px) {
-      #laravel-benchmark, #deepseek-benchmark { padding-block: 18px; }
-      #laravel-benchmark .container, #deepseek-benchmark .container { max-width: 600px; padding-inline: 14px; }
-      .ds-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 12px; }
-      .ds-step { padding: 14px; }
-      #deepseek-benchmark .koel-cell-value { flex: 0 1 auto; min-width: 0; text-align: right; white-space: normal; }
+      #laravel-benchmark { padding-block: 18px; }
+      #laravel-benchmark .container { max-width: 600px; padding-inline: 14px; }
       .koel-brief { margin-block: 12px; }
       .koel-notes { font-size: clamp(12.5px, 3.4vw, 14px); }
       .koel-table-wrap { border: 0; border-radius: 0; overflow: visible; }
@@ -2680,26 +2633,18 @@ updated: 2026-12-28
       </div>
       <div class="bench-filters" hidden>
         <select id="bench-nokia-model" aria-label="Benchmark model" aria-controls="bench-nokia"></select>
-        <div class="bench-sort">
-          <label for="bench-nokia-order">Sort efforts by</label>
-          <select id="bench-nokia-order" aria-controls="bench-nokia">
-            <option value="quality">Validation gain</option>
-            <option value="effort">Effort level</option>
-          </select>
-        </div>
       </div>
       <div id="bench-nokia">
-        <h3 id="bench-nokia-title" aria-live="polite"></h3>
-        <p class="bench-caption bench-quality-note">Quality ranking uses <a href="{{ site.github.repository_url }}/blob/master/benchmarks/nokia-effort/manifest.json">recorded output validation</a>. It checks that the page loads and the code contains the requested features. The matrix shows the earlier 27 Dec runs for every model, including Codex (trace-mcp 4.1.0); the headline savings also include the newer 28 Dec Codex runs (trace-mcp 4.3.0).</p>
         <div class="bench-efforts" role="group" aria-label="Reasoning effort"></div>
         <div id="nokia-model-results"></div>
       </div>
       <div class="bench-note">
-        <span>One run per cell</span>
+        <span>27 Dec matrix: one run per cell · DeepSeek: three runs per cell</span>
         <a href="/effort.html">Full effort matrix &rarr;</a>
         <details>
           <summary>Details</summary>
-          <p>27 Dec 2026. Stock agent vs trace-mcp 4.1.0 oneshot (adds design instructions). Generation includes reasoning, prefill includes cache. Costs are reported for Claude, estimated for Codex. Qwen4 runs locally.</p>
+          <p>27 Dec 2026 matrix for the seven single-run models: stock agent vs trace-mcp 4.1.0 oneshot (adds design instructions), one run per cell. Generation includes reasoning, prefill includes cache. Costs are reported for Claude, estimated for Codex. Qwen4 runs locally.</p>
+          <p>DeepSeek V4.1 Flash: three runs per cell with trace-mcp 4.3.0 via OpenCode Go. Low is from the 28 Dec 2026 cohort (45-minute cap); high and max are from the 29 Dec 2026 cohort (180-minute cap). Cells show pass counts and medians over the runs with known values.</p>
           <div class="bench-links">
             <a href="/benchmarks.html#generation-prefill-and-cost">Runs and costs</a>
             <a href="/benchmarks.html#headline-results">DeepSeek and Laravel</a>
@@ -2717,94 +2662,8 @@ updated: 2026-12-28
       </details>
     </div>
     <script type="application/json" id="bench-nokia-pairs">{{ site.data.nokia_effort_matrix.runs | jsonify }}</script>
+    <script type="application/json" id="bench-nokia-deepseek">{{ site.data.nokia_deepseek_effort | jsonify }}</script>
     <script src="/assets/js/home-effort.js" defer></script>
-  </section>
-
-  <!-- ── DEEPSEEK EFFORT BENCHMARK ── -->
-  <section id="deepseek-benchmark" aria-labelledby="deepseek-effort-title">
-    <div class="container">
-      <div class="bench-top">
-        <h2 id="deepseek-effort-title">DeepSeek V4.1 Flash by reasoning effort</h2>
-      </div>
-      <div class="koel-brief">
-        <p>Same Nokia 3310 prompt, run again at low, high and max reasoning effort: 3 runs per cell and a 45-minute cap per run, with trace-mcp 4.3.0 through OpenCode Go.</p>
-        <p class="bench-caption">DeepSeek V4.1 Flash via OpenCode Go. Each cell reads stock OpenCode → trace-mcp oneshot; medians or counts cover the runs with known values. Failed and timed-out runs stay in the table.</p>
-      </div>
-      <div class="koel-table-wrap">
-        <table class="koel-table">
-          <caption class="koel-sr">Passed runs, median cost, median time and visual score by reasoning effort, without and with trace-mcp oneshot</caption>
-          <thead>
-            <tr>
-              <th scope="col">Effort</th>
-              <th scope="col">Passed</th>
-              <th scope="col">Median cost</th>
-              <th scope="col">Median time</th>
-              <th scope="col">Visual score (0–10)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">Low</th>
-              <td><span class="koel-cell-label">Passed (without → with)</span><span class="koel-cell-value"><span class="koel-runs">2/3 →</span> 3/3 <span class="ds-delta ds-delta-good">+1</span></span></td>
-              <td><span class="koel-cell-label">Median cost (without → with)</span><span class="koel-cell-value"><span class="koel-runs">$0.213 →</span> $0.060 <span class="ds-delta ds-delta-good">−72%</span></span></td>
-              <td><span class="koel-cell-label">Median time (without → with)</span><span class="koel-cell-value"><span class="koel-runs">1,849 s →</span> 531 s <span class="ds-delta ds-delta-good">3.5× faster</span></span></td>
-              <td><span class="koel-cell-label">Visual score (without → with)</span><span class="koel-cell-value"><span class="koel-runs">5 →</span> 10 <span class="ds-delta ds-delta-good">+5</span></span></td>
-            </tr>
-            <tr>
-              <th scope="row">High</th>
-              <td><span class="koel-cell-label">Passed (without → with)</span><span class="koel-cell-value"><span class="koel-runs">2/3 →</span> 2/3 <span class="ds-delta ds-delta-cap">1 timeout each</span></span></td>
-              <td><span class="koel-cell-label">Median cost (without → with)</span><span class="koel-cell-value"><span class="koel-runs">$0.235 →</span> $0.048 <span class="ds-delta ds-delta-good">−80% · n=2</span></span></td>
-              <td><span class="koel-cell-label">Median time (without → with)</span><span class="koel-cell-value"><span class="koel-runs">2,009 s →</span> 1,411 s <span class="ds-delta ds-delta-good">−30%</span></span></td>
-              <td><span class="koel-cell-label">Visual score (without → with)</span><span class="koel-cell-value"><span class="koel-runs">5 →</span> 10 <span class="ds-delta ds-delta-good">+5 · with n=2</span></span></td>
-            </tr>
-            <tr>
-              <th scope="row">Max</th>
-              <td><span class="koel-cell-label">Passed (without → with)</span><span class="koel-cell-value"><span class="koel-runs">1/3 →</span> 0/3 <span class="ds-delta ds-delta-cap">3 timeouts</span></span></td>
-              <td><span class="koel-cell-label">Median cost (without → with)</span><span class="koel-cell-value"><span class="koel-runs">$0.330 (n=1) →</span> — <span class="ds-delta ds-delta-cap">unpriced</span></span></td>
-              <td><span class="koel-cell-label">Median time (without → with)</span><span class="koel-cell-value"><span class="koel-runs">2,700 s →</span> 2,700 s <span class="ds-delta ds-delta-cap">45-min cap</span></span></td>
-              <td><span class="koel-cell-label">Visual score (without → with)</span><span class="koel-cell-value"><span class="koel-runs">8 →</span> — <span class="ds-delta ds-delta-cap">0 pages</span></span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="ds-steps">
-        <div class="ds-step">
-          <h3>Low <span>3/3 · complete</span></h3>
-          <ol>
-            <li><strong>+1 pass:</strong> 2/3 → 3/3.</li>
-            <li><strong>−72% median cost:</strong> $0.213 → $0.060, n=3 each.</li>
-            <li><strong>3.5× faster:</strong> 1,849 s → 531 s.</li>
-            <li><strong>Visual 5 → 10:</strong> fixed rubric, 3 scored pages each.</li>
-            <li><strong>Median input tokens:</strong> 17,913,055 → 987, cached input included.</li>
-          </ol>
-        </div>
-        <div class="ds-step">
-          <h3>High <span>2/3 · 1 timeout each</span></h3>
-          <ol>
-            <li><strong>Same pass count:</strong> 2/3 → 2/3, with one 45-minute timeout in each arm.</li>
-            <li><strong>−80% median cost:</strong> $0.235 → $0.048, known n=2 each.</li>
-            <li><strong>−30% median time:</strong> 2,009 s → 1,411 s.</li>
-            <li><strong>Visual 5 → 10:</strong> oneshot n=2; baseline n=3.</li>
-            <li><strong>Median input tokens:</strong> 25,886,580 → 987, cached input included.</li>
-          </ol>
-        </div>
-        <div class="ds-step ds-step-cap">
-          <h3>Max <span>45-minute cap</span></h3>
-          <ol>
-            <li><strong>Baseline 1/3:</strong> one completed run, $0.330 (n=1), visual median 8.</li>
-            <li><strong>Oneshot 0/3:</strong> all three hit the 45-minute cap with zero completed model calls.</li>
-            <li><strong>No result to compare:</strong> no usage, cost, page or confirmed setting for max oneshot; this is a time-cap outcome, not a quality measurement.</li>
-            <li><strong>Median input tokens:</strong> 28,951,444 → — (max baseline, cached input included).</li>
-          </ol>
-        </div>
-      </div>
-      <div class="koel-notes">
-        <p>Three runs per cell, 18 in total: 10 passed, 7 of 18 hit the 45-minute cap, and 1 completed baseline run (low r3) failed because its page did not load (Vite dev entry). All four oneshot timeouts (high r1, max r1–r3) completed zero model calls, so they have no usage, cost, page or confirmed setting. The three baseline timeouts (high r1, max r1 and max r3) rendered a page, but their usage is a lower bound and final cost is unknown and not estimated. Results are descriptive of these 18 runs: n=3 per cell, medians move with a single run, and no statistical claim is made.</p>
-        <p>Cost is the OpenCode Go gateway list cost from recorded usage ($0.15/M input, $0.003/M cache read, $0.60/M output; $1.6853 measured across 11 priced runs). Incomplete runs are unpriced. High cost medians use n=2 in each arm; the max baseline cost is n=1 and max oneshot has no priced run. Low cost per pass was $0.315 → $0.054 (−83%).</p>
-        <p>Visual score is one fixed-rubric 0–10 pass (silhouette, keypad, screen, readability, layout) on the fresh-load 1280×960 screenshot, with no interaction; it covers produced pages only, so high oneshot is n=2 and max oneshot has none. It describes first-screen presentation, not gameplay. Median input tokens include cached input. Reasoning effort was confirmed on provider-bound requests in 14 of 18 runs; the four unconfirmed runs are those with no completed response.</p>
-        <p>This is a separate 28 Dec 2026 cohort (trace-mcp 4.3.0, OpenCode v2.6.7) and is not pooled with the earlier <a href="/benchmarks.html#nokia-build-savings">paired savings</a>. Baseline cached input was 98.5% to 99.6% of total input.</p>
-      </div>
-    </div>
   </section>
 
   <!-- ── LARAVEL BENCHMARK ── -->

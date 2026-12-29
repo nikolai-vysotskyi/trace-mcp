@@ -1,8 +1,16 @@
 (() => {
   const runs = JSON.parse(document.getElementById('bench-nokia-pairs').textContent);
+  const deepseekNode = document.getElementById('bench-nokia-deepseek');
+  if (deepseekNode) {
+    try {
+      const extra = JSON.parse(deepseekNode.textContent);
+      const extraRuns = Array.isArray(extra) ? extra : extra?.runs;
+      if (Array.isArray(extraRuns)) runs.push(...extraRuns);
+    } catch {
+      // Unrendered Liquid placeholder in a static preview: keep the existing models.
+    }
+  }
   const select = document.getElementById('bench-nokia-model');
-  const order = document.getElementById('bench-nokia-order');
-  const title = document.getElementById('bench-nokia-title');
   const controls = document.querySelector('.bench-efforts');
   const results = document.getElementById('nokia-model-results');
   const models = new Map(runs.map((run) => [run.model, run.label]));
@@ -20,7 +28,10 @@
   function preview(run, label) {
     const side = element('div');
     side.append(element('strong', label));
-    if (run?.status !== 'ok') {
+    if (run?.known != null) {
+      side.title = `Known values: n=${run.known} of ${run.total} runs`;
+    }
+    if (run?.status !== 'ok' || (!run.demo && !run.image)) {
       const failed = element(
         'div',
         run?.status === 'failed' ? 'Failed · no demo' : 'No verified demo',
@@ -29,20 +40,29 @@
       side.append(failed);
       return side;
     }
-    const link = element('a');
-    link.href = run.demo;
     const image = element('img');
-    image.alt = `Play ${run.label}, ${run.effort} effort, ${run.arm} trace-mcp`;
+    image.alt = run.demo
+      ? `Play ${run.label}, ${run.effort} effort, ${run.arm} trace-mcp`
+      : `${run.label}, ${run.effort} effort, ${run.arm} trace-mcp screenshot`;
     image.loading = 'lazy';
     image.src = run.image;
-    link.append(image);
-    side.append(link);
+    if (run.demo) {
+      const link = element('a');
+      link.href = run.demo;
+      link.append(image);
+      side.append(link);
+    } else {
+      side.append(image);
+    }
     return side;
   }
 
-  function format(key, value) {
-    if (value == null) return 'local';
-    if (key === 'cost_usd') return '$' + value.toFixed(value < 0.01 ? 4 : value < 0.1 ? 3 : 2);
+  function format(key, value, empty = 'local', precise = false) {
+    if (value == null) return empty;
+    if (key === 'cost_usd') {
+      if (precise) return '$' + value.toFixed(value < 0.01 ? 4 : 3);
+      return '$' + value.toFixed(value < 0.01 ? 4 : value < 0.1 ? 3 : 2);
+    }
     return value < 1000 ? String(value) : (value / 1000).toFixed(value < 10000 ? 1 : 0) + 'k';
   }
 
@@ -54,6 +74,7 @@
       head.append(element('th', label));
     }
     const body = table.createTBody();
+    const aggregated = without?.known != null || withTrace?.known != null;
     for (const [label, key] of [
       ['Generation', 'output_tokens'],
       ['Prefill', 'prefill_tokens'],
@@ -63,14 +84,16 @@
       row.append(element('th', label));
       for (const run of [without, withTrace]) {
         const cell = row.insertCell();
-        cell.textContent = run ? format(key, run[key]) : '—';
+        cell.textContent = run
+          ? format(key, run[key], aggregated ? '—' : undefined, aggregated)
+          : '—';
         if (run?.[key] != null) cell.title = String(run[key]);
       }
       const change = row.insertCell();
       if (
         without?.status !== 'ok' ||
         withTrace?.status !== 'ok' ||
-        !without[key] ||
+        without[key] == null ||
         withTrace[key] == null
       )
         continue;
@@ -85,12 +108,16 @@
   }
 
   function validation(run) {
+    if (run?.passed != null && run?.total != null) return `${run.passed}/${run.total}`;
     if (run?.status === 'ok') return 'Passed';
     if (run?.status === 'failed') return 'Failed';
     return 'Unknown';
   }
 
   function validationGain(without, withTrace) {
+    if (without?.passed != null && withTrace?.passed != null) {
+      return Math.sign(withTrace.passed - without.passed);
+    }
     if ([without, withTrace].some((run) => validation(run) === 'Unknown')) return null;
     return Number(withTrace.status === 'ok') - Number(without.status === 'ok');
   }
@@ -115,6 +142,41 @@
     return details;
   }
 
+  const MONTHS = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  function cohortLabel(cohort) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(cohort ?? '');
+    if (!match) return cohort;
+    return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1]} ${match[1]}`;
+  }
+
+  function knownNote(without, withTrace) {
+    if (without?.known == null && withTrace?.known == null) return null;
+    const note = element(
+      'p',
+      `Known values: n=${without?.known ?? 0} without, n=${withTrace?.known ?? 0} with (of ${without?.total ?? withTrace?.total ?? 3} runs each).`,
+    );
+    const cohort = without?.cohort ?? withTrace?.cohort;
+    if (cohort) note.textContent += ` Cohort: ${cohortLabel(cohort)}.`;
+    const detail = without?.known_note ?? withTrace?.known_note;
+    if (detail) note.textContent += ` ${detail}.`;
+    note.className = 'bench-caption bench-known';
+    return note;
+  }
+
   function showEffort(effort) {
     for (const button of controls.children) {
       button.setAttribute('aria-pressed', String(button.value === effort));
@@ -137,11 +199,6 @@
         return { effort, without, withTrace, gain: validationGain(without, withTrace) };
       })
       .sort((a, b) => effortRank(a.effort) - effortRank(b.effort));
-    const ordered = [...pairs].sort((a, b) => {
-      const gainOrder = order.value === 'quality' ? (b.gain ?? -2) - (a.gain ?? -2) : 0;
-      return gainOrder || effortRank(a.effort) - effortRank(b.effort);
-    });
-    title.textContent = models.get(select.value) + ' · by reasoning effort';
     controls.replaceChildren();
     results.replaceChildren();
     for (const { effort } of pairs) {
@@ -151,7 +208,7 @@
       button.addEventListener('click', () => showEffort(effort));
       controls.append(button);
     }
-    for (const { effort, without, withTrace, gain } of ordered) {
+    for (const { effort, without, withTrace, gain } of pairs) {
       const pair = element('article');
       pair.className = 'bench-pair';
       pair.dataset.effort = effort;
@@ -164,13 +221,14 @@
         shots,
         comparison(models.get(select.value), effort, without, withTrace),
       );
+      const note = knownNote(without, withTrace);
+      if (note) pair.append(note);
       results.append(pair);
     }
-    showEffort(ordered[0]?.effort);
+    showEffort(pairs[0]?.effort);
   }
 
   select.addEventListener('change', render);
-  order.addEventListener('change', render);
   render();
   select.closest('.bench-filters').hidden = false;
 })();

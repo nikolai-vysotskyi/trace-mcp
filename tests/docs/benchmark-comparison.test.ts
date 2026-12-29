@@ -39,31 +39,42 @@ describe('head-to-head benchmark comparison', () => {
   const html = readFileSync(INCLUDE, 'utf-8');
   const doc = documentOf(html);
 
-  it('compares all seven single-run models on the homepage and keeps repeated runs separate', () => {
+  it('compares the seven single-run models and DeepSeek on the homepage and keeps repeated runs separate', () => {
     const home = read('docs/index.html');
     expect(home).not.toContain('{% include bench-compare.html %}');
     expect(home).not.toContain('{% include bench-matrix.html %}');
     expect(home).toContain('href="/effort.html"');
     expect(read('docs/benchmarks.md')).toContain('{% include bench-compare.html %}');
     const data = JSON.parse(read('docs/_data/nokia_effort_matrix.json'));
+    const deepseek = JSON.parse(read('docs/_data/nokia_deepseek_effort.json'));
     const { window } = new JSDOM(
-      home.replace('{{ site.data.nokia_effort_matrix.runs | jsonify }}', JSON.stringify(data.runs)),
+      home
+        .replace('{{ site.data.nokia_effort_matrix.runs | jsonify }}', JSON.stringify(data.runs))
+        .replace('{{ site.data.nokia_deepseek_effort | jsonify }}', JSON.stringify(deepseek)),
       { runScripts: 'outside-only' },
     );
     window.eval(read('docs/assets/js/home-effort.js'));
     const root = window.document;
     const select = root.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
     expect(select.value).toBe('claude-sonnet-5-6');
-    expect(select.options.length).toBe(7);
+    expect(select.options.length).toBe(8);
+    expect(root.querySelector('#bench-nokia-title')).toBeNull();
+    expect(root.querySelector('#bench-nokia-order')).toBeNull();
+    expect(root.querySelector('.bench-sort')).toBeNull();
+    expect(root.querySelector('.bench-quality-note')).toBeNull();
+    expect([...select.options].map((option) => option.textContent)).toContain(
+      'DeepSeek V4.1 Flash',
+    );
     const lowCost = root.querySelector('[data-effort="low"] tbody tr:last-child')!;
     expect(
       [...lowCost.querySelectorAll('td[title]')].map((cell) => cell.getAttribute('title')),
     ).toEqual(['0.263878', '0.304743']);
     expect(lowCost.querySelector('.bench-up')!.textContent).toBe('+15%');
-    for (const option of select.options) {
+    for (const option of [...select.options].filter(
+      (entry) => entry.value !== 'deepseek-v4.1-flash',
+    )) {
       select.value = option.value;
       select.dispatchEvent(new window.Event('change'));
-      expect(root.querySelector('#bench-nokia-title')!.textContent).toContain(option.text);
       const buttons = root.querySelectorAll<HTMLButtonElement>('.bench-efforts button');
       expect([...buttons].map((b) => b.value)).toEqual(
         option.value === 'qwen4' ? ['low', 'high', 'xhigh'] : ['low', 'medium', 'high'],
@@ -96,6 +107,184 @@ describe('head-to-head benchmark comparison', () => {
           if (links.length === 2 && values[0] != null) {
             expect(row.cells[3].textContent).toMatch(values[1] < values[0] ? /^−/ : /^\+/);
           }
+        }
+      }
+    }
+    window.close();
+  });
+
+  it('renders DeepSeek V4.1 Flash from its own multi-run data with effort tabs and pass fractions', () => {
+    const home = read('docs/index.html');
+    const data = JSON.parse(read('docs/_data/nokia_effort_matrix.json'));
+    const deepseek = JSON.parse(read('docs/_data/nokia_deepseek_effort.json'));
+    const { window } = new JSDOM(
+      home
+        .replace('{{ site.data.nokia_effort_matrix.runs | jsonify }}', JSON.stringify(data.runs))
+        .replace('{{ site.data.nokia_deepseek_effort | jsonify }}', JSON.stringify(deepseek)),
+      { runScripts: 'outside-only' },
+    );
+    window.eval(read('docs/assets/js/home-effort.js'));
+    const root = window.document;
+    const select = root.querySelector<HTMLSelectElement>('#bench-nokia-model')!;
+    expect(select.value).toBe('claude-sonnet-5-6');
+    const option = [...select.options].find((entry) => entry.value === 'deepseek-v4.1-flash');
+    expect(option?.textContent).toBe('DeepSeek V4.1 Flash');
+
+    const runs = deepseek.runs as Array<{
+      effort: string;
+      arm: string;
+      status: string;
+      passed: number;
+      total: number;
+      known: number;
+      output_tokens: number | null;
+      prefill_tokens: number | null;
+      cost_usd: number | null;
+      image: string | null;
+    }>;
+    const byKey = Object.fromEntries(runs.map((run) => [`${run.effort}_${run.arm}`, run]));
+    expect(runs.map((run) => run.known)).toEqual([3, 3, 1, 1, 2, 0]);
+    expect(byKey.low_without).toMatchObject({
+      passed: 2,
+      total: 3,
+      output_tokens: 189155,
+      prefill_tokens: 17913055,
+    });
+    expect(byKey.low_without.cost_usd).toBeCloseTo(0.2134348, 7);
+    expect(byKey.low_with).toMatchObject({
+      passed: 3,
+      total: 3,
+      output_tokens: 98944,
+      prefill_tokens: 987,
+    });
+    expect(byKey.low_with.cost_usd).toBeCloseTo(0.05951445, 7);
+    expect(byKey.high_without).toMatchObject({
+      passed: 2,
+      known: 1,
+      output_tokens: 243797,
+      prefill_tokens: 23804673,
+    });
+    expect(byKey.high_without.cost_usd).toBeCloseTo(0.52028255, 7);
+    expect(byKey.high_with).toMatchObject({
+      passed: 1,
+      known: 1,
+      output_tokens: 125483,
+      prefill_tokens: 987,
+    });
+    expect(byKey.high_with.cost_usd).toBeCloseTo(0.07543785, 7);
+    expect(byKey.max_without).toMatchObject({
+      passed: 1,
+      known: 2,
+      output_tokens: 263631.5,
+      prefill_tokens: 31174451.5,
+    });
+    expect(byKey.max_without.cost_usd).toBeCloseTo(0.41410816, 7);
+    expect(byKey.max_with).toMatchObject({
+      status: 'failed',
+      passed: 0,
+      known: 0,
+      output_tokens: null,
+      prefill_tokens: null,
+      cost_usd: null,
+      image: null,
+    });
+    for (const run of runs) {
+      if (!run.image) continue;
+      expect(existsSync(join(DOCS, run.image)), `${run.image} is missing`).toBe(true);
+    }
+
+    select.value = 'deepseek-v4.1-flash';
+    select.dispatchEvent(new window.Event('change'));
+    const buttons = root.querySelectorAll<HTMLButtonElement>('.bench-efforts button');
+    expect([...buttons].map((button) => button.value)).toEqual(['low', 'high', 'max']);
+    const expected = {
+      low: {
+        summary: 'Validation: Gain (2/3 → 3/3)',
+        changes: ['−48%', '−100.0%', '−72%'],
+        known: 'n=3 without, n=3 with',
+        cohort: 'Cohort: 28 Dec 2026.',
+        images: 2,
+      },
+      high: {
+        summary: 'Validation: Regression (2/3 → 1/3)',
+        changes: ['−49%', '−100.0%', '−86%'],
+        known: 'n=1 without, n=1 with',
+        cohort: 'Cohort: 29 Dec 2026.',
+        images: 2,
+      },
+      max: {
+        summary: 'Validation: Regression (1/3 → 0/3)',
+        changes: ['', '', ''],
+        known: 'n=2 without, n=0 with',
+        cohort: 'Cohort: 29 Dec 2026.',
+        images: 1,
+      },
+    } as const;
+    const metrics = ['output_tokens', 'prefill_tokens', 'cost_usd'] as const;
+    for (const button of buttons) {
+      const effort = button.value as keyof typeof expected;
+      button.click();
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+      const active = root.querySelector('.bench-pair.active')!;
+      expect(active.getAttribute('data-effort')).toBe(effort);
+      expect(active.querySelector('.bench-quality summary')?.textContent).toBe(
+        expected[effort].summary,
+      );
+      expect(
+        [...active.querySelectorAll('.bench-shots strong')].map((node) => node.textContent),
+      ).toEqual(['Without', 'With trace-mcp']);
+      expect(active.querySelectorAll('.bench-shots a').length).toBe(0);
+      expect(active.querySelectorAll('.bench-shots img').length).toBe(expected[effort].images);
+      const knownNote = active.querySelector('.bench-known')?.textContent ?? '';
+      expect(knownNote).toContain(expected[effort].known);
+      expect(knownNote).toContain(expected[effort].cohort);
+      const rows = [...active.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+      expect(rows.map((row) => row.querySelector('th')?.textContent)).toEqual([
+        'Generation',
+        'Prefill',
+        'Cost',
+      ]);
+      for (const [index, row] of rows.entries()) {
+        const key = metrics[index];
+        const without = byKey[`${effort}_without`];
+        const withTrace = byKey[`${effort}_with`];
+        for (const [arm, run] of [
+          [1, without],
+          [2, withTrace],
+        ] as const) {
+          const cell = row.cells[arm];
+          if (run[key] == null) {
+            expect(cell.textContent).toBe('—');
+            expect(cell.title).toBe('');
+          } else {
+            expect(cell.title).toBe(String(run[key]));
+          }
+        }
+        if (effort === 'low' && key === 'cost_usd') {
+          expect(row.cells[1].textContent).toBe('$0.213');
+          expect(row.cells[2].textContent).toBe('$0.060');
+        }
+        expect(row.cells[3].textContent).toBe(expected[effort].changes[index]);
+      }
+      if (effort === 'high') {
+        expect(active.querySelector('.bench-known')?.textContent).toContain(
+          'the single known-value run failed its page check',
+        );
+      }
+      for (const arm of ['without', 'with'] as const) {
+        const card = [...active.querySelectorAll('.bench-shots > div')].find(
+          (node) =>
+            node.querySelector('strong')?.textContent ===
+            (arm === 'without' ? 'Without' : 'With trace-mcp'),
+        )!;
+        const run = byKey[`${effort}_${arm}`];
+        expect(card.getAttribute('title')).toBe(
+          run.known == null ? null : `Known values: n=${run.known} of ${run.total} runs`,
+        );
+        if (run.image) {
+          expect(card.querySelector('img')?.getAttribute('src')).toBe(run.image);
+        } else {
+          expect(card.querySelector('.bench-failed')?.textContent).toBe('Failed · no demo');
         }
       }
     }
