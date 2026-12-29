@@ -352,6 +352,12 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
     })();
     return parseCliOutput(req.cli, stdout);
   } finally {
-    fs.rmSync(cwd, { recursive: true, force: true });
+    // On Windows a just-killed child can hold the temp cwd for a moment
+    // (EBUSY); cleanup must be best-effort so it never masks the real result.
+    try {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* best-effort temp cleanup */
+    }
   }
 }

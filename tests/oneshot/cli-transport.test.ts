@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { parseCliOutput, runCliCompletion } from '../../src/oneshot/cli-transport.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-transport-'));
@@ -370,6 +370,50 @@ console.log(JSON.stringify({ result: 'late', usage: {} }));`,
         env: { ...process.env, TRACE_MCP_CLAUDE_BIN: bin },
       }),
     ).rejects.toThrow(/model request timed out after 400ms/);
+  });
+
+  it('does not mask the completion error when temp cleanup fails', async () => {
+    const bin = fake(
+      'claude-slow-cleanup',
+      `if (args[0] === 'auth') {
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }));
+  process.exit(0);
+}
+await new Promise((resolve) => setTimeout(resolve, 250));
+console.log(JSON.stringify({ result: 'late', usage: {} }));`,
+    );
+    let cleanupTarget: string | undefined;
+    const rm = vi.spyOn(fs, 'rmSync').mockImplementationOnce((target) => {
+      cleanupTarget = String(target);
+      const err = new Error(
+        `EBUSY: resource busy or locked, rmdir '${cleanupTarget}'`,
+      ) as NodeJS.ErrnoException;
+      err.code = 'EBUSY';
+      throw err;
+    });
+    try {
+      await expect(
+        runCliCompletion({
+          ...request,
+          cli: 'claude',
+          timeoutMs: 400,
+          env: { ...process.env, TRACE_MCP_CLAUDE_BIN: bin },
+        }),
+      ).rejects.toThrow(/model request timed out after 400ms/);
+      expect(rm).toHaveBeenCalledTimes(1);
+      expect(rm.mock.calls[0]?.[1]).toMatchObject({
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    } finally {
+      rm.mockRestore();
+      if (cleanupTarget) {
+        fs.rmSync(cleanupTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
   });
 
   it('adds a failure category to categorized stderr errors', async () => {
