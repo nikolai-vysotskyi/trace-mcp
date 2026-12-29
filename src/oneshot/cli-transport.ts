@@ -154,8 +154,20 @@ export function parseCliOutput(cli: OneshotCli, stdout: string): CliCompletion {
   if (cli === 'claude') {
     const out = JSON.parse(stdout) as Record<string, unknown>;
     const subtype = typeof out.subtype === 'string' ? out.subtype : '';
-    if (out.type === 'rate_limit_event' && out.status === 'rejected') {
-      throw cliFailure('Limited', errorText(out.message) ?? 'claude rate limit exceeded');
+    const rateLimitInfo =
+      out.rate_limit_info && typeof out.rate_limit_info === 'object'
+        ? (out.rate_limit_info as Record<string, unknown>)
+        : undefined;
+    const rateLimitStatus =
+      typeof rateLimitInfo?.status === 'string' ? rateLimitInfo.status : out.status;
+    if (out.type === 'rate_limit_event' && rateLimitStatus === 'rejected') {
+      const limitType =
+        typeof rateLimitInfo?.rateLimitType === 'string' ? rateLimitInfo.rateLimitType : undefined;
+      const message =
+        errorText(out.message) ??
+        errorText(rateLimitInfo?.message) ??
+        (limitType ? `claude ${limitType} rate limit exceeded` : 'claude rate limit exceeded');
+      throw cliFailure('Limited', message);
     }
     if (out.stop_reason === 'refusal' || out.refusal) {
       throw cliFailure(

@@ -306,6 +306,15 @@ console.log(JSON.stringify({ result: 'ok', usage: {} }));`,
     expect(() =>
       parseCliOutput(
         'claude',
+        JSON.stringify({
+          type: 'rate_limit_event',
+          rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' },
+        }),
+      ),
+    ).toThrow(/Limited/);
+    expect(() =>
+      parseCliOutput(
+        'claude',
         JSON.stringify({ type: 'rate_limit_event', status: 'rejected', message: 'slow down' }),
       ),
     ).toThrow(/Limited/);
