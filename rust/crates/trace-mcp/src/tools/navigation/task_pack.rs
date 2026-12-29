@@ -1084,7 +1084,7 @@ pub(in crate::tools) fn pack_protected_check_kind(
         let ext = pack_path_extension(rel_path);
         if matches!(
             ext.as_str(),
-            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "json"
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "json"
         ) {
             return Some("check");
         }
@@ -1169,7 +1169,10 @@ fn pack_strip_command_token(raw: &str) -> String {
             out = candidate.to_string();
         }
     }
-    out.trim_matches(|c| c == '"' || c == '\'').to_string()
+    out.trim_matches(|c| c == '"' || c == '\'')
+        .trim_start_matches('(')
+        .trim_end_matches([';', ')', ','])
+        .to_string()
 }
 
 fn pack_path_like_token(token: &str) -> bool {
@@ -1223,9 +1226,24 @@ fn pack_tokens_for_command(command: Option<&Value>) -> Vec<PackCommandToken> {
     };
     let mut out = Vec::new();
     let mut skip_program = true;
-    for word in words {
+    let mut words = words;
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].clone();
+        // `sh -c 'node tools/verify.js'`: expand the nested command word.
+        if (word == "-c" || word == "/c")
+            && i + 1 < words.len()
+            && words[i + 1].chars().any(char::is_whitespace)
+        {
+            let nested = pack_split_words(&words[i + 1]);
+            words.splice(i + 1..=i + 1, nested);
+            skip_program = true;
+            i += 1;
+            continue;
+        }
         if word == "&&" || word == "||" || word == ";" || word == "|" {
             skip_program = true;
+            i += 1;
             continue;
         }
         if skip_program {
@@ -1235,16 +1253,20 @@ fn pack_tokens_for_command(command: Option<&Value>) -> Vec<PackCommandToken> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
                 && word.contains('=')
             {
+                i += 1;
                 continue;
             }
             skip_program = false;
+            i += 1;
             continue;
         }
         if word.starts_with('-') && !word.contains('=') {
+            i += 1;
             continue;
         }
         let token = pack_strip_command_token(&word);
         if !pack_path_like_token(&token) {
+            i += 1;
             continue;
         }
         let directory = token.ends_with('/')
@@ -1252,6 +1274,7 @@ fn pack_tokens_for_command(command: Option<&Value>) -> Vec<PackCommandToken> {
                 !ext.is_empty() && ext != token && ext.chars().all(|c| c.is_ascii_alphanumeric())
             });
         let Some(normalized) = normalize_pack_rel_path(token.trim_end_matches('/')) else {
+            i += 1;
             continue;
         };
         let ext = pack_path_extension(&normalized);
@@ -1265,6 +1288,7 @@ fn pack_tokens_for_command(command: Option<&Value>) -> Vec<PackCommandToken> {
             directory,
             config_like,
         });
+        i += 1;
     }
     out
 }
@@ -4972,7 +4996,9 @@ pub(super) fn compute_task_pack_with(
             continue;
         }
         if let Ok(bytes) = fs::read(&abs) {
-            check_sources.insert(rel, Value::String(common::sha256_hex(&bytes)));
+            // Match the TS snapshot: hash the UTF-8 text, not raw bytes.
+            let text = String::from_utf8_lossy(&bytes);
+            check_sources.insert(rel, Value::String(common::sha256_hex(text.as_bytes())));
         }
     }
 
@@ -5744,5 +5770,34 @@ mod tests {
             (json_tokens - model_tokens) as f64 / json_tokens as f64 >= 0.1,
             "model view saving too small: json={json_tokens}, model={model_tokens}"
         );
+    }
+
+    #[test]
+    fn protected_check_paths_cover_nested_shell_commands_and_mts_configs() {
+        let empty = BTreeSet::new();
+        for config in ["vitest.config.mts", "vitest.config.cts", "vite.config.ts"] {
+            assert_eq!(
+                pack_protected_check_kind(config, &empty),
+                Some("check"),
+                "{config}"
+            );
+        }
+        let pack_paths = HashSet::from(["app.js".to_string(), "tools/verify.js".to_string()]);
+        let out = pack_protected_check_paths(
+            &[json!({ "command": "sh -c 'node tools/verify.js';" })],
+            &[],
+            &[],
+            Path::new("."),
+            &pack_paths,
+        );
+        assert!(out.contains("tools/verify.js"), "{out:?}");
+        let out = pack_protected_check_paths(
+            &[json!({ "command": "(node tools/verify.js);" })],
+            &[],
+            &[],
+            Path::new("."),
+            &pack_paths,
+        );
+        assert!(out.contains("tools/verify.js"), "{out:?}");
     }
 }

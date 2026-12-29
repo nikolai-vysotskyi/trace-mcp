@@ -93,6 +93,20 @@ describe('check path protection', () => {
     }
   });
 
+  it('handles nested quoted shell commands and attached shell punctuation', () => {
+    const packPaths = ['app.js', 'tools/verify.js'];
+    const set = protectedCheckPaths({
+      checks: [
+        { command: "sh -c 'node tools/verify.js'" },
+        { command: 'sh -c "node tools/verify.js"' },
+        { command: '(node tools/verify.js);' },
+        { command: 'node tools/verify.js,' },
+      ],
+      packPaths,
+    });
+    expect(set.has('tools/verify.js')).toBe(true);
+  });
+
   it('follows package.json scripts invoked by npm/pnpm/yarn/bun checks', () => {
     const root = tmp();
     fs.mkdirSync(path.join(root, 'tools'), { recursive: true });

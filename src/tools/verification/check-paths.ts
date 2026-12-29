@@ -147,6 +147,20 @@ function stripSurroundingQuotes(value: string): string {
   return value.slice(start, end);
 }
 
+/** Trim shell punctuation stuck to a token (`;`, `)`, `,`, leading `(`). */
+function trimShellEdgePunctuation(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '(') start += 1;
+  while (
+    end > start &&
+    (value[end - 1] === ';' || value[end - 1] === ')' || value[end - 1] === ',')
+  ) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 export function normalizeProtectedPath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   if (raw.length === 0 || raw.length > 1024) return null;
@@ -278,9 +292,9 @@ function stripTokenDecorations(token: string): string {
   if (nodeId > 0) out = out.slice(0, nodeId);
   // Position suffixes: `tests/foo.test.ts:42:7`.
   out = out.replace(/:\d+(?::\d+)?$/, '');
-  // Surrounding quotes from simple command splitting.
+  // Surrounding quotes and shell punctuation from simple command splitting.
   out = stripSurroundingQuotes(out);
-  return out;
+  return trimShellEdgePunctuation(out);
 }
 
 function isPathLikeToken(token: string): boolean {
@@ -328,7 +342,19 @@ function tokensForCommand(command: unknown): CommandToken[] {
     return [];
   }
   const out: CommandToken[] = [];
-  for (const word of words) {
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] as string;
+    // `sh -c 'node tools/verify.js'`: expand the nested command word.
+    if (
+      (word === '-c' || word === '/c') &&
+      i + 1 < words.length &&
+      /\s/.test(words[i + 1] as string)
+    ) {
+      const nested = splitCommandWords(words[i + 1] as string);
+      words.splice(i + 1, 1, ...nested);
+      skipProgram = true;
+      continue;
+    }
     if (word === '&&' || word === '||' || word === ';' || word === '|') {
       skipProgram = true;
       continue;

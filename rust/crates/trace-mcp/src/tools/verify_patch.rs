@@ -704,8 +704,9 @@ fn first_changed_check_source(pack: &Value, root: &Path) -> Option<String> {
         let Ok(content) = fs::read(&abs) else {
             return Some(norm);
         };
+        let text = String::from_utf8_lossy(&content);
         let mut hasher = Sha256::new();
-        hasher.update(&content);
+        hasher.update(text.as_bytes());
         let digest = format!("{:x}", hasher.finalize());
         if digest != expected {
             return Some(norm);
