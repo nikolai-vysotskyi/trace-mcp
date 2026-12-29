@@ -143,7 +143,7 @@ describe('head-to-head benchmark comparison', () => {
       image: string | null;
     }>;
     const byKey = Object.fromEntries(runs.map((run) => [`${run.effort}_${run.arm}`, run]));
-    expect(runs.map((run) => run.known)).toEqual([3, 3, 1, 1, 2, 0]);
+    expect(runs.map((run) => run.known)).toEqual([3, 3, 1, 1, 2, 3]);
     expect(byKey.low_without).toMatchObject({
       passed: 2,
       total: 3,
@@ -180,14 +180,15 @@ describe('head-to-head benchmark comparison', () => {
     });
     expect(byKey.max_without.cost_usd).toBeCloseTo(0.41410816, 7);
     expect(byKey.max_with).toMatchObject({
-      status: 'failed',
-      passed: 0,
-      known: 0,
-      output_tokens: null,
-      prefill_tokens: null,
-      cost_usd: null,
-      image: null,
+      status: 'ok',
+      passed: 3,
+      total: 3,
+      known: 3,
+      output_tokens: 251934,
+      prefill_tokens: 17326,
+      image: '/images/nokia-deepseek/deepseek-v4.1-flash_max_with.webp',
     });
+    expect(byKey.max_with.cost_usd).toBeCloseTo(0.1526878, 7);
     for (const run of runs) {
       if (!run.image) continue;
       expect(existsSync(join(DOCS, run.image)), `${run.image} is missing`).toBe(true);
@@ -213,11 +214,11 @@ describe('head-to-head benchmark comparison', () => {
         images: 2,
       },
       max: {
-        summary: 'Validation: Regression (1/3 → 0/3)',
-        changes: ['', '', ''],
-        known: 'n=2 without, n=0 with',
+        summary: 'Validation: Gain (1/3 → 3/3)',
+        changes: ['−4%', '−99.9%', '−63%'],
+        known: 'n=2 without, n=3 with',
         cohort: 'Cohort: 29 Dec 2026.',
-        images: 1,
+        images: 2,
       },
     } as const;
     const metrics = ['output_tokens', 'prefill_tokens', 'cost_usd'] as const;
@@ -269,6 +270,11 @@ describe('head-to-head benchmark comparison', () => {
       if (effort === 'high') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
           'the single known-value run failed its page check',
+        );
+      }
+      if (effort === 'max') {
+        expect(active.querySelector('.bench-known')?.textContent).toContain(
+          'measured with trace-mcp 4.5.0 + PR #2268 --split-files; the single-call baseline failed 0/3 (two HTTP 504s, one 180-minute timeout)',
         );
       }
       for (const arm of ['without', 'with'] as const) {

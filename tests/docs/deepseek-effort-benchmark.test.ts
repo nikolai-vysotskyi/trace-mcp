@@ -62,6 +62,7 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
       '27 Dec 2026 matrix for the seven single-run models',
       'trace-mcp 4.1.0 oneshot',
       'DeepSeek V4.1 Flash: three runs per cell with trace-mcp 4.3.0 via OpenCode Go',
+      'except max with trace-mcp, a 29 Dec 2026 rerun on trace-mcp 4.5.0 + PR #2268 in --split-files mode',
       'Low is from the 28 Dec 2026 cohort (45-minute cap)',
       'high and max are from the 29 Dec 2026 cohort (180-minute cap)',
     ]) {

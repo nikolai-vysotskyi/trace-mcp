@@ -93,17 +93,18 @@
       "label": "DeepSeek V4.1 Flash",
       "effort": "max",
       "arm": "with",
-      "status": "failed",
-      "passed": 0,
+      "status": "ok",
+      "passed": 3,
       "total": 3,
-      "known": 0,
-      "output_tokens": null,
-      "prefill_tokens": null,
-      "cost_usd": null,
-      "image": null,
+      "known": 3,
+      "output_tokens": 251934,
+      "prefill_tokens": 17326,
+      "cost_usd": 0.1526878,
+      "image": "/images/nokia-deepseek/deepseek-v4.1-flash_max_with.webp",
       "demo": null,
-      "screenshot_run": null,
-      "cohort": "2026-12-29"
+      "screenshot_run": "nokia_deepseek-v4.1-flash_max_with_r1",
+      "cohort": "2026-12-29",
+      "known_note": "measured with trace-mcp 4.5.0 + PR #2268 --split-files; the single-call baseline failed 0/3 (two HTTP 504s, one 180-minute timeout)"
     }
   ]
 }
