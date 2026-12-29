@@ -104,7 +104,7 @@
       "demo": null,
       "screenshot_run": "nokia_deepseek-v4.1-flash_max_with_r1",
       "cohort": "2026-12-29",
-      "known_note": "measured with trace-mcp 4.5.0 + PR #2268 --split-files; the single-call baseline failed 0/3 (two HTTP 504s, one 180-minute timeout)"
+      "known_note": "measured with trace-mcp 4.5.0 + PR #2268 --split-files; the previous trace-mcp 4.3.0 single-call run failed 0/3 (two HTTP 504s, one 180-minute timeout)"
     }
   ]
 }

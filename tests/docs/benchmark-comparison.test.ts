@@ -274,7 +274,7 @@ describe('head-to-head benchmark comparison', () => {
       }
       if (effort === 'max') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
-          'measured with trace-mcp 4.5.0 + PR #2268 --split-files; the single-call baseline failed 0/3 (two HTTP 504s, one 180-minute timeout)',
+          'measured with trace-mcp 4.5.0 + PR #2268 --split-files; the previous trace-mcp 4.3.0 single-call run failed 0/3 (two HTTP 504s, one 180-minute timeout)',
         );
       }
       for (const arm of ['without', 'with'] as const) {
