@@ -39,6 +39,10 @@ interface OneshotCliOptions {
   /** Commander maps `--no-stream` to `stream: false`. */
   stream?: boolean;
   apiKeyEnv?: string;
+  splitFiles?: boolean;
+  /** Commander maps `--no-split-fallback` to `splitFallback: false` (default true). */
+  splitFallback?: boolean;
+  fileConcurrency?: string;
   json?: boolean;
 }
 
@@ -129,6 +133,18 @@ export const oneshotCommand = new Command('oneshot')
   )
   .option('--no-stream', 'Request one plain JSON response instead of a streamed (SSE) one')
   .option(
+    '--split-files',
+    'Create-mode only: plan a short file contract, then generate each file in a parallel model call (avoids one huge reply / gateway 504)',
+  )
+  .option(
+    '--no-split-fallback',
+    'Disable the automatic switch to contract + parallel per-file calls after a single-call timeout or HTTP 504',
+  )
+  .option(
+    '--file-concurrency <n>',
+    'Concurrent per-file model calls in split mode, clamped to 2-4 (default: 3)',
+  )
+  .option(
     '--api-key-env <NAME>',
     'Environment variable holding the API key (default: TRACE_MCP_ONESHOT_API_KEY, then OPENCODE_API_KEY)',
   )
@@ -153,6 +169,12 @@ export const oneshotCommand = new Command('oneshot')
     const maxAttempts = parseStrictPositiveInt(opts.maxAttempts, '--max-attempts');
     if (!maxAttempts.ok) {
       emit(emptyOneshotFailure(maxAttempts.error), opts.json === true);
+      process.exitCode = 1;
+      return;
+    }
+    const fileConcurrency = parseStrictPositiveInt(opts.fileConcurrency, '--file-concurrency');
+    if (!fileConcurrency.ok) {
+      emit(emptyOneshotFailure(fileConcurrency.error), opts.json === true);
       process.exitCode = 1;
       return;
     }
@@ -237,6 +259,9 @@ export const oneshotCommand = new Command('oneshot')
       noConsentPersist: opts.consentPersist === false,
       noAutoKey: opts.autoKey === false,
       noStream: opts.stream === false,
+      splitFiles: opts.splitFiles === true,
+      splitFallback: opts.splitFallback !== false,
+      fileConcurrency: fileConcurrency.value,
       apiKeyEnv: opts.apiKeyEnv,
       onHeartbeat: (line) => process.stderr.write(`${line}\n`),
       onConsentNotice:

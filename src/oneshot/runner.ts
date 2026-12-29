@@ -47,11 +47,18 @@ import {
   shouldIncludeQualityBar,
 } from './prompt.js';
 import { decideOneshotRoute, type OneshotRoute } from './route.js';
+import {
+  generateSplitFiles,
+  isMultiFileCreatePack,
+  isTimeoutOrGatewayError,
+  resolveOneshotFileConcurrency,
+} from './split.js';
 import { accumulateUsage, createOneshotTokens } from './usage.js';
 import type {
   OneshotEffort,
   OneshotMode,
   OneshotResult,
+  OneshotSplitSummary,
   OneshotTokens,
   OneshotVerifySummary,
   RunOneshotOptions,
@@ -343,6 +350,7 @@ interface RunState {
   lastVerify?: VerifyPatchResult;
   /** Set after the first failed attempt; empty when the project itself is healthy. */
   skippedChecks?: string[];
+  split?: OneshotSplitSummary;
 }
 
 function buildResult(
@@ -360,6 +368,7 @@ function buildResult(
     attempts: state.attempts,
     tokens: copyTokens(state.tokens),
     ...(answer !== undefined ? { answer } : {}),
+    ...(state.split ? { split: state.split } : {}),
     ...(state.lastVerify ? { verify: summarizeVerify(state.lastVerify) } : {}),
     ...(state.skippedChecks?.length ? { skippedChecks: state.skippedChecks } : {}),
     wallMs: Math.max(0, Date.now() - startedAt),
@@ -457,6 +466,15 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     }
 
     const effort = resolveOneshotEffort(modelConfig.config.explicitEffort, pack, mode);
+
+    if (opts.splitFiles === true && (mode !== 'patch' || pack.mode !== 'create')) {
+      return buildResult(
+        startedAt,
+        state,
+        false,
+        '--split-files requires a create-mode patch pack (new files only)',
+      );
+    }
 
     const sessionId = resolveOneshotSessionId(opts.sessionId, env);
 
@@ -560,6 +578,21 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
           'Their pack content is incomplete — use edits (old/new) instead of files.',
       };
     };
+    // Split patches bypass parsePatchResponse, so run the same truncated-file
+    // guard before verify_patch in both the initial and fallback branches.
+    const buildSplitPatch = (
+      files: ReadonlyMap<string, string>,
+    ): ReturnType<typeof parsePatchResponse> => {
+      const patch: PatchSpec = { files: Object.fromEntries(files), edits: [] };
+      const forbidden = findTruncatedFileRewrites(patch, truncatedPaths);
+      if (forbidden.length === 0) return { ok: true, patch };
+      return {
+        ok: false,
+        error:
+          `patch.files must not rewrite truncated pack file(s): ${forbidden.join(', ')}. ` +
+          'Their pack content is incomplete — use edits (old/new) instead of files.',
+      };
+    };
 
     if (mode === 'answer') {
       // One plain-text answer from the pack: no verify_patch, no file writes.
@@ -604,17 +637,81 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       return parsed;
     };
 
+    const runSplit = async (
+      splitMode: OneshotSplitSummary['mode'],
+      existingFiles: ReadonlyMap<string, string> | undefined,
+    ) => {
+      const result = await generateSplitFiles({
+        task,
+        pack,
+        existingFiles,
+        concurrency: resolveOneshotFileConcurrency(opts.fileConcurrency),
+        callModel,
+      });
+      if (result.ok) {
+        state.split = {
+          mode: splitMode,
+          files: [...result.files.keys()].sort(),
+          ...(Object.keys(result.parts).length > 0 ? { parts: { ...result.parts } } : {}),
+        };
+      }
+      return result;
+    };
+
+    let pendingPatch: PatchSpec | undefined;
+    let splitFallbackUsed = false;
+
+    if (opts.splitFiles === true) {
+      const split = await runSplit('initial', draft);
+      if (!split.ok) return buildResult(startedAt, state, false, split.error);
+      const built = buildSplitPatch(split.files);
+      if (!built.ok) return buildResult(startedAt, state, false, built.error);
+      pendingPatch = built.patch;
+      splitFallbackUsed = true;
+    }
+
+    const canAutoFallback =
+      opts.splitFallback !== false &&
+      opts.splitFiles !== true &&
+      pack.mode === 'create' &&
+      isMultiFileCreatePack(pack);
+
     let feedback: string | undefined;
     let finalError: string | undefined;
 
     while (true) {
       const baseUser = buildUserMessage({ task, pack, draft, feedback });
       let parsed: ReturnType<typeof parsePatchResponse>;
-      try {
-        parsed = await callAndParse(baseUser);
-      } catch (err) {
-        finalError = errorMessage(err);
-        break;
+      if (pendingPatch) {
+        parsed = { ok: true, patch: pendingPatch };
+        pendingPatch = undefined;
+      } else {
+        try {
+          parsed = await callAndParse(baseUser);
+        } catch (err) {
+          if (!splitFallbackUsed && canAutoFallback && isTimeoutOrGatewayError(err)) {
+            // Never re-send the same huge request: plan a contract and
+            // generate the files (or their smaller parts) in parallel,
+            // keeping any files already received in the draft.
+            splitFallbackUsed = true;
+            const split = await runSplit('fallback', draft);
+            if (split.ok) {
+              const built = buildSplitPatch(split.files);
+              if (built.ok) {
+                parsed = built;
+              } else {
+                finalError = `split fallback failed: ${built.error} (original: ${errorMessage(err)})`;
+                break;
+              }
+            } else {
+              finalError = `split fallback failed: ${split.error} (original: ${errorMessage(err)})`;
+              break;
+            }
+          } else {
+            finalError = errorMessage(err);
+            break;
+          }
+        }
       }
 
       if (!parsed.ok) {

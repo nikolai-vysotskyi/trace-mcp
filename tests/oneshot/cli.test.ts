@@ -210,8 +210,84 @@ describe('trace-mcp oneshot CLI', () => {
     expect(run.stdout).toContain('--no-consent-persist');
     expect(run.stdout).toContain('--no-auto-key');
     expect(run.stdout).toContain('--no-stream');
+    expect(run.stdout).toContain('--split-files');
+    expect(run.stdout).toContain('--no-split-fallback');
+    expect(run.stdout).toContain('--file-concurrency');
     expect(run.stdout).toContain('low | medium | high | max');
     expect(run.stdout).toContain('create+HTML');
+  }, 30_000);
+
+  it('rejects an invalid --file-concurrency before any model call', async () => {
+    const run = await runCli(
+      ['oneshot', '--task', 'create a landing page', '--file-concurrency', 'two', '--json'],
+      cleanEnv({}),
+    );
+    expect(run.status).toBe(1);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    expect(parsed).toMatchObject({ ok: false, modelCalls: 0, attempts: 0 });
+    expect(String(parsed.error)).toContain('Invalid --file-concurrency');
+  }, 30_000);
+
+  it('runs --split-files (contract + parallel files) and emits one JSON result', async () => {
+    const root = repo();
+    seedIndex(root, []);
+    const plan = {
+      files: [
+        { path: 'index.html', role: 'markup', maxChars: 4000 },
+        { path: 'style.css', role: 'styles', maxChars: 2000 },
+        { path: 'app.js', role: 'behaviour', maxChars: 2000 },
+      ],
+      contract: 'Shared contract: main#app, button labelled Add, script app.js.',
+    };
+    const server = await startMockChatServer((request) => {
+      const messages = (request.body.messages ?? []) as Array<{
+        role: string;
+        content: string;
+      }>;
+      const system = messages.find((m) => m.role === 'system')?.content ?? '';
+      const user = messages.find((m) => m.role === 'user')?.content ?? '';
+      if (system.includes('Plan a small multi-file implementation')) {
+        return { content: JSON.stringify(plan) };
+      }
+      const file = /Your file: ([^\n]+)\n/.exec(user)?.[1] ?? '';
+      const content = (VALID_CREATE_PATCH.files as Record<string, string>)[file] ?? '';
+      return { content: JSON.stringify({ files: { [file]: content }, edits: [] }) };
+    });
+    servers.push(server);
+
+    const run = await runCli(
+      [
+        'oneshot',
+        '--task',
+        'create a landing page for a todo app',
+        '--root',
+        root,
+        '--base-url',
+        server.url,
+        '--model',
+        'mock-model',
+        '--split-files',
+        '--file-concurrency',
+        '2',
+        '--no-apply',
+        '--json',
+      ],
+      cleanEnv({
+        TRACE_MCP_DATA_DIR: process.env.TRACE_MCP_DATA_DIR as string,
+        TRACE_MCP_ONESHOT_API_KEY: 'cli-test-key',
+      }),
+    );
+
+    expect(run.status, `stderr: ${run.stderr}`).toBe(0);
+    const parsed = JSON.parse(run.stdout) as Record<string, unknown>;
+    if (typeof parsed.packId === 'string') packIds.push(parsed.packId);
+    expect(parsed).toMatchObject({
+      ok: true,
+      modelCalls: 4,
+      attempts: 1,
+      split: { mode: 'initial', files: ['app.js', 'index.html', 'style.css'] },
+    });
+    expect(server.requests).toHaveLength(4);
   }, 30_000);
 
   it('rejects an invalid --effort before any model call', async () => {
