@@ -498,7 +498,7 @@ function includeRequiredPackFiles(plan: SplitPlan, pack: TaskPackOutput): SplitP
   const present = new Set(plan.files.map((file) => file.path));
   const extra: SplitFilePlan[] = [];
   for (const entry of pack.files) {
-    if (entry.status !== 'new' || entry.optional === true) continue;
+    if (entry.status !== 'new' || entry.optional === true || entry.truncated === true) continue;
     const normalized = normalizeRelPath(entry.path);
     if (normalized === null || present.has(normalized)) continue;
     present.add(normalized);
@@ -509,6 +509,23 @@ function includeRequiredPackFiles(plan: SplitPlan, pack: TaskPackOutput): SplitP
     });
   }
   return extra.length === 0 ? plan : { ...plan, files: [...plan.files, ...extra] };
+}
+
+/**
+ * Pack entries whose content was clipped are never complete-file targets:
+ * rewriting them from model output would silently drop the unseen tail.
+ * Split generation only creates new files and leaves those paths untouched.
+ */
+function withoutTruncatedPackPaths(plan: SplitPlan, pack: TaskPackOutput): SplitPlan {
+  const truncated = new Set<string>();
+  for (const entry of pack.files) {
+    if (entry.truncated !== true) continue;
+    const normalized = normalizeRelPath(entry.path);
+    if (normalized !== null) truncated.add(normalized);
+  }
+  if (truncated.size === 0) return plan;
+  const files = plan.files.filter((file) => !truncated.has(file.path));
+  return files.length === plan.files.length ? plan : { ...plan, files };
 }
 
 async function mapWithConcurrency<T, R>(
@@ -542,12 +559,15 @@ export async function generateSplitFiles(
   const existing = new Map<string, string>(opts.existingFiles ?? []);
   const planned = await generatePlan(opts);
   if (!planned.ok) return { ok: false, error: planned.error, files: existing, parts: {} };
-  const plan = includeRequiredPackFiles(planned.plan, opts.pack);
+  const plan = withoutTruncatedPackPaths(
+    includeRequiredPackFiles(planned.plan, opts.pack),
+    opts.pack,
+  );
   const pending = plan.files.filter((file) => !existing.has(file.path));
   if (pending.length === 0) {
     return {
       ok: false,
-      error: 'split generation has no new files to write (existing files were kept)',
+      error: 'split generation has no new files to write (existing or truncated files were kept)',
       plan,
       files: existing,
       parts: {},

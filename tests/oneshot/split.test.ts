@@ -530,6 +530,98 @@ describe('oneshot split mode — part splitting keeps other files', () => {
   });
 });
 
+describe('oneshot split mode — truncated pack safety', () => {
+  it('never generates a complete-file rewrite for a truncated pack path', async () => {
+    const pack = {
+      mode: 'create',
+      files: [
+        { path: 'index.html', status: 'existing', content: '<old tail clipped', truncated: true },
+        { path: 'app.js', status: 'new', content: '' },
+      ],
+      allowedPaths: ['*', 'index.html', 'app.js'],
+    } as unknown as TaskPackOutput;
+    const plan: SplitPlan = {
+      files: [
+        { path: 'index.html', role: 'page markup', maxChars: 1000 },
+        { path: 'app.js', role: 'page logic', maxChars: 1000 },
+      ],
+      contract: 'Contract: main#app; app.js loads.',
+    };
+    const prompts: string[] = [];
+    const result = await generateSplitFiles({
+      task: 'create a page',
+      pack,
+      callModel: async (system, user) => {
+        if (system.includes('Plan a small multi-file implementation')) {
+          return { content: JSON.stringify(plan), usage: undefined, truncated: false };
+        }
+        prompts.push(user);
+        const file = fileFromUser(user) as string;
+        return {
+          content: JSON.stringify({ files: { [file]: `// new ${file}\n` }, edits: [] }),
+          usage: undefined,
+          truncated: false,
+        };
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.files.has('index.html')).toBe(false);
+    expect(result.files.get('app.js')).toBe('// new app.js\n');
+    expect(result.plan?.files.map((file) => file.path)).toEqual(['app.js']);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain('Your file: index.html');
+  });
+
+  it.each(['initial', 'fallback'] as const)(
+    'keeps an existing truncated pack file untouched in the %s split branch',
+    async (mode) => {
+      const existingIndex =
+        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Todos</title></head>' +
+        '<body><main id="app"><h1>Todos</h1>' +
+        '<p>Keep track of the tasks you need to get done today.</p>' +
+        `<p>${'existing page text '.repeat(120)}</p>` +
+        '<button type="button" aria-label="Add a task">Add</button></main>' +
+        '<script src="app.js"></script></body></html>\n';
+      const root = repo({ 'index.html': existingIndex });
+      seedIndex(root, [{ path: 'index.html', content: existingIndex, language: 'html' }]);
+      let indexRequested = 0;
+      const server = await startServer(
+        splitResponder({
+          onSingle: () => ({
+            status: 504,
+            rawBody: 'Upstream request failed: Endpoint timed out',
+          }),
+          onFile: (_request, file) => {
+            if (file === 'index.html') {
+              indexRequested += 1;
+              return filePatch(file, '<p>invented replacement</p>\n');
+            }
+            return filePatch(file, FILES[file] as string);
+          },
+        }),
+      );
+
+      const result = trackResult(
+        await runOneshot({
+          task: 'create a landing page for a todo app',
+          root,
+          model: 'mock-model',
+          baseUrl: server.url,
+          tokenBudget: 100,
+          splitFiles: mode === 'initial',
+          env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+        }),
+      );
+
+      expect(result.ok).toBe(true);
+      expect(indexRequested).toBe(0);
+      expect(result.split?.files).toEqual(['app.js', 'style.css']);
+      expect(fs.readFileSync(path.join(root, 'index.html'), 'utf8')).toBe(existingIndex);
+    },
+  );
+});
+
 describe('oneshot split plan parsing and helpers', () => {
   it('parses fenced and object-map plan shapes, defaults role and size limit', () => {
     const fenced = parseSplitPlan(

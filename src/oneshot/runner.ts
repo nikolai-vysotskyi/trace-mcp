@@ -578,6 +578,21 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
           'Their pack content is incomplete — use edits (old/new) instead of files.',
       };
     };
+    // Split patches bypass parsePatchResponse, so run the same truncated-file
+    // guard before verify_patch in both the initial and fallback branches.
+    const buildSplitPatch = (
+      files: ReadonlyMap<string, string>,
+    ): ReturnType<typeof parsePatchResponse> => {
+      const patch: PatchSpec = { files: Object.fromEntries(files), edits: [] };
+      const forbidden = findTruncatedFileRewrites(patch, truncatedPaths);
+      if (forbidden.length === 0) return { ok: true, patch };
+      return {
+        ok: false,
+        error:
+          `patch.files must not rewrite truncated pack file(s): ${forbidden.join(', ')}. ` +
+          'Their pack content is incomplete — use edits (old/new) instead of files.',
+      };
+    };
 
     if (mode === 'answer') {
       // One plain-text answer from the pack: no verify_patch, no file writes.
@@ -649,7 +664,9 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     if (opts.splitFiles === true) {
       const split = await runSplit('initial', draft);
       if (!split.ok) return buildResult(startedAt, state, false, split.error);
-      pendingPatch = { files: Object.fromEntries(split.files), edits: [] };
+      const built = buildSplitPatch(split.files);
+      if (!built.ok) return buildResult(startedAt, state, false, built.error);
+      pendingPatch = built.patch;
       splitFallbackUsed = true;
     }
 
@@ -679,7 +696,13 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
             splitFallbackUsed = true;
             const split = await runSplit('fallback', draft);
             if (split.ok) {
-              parsed = { ok: true, patch: { files: Object.fromEntries(split.files), edits: [] } };
+              const built = buildSplitPatch(split.files);
+              if (built.ok) {
+                parsed = built;
+              } else {
+                finalError = `split fallback failed: ${built.error} (original: ${errorMessage(err)})`;
+                break;
+              }
             } else {
               finalError = `split fallback failed: ${split.error} (original: ${errorMessage(err)})`;
               break;
