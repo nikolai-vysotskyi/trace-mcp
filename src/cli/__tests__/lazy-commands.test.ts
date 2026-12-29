@@ -6,6 +6,7 @@ const all = (...args: string[]) => selectedLazyCommandKeys(['node', 'trace', ...
 describe('lazy command selection', () => {
   it('loads the addressed module for a normal command (and nothing for inline ones)', () => {
     expect(all('add', '.')).toEqual(['add']);
+    expect(all('demo')).toEqual(['demo']);
     expect(all('memory', 'prune')).toEqual(['memory']);
     expect(all('list')).toEqual([]);
     expect(all('serve', '--preset', 'router')).toEqual([]);

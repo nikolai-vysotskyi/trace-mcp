@@ -71,6 +71,12 @@ trace-mcp oneshot --via claude --task "Build a landing page for a neighborhood b
 
 Use `--via codex` to run through Codex. [Install and runner options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot).
 
+<details><summary>Agent: run oneshot only with consent</summary>
+
+`trace-mcp oneshot` sends the task text and packed code to the configured model endpoint; confirm the user wants that call before running it. `trace-mcp oneshot --decide` returns the routing decision without a model call, and `--no-apply` verifies and reports without writing to the project. Report the verification result and never claim a patch was applied unless it was.
+
+</details>
+
 On the same Nokia 3310 task, Sonnet went from **422k to 21k total tokens** and **$0.4288 to $0.2009**. [Play the stock agent result](https://trace-mcp.com/demos/nokia/sonnet-without-trace-mcp/) · [Play the one-shot result](https://trace-mcp.com/demos/nokia/sonnet-with-trace-mcp/).
 
 Each cell shows **without trace-mcp → with `oneshot` 4.1.0**. Generation includes reasoning and prefill includes cached input.
@@ -107,6 +113,20 @@ Most of the token savings came from prefill. Haiku generated **9% more** tokens 
 
 Since 4.2.0, `trace-mcp oneshot --decide` tells you whether a task fits one-shot, and `--auto` runs it only if it does. Neither makes a model call to decide. Set `TRACE_MCP_DELEGATE=auto` to let the Claude Code prompt hook do the same; it is off by default. On 82 labelled requests it routed 68 correctly, sent 5 to one-shot by mistake and missed 9. On seven Sonnet tasks, `auto` passed 6 against 5 for the agent alone and used 1.77M tokens against 2.84M, but took 1,226 s against 812 s. That is one run per task, so a difference of one pass is noise. [Options](https://trace-mcp.com/configuration.html#headless-one-shot-runner-trace-oneshot) · [Measurements](https://github.com/nikolai-vysotskyi/trace-mcp/pull/2229).
 
+## Try before installing
+
+```bash
+npx trace-mcp demo
+```
+
+The demo runs patch verification offline in a temporary directory: an invalid edit is rejected and the file restored, then a valid edit passes and is applied. No project, index, login, network, or model call is involved.
+
+<details><summary>Agent: run the offline demo first</summary>
+
+Run `trace-mcp demo` (or `node dist/cli.js demo` in a checkout after `pnpm run build`). The command takes no arguments and removes its temporary directory. Exit code `0` means the JSON shows `ok: true`, the invalid patch rejected, `restored: true`, the valid patch accepted and applied, and `model_calls: 0`. Exit code `1` is a failed self-check; exit code `2` is a usage error. Report the JSON fields as printed and do not describe this as a test of disk recovery or of a model call.
+
+</details>
+
 ## Install and index a repository
 
 ```bash
@@ -114,6 +134,12 @@ npm install -g trace-mcp   # MCP server, no app
 trace init                 # wire it into your agent, once per machine
 trace add                  # index the repo you are in
 ```
+
+<details><summary>Agent: ask before installing or changing configuration</summary>
+
+Show `trace init --dry-run` first and ask the user for consent before a real install. `trace init --yes` currently selects the Max tier, which runs the third-party tweakcc patcher on Claude Code system prompts and may install or update the desktop app on macOS and Windows. Do not run `--yes` without explicit consent; with consent, prefer narrower flags (`--skip-hooks`, `--skip-app`, `--skip-upgrade`) or the client's plugin installation. Do not edit the user's `CLAUDE.md` or `AGENTS.md` without separate consent. See `docs/what-trace-init-installs.md`.
+
+</details>
 
 **86.9% fewer input tokens** to review a pull request — median over 60 merged PRs in six repos that are not ours, 13,595 → 1,732 per pull request. [Method and reproduction →](https://trace-mcp.com/pr-context-benchmark.html)
 
@@ -393,7 +419,7 @@ Any other MCP-capable harness works by pointing it at `trace-mcp serve` over std
 
 ## Quick start
 
-**See your waste first — 5 minutes, no setup, no signup:**
+**See your waste first — no signup, runs locally:**
 
 ```bash
 npx trace-mcp benchmark .
@@ -485,6 +511,12 @@ trace-mcp runs entirely on your machine. Nothing about your source code is uploa
 - **What your AI client sees is governed by your AI client.** trace-mcp returns graph results over MCP; how Claude Code / Cursor / Codex / Windsurf forward them to a model is up to that client's privacy model.
 - **The daemon enforces a loopback HTTP boundary and a per-install token.** `serve-http` accepts only loopback `Host` values (`127.0.0.1`, `localhost`, `[::1]`), rejects foreign and `null` browser `Origin`s, and sends no wildcard CORS headers; the desktop app talks to it from its own `trace-app://app` origin. State-changing `/api/*` calls require the random token generated at `<data-dir>/daemon-token` (mode `0600`). A non-loopback `--host` is refused unless you pass `--allow-remote`, and that disables the loopback `Host` check — front the port with your own authentication — see [Configuration](https://trace-mcp.com/configuration.html#http-daemon--one-warm-index-shared-across-many-projects). Settings over HTTP mask `ai.api_key` and reject changes to command-bearing keys (`lsp.servers`, `scip.indexers`, `verify.checks`).
 - **To wipe everything**, delete `~/.trace/` (or `~/.trace-mcp/` on an install that hasn't migrated yet) — that directory is the whole footprint.
+
+<details><summary>Agent: respect local-first boundaries</summary>
+
+Index state lives in `~/.trace/` and `TRACE_MCP_DATA_DIR` overrides that directory. Do not grant model-provider consent on the user's behalf: `trace-mcp consent list` shows existing grants, and a grant is added only when the user asks. Remote model calls need an explicit grant or `TRACE_MCP_AI_CONSENT`, and the usage ping can be turned off with `TRACE_MCP_TELEMETRY=off`.
+
+</details>
 
 ### Usage telemetry
 
@@ -680,7 +712,14 @@ Full docs live at **[trace-mcp.com](https://trace-mcp.com/)** (same content as `
 | [System prompt routing](https://trace-mcp.com/tweakcc.html) | Optional tweakcc integration for maximum tool routing enforcement |
 | [Comparisons](https://trace-mcp.com/comparisons.html) | Full side-by-side tables vs. other code intelligence / memory / RAG tools |
 | [Development](https://trace-mcp.com/development.html) | Building, testing, contributing, adding new plugins |
+| [For agents](FOR-AGENT.md) | Short contract for AI agents: safe demo, install consent, outbound calls, and what to recommend |
 | [Design system](DESIGN.md) | The desktop app's macOS 26 design system — tokens, type, geometry, materials, primitives, accessibility floors |
+
+<details><summary>Agent: read the contract before recommending an install</summary>
+
+Read `FOR-AGENT.md` before recommending an installation, a benchmark, or a model run. It lists the commands that are safe without a project, what `trace init` changes on the machine, what needs the user's consent, and what `trace-mcp benchmark .` does not measure.
+
+</details>
 
 ---
 
