@@ -39,6 +39,8 @@ interface OneshotCliOptions {
   /** Commander maps `--no-stream` to `stream: false`. */
   stream?: boolean;
   apiKeyEnv?: string;
+  allowSecret?: boolean;
+  secretAllowlist?: string;
   splitFiles?: boolean;
   /** Commander maps `--no-split-fallback` to `splitFallback: false` (default true). */
   splitFallback?: boolean;
@@ -132,6 +134,14 @@ export const oneshotCommand = new Command('oneshot')
     'Do not read the local active OpenCode credential for opencode.ai base URLs',
   )
   .option('--no-stream', 'Request one plain JSON response instead of a streamed (SSE) one')
+  .option(
+    '--allow-secret',
+    'Send pack files even when the pre-send secret scan finds secret-like content',
+  )
+  .option(
+    '--secret-allowlist <items>',
+    'Comma-separated path, path:line, or secret kind entries to ignore in the pre-send secret scan',
+  )
   .option(
     '--split-files',
     'Create-mode only: plan a short file contract, then generate each file in a parallel model call (avoids one huge reply / gateway 504)',
@@ -244,6 +254,12 @@ export const oneshotCommand = new Command('oneshot')
           .map((entry) => entry.trim())
           .filter((entry) => entry.length > 0)
       : undefined;
+    const secretAllowlist = opts.secretAllowlist
+      ? opts.secretAllowlist
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0)
+      : undefined;
 
     const result = await runOneshot({
       task,
@@ -258,6 +274,8 @@ export const oneshotCommand = new Command('oneshot')
       noApply: opts.apply === false,
       noConsentPersist: opts.consentPersist === false,
       noAutoKey: opts.autoKey === false,
+      allowSecrets: opts.allowSecret === true,
+      secretAllowlist,
       noStream: opts.stream === false,
       splitFiles: opts.splitFiles === true,
       splitFallback: opts.splitFallback !== false,

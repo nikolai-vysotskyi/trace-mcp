@@ -25,6 +25,7 @@ import {
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
 import type { PatchSpec, TaskPack, VerifyPatchResult } from '../tools/verification/types.js';
 import { checksFailingWithoutPatch, verifyPatch } from '../tools/verification/verify-patch.js';
+import { type SecretFinding, scanSecrets } from '../utils/secret-scanner.js';
 import {
   OneshotModelError,
   ensureOneshotOutboundConsent,
@@ -341,6 +342,41 @@ function copyTokens(tokens: OneshotTokens): OneshotTokens {
   };
 }
 
+const MAX_SECRET_FINDINGS = 5;
+
+function isSecretFindingAllowed(
+  filePath: string,
+  finding: SecretFinding,
+  allowlist: readonly string[] | undefined,
+): boolean {
+  if (!allowlist || allowlist.length === 0) return false;
+  const normalized = filePath.replace(/\\/g, '/');
+  for (const raw of allowlist) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (entry === finding.kind) return true;
+    if (entry === normalized || entry === `./${normalized}`) return true;
+    if (entry === `${normalized}:${finding.line}`) return true;
+  }
+  return false;
+}
+
+/** Secret-like hits in pack files, minus the caller's allow-list. */
+function findPackSecrets(
+  pack: Pick<TaskPackOutput, 'files'>,
+  allowlist?: readonly string[],
+): Array<{ path: string; finding: SecretFinding }> {
+  const found: Array<{ path: string; finding: SecretFinding }> = [];
+  for (const file of pack.files) {
+    if (typeof file.content !== 'string' || file.content.length === 0) continue;
+    for (const finding of scanSecrets(file.content)) {
+      if (isSecretFindingAllowed(file.path, finding, allowlist)) continue;
+      found.push({ path: file.path, finding });
+    }
+  }
+  return found;
+}
+
 interface RunState {
   packId?: string;
   packPath?: string;
@@ -445,6 +481,28 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
     state.packId = pack.packId;
     state.packPath = packFilePath(pack.packId);
+
+    // Never send secret-like file content to the model: gate before consent
+    // and before any HTTP. Findings carry path:line (kind) only — no value.
+    if (opts.allowSecrets !== true) {
+      const findings = findPackSecrets(pack, opts.secretAllowlist);
+      if (findings.length > 0) {
+        const shown = findings
+          .slice(0, MAX_SECRET_FINDINGS)
+          .map(({ path: filePath, finding }) => `${filePath}:${finding.line} (${finding.kind})`);
+        const more =
+          findings.length > MAX_SECRET_FINDINGS
+            ? ` (+${findings.length - MAX_SECRET_FINDINGS} more)`
+            : '';
+        return buildResult(
+          startedAt,
+          state,
+          false,
+          `secret-like content in pack: ${shown.join(', ')}${more}. ` +
+            'Remove it, or pass --allow-secret / --secret-allowlist <path[:line]|kind> to proceed.',
+        );
+      }
+    }
 
     const requestedMax = parsePositiveIntOption(opts.maxAttempts);
     const maxAttempts = clampAttempts(
