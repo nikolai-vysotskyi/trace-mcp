@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TRACE_MCP_HOME } from '../../global.js';
 import { atomicWriteJson } from '../../utils/atomic-write.js';
+import { redactSecrets } from '../../utils/secret-scanner.js';
 import type { TaskPack } from './types.js';
 
 export const TASK_PACKS_DIR = path.join(TRACE_MCP_HOME, 'task_packs');
@@ -54,10 +55,10 @@ export function writePack(packId: string, pack: TaskPack): void {
   atomicWriteJson(packFilePath(packId), pack);
 }
 
-/** Persist one attempt's full log output. Returns the absolute log path. */
+/** Persist one attempt's full log output (secrets masked). Returns the absolute log path. */
 export function writeVerifyLog(packId: string, attempt: number, body: string): string {
   const logPath = verifyLogPath(packId, attempt);
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
-  fs.writeFileSync(logPath, body, 'utf8');
+  fs.writeFileSync(logPath, redactSecrets(body), 'utf8');
   return logPath;
 }

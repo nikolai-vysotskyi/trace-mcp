@@ -106,6 +106,16 @@ export interface RunOneshotOptions {
    */
   splitFiles?: boolean;
   /**
+   * Send pack files even when the pre-send secret scanner finds secret-like
+   * content (--allow-secret). Default: block the run before any model call.
+   */
+  allowSecrets?: boolean;
+  /**
+   * Allow-list for the pre-send secret scan (--secret-allowlist): entries may
+   * be a pack path, `path:line`, or a finding kind such as `assignment-secret`.
+   */
+  secretAllowlist?: string[];
+  /**
    * On a create-mode multi-file pack, switch to the split path when the
    * single call times out or gets a gateway 504 (default: true).
    */

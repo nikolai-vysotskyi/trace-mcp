@@ -11,6 +11,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isSensitiveEnvName, redactSecrets } from '../../utils/secret-scanner.js';
 import { normalizeRelPath } from './patch-plan.js';
 import { detectTestChecks } from './test-checks.js';
 import type { CheckResult, PackCheck, TaskPack, VerifyConfig } from './types.js';
@@ -27,8 +28,36 @@ export interface ResolvedCheck {
   name: string;
   command: string | string[];
   timeoutMs: number;
-  /** Extra environment for this check, merged over the process environment. */
+  /**
+   * Extra environment for this check, merged over the filtered process
+   * environment. Explicit config values win even for secret-looking names.
+   */
   env?: Record<string, string>;
+}
+
+/**
+ * Environment for a spawned check: the process environment minus variables
+ * whose names look like credentials (TOKEN|SECRET|PASSWORD|API_KEY|CREDENTIAL),
+ * with explicit per-check extraEnv merged on top. PATH, platform and locale
+ * variables remain available.
+ */
+export function buildCheckEnv(
+  extraEnv?: Record<string, string>,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    if (isSensitiveEnvName(name)) continue;
+    env[name] = value;
+  }
+  if (extraEnv) {
+    for (const [name, value] of Object.entries(extraEnv)) {
+      if (value === undefined) continue;
+      env[name] = value;
+    }
+  }
+  return env;
 }
 
 export interface ResolveChecksOptions {
@@ -704,11 +733,13 @@ export function compactFailure(exec: {
   stderr: string;
   spawnError?: string;
 }): string {
-  const clip = (text: string): string =>
-    text.length > MAX_FAILURE_CHARS ? text.slice(0, MAX_FAILURE_CHARS) : text;
+  const clip = (text: string): string => {
+    const redacted = redactSecrets(text);
+    return redacted.length > MAX_FAILURE_CHARS ? redacted.slice(0, MAX_FAILURE_CHARS) : redacted;
+  };
   if (exec.spawnError) return clip(`spawn error: ${exec.spawnError}`);
 
-  const source = exec.stderr.trim() ? exec.stderr : exec.stdout;
+  const source = redactSecrets(exec.stderr.trim() ? exec.stderr : exec.stdout);
   const lines = source
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -800,7 +831,7 @@ export function runCheck(check: ResolvedCheck, cwd: string): Promise<ExecutedChe
     try {
       const spawnOpts = {
         cwd,
-        env: { ...process.env, ...(extraEnv ?? {}) },
+        env: buildCheckEnv(extraEnv),
         stdio: ['ignore', 'pipe', 'pipe'] as Array<'ignore' | 'pipe'>,
         detached: process.platform !== 'win32',
         windowsHide: true,
@@ -886,7 +917,7 @@ export function formatAttemptLog(
     lines.push(r.stderr);
     lines.push('');
   }
-  return `${lines.join('\n')}\n`;
+  return redactSecrets(`${lines.join('\n')}\n`);
 }
 
 /** Compact per-check result for the tool response. */

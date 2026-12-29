@@ -1872,6 +1872,16 @@ fn detect_package_manager(tree: &Path) -> &'static str {
     }
 }
 
+const SENSITIVE_ENV_MARKERS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL"];
+
+/// Environment variable names matching this rule are withheld from checks.
+fn is_sensitive_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    SENSITIVE_ENV_MARKERS
+        .iter()
+        .any(|marker| upper.contains(marker))
+}
+
 fn run_check(
     check: &CheckDef,
     tree: &Path,
@@ -1926,6 +1936,15 @@ fn run_check(
             }
         }
     };
+    // Never hand credential-looking variables from the parent process to a
+    // project check (same rule as the TypeScript checks runner).
+    for (key, _) in std::env::vars_os() {
+        if let Some(name) = key.to_str() {
+            if is_sensitive_env_name(name) {
+                cmd.env_remove(&key);
+            }
+        }
+    }
     cmd.current_dir(tree)
         .stdin(Stdio::null())
         .stdout(Stdio::from(out_file))
@@ -2297,6 +2316,56 @@ mod tests {
         assert_eq!(truncate_chars(&long, 240).chars().count(), 240);
         assert_eq!(clamp_timeout(0), 1);
         assert_eq!(clamp_timeout(1_000_000), 180_000);
+    }
+
+    #[test]
+    fn sensitive_env_names_are_filtered() {
+        for name in [
+            "GITHUB_TOKEN",
+            "OPENAI_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+            "DB_PASSWORD",
+            "GOOGLE_CREDENTIALS",
+            "my_api_key",
+        ] {
+            assert!(is_sensitive_env_name(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "NODE_ENV", "LANG", "SystemRoot"] {
+            assert!(!is_sensitive_env_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn run_check_drops_secret_looking_env_variables() {
+        std::env::set_var("TRACE_CHK_TEST_SAFE", "visible");
+        std::env::set_var("TRACE_CHK_TEST_API_KEY", "leaked-api-key");
+        std::env::set_var("TRACE_CHK_TEST_SECRET", "leaked-secret");
+        let dir = TempDir::new("verify-check-env");
+        let io_dir = dir.path().join("io");
+        fs::create_dir_all(&io_dir).unwrap();
+        let log_path = dir.path().join("attempt.log");
+        let mut log = File::create(&log_path).unwrap();
+        let check = CheckDef {
+            name: "env".into(),
+            command: CheckCommand::Shell(
+                "printf 'safe=%s api=%s secret=%s' \"$TRACE_CHK_TEST_SAFE\" \
+                 \"${TRACE_CHK_TEST_API_KEY-unset}\" \"${TRACE_CHK_TEST_SECRET-unset}\""
+                    .into(),
+            ),
+            timeout_ms: 10_000,
+        };
+        let outcome = run_check(&check, dir.path(), &io_dir, 1, 0, &mut log);
+        let body = fs::read_to_string(&log_path).unwrap();
+        std::env::remove_var("TRACE_CHK_TEST_SAFE");
+        std::env::remove_var("TRACE_CHK_TEST_API_KEY");
+        std::env::remove_var("TRACE_CHK_TEST_SECRET");
+        assert!(outcome.ok, "{body}");
+        assert!(
+            body.contains("safe=visible api=unset secret=unset"),
+            "{body}"
+        );
+        assert!(!body.contains("leaked"), "{body}");
     }
 
     #[test]
