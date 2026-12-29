@@ -21,6 +21,7 @@ import {
   allowedPathsFor,
   normalizeRelPath,
   planPatch,
+  sha256Hex,
   validatePatch,
 } from '../tools/verification/patch-plan.js';
 import { packFilePath, writePack } from '../tools/verification/pack-store.js';
@@ -40,7 +41,7 @@ import {
 } from './client.js';
 import { cliFromBaseUrl } from './cli-transport.js';
 import { discoverOpencodeApiKey } from './credentials.js';
-import { findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
+import { canonicalPatchHash, findTruncatedFileRewrites, parsePatchResponse } from './parse.js';
 import {
   ONESHOT_ANSWER_SYSTEM_PROMPT,
   buildOneshotSystemPrompt,
@@ -376,6 +377,25 @@ function findPackSecrets(
     }
   }
   return found;
+}
+
+/** Hide the random isolated-copy directory so the same failure hashes equally. */
+function normalizeFailureForSignature(text: string): string {
+  return text.replace(/trace-verify-[A-Za-z0-9]+/g, 'trace-verify-<copy>');
+}
+
+/** Stable signature of a retryable verification failure (checks, output, error). */
+function verifyFailureSignature(result: VerifyPatchResult): string {
+  const checks = (Array.isArray(result.checks) ? result.checks : [])
+    .filter((check) => !check.ok)
+    .map(
+      (check) =>
+        `${check.name}\u0000${check.exitCode ?? ''}\u0000${normalizeFailureForSignature(check.failure ?? '')}`,
+    )
+    .sort();
+  return sha256Hex(
+    JSON.stringify({ error: normalizeFailureForSignature(result.error ?? ''), checks }),
+  );
 }
 
 interface RunState {
@@ -746,6 +766,9 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
 
     let feedback: string | undefined;
     let finalError: string | undefined;
+    let lastAttempt:
+      | { patchHash: string; failureSignature: string; result: VerifyPatchResult }
+      | undefined;
 
     while (true) {
       const baseUser = buildUserMessage({ task, pack, draft, feedback });
@@ -810,8 +833,18 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         }
       }
 
-      state.attempts += 1;
       const { patch } = parsed;
+      const patchHash = canonicalPatchHash(patch);
+      // lastAttempt is only recorded after a failed verify whose feedback was
+      // sent to the model, so the same patch repeats the same failure.
+      if (lastAttempt && lastAttempt.patchHash === patchHash) {
+        const repeatError =
+          'the same patch again after the same verification failure; stopping without another attempt';
+        state.lastVerify = { ...lastAttempt.result, next: 'agent', error: repeatError };
+        finalError = repeatError;
+        break;
+      }
+      state.attempts += 1;
       const verify = (): Promise<VerifyPatchResult> =>
         verifyPatch(
           { packId: pack.packId, patch, applyOnPass, lastAttempt: state.attempts >= maxAttempts },
@@ -820,11 +853,16 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       let verifyResult: VerifyPatchResult;
       try {
         verifyResult = await verify();
-        const failed = (verifyResult.checks ?? []).filter((c) => !c.ok).map((c) => c.name);
-        if (failed.length > 0 && !state.skippedChecks) {
+        const failedChecks = (verifyResult.checks ?? []).filter((c) => !c.ok);
+        // Timeout/spawn failures did not judge the patch, and a zero-test run
+        // stays a hard failure (the baseline copy would also run zero tests).
+        const baselineFailed = failedChecks
+          .filter((c) => c.zeroTests !== true && c.timedOut !== true && c.exitCode !== 127)
+          .map((c) => c.name);
+        if (baselineFailed.length > 0 && !state.skippedChecks) {
           state.skippedChecks = await checksFailingWithoutPatch(
             pack as unknown as TaskPack,
-            new Set(failed),
+            new Set(baselineFailed),
             project.absRoot,
             project.config.verify,
           );
@@ -850,7 +888,9 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
               break;
             }
             writePack(pack.packId, pack as unknown as TaskPack);
-            if (failed.every((name) => skipped.has(name))) verifyResult = await verify();
+            if (baselineFailed.every((name) => skipped.has(name))) {
+              verifyResult = await verify();
+            }
           }
         }
       } catch (err) {
@@ -886,6 +926,8 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
         attempt: state.attempts,
         maxAttempts,
       });
+      const failureSignature = verifyFailureSignature(verifyResult);
+      lastAttempt = { patchHash, failureSignature, result: verifyResult };
     }
 
     return buildResult(startedAt, state, false, finalError);

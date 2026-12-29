@@ -3,6 +3,7 @@ import {
   MAX_RESPONSE_CHARS,
   accumulateUsage,
   buildUserMessage,
+  canonicalPatchHash,
   compactVerifyFeedback,
   createOneshotTokens,
   extractJsonObject,
@@ -214,6 +215,42 @@ describe('oneshot prompt + feedback limits', () => {
       })),
     });
     expect(long.length).toBeLessThanOrEqual(MAX_FEEDBACK_CHARS);
+  });
+
+  it('hashes a patch canonically regardless of object key and edit-field order', () => {
+    const a = canonicalPatchHash({
+      files: { 'b.js': 'B\n', 'a.js': 'A\n' },
+      edits: [{ file: 'a.js', old: 'x', new: 'y' }],
+    });
+    const b = canonicalPatchHash({
+      edits: [{ new: 'y', old: 'x', file: 'a.js' }],
+      files: { 'a.js': 'A\n', 'b.js': 'B\n' },
+    });
+    expect(a).toBe(b);
+    expect(canonicalPatchHash({ files: { 'a.js': 'changed\n' } })).not.toBe(
+      canonicalPatchHash({ files: { 'a.js': 'A\n' } }),
+    );
+    expect(canonicalPatchHash({ files: {}, edits: [] })).toBe(canonicalPatchHash({}));
+  });
+
+  it('does not present a not-judged check as a patch failure', () => {
+    const feedback = compactVerifyFeedback({
+      ok: false,
+      next: 'agent',
+      error: 'check slow timed out after 1000ms; the patch was not judged',
+      checks: [
+        {
+          name: 'slow',
+          ok: false,
+          exitCode: null,
+          timedOut: true,
+          failure: 'timed out after 1000ms',
+        },
+      ],
+    });
+    expect(feedback).toContain('Verification did not judge the patch:');
+    expect(feedback).toContain('check not judged: slow: timed out after 1000ms');
+    expect(feedback).not.toContain('check failed');
   });
 
   it('includes attempt k/max and preserves diagnostic line numbers/newlines', () => {

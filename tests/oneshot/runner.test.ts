@@ -246,6 +246,107 @@ describe('oneshot runner — checks that fail without the patch', () => {
     expect(result.skippedChecks).toBeUndefined();
   });
 
+  it('does not retry the model when a check times out; the patch was not judged', async () => {
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({
+        verify: {
+          run_detected: false,
+          checks: [
+            {
+              name: 'slow',
+              command: 'node -e "setTimeout(() => {}, 5000)"',
+              timeout_ms: 1000,
+            },
+          ],
+        },
+      }),
+    });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer({ content: chatContent(fix) });
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 2',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result).toMatchObject({ ok: false, modelCalls: 1, attempts: 1 });
+    expect(result.error).toContain('timed out after 1000ms');
+    expect(result.error).toContain('the patch was not judged');
+    expect(result.verify).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(server.requests).toHaveLength(1);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  }, 15_000);
+
+  it('keeps retrying a zero-test check instead of skipping it on the baseline', async () => {
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({
+        verify: {
+          run_detected: false,
+          checks: [
+            {
+              name: 'test:suite',
+              command: `node -e "console.log('# tests 0')"`,
+            },
+          ],
+        },
+      }),
+    });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer(
+      { content: chatContent({ edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 2' }] }) },
+      { content: chatContent({ edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 3' }] }) },
+    );
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 2',
+      root,
+      maxAttempts: 2,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result).toMatchObject({ ok: false, modelCalls: 2, attempts: 2 });
+    expect(result.skippedChecks).toBeUndefined();
+    expect(result.error ?? '').not.toContain('already fails without the patch');
+    expect(result.verify).toMatchObject({ ok: false, next: 'exhausted' });
+    const check = result.verify?.checks?.find((c) => c.name === 'test:suite');
+    expect(check).toMatchObject({ ok: false, zeroTests: true, failure: 'ran 0 tests' });
+    expect(readPack(result.packId as string)?.skippedChecks).toBeUndefined();
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  });
+
+  it('stops when the model repeats the same patch after the same failure', async () => {
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({
+        verify: { run_detected: false, checks: [{ name: 'green', command: 'node app.js' }] },
+      }),
+    });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const broken = { edits: [{ file: 'app.js', old: 'value = 1', new: 'value = ;' }] };
+    const server = await mockServer(
+      { content: chatContent(broken) },
+      { content: chatContent(broken) },
+      { content: chatContent(fix) },
+    );
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 2',
+      root,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result).toMatchObject({ ok: false, modelCalls: 2, attempts: 1 });
+    expect(result.error).toContain('the same patch again');
+    expect(result.verify).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(server.requests).toHaveLength(2);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 1))).toBe(true);
+    expect(fs.existsSync(verifyLogPath(result.packId as string, 2))).toBe(false);
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  });
+
   it('skips a pre-existing failing detected test but keeps the other detected tests', async (ctx) => {
     const source = 'def add(a, b):\n    return a + b\n';
     const root = repo({
@@ -607,13 +708,20 @@ describe('oneshot runner — create mode', () => {
   it('stops after maxAttempts failed verifications with ok:false and leaves the project unchanged', async () => {
     const root = repo();
     seedIndex(root, []);
-    const failing = {
-      files: { ...VALID_CREATE_PATCH.files, 'app.js': 'const broken = ;\n' },
-    };
-    const server = await mockServer({
-      content: chatContent(failing),
-      usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
-    });
+    const server = await mockServer(
+      {
+        content: chatContent({
+          files: { ...VALID_CREATE_PATCH.files, 'app.js': 'const broken = ;\n' },
+        }),
+        usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+      },
+      {
+        content: chatContent({
+          files: { ...VALID_CREATE_PATCH.files, 'app.js': 'const stillBroken = ;\n' },
+        }),
+        usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+      },
+    );
 
     const result = await runOneshot({
       task: 'create a landing page for a todo app',

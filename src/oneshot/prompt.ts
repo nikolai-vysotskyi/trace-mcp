@@ -271,6 +271,7 @@ export function compactVerifyFeedback(
     lines.push(`error: ${clipLines(compactDiagnostic(result.error), 240)}`);
   }
   const checks = Array.isArray(result.checks) ? result.checks : [];
+  const notJudged = result.next === 'agent';
   for (const check of checks) {
     if (!check || check.ok) continue;
     const name = typeof check.name === 'string' && check.name.trim() ? check.name.trim() : 'check';
@@ -279,16 +280,19 @@ export function compactVerifyFeedback(
       typeof check.failure === 'string' && check.failure.trim().length > 0
         ? `: ${clipLines(compactDiagnostic(check.failure), 240)}`
         : '';
-    lines.push(`check failed: ${name}${exit}${failure}`);
+    const infra = notJudged || check.timedOut === true || check.exitCode === 127;
+    lines.push(`${infra ? 'check not judged' : 'check failed'}: ${name}${exit}${failure}`);
   }
   if (lines.length === 0) {
     const next = typeof result.next === 'string' && result.next ? result.next : 'fix';
     lines.push(`verification failed (next: ${next})`);
   }
   const header =
-    typeof opts.attempt === 'number' && typeof opts.maxAttempts === 'number'
-      ? `Previous attempt failed (attempt ${opts.attempt}/${opts.maxAttempts}):`
-      : 'Previous attempt failed:';
+    result.next === 'agent'
+      ? 'Verification did not judge the patch:'
+      : typeof opts.attempt === 'number' && typeof opts.maxAttempts === 'number'
+        ? `Previous attempt failed (attempt ${opts.attempt}/${opts.maxAttempts}):`
+        : 'Previous attempt failed:';
   const text = `${header}\n${lines.join('\n')}`;
   return clipLines(text, MAX_FEEDBACK_CHARS);
 }

@@ -9,7 +9,9 @@ import { sha256Hex } from '../../src/tools/verification/patch-plan.js';
 import {
   detectTestChecks,
   isProvingCheck,
+  isTestLikeCheckName,
   testChecksByName,
+  zeroTestsFailure,
   type TestCheckOptions,
 } from '../../src/tools/verification/test-checks.js';
 import type { TaskPack } from '../../src/tools/verification/types.js';
@@ -289,6 +291,101 @@ describe('resolveChecks — detected project tests', () => {
       { projectRoot: root },
     ).map((c) => c.name);
     expect(unrelated).toContain('php-artisan-test');
+  });
+});
+
+describe('zero tests gate', () => {
+  it('recognizes test-like check names and ignores unrelated ones', () => {
+    for (const name of [
+      'test:suite',
+      'test:tests/test_calc.py',
+      'php-artisan-test',
+      'pnpm-test',
+      'cargo test',
+      'cargo-test',
+      'pytest',
+      'phpunit',
+      'node --test',
+      'unit-tests',
+    ]) {
+      expect(isTestLikeCheckName(name)).toBe(true);
+    }
+    for (const name of ['node-check-app.js', 'pnpm-lint', 'project-check', 'latest-check']) {
+      expect(isTestLikeCheckName(name)).toBe(false);
+    }
+  });
+
+  it('detects zero-test output from known runners on exit 0', () => {
+    expect(
+      zeroTestsFailure('test:cargo', 'running 0 tests\n\ntest result: ok. 0 passed; 0 failed'),
+    ).toBe('ran 0 tests');
+    expect(zeroTestsFailure('cargo-test', 'test result: ok. 0 passed; 0 failed; 0 ignored')).toBe(
+      'ran 0 tests',
+    );
+    expect(
+      zeroTestsFailure(
+        'cargo-test',
+        'running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed',
+      ),
+    ).toBe('ran 0 tests');
+    expect(zeroTestsFailure('test:phpunit', 'PHPUnit 11\nNo tests executed!\n')).toBe(
+      'ran 0 tests',
+    );
+    expect(zeroTestsFailure('test:pest', 'No tests found.\n')).toBe('ran 0 tests');
+    expect(zeroTestsFailure('test:node', '# tests 0\n# pass 0\n# fail 0\n')).toBe('ran 0 tests');
+  });
+
+  it('does not flag a healthy cargo run whose Doc-tests section ran zero tests', () => {
+    const healthyCargo = [
+      '     Running unittests src/lib.rs (target/debug/deps/demo-abc)',
+      '',
+      'running 2 tests',
+      'test tests::a ... ok',
+      'test tests::b ... ok',
+      '',
+      'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+      '',
+      '   Doc-tests demo',
+      '',
+      'running 0 tests',
+      '',
+      'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+    ].join('\n');
+    expect(zeroTestsFailure('cargo-test', healthyCargo)).toBeNull();
+    expect(zeroTestsFailure('test:rust', healthyCargo)).toBeNull();
+  });
+
+  it('ignores ordinary messages that merely mention zero tests', () => {
+    expect(zeroTestsFailure('test:suite', 'running 3 tests\nall 0 tests failed\n')).toBeNull();
+    expect(zeroTestsFailure('test:suite', '0 tests skipped, 12 passed')).toBeNull();
+    expect(zeroTestsFailure('project-check', 'running 0 tests\n')).toBeNull();
+    expect(zeroTestsFailure('test:suite', '')).toBeNull();
+  });
+
+  it('turns a test-like check that ran zero tests into ok:false', async () => {
+    const root = fixture({});
+    const result = await runCheck(
+      {
+        name: 'test:suite',
+        command: ['node', '-e', "console.log('# tests 0')"],
+        timeoutMs: 10_000,
+      },
+      root,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.zeroTests).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.failure).toBe('ran 0 tests');
+
+    const nonTest = await runCheck(
+      {
+        name: 'lint',
+        command: ['node', '-e', "console.log('# tests 0')"],
+        timeoutMs: 10_000,
+      },
+      root,
+    );
+    expect(nonTest.ok).toBe(true);
   });
 });
 

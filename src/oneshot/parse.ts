@@ -7,6 +7,7 @@
  * module strips fences, extracts the first balanced JSON object that parses,
  * and rejects structurally invalid patches with a compact repair hint.
  */
+import { createHash } from 'node:crypto';
 import { normalizeRelPath } from '../tools/verification/patch-plan.js';
 import type { PatchEdit, PatchSpec } from '../tools/verification/types.js';
 
@@ -246,6 +247,31 @@ function extractPatchFromText(text: string): ParsePatchResult {
     ok: false,
     error: `invalid JSON object: ${firstParseError ?? 'could not parse patch shape'}`,
   };
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) out[key] = sortKeys(value[key]);
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Stable sha256 over a patch, independent of JSON key order. edit order and
+ * array order are preserved because they may change which patch is applied.
+ */
+export function canonicalPatchHash(patch: PatchSpec): string {
+  const canonical: Record<string, unknown> = {};
+  if (patch.files && Object.keys(patch.files).length > 0) canonical.files = patch.files;
+  if (patch.edits && patch.edits.length > 0) {
+    canonical.edits = patch.edits.map(({ file, old, new: next }) => ({ file, old, new: next }));
+  }
+  return createHash('sha256')
+    .update(JSON.stringify(sortKeys(canonical)))
+    .digest('hex');
 }
 
 /** Extract + validate one assistant response into a patch. */

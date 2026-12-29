@@ -30,6 +30,58 @@ export function isProvingCheck(name: string): boolean {
   );
 }
 
+const TEST_LIKE_CHECK_NAME =
+  /(?:^|[\s:._/-])(?:tests?|pytest|phpunit|pest|jest|vitest|mocha|ava|tap)(?:$|[\s:._/-])/i;
+
+/** A check whose name says it runs tests (auto `test:` checks or a configured test runner). */
+export function isTestLikeCheckName(name: string): boolean {
+  if (typeof name !== 'string') return false;
+  if (name.startsWith(TEST_CHECK_PREFIX)) return true;
+  return TEST_LIKE_CHECK_NAME.test(name);
+}
+
+const OTHER_ZERO_TEST_MARKERS: RegExp[] = [
+  // phpunit / pest exit 0 with these messages when no test is collected
+  /No tests executed!/,
+  /\bNo tests found\b/,
+  // node --test TAP (and spec reporter) summary
+  /^\s*(?:#|ℹ)\s*tests\s+0\s*$/m,
+];
+
+/**
+ * Cargo prints a section summary for every test binary and the Doc-tests
+ * section, so a healthy crate can include `running 0 tests` / `0 passed` for
+ * doc-tests while its unit tests passed. Zero tests only when every summary in
+ * the run has zero passed (or, without summaries, every section ran 0 tests).
+ */
+function cargoZeroTests(output: string): boolean {
+  const passed: number[] = [];
+  for (const match of output.matchAll(/test result: ok\. (\d+) passed/g)) {
+    passed.push(Number(match[1]));
+  }
+  if (passed.length > 0) return passed.every((count) => count === 0);
+  const running: number[] = [];
+  for (const match of output.matchAll(/^\s*running (\d+) tests?\s*$/gm)) {
+    running.push(Number(match[1]));
+  }
+  return running.length > 0 && running.every((count) => count === 0);
+}
+
+/**
+ * Known test runners exit 0 when they collect zero tests. Treat that as a
+ * failed check instead of proof of the patch. Only narrow runner markers on
+ * test-like check names count; arbitrary output mentioning "0 tests" does not.
+ */
+export function zeroTestsFailure(name: string, stdout: string, stderr = ''): string | null {
+  if (!isTestLikeCheckName(name)) return null;
+  const output = `${stdout}\n${stderr}`.replace(/\u001b\[[0-9;]*m/g, '');
+  if (!output.trim()) return null;
+  if (cargoZeroTests(output) || OTHER_ZERO_TEST_MARKERS.some((marker) => marker.test(output))) {
+    return 'ran 0 tests';
+  }
+  return null;
+}
+
 function listTestFiles(treeDir: string, pattern: RegExp): string[] {
   const out: string[] = [];
   const walk = (rel: string): void => {

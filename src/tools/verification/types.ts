@@ -81,6 +81,10 @@ export interface CheckResult {
   failure?: string;
   /** Why a passing check could not judge the change (omitted when it could). */
   note?: string;
+  /** True when the check hit its timeout and was killed. */
+  timedOut?: boolean;
+  /** True when a test runner exited 0 without running any test. */
+  zeroTests?: boolean;
 }
 
 export type NextAction = 'done' | 'fix' | 'apply' | 'exhausted' | 'agent';
