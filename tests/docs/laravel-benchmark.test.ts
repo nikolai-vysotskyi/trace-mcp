@@ -22,12 +22,10 @@ const ROWS = [
 ];
 
 describe('homepage Laravel benchmark block', () => {
-  it('sits immediately after the DeepSeek effort benchmark section', () => {
+  it('sits immediately after the Nokia benchmark section', () => {
     expect(section).not.toBeNull();
-    expect(document.querySelector('#benchmarks')?.nextElementSibling?.id).toBe(
-      'deepseek-benchmark',
-    );
-    expect(document.querySelector('#deepseek-benchmark')?.nextElementSibling).toBe(section);
+    expect(document.querySelector('#benchmarks')?.nextElementSibling).toBe(section);
+    expect(document.querySelector('#deepseek-benchmark')).toBeNull();
     expect(text(section?.querySelector('h2'))).toBe('Editing an existing Laravel app');
   });
 
