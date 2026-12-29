@@ -149,6 +149,109 @@ describe('reproducible benchmark accounting', () => {
       }
     },
   );
+
+  it.each([true, false])(
+    'records a streamed oneshot call through the gateway proxy as complete when the client hangs up on [DONE] (upstream stays open: %s)',
+    async (staysOpen) => {
+      const upstream = http.createServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n' +
+            'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"opencode":{"billing_source":"go","list_cost":0.00012}}}\n\n' +
+            'data: [DONE]\n\n',
+        );
+        if (!staysOpen) res.end();
+      });
+      await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+      try {
+        const { port } = upstream.address() as AddressInfo;
+        const proxy = await startGatewayProxy(`http://127.0.0.1:${port}/v1`);
+        const reply = await requestChatCompletion({
+          baseUrl: proxy.url,
+          apiKey: 'k',
+          model: 'q',
+          messages: [
+            { role: 'system', content: 's' },
+            { role: 'user', content: 'u' },
+          ],
+          reasoningEffort: 'max',
+          timeoutMs: 5000,
+        });
+        expect(reply.content).toBe('ok');
+        const calls = await proxy.stop();
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+          usage_known: true,
+          input_tokens: 5,
+          output_tokens: 2,
+          cost_usd: 0.00012,
+          effort_seen: ['max'],
+          attempts: 1,
+        });
+        expect(calls[0].aborted).toBeUndefined();
+      } finally {
+        upstream.closeAllConnections();
+        await new Promise((resolve) => upstream.close(resolve));
+      }
+    },
+  );
+
+  it('finishes a streamed Responses API call on response.completed before the client hangs up', async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(
+        'event: response.created\ndata: {"type":"response.created"}\n\n' +
+          'event: response.completed\ndata: {"type":"response.completed","response":{"model":"deepseek-v4.1-flash","usage":{"input_tokens":40,"output_tokens":13,"input_tokens_details":{"cached_tokens":0},"opencode":{"billing_source":"go","list_cost":0.00002}}}}\n\n',
+      );
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = upstream.address() as AddressInfo;
+      const proxy = await startGatewayProxy(`http://127.0.0.1:${port}/v1`);
+      await new Promise<void>((resolve) => {
+        const req = http.request(`${proxy.url}/responses`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+        });
+        let seen = '';
+        req.on('response', (res) => {
+          res.setEncoding('utf8');
+          res.on('data', (d) => {
+            seen += d;
+            if (seen.includes('response.completed')) {
+              req.destroy();
+              resolve();
+            }
+          });
+        });
+        req.on('error', () => {});
+        req.end(
+          JSON.stringify({
+            model: 'deepseek-v4.1-flash',
+            stream: true,
+            reasoning: { effort: 'high' },
+            input: [{ role: 'user', content: 'hi' }],
+          }),
+        );
+      });
+      const calls = await proxy.stop();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        api: 'responses',
+        usage_known: true,
+        input_tokens: 40,
+        output_tokens: 13,
+        cost_usd: 0.00002,
+        effort_seen: ['high'],
+        attempts: 1,
+      });
+      expect(calls[0].aborted).toBeUndefined();
+    } finally {
+      upstream.closeAllConnections();
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+
   it('records effort and provider cost on both gateway wire formats', () => {
     const chat = JSON.stringify({
       model: 'deepseek-v4.1-flash',

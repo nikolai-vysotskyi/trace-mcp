@@ -14,6 +14,16 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const MAX_BACKOFF_MS = 30_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * SSE responses end with `data: [DONE]` (Chat Completions) or a complete `response.completed`
+ * data line (Responses API). trace-mcp oneshot hangs up on `[DONE]` before the upstream ends.
+ */
+function streamTerminated(text) {
+  return (
+    /(?:^|\n)data:\s*\[DONE\]/.test(text) || /"type"\s*:\s*"response\.completed"[^\n]*\n/.test(text)
+  );
+}
+
 function eventsOf(text) {
   const trimmed = text.trim();
   if (!trimmed) return [];
@@ -163,10 +173,8 @@ export async function startGatewayProxy(baseUrl, options = {}) {
         });
       };
       res.on('close', () => {
-        if (!done && !res.writableEnded) {
-          abort();
-          current?.destroy();
-        }
+        if (!done && !res.writableEnded) abort();
+        current?.destroy();
       });
       const attempt = () => {
         attempts++;
@@ -184,17 +192,21 @@ export async function startGatewayProxy(baseUrl, options = {}) {
             });
             return;
           }
-          res.writeHead(status, {
-            'content-type': up.headers['content-type'] ?? 'application/json',
-          });
+          const contentType = up.headers['content-type'] ?? 'application/json';
+          res.writeHead(status, { 'content-type': contentType });
+          const isStream = contentType.includes('text/event-stream');
           let text = '';
           up.setEncoding('utf8');
           up.on('data', (d) => {
+            if (done) return;
             text += d;
+            // Finish before forwarding the terminal chunk: oneshot destroys its request on [DONE],
+            // so the close that follows must not be recorded as an abort.
+            if (isStream && streamTerminated(text)) finish(status, text);
             res.write(d);
           });
           up.on('end', () => {
-            res.end();
+            if (!res.writableEnded) res.end();
             finish(status, text);
           });
         });
