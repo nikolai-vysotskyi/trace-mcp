@@ -452,8 +452,9 @@ export async function verifyPatch(
 
     // Check definitions must match the snapshot captured when the pack was
     // built: a manifest/test/helper changed between pack and verify would
-    // otherwise silently rewrite what "passing" means.
-    const changedCheckSource = firstChangedCheckSource(pack.checkSources, copy.dir);
+    // otherwise silently rewrite what "passing" means. Compare against the
+    // real workspace: a sparse PHP-lint copy only holds root/touched files.
+    const changedCheckSource = firstChangedCheckSource(pack.checkSources, root);
     if (changedCheckSource) {
       return {
         ...validationFailure(

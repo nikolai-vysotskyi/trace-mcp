@@ -359,7 +359,9 @@ fn run_verify_patch(
         return Ok(response);
     }
 
-    if let Some(changed) = first_changed_check_source(&pack, &scratch.tree) {
+    // Compare against the real workspace: a sparse PHP-lint copy only holds
+    // root-level and touched files, not linked subdirectory check files.
+    if let Some(changed) = first_changed_check_source(&pack, &ctx.project_root) {
         let mut response = error_response(
             pack_id,
             attempts,

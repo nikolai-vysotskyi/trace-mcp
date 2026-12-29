@@ -1820,3 +1820,46 @@ fn verify_patch_refuses_check_source_changed_after_pack() {
         "{result}"
     );
 }
+
+#[test]
+fn verify_patch_check_sources_compare_against_workspace_for_sparse_php_plan() {
+    let ctx = setup("php-sparse-check-sources");
+    let source = "<?php echo 1;\n";
+    let linked = "<?php echo 0;\n";
+    write_file(&ctx.repo, "composer.lock", "{}");
+    write_file(&ctx.repo, "src/a.php", source);
+    write_file(&ctx.repo, "tests/Feature/FooTest.php", linked);
+    let id = "aaaa000000000033";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("src/a.php", source)],
+        json!([{ "name": "php-lint-src/a.php", "command": ["php", "-l", "src/a.php"] }]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["checkSources"] = json!({ "tests/Feature/FooTest.php": sha256_hex(linked.as_bytes()) });
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+
+    // The sparse PHP-lint copy does not contain tests/, but the snapshot is
+    // compared against the real workspace where it exists and is unchanged.
+    let seen = verify_with_listing_php(&ctx, id);
+    assert!(seen.contains("./src/a.php"), "{seen}");
+    assert!(!seen.contains("check source changed"), "{seen}");
+
+    // A genuine change in the workspace is still caught.
+    write_file(&ctx.repo, "tests/Feature/FooTest.php", "<?php echo 1;\n");
+    let changed = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": { "files": { "src/a.php": "<?php echo 2;\n" } } }),
+    );
+    assert_eq!(changed["ok"], false, "{changed}");
+    assert_eq!(changed["next"], "agent", "{changed}");
+    assert!(
+        changed["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("check source changed since pack was built: tests/Feature/FooTest.php"),
+        "{changed}"
+    );
+}
