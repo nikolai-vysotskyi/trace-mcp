@@ -40,6 +40,8 @@ interface SecretPattern {
   regex: RegExp;
   /** Capture group holding only the secret value (defaults to the whole match). */
   valueGroup?: number;
+  /** Bare env-style value: require a digit or a non-identifier symbol. */
+  distinctiveValue?: boolean;
 }
 
 interface RangeMatch {
@@ -100,18 +102,21 @@ const SECRET_PATTERNS: SecretPattern[] = [
   {
     kind: 'assignment-secret',
     regex:
-      /(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token)(?![A-Za-z0-9])['"]?\s*[:=]\s*(['"`])([^'"`\n]{8,})\1/dgi,
+      /(?<![A-Za-z0-9])(?:password|passwd|pwd|secret[_-]?key|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token)(?![A-Za-z0-9])['"]?\s*[:=]\s*(['"`])([^'"`\n]{8,})\1/dgi,
     valueGroup: 2,
   },
   {
     // Bare config/.env assignments anchored at the line start: catches
     // prefixed names (DB_PASSWORD=, MY_API_KEY=) and unquoted values without
     // matching code such as `const apiKey = process.env...`. Uppercase-only
-    // keeps lowercase code assignments out of this branch.
+    // keeps lowercase code assignments out of this branch; dots/parens/
+    // brackets/braces/commas/$ are excluded so lookups like
+    // `API_KEY: process.env.API_KEY` never capture a value.
     kind: 'assignment-secret',
     regex:
-      /^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9]+[_.-])*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN)(?:[_.-][A-Z0-9]+)*[ \t]*[:=][ \t]*([^\s'"`]{8,})/dg,
+      /^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9]+[_.-])*(?:PASSWORD|PASSWD|PWD|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN)(?:[_.-][A-Z0-9]+)*[ \t]*[:=][ \t]*([^\s'"`.,()[\]{}$]{8,})/dg,
     valueGroup: 1,
+    distinctiveValue: true,
   },
 ];
 
@@ -182,7 +187,11 @@ function isMeaningfulMatch(def: SecretPattern, value: string): boolean {
     // Long enough with 2 character classes, or slightly shorter when the
     // value mixes 3+ classes (e.g. S3cr3tPassw0rd!).
     const classes = charClassCount(value);
-    return (value.length >= 16 && classes >= 2) || (value.length >= 12 && classes >= 3);
+    if (!((value.length >= 16 && classes >= 2) || (value.length >= 12 && classes >= 3))) {
+      return false;
+    }
+    if (def.distinctiveValue && !/[0-9]|[^A-Za-z0-9_-]/.test(value)) return false;
+    return true;
   }
   if (def.kind === 'url-credentials') return value.length >= 4;
   return true;

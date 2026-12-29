@@ -80,6 +80,7 @@ describe('secret-scanner', () => {
     it('detects prefixed quoted assignments (identifier-safe boundaries)', () => {
       const values = [
         ['DB_PASSWORD', 'S3cr3tPassw0rd!'],
+        ['SECRET_KEY', 'A1b2c3d4E5f6G7h8'],
         ['GITHUB_TOKEN', 'A1b2C3d4E5f6G7h8I9j0'],
         ['MY_API_KEY', 'A1b2C3d4E5f6G7h8I9j0'],
         ['AWS_SECRET_ACCESS_KEY', 'A1b2C3d4E5f6G7h8I9j0'],
@@ -160,8 +161,15 @@ describe('secret-scanner', () => {
         'apiKey = process.env.OPENAI_API_KEY;',
         'api_key = os.environ["OPENAI_API_KEY"]',
         'password: string',
+        'API_KEY: process.env.API_KEY,',
+        'SECRET: process.env.SECRET,',
+        'API_KEY = process.env.API_KEY,',
       ].join('\n');
       expect(scanSecrets(text)).toEqual([]);
+    });
+
+    it('ignores a Django-style SECRET_KEY line that reads from the environment', () => {
+      expect(scanSecrets('SECRET_KEY = os.environ["SECRET_KEY"]\n')).toEqual([]);
     });
 
     it('returns nothing for ordinary source text', () => {
@@ -184,9 +192,11 @@ describe('secret-scanner', () => {
     });
 
     it('masks prefixed quoted and unquoted env-style assignments', () => {
-      const out = redactSecrets('DB_PASSWORD="S3cr3tPassw0rd!"\nJWT_SECRET=q9Xv7Lm2pR4sT8uV\n');
+      const out = redactSecrets(
+        'DB_PASSWORD="S3cr3tPassw0rd!"\nSECRET_KEY = "A1b2c3d4E5f6G7h8"\nJWT_SECRET=q9Xv7Lm2pR4sT8uV\n',
+      );
       expect(out).toBe(
-        'DB_PASSWORD="<redacted:assignment-secret>"\nJWT_SECRET=<redacted:assignment-secret>\n',
+        'DB_PASSWORD="<redacted:assignment-secret>"\nSECRET_KEY = "<redacted:assignment-secret>"\nJWT_SECRET=<redacted:assignment-secret>\n',
       );
     });
 
