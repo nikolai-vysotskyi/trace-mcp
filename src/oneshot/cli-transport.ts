@@ -27,6 +27,8 @@ export interface CliCompletion {
   truncated: boolean;
 }
 
+export type CliFailureCategory = 'Auth' | 'Limited' | 'Safety' | 'Refused';
+
 export function cliFromBaseUrl(baseUrl: string): OneshotCli | undefined {
   return baseUrl === 'cli:claude' ? 'claude' : baseUrl === 'cli:codex' ? 'codex' : undefined;
 }
@@ -77,6 +79,62 @@ export function cliArgs(req: CliCompletionRequest, systemFile: string, lean = tr
   ];
 }
 
+const SCRUB_EXACT = new Set(['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']);
+const SCRUB_PREFIXES = ['ANTHROPIC_', 'OPENAI_', 'CLAUDE_CODE_USE_', 'AWS_BEARER_TOKEN'];
+const OAUTH_TOKEN_EXCEPTION = 'CLAUDE_CODE_OAUTH_TOKEN';
+const SECRET_NAME = /API_KEY|APIKEY|TOKEN|SECRET|PASSWORD/i;
+
+/**
+ * Build the child environment without secrets or parent-agent markers, while
+ * keeping normal shell, proxy, certificate, config and trace-mcp variables.
+ */
+function sanitizedEnv(source: NodeJS.ProcessEnv, cli: OneshotCli): NodeJS.ProcessEnv {
+  const keepOauthToken = cli === 'claude';
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    const upper = name.toUpperCase();
+    if (SCRUB_EXACT.has(upper)) continue;
+    if (SCRUB_PREFIXES.some((prefix) => upper.startsWith(prefix))) continue;
+    if (SECRET_NAME.test(upper) && !(keepOauthToken && upper === OAUTH_TOKEN_EXCEPTION)) continue;
+    env[name] = value;
+  }
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
+  env.ENABLE_CLAUDEAI_MCP_SERVERS = 'false';
+  env.DISABLE_TELEMETRY = '1';
+  env.DISABLE_ERROR_REPORTING = '1';
+  env.DISABLE_AUTOUPDATER = '1';
+  return env;
+}
+
+const AUTH_MARKERS =
+  /\b(?:401|403)\b|unauthori[sz]ed|unauthenticated|authentication|invalid api key|api key (?:is )?(?:invalid|expired|missing|required)|not logged in|login required|forbidden/i;
+const LIMITED_MARKERS =
+  /\b429\b|rate[\s_-]?limit|usage[\s_-]?limit|quota|too many requests|\bbudget\b|sessionbudgetexceeded|limit reached|overloaded/i;
+const SAFETY_MARKERS =
+  /cyber[\s_-]?security|\bsafety\b|content policy|policy violation|harmful|moderation|blocked by (?:policy|safety)/i;
+
+function classifyText(text: string | undefined): CliFailureCategory | undefined {
+  if (!text) return undefined;
+  if (SAFETY_MARKERS.test(text)) return 'Safety';
+  if (AUTH_MARKERS.test(text)) return 'Auth';
+  if (LIMITED_MARKERS.test(text)) return 'Limited';
+  return undefined;
+}
+
+function cliFailure(category: CliFailureCategory, message: string): Error {
+  return new Error(`${category}: ${message}`);
+}
+
+function errorText(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (value && typeof value === 'object') {
+    const message = (value as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return undefined;
+}
+
 const num = (value: unknown): number => (typeof value === 'number' && value > 0 ? value : 0);
 
 function completion(
@@ -95,7 +153,24 @@ function completion(
 export function parseCliOutput(cli: OneshotCli, stdout: string): CliCompletion {
   if (cli === 'claude') {
     const out = JSON.parse(stdout) as Record<string, unknown>;
-    if (out.is_error) throw new Error(String(out.result ?? 'claude reported an error'));
+    const subtype = typeof out.subtype === 'string' ? out.subtype : '';
+    if (out.type === 'rate_limit_event' && out.status === 'rejected') {
+      throw cliFailure('Limited', errorText(out.message) ?? 'claude rate limit exceeded');
+    }
+    if (out.stop_reason === 'refusal' || out.refusal) {
+      throw cliFailure(
+        'Safety',
+        errorText(out.result) ?? errorText(out.refusal) ?? 'claude refused the request',
+      );
+    }
+    if (out.is_error || (subtype && subtype !== 'success')) {
+      const message =
+        errorText(out.result) ??
+        errorText(out.error) ??
+        (subtype ? `claude reported ${subtype}` : 'claude reported an error');
+      const category = classifyText(message) ?? (subtype === 'refusal' ? 'Safety' : 'Refused');
+      throw cliFailure(category, message);
+    }
     const u = (out.usage ?? {}) as Record<string, unknown>;
     return completion(
       String(out.result ?? ''),
@@ -106,6 +181,7 @@ export function parseCliOutput(cli: OneshotCli, stdout: string): CliCompletion {
   }
   let text = '';
   let failure = '';
+  let failureDetail = '';
   let usage: Record<string, unknown> = {};
   for (const line of stdout.split('\n')) {
     if (!line.startsWith('{')) continue;
@@ -113,30 +189,85 @@ export function parseCliOutput(cli: OneshotCli, stdout: string): CliCompletion {
       type?: string;
       usage?: Record<string, unknown>;
       item?: { type?: string; text?: string };
-      error?: { message?: string };
+      error?: { message?: string; code?: string; type?: string } | string;
       message?: string;
+      code?: string;
+      status?: string;
     };
     if (event.type === 'item.completed' && event.item?.type === 'agent_message') {
       text = event.item.text ?? '';
     } else if (event.type === 'turn.completed') {
       usage = event.usage ?? {};
     } else if (event.type === 'turn.failed' || event.type === 'error') {
-      failure = event.error?.message ?? event.message ?? 'codex reported an error';
+      failure = errorText(event.error) ?? event.message ?? 'codex reported an error';
+      const errorObject = event.error && typeof event.error === 'object' ? event.error : undefined;
+      failureDetail = [errorObject?.code, errorObject?.type, failure, event.code, event.type]
+        .filter((value): value is string => typeof value === 'string')
+        .join(' ');
     }
   }
-  if (!text) throw new Error(failure || 'codex returned no message');
+  if (!text) {
+    if (!failure) throw new Error('codex returned no message');
+    const category = classifyText(failureDetail) ?? 'Refused';
+    throw cliFailure(category, failure);
+  }
   return completion(text, num(usage.input_tokens), num(usage.output_tokens), false);
 }
 
+const AUTH_STATUS_TIMEOUT_MS = 10_000;
+
+function warn(message: string): void {
+  process.stderr.write(`oneshot: ${message}\n`);
+}
+
+/**
+ * Ask claude whether a login exists before paying for a model call. Anything
+ * unexpected (old CLI, custom binary, timeout) is a warning, only an explicit
+ * "not logged in" result is fatal.
+ */
+async function checkClaudeAuth(
+  run: (args: string[], timeoutMs: number, stdin: string) => Promise<string>,
+  timeoutMs: number,
+): Promise<void> {
+  let stdout: string;
+  try {
+    stdout = await run(['auth', 'status', '--json'], timeoutMs, '');
+  } catch (err) {
+    warn(
+      `could not read claude login status (${err instanceof Error ? err.message : String(err)}); continuing`,
+    );
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    warn('claude auth status returned an unrecognized format; continuing');
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    warn('claude auth status returned an unrecognized format; continuing');
+    return;
+  }
+  const status = parsed as Record<string, unknown>;
+  if (!('loggedIn' in status)) {
+    warn('claude auth status has no login flag; continuing');
+    return;
+  }
+  if (status.loggedIn !== true) {
+    throw cliFailure(
+      'Auth',
+      'claude CLI is not logged in; run `claude auth login` first and retry',
+    );
+  }
+  const method = typeof status.authMethod === 'string' ? status.authMethod : undefined;
+  if (method && method !== 'claude.ai') {
+    warn(`claude CLI auth method is "${method}", not "claude.ai"; continuing`);
+  }
+}
+
 export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCompletion> {
-  const env: NodeJS.ProcessEnv = {
-    ...(req.env ?? process.env),
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
-    ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
-  };
-  // Markers of a parent Claude Code session; auth variables stay.
-  delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
+  const env = sanitizedEnv(req.env ?? process.env, req.cli);
   // An empty directory: no project instructions, settings or MCP servers load.
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-oneshot-'));
   try {
@@ -145,7 +276,7 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
     const bin =
       env[req.cli === 'claude' ? 'TRACE_MCP_CLAUDE_BIN' : 'TRACE_MCP_CODEX_BIN'] ?? req.cli;
     const input = req.cli === 'claude' ? req.user : `${req.system}\n\n${req.user}`;
-    const run = (args: string[]) =>
+    const run = (args: string[], timeoutMs = req.timeoutMs, stdin = input) =>
       new Promise<string>((resolve, reject) => {
         const script = /\.[cm]?js$/i.test(bin);
         // Windows installs these CLIs as .cmd files, which need a shell.
@@ -160,8 +291,8 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
         let err = '';
         const timer = setTimeout(() => {
           child.kill('SIGKILL');
-          reject(new Error(`model request timed out after ${req.timeoutMs}ms`));
-        }, req.timeoutMs);
+          reject(new Error(`model request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
         child.stdout.setEncoding('utf8').on('data', (d: string) => {
           out += d;
         });
@@ -176,11 +307,19 @@ export async function runCliCompletion(req: CliCompletionRequest): Promise<CliCo
           clearTimeout(timer);
           // Both CLIs report API errors in their JSON with a non-zero exit.
           if (out.trim()) resolve(out);
-          else reject(new Error(`${req.cli} exited ${code}: ${err.trim().slice(-400)}`));
+          else {
+            const message = `${req.cli} exited ${code}: ${err.trim().slice(-400)}`;
+            const category = classifyText(err);
+            reject(new Error(category ? `${category}: ${message}` : message));
+          }
         });
         child.stdin.on('error', () => {});
-        child.stdin.end(input);
+        child.stdin.end(stdin);
       });
+    if (req.cli === 'claude') {
+      const authTimeout = Math.min(AUTH_STATUS_TIMEOUT_MS, req.timeoutMs || AUTH_STATUS_TIMEOUT_MS);
+      await checkClaudeAuth(run, authTimeout);
+    }
     const stdout = await run(cliArgs(req, systemFile)).catch((e: Error) => {
       // A codex version without one of the lean settings rejects it before any model call.
       if (req.cli !== 'codex' || !/unknown configuration field/i.test(e.message)) throw e;
