@@ -25,6 +25,16 @@ export function cleanEnv(env, allowApiKey = false) {
   return Object.fromEntries(names.filter((k) => env[k]).map((k) => [k, env[k]]));
 }
 
+/** Extra oneshot flags from BENCH_ONESHOT_ARGS, whitespace-separated; none when the variable is unset. */
+export function oneshotExtraArgs(env = {}) {
+  return (env.BENCH_ONESHOT_ARGS ?? '').split(/\s+/).filter(Boolean);
+}
+
+/** Oneshot argv with any BENCH_ONESHOT_ARGS appended. */
+export function withOneshotArgs(argv, env = {}) {
+  return [...argv, ...oneshotExtraArgs(env)];
+}
+
 export function jsonLines(text) {
   const out = [];
   for (const line of text.split('\n')) {

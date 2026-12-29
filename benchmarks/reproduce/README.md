@@ -31,6 +31,11 @@ request at `high` or `max` reasoning can run longer than 45 minutes: its output 
 default. The `nokia-deepseek` cohort therefore uses `--timeout-min 180`. The timeout is part
 of the measurement identity: resuming a directory with a different value exits 2.
 
+`BENCH_ONESHOT_ARGS` passes extra flags to the `with` arm's `trace-mcp oneshot` call: the value is
+split on whitespace and appended to its argv, for example `BENCH_ONESHOT_ARGS="--split-files"`.
+The flags are recorded as `oneshot_args` in the measurement identity; when the variable is unset the
+field is omitted, so directories recorded before this option existed still resume.
+
 One runner per `--out` directory. The runner writes `runner.lock` (pid, host, started_at)
 there and exits with code 2 if a live runner already holds it. A lock left by a dead
 process on the same host, or an unreadable lock, is cleared automatically; a lock from
@@ -157,7 +162,9 @@ and local paths are removed. `runs/<id>/` keeps the produced project, the raw
 logs and the screenshot. The raw logs are **not** scrubbed, so do not publish them unread.
 
 To publish, commit `manifest.json` as `benchmarks/reproduce/results/<table>-<version>.json`.
-Anyone can then rebuild the table from it with the `table` command.
+Anyone can then rebuild the table from it with the `table` command. The DeepSeek V4.1 Flash
+Nokia runs (`nokia-deepseek`) are published as [`../nokia-deepseek/manifest.json`](../nokia-deepseek/manifest.json),
+with the tables and caveats in [`../nokia-deepseek/README.md`](../nokia-deepseek/README.md).
 
 ## Limits and budget
 

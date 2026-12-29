@@ -514,4 +514,19 @@ describe('reproducible benchmark accounting', () => {
     expect(deepseek[0]).toBe('nokia_deepseek-v4.1-flash_low_without_r1');
     expect(plan('repos').at(-2)).toBe('48 runs');
   });
+
+  it('appends BENCH_ONESHOT_ARGS to oneshot and records them only when set', () => {
+    const base = ['node', 'cli.js', 'oneshot', '--json'];
+    expect(lib.withOneshotArgs(base, {})).toEqual(base);
+    expect(lib.withOneshotArgs(base, { BENCH_ONESHOT_ARGS: '   ' })).toEqual(base);
+    expect(
+      lib.withOneshotArgs(base, { BENCH_ONESHOT_ARGS: ' --split-files  --file-concurrency 2 ' }),
+    ).toEqual([...base, '--split-files', '--file-concurrency', '2']);
+    // A manifest recorded before this option existed still matches when the variable is unset.
+    const before = { trace_mcp: '4.3.0', timeout_min: '180' };
+    expect(lib.changedParts(before, { ...before })).toEqual([]);
+    const extra = { ...before, oneshot_args: '--split-files' };
+    expect(lib.changedParts(before, extra)).toEqual(['oneshot_args']);
+    expect(lib.changedParts(extra, before)).toEqual(['oneshot_args']);
+  });
 });

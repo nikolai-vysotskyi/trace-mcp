@@ -20,6 +20,8 @@ import {
   scrub,
   sumCalls,
   toolCounts,
+  withOneshotArgs,
+  oneshotExtraArgs,
 } from './lib.mjs';
 import { startGatewayProxy } from './gateway-proxy.mjs';
 import { startProxy } from './local-proxy.mjs';
@@ -146,6 +148,7 @@ const sha = (files) => {
   return hash.digest('hex');
 };
 const harnessFiles = fs.globSync(['*.mjs', '*.json', 'checks/*'], { cwd: HERE }).sort();
+const extraOneshotArgs = oneshotExtraArgs(process.env);
 /** Runs may only share a directory, and so a table, if all of this is the same. */
 const measurement = {
   trace_mcp: versions.trace_mcp,
@@ -153,6 +156,8 @@ const measurement = {
   trace_mcp_sha256: sha([TRACE]),
   harness_sha256: sha(harnessFiles.map((f) => path.join(HERE, f))),
   timeout_min: opt['timeout-min'],
+  // Omitted when unset, so directories recorded before this field still resume.
+  ...(extraOneshotArgs.length && { oneshot_args: extraOneshotArgs.join(' ') }),
 };
 const manifestFile = path.join(out, 'manifest.json');
 if (fs.existsSync(manifestFile)) {
@@ -295,22 +300,25 @@ function oneshotArgv({ cell, effort, task }, proj) {
   const where = cell.cli === 'opencode' ? [] : ['--via', cell.cli];
   const model = cell.cli === 'opencode' ? cell.model_id : cell.model;
   const mode = task.kind === 'answer' ? ['--mode', 'answer'] : [];
-  return [
-    process.execPath,
-    TRACE,
-    'oneshot',
-    '--task',
-    task.prompt,
-    '--root',
-    proj,
-    '--model',
-    model,
-    '--effort',
-    cell.oneshot_effort?.[effort] ?? effort,
-    '--json',
-    ...mode,
-    ...where,
-  ];
+  return withOneshotArgs(
+    [
+      process.execPath,
+      TRACE,
+      'oneshot',
+      '--task',
+      task.prompt,
+      '--root',
+      proj,
+      '--model',
+      model,
+      '--effort',
+      cell.oneshot_effort?.[effort] ?? effort,
+      '--json',
+      ...mode,
+      ...where,
+    ],
+    process.env,
+  );
 }
 
 /** A fresh project per run: empty for page tasks, a clean checkout of the pinned commit for repository tasks. */
