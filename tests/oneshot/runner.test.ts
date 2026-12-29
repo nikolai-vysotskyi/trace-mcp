@@ -279,6 +279,44 @@ describe('oneshot runner — checks that fail without the patch', () => {
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
   }, 15_000);
 
+  it('keeps retrying a zero-test check instead of skipping it on the baseline', async () => {
+    const root = repo({
+      'app.js': source,
+      '.trace-mcp.json': JSON.stringify({
+        verify: {
+          run_detected: false,
+          checks: [
+            {
+              name: 'test:suite',
+              command: `node -e "console.log('# tests 0')"`,
+            },
+          ],
+        },
+      }),
+    });
+    seedIndex(root, [{ path: 'app.js', content: source }]);
+    const server = await mockServer(
+      { content: chatContent({ edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 2' }] }) },
+      { content: chatContent({ edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 3' }] }) },
+    );
+    const result = await runOneshot({
+      task: 'fix the wrong value in app.js, it should be 2',
+      root,
+      maxAttempts: 2,
+      baseUrl: server.url,
+      env: { TRACE_MCP_ONESHOT_API_KEY: 'test-secret-key' },
+    });
+    if (result.packId) packIds.push(result.packId);
+    expect(result).toMatchObject({ ok: false, modelCalls: 2, attempts: 2 });
+    expect(result.skippedChecks).toBeUndefined();
+    expect(result.error ?? '').not.toContain('already fails without the patch');
+    expect(result.verify).toMatchObject({ ok: false, next: 'exhausted' });
+    const check = result.verify?.checks?.find((c) => c.name === 'test:suite');
+    expect(check).toMatchObject({ ok: false, zeroTests: true, failure: 'ran 0 tests' });
+    expect(readPack(result.packId as string)?.skippedChecks).toBeUndefined();
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(source);
+  });
+
   it('stops when the model repeats the same patch after the same failure', async () => {
     const root = repo({
       'app.js': source,

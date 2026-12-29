@@ -40,16 +40,32 @@ export function isTestLikeCheckName(name: string): boolean {
   return TEST_LIKE_CHECK_NAME.test(name);
 }
 
-const ZERO_TEST_MARKERS: RegExp[] = [
-  // cargo test prints `running 0 tests` and/or `test result: ok. 0 passed; ...`
-  /\btest result: ok\. 0 passed\b/,
-  /^\s*running 0 tests\s*$/m,
+const OTHER_ZERO_TEST_MARKERS: RegExp[] = [
   // phpunit / pest exit 0 with these messages when no test is collected
   /No tests executed!/,
   /\bNo tests found\b/,
   // node --test TAP (and spec reporter) summary
   /^\s*(?:#|ℹ)\s*tests\s+0\s*$/m,
 ];
+
+/**
+ * Cargo prints a section summary for every test binary and the Doc-tests
+ * section, so a healthy crate can include `running 0 tests` / `0 passed` for
+ * doc-tests while its unit tests passed. Zero tests only when every summary in
+ * the run has zero passed (or, without summaries, every section ran 0 tests).
+ */
+function cargoZeroTests(output: string): boolean {
+  const passed: number[] = [];
+  for (const match of output.matchAll(/test result: ok\. (\d+) passed/g)) {
+    passed.push(Number(match[1]));
+  }
+  if (passed.length > 0) return passed.every((count) => count === 0);
+  const running: number[] = [];
+  for (const match of output.matchAll(/^\s*running (\d+) tests?\s*$/gm)) {
+    running.push(Number(match[1]));
+  }
+  return running.length > 0 && running.every((count) => count === 0);
+}
 
 /**
  * Known test runners exit 0 when they collect zero tests. Treat that as a
@@ -60,8 +76,8 @@ export function zeroTestsFailure(name: string, stdout: string, stderr = ''): str
   if (!isTestLikeCheckName(name)) return null;
   const output = `${stdout}\n${stderr}`.replace(/\u001b\[[0-9;]*m/g, '');
   if (!output.trim()) return null;
-  for (const marker of ZERO_TEST_MARKERS) {
-    if (marker.test(output)) return 'ran 0 tests';
+  if (cargoZeroTests(output) || OTHER_ZERO_TEST_MARKERS.some((marker) => marker.test(output))) {
+    return 'ran 0 tests';
   }
   return null;
 }

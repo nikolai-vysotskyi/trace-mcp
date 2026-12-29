@@ -847,16 +847,15 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
       try {
         verifyResult = await verify();
         const failedChecks = (verifyResult.checks ?? []).filter((c) => !c.ok);
-        const failed = failedChecks.map((c) => c.name);
-        // Timeout/spawn failures did not judge the patch; running them again on
-        // the baseline copy would only waste another timeout.
-        const infraOnly =
-          failedChecks.length > 0 &&
-          failedChecks.every((c) => c.timedOut === true || c.exitCode === 127);
-        if (failed.length > 0 && !state.skippedChecks && !infraOnly) {
+        // Timeout/spawn failures did not judge the patch, and a zero-test run
+        // stays a hard failure (the baseline copy would also run zero tests).
+        const baselineFailed = failedChecks
+          .filter((c) => c.zeroTests !== true && c.timedOut !== true && c.exitCode !== 127)
+          .map((c) => c.name);
+        if (baselineFailed.length > 0 && !state.skippedChecks) {
           state.skippedChecks = await checksFailingWithoutPatch(
             pack as unknown as TaskPack,
-            new Set(failed),
+            new Set(baselineFailed),
             project.absRoot,
             project.config.verify,
           );
@@ -882,7 +881,9 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
               break;
             }
             writePack(pack.packId, pack as unknown as TaskPack);
-            if (failed.every((name) => skipped.has(name))) verifyResult = await verify();
+            if (baselineFailed.every((name) => skipped.has(name))) {
+              verifyResult = await verify();
+            }
           }
         }
       } catch (err) {

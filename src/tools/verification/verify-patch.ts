@@ -372,6 +372,8 @@ export async function verifyPatch(
   );
   const priorAttempts = toNonNegInt(pack.attempts ?? pack.attempt ?? 0);
   const priorFailed = toNonNegInt(pack.failedAttempts ?? 0);
+  const hasFailedCounter =
+    typeof pack.failedAttempts === 'number' && Number.isFinite(pack.failedAttempts);
   const root = path.resolve(deps.projectRoot);
 
   if (verifyConfig.enabled === false) {
@@ -387,7 +389,7 @@ export async function verifyPatch(
   const exhausted =
     pack.exhausted === true ||
     priorFailed >= maxAttempts ||
-    (priorAttempts >= maxAttempts && pack.lastResult?.ok !== true);
+    (!hasFailedCounter && priorAttempts >= maxAttempts && pack.lastResult?.ok !== true);
   if (exhausted) {
     const last =
       pack.lastResult && typeof pack.lastResult === 'object' ? pack.lastResult : undefined;
@@ -529,9 +531,19 @@ export async function verifyPatch(
       persistPack(packId, pack);
       return result;
     }
-    const failed = new Set(failedExecuted.map((r) => r.name));
-    if (deps.skipFailingBaseline && failed.size > 0 && !pack.skippedChecks && !createMode) {
-      pack.skippedChecks = await checksFailingWithoutPatch(pack, failed, root, verifyConfig);
+    // Zero-test failures stay hard failures: rerunning a check that exited 0
+    // with no tests on the unpatched tree would mark it as a pre-existing
+    // failure and let the patch pass without any proof.
+    const baselineFailed = new Set(
+      failedExecuted.filter((r) => r.zeroTests !== true).map((r) => r.name),
+    );
+    if (deps.skipFailingBaseline && baselineFailed.size > 0 && !pack.skippedChecks && !createMode) {
+      pack.skippedChecks = await checksFailingWithoutPatch(
+        pack,
+        baselineFailed,
+        root,
+        verifyConfig,
+      );
       for (const name of pack.skippedChecks) skipped.add(name);
       persistPack(packId, pack);
       executed = executed.filter((r) => !skipped.has(r.name));

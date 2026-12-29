@@ -1629,6 +1629,34 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     },
   );
 
+  it('does not exhaust a pack when infra failures leave failedAttempts at zero', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }],
+      checks: [{ name: 'ok', command: 'exit 0', timeoutMs: 10_000 }],
+      maxAttempts: 1,
+      attempts: 1,
+      failedAttempts: 0,
+    });
+    const pack = readPack(packId);
+    expect(pack).not.toBeNull();
+    pack!.lastResult = {
+      ok: false,
+      next: 'agent',
+      applied: false,
+      error: 'check slow timed out after 1000ms; the patch was not judged',
+    };
+    writePack(packId, pack!);
+
+    const result = await verifyPatch(
+      { packId, patch: editAppPatch(), applyOnPass: false },
+      { projectRoot: root, config: { verify: { run_detected: false, checks: [] } } },
+    );
+    expect(result).toMatchObject({ ok: true, next: 'apply' });
+    expect(result.exhausted).toBeUndefined();
+  });
+
   it('fails a test-like check that exits 0 without running tests', async () => {
     const root = tmp();
     writeFile(root, 'app.js', APP_SOURCE);
@@ -1658,6 +1686,43 @@ describe('verify_patch — isolated verification and apply_on_pass', () => {
     const persisted = readPack(packId) as Record<string, unknown>;
     expect(persisted.attempts).toBe(1);
     expect(persisted.failedAttempts).toBe(1);
+  });
+
+  it('does not baseline-skip a zero-test failure and lets another check pass it', async () => {
+    const root = tmp();
+    writeFile(root, 'app.js', APP_SOURCE);
+    const packId = writeTestPack({
+      files: [{ path: 'app.js' }],
+      checks: [
+        {
+          name: 'test:suite',
+          command: ['node', '-e', "console.log('# tests 0')"],
+          timeoutMs: 10_000,
+        },
+        { name: 'node-check-app.js', command: ['node', '--check', 'app.js'], timeoutMs: 10_000 },
+      ],
+    });
+    const result = await verifyPatch(
+      { packId, patch: editAppPatch(), applyOnPass: true },
+      {
+        projectRoot: root,
+        config: { verify: { run_detected: false, checks: [] } },
+        skipFailingBaseline: true,
+      },
+    );
+    expect(result).toMatchObject({ ok: false, applied: false, next: 'fix' });
+    expect(result.skippedChecks).toBeUndefined();
+    expect(result.checks?.find((c) => c.name === 'test:suite')).toMatchObject({
+      ok: false,
+      zeroTests: true,
+      failure: 'ran 0 tests',
+    });
+    expect(result.checks?.find((c) => c.name === 'node-check-app.js')).toMatchObject({
+      ok: true,
+    });
+    expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toBe(APP_SOURCE);
+    const persisted = readPack(packId) as Record<string, unknown>;
+    expect(persisted.skippedChecks).toBeUndefined();
   });
 
   it('keeps check writes into dependency dirs inside the copy and away from the workspace', async () => {

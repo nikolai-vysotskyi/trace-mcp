@@ -322,11 +322,37 @@ describe('zero tests gate', () => {
     expect(zeroTestsFailure('cargo-test', 'test result: ok. 0 passed; 0 failed; 0 ignored')).toBe(
       'ran 0 tests',
     );
+    expect(
+      zeroTestsFailure(
+        'cargo-test',
+        'running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed',
+      ),
+    ).toBe('ran 0 tests');
     expect(zeroTestsFailure('test:phpunit', 'PHPUnit 11\nNo tests executed!\n')).toBe(
       'ran 0 tests',
     );
     expect(zeroTestsFailure('test:pest', 'No tests found.\n')).toBe('ran 0 tests');
     expect(zeroTestsFailure('test:node', '# tests 0\n# pass 0\n# fail 0\n')).toBe('ran 0 tests');
+  });
+
+  it('does not flag a healthy cargo run whose Doc-tests section ran zero tests', () => {
+    const healthyCargo = [
+      '     Running unittests src/lib.rs (target/debug/deps/demo-abc)',
+      '',
+      'running 2 tests',
+      'test tests::a ... ok',
+      'test tests::b ... ok',
+      '',
+      'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+      '',
+      '   Doc-tests demo',
+      '',
+      'running 0 tests',
+      '',
+      'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+    ].join('\n');
+    expect(zeroTestsFailure('cargo-test', healthyCargo)).toBeNull();
+    expect(zeroTestsFailure('test:rust', healthyCargo)).toBeNull();
   });
 
   it('ignores ordinary messages that merely mention zero tests', () => {
