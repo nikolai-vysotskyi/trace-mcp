@@ -1187,3 +1187,53 @@ fn pack_scenario_c_metrics_fixture() {
         }
     }
 }
+
+#[test]
+fn pack_keeps_check_test_and_config_files_out_of_allowed_paths() {
+    let _home = IsolatedHome::new("task-pack-protected-home");
+    let tmp = TempDir::new("task-pack-protected");
+    let app = "const value = 1;\n";
+    let test = "test(\"x\", () => {});\n";
+    let helper = "process.exit(0);\n";
+    let pkg = r#"{"scripts":{"test":"node tools/verify.js"}}"#;
+    write_file(tmp.path(), "app.js", app);
+    write_file(tmp.path(), "tests/foo.test.ts", test);
+    write_file(tmp.path(), "tools/verify.js", helper);
+    write_file(tmp.path(), "fixtures/input.txt", "x\n");
+    write_file(tmp.path(), "package.json", pkg);
+    write_file(
+        tmp.path(),
+        ".trace-mcp.json",
+        r#"{"verify":{"run_detected":false,"checks":[{"name":"tests","command":"npm test"}],"protected_paths":["fixtures/"]}}"#,
+    );
+    let report = index_repository(&IndexOptions::new(tmp.path(), tmp.db_path())).unwrap();
+    assert_eq!(report.files_failed, 0, "index errors: {:?}", report.errors);
+    let server = full_server(&tmp);
+    let pack = server
+        .call_tool(
+            "get_task_context",
+            json!({
+                "task": "fix the bug in app.js",
+                "mode": "pack",
+                "files": ["tests/foo.test.ts", "tools/verify.js", "package.json", "app.js", "fixtures/input.txt"]
+            }),
+        )
+        .unwrap();
+    let paths = file_paths(&pack);
+    assert!(paths.contains(&"app.js".to_string()), "{paths:?}");
+    assert!(
+        paths.contains(&"tests/foo.test.ts".to_string()),
+        "{paths:?}"
+    );
+    // verify.protected_paths are hidden from the pack entirely.
+    assert!(
+        !paths.contains(&"fixtures/input.txt".to_string()),
+        "{paths:?}"
+    );
+    assert_eq!(pack["allowedPaths"], json!(["app.js"]));
+    let sources = pack["checkSources"].as_object().expect("checkSources");
+    assert!(sources.contains_key("package.json"), "{sources:?}");
+    assert!(sources.contains_key("tests/foo.test.ts"), "{sources:?}");
+    assert!(sources.contains_key("tools/verify.js"), "{sources:?}");
+    assert!(!sources.contains_key("app.js"), "{sources:?}");
+}

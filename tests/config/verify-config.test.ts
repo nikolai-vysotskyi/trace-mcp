@@ -30,7 +30,18 @@ describe('verify config section', () => {
       run_detected: true,
       timeout_ms: 60_000,
       checks: [],
+      protected_paths: [],
     });
+  });
+
+  it('accepts verify.protected_paths globs and rejects empty entries', () => {
+    const parsed = TraceMcpConfigSchema.parse({
+      verify: { protected_paths: ['tools/', '**/*.fixture.ts'] },
+    });
+    expect(parsed.verify?.protected_paths).toEqual(['tools/', '**/*.fixture.ts']);
+    expect(TraceMcpConfigSchema.safeParse({ verify: { protected_paths: [''] } }).success).toBe(
+      false,
+    );
   });
 
   it('accepts boundary values and checks entries', () => {

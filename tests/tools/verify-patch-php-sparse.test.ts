@@ -37,6 +37,7 @@ function project(extra: Record<string, string> = {}): string {
 function pack(
   root: string,
   checks: Array<{ name: string; command: string[] | string }> = [],
+  checkSources?: Record<string, string>,
 ): string {
   const packId = `test-${crypto.randomBytes(6).toString('hex')}`;
   const content = fs.readFileSync(path.join(root, 'src/a.php'), 'utf8');
@@ -54,6 +55,7 @@ function pack(
     patchContract: { files: '', edits: '' },
     tokenBudget: 3000,
     estimatedTokens: 100,
+    ...(checkSources ? { checkSources } : {}),
   });
   return packId;
 }
@@ -118,6 +120,32 @@ describe.skipIf(process.platform === 'win32')('verify_patch PHP-lint-only sandbo
     const root = project();
     fs.symlinkSync('composer.lock', path.join(root, 'linked'));
     expect(await seenFiles(root)).toContain('./src/other.php');
+  });
+
+  it('compares checkSources against the workspace, not the sparse copy', async () => {
+    fakePhp('exit 0');
+    const root = project({ 'tests/Feature/FooTest.php': '<?php\n' });
+    const checkSources = {
+      'tests/Feature/FooTest.php': sha256Hex('<?php\n'),
+    };
+    const packId = pack(root, [], checkSources);
+    const ok = await verifyPatch(
+      { packId, patch: PATCH, applyOnPass: true },
+      { projectRoot: root, config: {} },
+    );
+    expect(ok).toMatchObject({ ok: true, applied: true });
+    write(root, 'src/a.php', '<?php\n$a = 1;\n');
+
+    // A real change to the protected file is still caught.
+    write(root, 'tests/Feature/FooTest.php', '<?php\n// changed\n');
+    const changed = await verifyPatch(
+      { packId: pack(root, [], checkSources), patch: PATCH },
+      { projectRoot: root, config: {} },
+    );
+    expect(changed).toMatchObject({ ok: false, applied: false, next: 'agent' });
+    expect(changed.error).toContain(
+      'check source changed since pack was built: tests/Feature/FooTest.php',
+    );
   });
 
   it('still rejects disallowed paths and stale workspaces', async () => {

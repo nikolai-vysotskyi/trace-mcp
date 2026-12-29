@@ -43,9 +43,16 @@ import type { Store } from '../../db/store.js';
 import { taskTextBlocker } from '../../oneshot/route.js';
 import {
   isExternalPath,
+  isAutomationPath,
   isRestrictedPackPath,
   isSourcePath,
 } from '../verification/pack-path-policy.js';
+import {
+  isProtectedCheckPath,
+  matchesVerifiedProtectedPath,
+  protectedCheckPaths,
+  protectedFilesToHash,
+} from '../verification/check-paths.js';
 import { estimateTokensCalibrated } from '../../utils/token-counter.js';
 import {
   DEFAULT_CHECK_TIMEOUT_MS,
@@ -3223,6 +3230,8 @@ function assemblePack(
   checks: PackCheckEntry[],
   verificationEnabled: boolean,
   tokenBudget: number,
+  protectedPaths: ReadonlySet<string>,
+  checkSources: Record<string, string> | undefined,
 ): TaskPackOutput {
   // `orderedStates` is rank order (or deterministic path order for create);
   // do not re-sort alphabetically or the payload loses its priority signal.
@@ -3241,7 +3250,11 @@ function assemblePack(
     if (state.truncated) entry.truncated = true;
     return entry;
   });
-  const allowedPaths = orderedStates.map((s) => s.path);
+  // Only files a patch may change are writable; check/test/config files stay
+  // in `files` as read-only context (see check-paths.ts).
+  const allowedPaths = orderedStates
+    .filter((s) => !isAutomationPath(s.path) && !isProtectedCheckPath(s.path, protectedPaths))
+    .map((s) => s.path);
   // Create mode accepts any safe new file under the project root; the
   // wildcard is explicit in the pack contract and handled by patch-plan.
   if (mode === 'create') allowedPaths.unshift('*');
@@ -3260,6 +3273,7 @@ function assemblePack(
     estimatedTokens: 0,
     allowedPaths,
     attempts: 0,
+    ...(checkSources && Object.keys(checkSources).length > 0 ? { checkSources } : {}),
   };
 }
 
@@ -3306,6 +3320,8 @@ function fitContentWithinBudget(
   checks: PackCheckEntry[],
   verificationEnabled: boolean,
   tokenBudget: number,
+  protectedPaths: ReadonlySet<string>,
+  checkSources: Record<string, string> | undefined,
   priorityPaths: ReadonlySet<string> = new Set(),
 ): TaskPackOutput {
   // Reserve room for the digits of `estimatedTokens` itself (placeholder 0).
@@ -3339,6 +3355,8 @@ function fitContentWithinBudget(
       checks,
       verificationEnabled,
       tokenBudget,
+      protectedPaths,
+      checkSources,
     );
     return estimatePackTokens(pack);
   };
@@ -3513,6 +3531,8 @@ function fitContentWithinBudget(
     checks,
     verificationEnabled,
     tokenBudget,
+    protectedPaths,
+    checkSources,
   );
   finalizeEstimatedTokens(pack);
   return pack;
@@ -3856,7 +3876,11 @@ export async function getTaskPack(
     }
   }
 
-  const states = [...stateByPath.values()];
+  const configProtectedPaths = opts.verifyConfig?.protected_paths ?? [];
+  const states = [...stateByPath.values()].filter(
+    (state) => !matchesVerifiedProtectedPath(state.path, configProtectedPaths),
+  );
+  const statePaths = new Set(states.map((state) => state.path));
   const summaryMaxChars = Math.max(
     PACK_SUMMARY_MAX_CHARS_FLOOR,
     tokenBudget * PACK_SUMMARY_CHARS_PER_TOKEN,
@@ -3957,10 +3981,58 @@ export async function getTaskPack(
       );
     }
   }
-  const rankedOrder = mode === 'create' ? [] : [...stateByPath.keys()];
+  const rankedOrder =
+    mode === 'create' ? [] : [...stateByPath.keys()].filter((file) => statePaths.has(file));
   // Edit/understand ranking order: candidates are already ordered by score in
   // auto mode; explicit files use path order.
   const checks = buildPackChecks(mode, root, opts.verifyConfig);
+  const protectedPaths = protectedCheckPaths({
+    root,
+    checks,
+    verifyChecks: opts.verifyConfig?.checks,
+    protectedPaths: configProtectedPaths,
+    packPaths: states.map((state) => state.path),
+  });
+  const rootCheckCandidates = [
+    'package.json',
+    'package-lock.json',
+    'pnpm-lock.yaml',
+    'yarn.lock',
+    'bun.lock',
+    'bun.lockb',
+    'tsconfig.json',
+    'jsconfig.json',
+    'pytest.ini',
+    'conftest.py',
+    'build.rs',
+    'Cargo.toml',
+    'Cargo.lock',
+    'pyproject.toml',
+    'composer.json',
+    'composer.lock',
+    'go.mod',
+    'go.sum',
+    'Makefile',
+    '.trace-mcp.json',
+    '.trace.json',
+  ];
+  const checkSources: Record<string, string> = {};
+  // Understand packs never run verify_patch; leave their token budget to files.
+  if (mode !== 'understand') {
+    for (const rel of protectedFilesToHash(
+      rootCheckCandidates,
+      states.filter((state) => state.status === 'existing'),
+      protectedPaths,
+    )) {
+      const abs = path.join(root, ...rel.split('/'));
+      try {
+        if (!fs.statSync(abs).isFile()) continue;
+        checkSources[rel] = sha256Hex(fs.readFileSync(abs, 'utf8'));
+      } catch {
+        /* not on disk: no snapshot to pin */
+      }
+    }
+  }
 
   const shaSource = states
     .map((s) => [s.path, s.status, s.status === 'new' ? '' : (s.sha256 ?? '')] as const)
@@ -3986,7 +4058,11 @@ export async function getTaskPack(
     mode !== 'edit' ||
     checks.length > 0 ||
     (opts.verifyConfig?.run_detected !== false &&
-      detectSyntaxChecks([...stateByPath.keys()], undefined, 'php').length > 0);
+      detectSyntaxChecks(
+        states.map((state) => state.path),
+        undefined,
+        'php',
+      ).length > 0);
   const relatedTokens = related
     ? estimateTokensCalibrated(JSON.stringify(related), 'conservative')
     : 0;
@@ -4001,6 +4077,8 @@ export async function getTaskPack(
     checks,
     verifiable && opts.verifyConfig?.enabled !== false && opts.verificationCallable !== false,
     tokenBudget - relatedTokens,
+    protectedPaths,
+    checkSources,
     priorityPaths,
   );
   if (related) {

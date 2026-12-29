@@ -7,7 +7,7 @@
 //! calibrated token estimation, dynamic outline reserve budget fitting,
 //! rank-order emission and the plain-text model view.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -818,6 +818,643 @@ pub(in crate::tools) fn pack_is_restricted_path(rel_path: &str) -> bool {
     pack_is_external(rel_path) || pack_is_sensitive_file(rel_path) || pack_is_env_path(rel_path)
 }
 
+// ── Check definition protection (mirrors TS check-paths.ts) ────────────────
+
+const PACK_INERT_DOTFILES: &[&str] = &[
+    ".gitignore",
+    ".gitattributes",
+    ".gitkeep",
+    ".dockerignore",
+    ".npmignore",
+    ".editorconfig",
+    ".nvmrc",
+    ".prettierignore",
+];
+
+const PACK_CHECK_CONFIG_BASENAMES: &[&str] = &[
+    "pytest.ini",
+    "conftest.py",
+    "build.rs",
+    "makefile",
+    "gnumakefile",
+    "justfile",
+    "tox.ini",
+    "setup.cfg",
+    "noxfile.py",
+    "tsconfig.json",
+    ".trace-mcp.json",
+    ".trace.json",
+];
+
+const PACK_MANIFEST_BASENAMES: &[&str] = &[
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "jsconfig.json",
+    "composer.json",
+    "composer.lock",
+    "pyproject.toml",
+    "requirements.txt",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "go.sum",
+    "pipfile",
+    "pipfile.lock",
+    "setup.py",
+    "gemfile",
+    "gemfile.lock",
+    "mix.exs",
+    "mix.lock",
+    "package.swift",
+    "pubspec.yaml",
+    "pubspec.lock",
+    "build.gradle",
+    "build.gradle.kts",
+    "pom.xml",
+];
+
+const PACK_SCAFFOLD_MANIFEST_BASENAMES: &[&str] = &[
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "jsconfig.json",
+    "composer.json",
+    "composer.lock",
+    "pyproject.toml",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "pipfile",
+];
+
+const PACK_EXTRA_TEST_DIRS: &[&str] = &["e2e", "cypress", "__mocks__"];
+const PACK_HELPER_DIRS: &[&str] = &[
+    "script", "scripts", "tool", "tools", "bin", "ci", "hack", "tasks", "task", "test", "tests",
+    "@types", "fixtures", "fixture", "mocks", "mock", "helpers",
+];
+const PACK_HELPER_WORDS: &[&str] = &[
+    "check",
+    "checks",
+    "verify",
+    "validate",
+    "lint",
+    "test",
+    "tests",
+    "spec",
+    "probe",
+    "guard",
+    "build",
+    "setup",
+    "fixture",
+    "mock",
+    "helper",
+    "runner",
+    "run",
+    "preinstall",
+    "postinstall",
+    "prebuild",
+    "postbuild",
+    "prepare",
+];
+const PACK_PACKAGE_MANAGERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
+const PACK_PACKAGE_NON_SCRIPTS: &[&str] = &[
+    "install",
+    "i",
+    "add",
+    "remove",
+    "rm",
+    "uninstall",
+    "update",
+    "up",
+    "upgrade",
+    "ci",
+    "init",
+    "create",
+    "exec",
+    "x",
+    "dlx",
+    "publish",
+    "pack",
+    "config",
+    "link",
+    "unlink",
+    "prune",
+    "audit",
+    "outdated",
+    "why",
+    "list",
+    "ls",
+    "info",
+    "view",
+    "help",
+    "cache",
+    "store",
+    "workspace",
+    "workspaces",
+    "set",
+    "get",
+    "login",
+    "logout",
+    "whoami",
+    "version",
+    "rebuild",
+    "fund",
+];
+
+pub(in crate::tools) fn pack_is_automation_path(rel_path: &str) -> bool {
+    let lower = rel_path.to_lowercase();
+    let parts: Vec<&str> = lower.split('/').collect();
+    let base = parts.last().copied().unwrap_or("");
+    if parts[..parts.len().saturating_sub(1)]
+        .iter()
+        .any(|part| part.starts_with('.'))
+    {
+        return true;
+    }
+    base.starts_with('.') && !PACK_INERT_DOTFILES.contains(&base)
+}
+
+fn pack_glob_to_regex(pattern: &str) -> Option<Regex> {
+    let mut out = String::from("^");
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '*' {
+            if i + 1 < chars.len() && chars[i + 1] == '*' {
+                if i + 2 < chars.len() && chars[i + 2] == '/' {
+                    out.push_str("(?:.*/)?");
+                    i += 3;
+                    continue;
+                }
+                out.push_str(".*");
+                i += 2;
+                continue;
+            }
+            out.push_str("[^/]*");
+        } else if ch == '?' {
+            out.push_str("[^/]");
+        } else {
+            out.push_str(&regex::escape(&ch.to_string()));
+        }
+        i += 1;
+    }
+    out.push('$');
+    Regex::new(&out).ok()
+}
+
+pub(in crate::tools) fn pack_protected_entry_matches(rel_path: &str, entry: &str) -> bool {
+    let raw = entry.trim().replace('\\', "/");
+    if raw.is_empty() {
+        return false;
+    }
+    if raw.contains('*') || raw.contains('?') {
+        let pattern = raw
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .trim_end_matches('/');
+        if pattern.is_empty() {
+            return false;
+        }
+        return pack_glob_to_regex(pattern)
+            .is_some_and(|re| re.is_match(rel_path) || re.is_match(&format!("{rel_path}/")));
+    }
+    let norm = raw.trim_end_matches('/');
+    if norm.is_empty() {
+        return false;
+    }
+    rel_path == norm || rel_path.starts_with(&format!("{norm}/"))
+}
+
+fn pack_is_helper_like_path(rel_path: &str) -> bool {
+    let lower = rel_path.to_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    if segments[..segments.len().saturating_sub(1)]
+        .iter()
+        .any(|segment| PACK_HELPER_DIRS.contains(segment))
+    {
+        return true;
+    }
+    let base = segments.last().copied().unwrap_or("");
+    let tokens: Vec<&str> = base
+        .split(['-', '_', '.'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    tokens.iter().any(|token| PACK_HELPER_WORDS.contains(token))
+}
+
+/// `Some("check")` = never editable; `Some("manifest")` = protected when it
+/// already exists (a greenfield create patch may scaffold it once).
+pub(in crate::tools) fn pack_protected_check_kind(
+    rel_path: &str,
+    extra: &BTreeSet<String>,
+) -> Option<&'static str> {
+    if extra
+        .iter()
+        .any(|entry| pack_protected_entry_matches(rel_path, entry))
+    {
+        return Some("check");
+    }
+    if is_test_file_path(rel_path) {
+        return Some("check");
+    }
+    let lower = rel_path.to_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    if segments[..segments.len().saturating_sub(1)]
+        .iter()
+        .any(|seg| PACK_EXTRA_TEST_DIRS.contains(seg))
+    {
+        return Some("check");
+    }
+    let base = segments.last().copied().unwrap_or("");
+    if PACK_CHECK_CONFIG_BASENAMES.contains(&base) {
+        return Some("check");
+    }
+    if base.contains(".config.") {
+        let ext = pack_path_extension(rel_path);
+        if matches!(
+            ext.as_str(),
+            "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts" | "json"
+        ) {
+            return Some("check");
+        }
+    }
+    if let Some(rest) = base.strip_prefix("tsconfig") {
+        if rest.ends_with(".json") && (rest == ".json" || rest.starts_with('.')) {
+            return Some("check");
+        }
+    }
+    if PACK_MANIFEST_BASENAMES.contains(&base) || base.ends_with(".lock") {
+        return Some(if PACK_SCAFFOLD_MANIFEST_BASENAMES.contains(&base) {
+            "manifest"
+        } else {
+            "check"
+        });
+    }
+    None
+}
+
+struct PackCommandToken {
+    path: String,
+    directory: bool,
+    config_like: bool,
+}
+
+fn pack_split_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in text.chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn pack_strip_command_token(raw: &str) -> String {
+    let mut out = raw.trim().to_string();
+    if out.starts_with('-') {
+        if let Some(idx) = out.find('=') {
+            if idx + 1 < out.len() {
+                out = out[idx + 1..].to_string();
+            }
+        }
+    }
+    if let Some(idx) = out.find("::") {
+        if idx > 0 {
+            out.truncate(idx);
+        }
+    }
+    // Strip `:line` / `:line:col` position suffixes.
+    if let Some(colon) = out.rfind(':') {
+        let suffix = &out[colon + 1..];
+        if !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit()) {
+            let mut candidate = &out[..colon];
+            if let Some(colon2) = candidate.rfind(':') {
+                let suffix2 = &candidate[colon2 + 1..];
+                if !suffix2.is_empty() && suffix2.chars().all(|c| c.is_ascii_digit()) {
+                    candidate = &candidate[..colon2];
+                }
+            }
+            out = candidate.to_string();
+        }
+    }
+    out.trim_matches(|c| c == '"' || c == '\'')
+        .trim_start_matches('(')
+        .trim_end_matches([';', ')', ','])
+        .to_string()
+}
+
+fn pack_path_like_token(token: &str) -> bool {
+    if token.is_empty() || token == "." || token == ".." {
+        return false;
+    }
+    let bytes = token.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    if token.starts_with('-')
+        || token.starts_with('~')
+        || token.starts_with('$')
+        || token.chars().any(|c| ":|&;<>(){}[]*?#".contains(c))
+    {
+        return false;
+    }
+    // ENV=value assignment
+    if let Some(eq) = token.find('=') {
+        let name = &token[..eq];
+        if !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !name.chars().next().is_some_and(|c| c.is_ascii_digit())
+        {
+            return false;
+        }
+    }
+    let has_slash = token.contains('/') || token.contains('\\');
+    let has_ext = token.rsplit('.').next().is_some_and(|ext| {
+        !ext.is_empty() && ext != token && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    if !has_slash && !has_ext {
+        let lower = token.to_lowercase();
+        return PACK_EXTRA_TEST_DIRS.contains(&lower.as_str())
+            || PACK_HELPER_DIRS.contains(&lower.as_str())
+            || ["test", "tests", "__tests__", "spec", "specs", "testing"]
+                .contains(&lower.as_str());
+    }
+    true
+}
+
+fn pack_tokens_for_command(command: Option<&Value>) -> Vec<PackCommandToken> {
+    let words: Vec<String> = match command {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Some(Value::String(text)) => pack_split_words(text),
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    let mut skip_program = true;
+    let mut words = words;
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].clone();
+        // `sh -c 'node tools/verify.js'`: expand the nested command word.
+        if (word == "-c" || word == "/c")
+            && i + 1 < words.len()
+            && words[i + 1].chars().any(char::is_whitespace)
+        {
+            let nested = pack_split_words(&words[i + 1]);
+            words.splice(i + 1..=i + 1, nested);
+            skip_program = true;
+            i += 1;
+            continue;
+        }
+        if word == "&&" || word == "||" || word == ";" || word == "|" {
+            skip_program = true;
+            i += 1;
+            continue;
+        }
+        if skip_program {
+            if word
+                .chars()
+                .take_while(|c| *c != '=')
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && word.contains('=')
+            {
+                i += 1;
+                continue;
+            }
+            skip_program = false;
+            i += 1;
+            continue;
+        }
+        if word.starts_with('-') && !word.contains('=') {
+            i += 1;
+            continue;
+        }
+        let token = pack_strip_command_token(&word);
+        if !pack_path_like_token(&token) {
+            i += 1;
+            continue;
+        }
+        let directory = token.ends_with('/')
+            || !token.rsplit('.').next().is_some_and(|ext| {
+                !ext.is_empty() && ext != token && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            });
+        let Some(normalized) = normalize_pack_rel_path(token.trim_end_matches('/')) else {
+            i += 1;
+            continue;
+        };
+        let ext = pack_path_extension(&normalized);
+        let config_like = !PACK_SOURCE_EXTENSIONS.contains(&ext.as_str())
+            && matches!(
+                ext.as_str(),
+                "json" | "jsonc" | "yaml" | "yml" | "toml" | "ini" | "xml" | "cfg" | "conf"
+            );
+        out.push(PackCommandToken {
+            path: normalized,
+            directory,
+            config_like,
+        });
+        i += 1;
+    }
+    out
+}
+
+fn pack_should_protect_token(token: &PackCommandToken, pack_paths: &HashSet<String>) -> bool {
+    if token.directory || token.config_like {
+        return true;
+    }
+    if pack_is_helper_like_path(&token.path) {
+        return true;
+    }
+    let empty = BTreeSet::new();
+    if pack_protected_check_kind(&token.path, &empty).is_some() {
+        return true;
+    }
+    !pack_paths.contains(&token.path)
+}
+
+fn pack_package_script_names(command: Option<&Value>) -> Vec<String> {
+    let words: Vec<String> = match command {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Some(Value::String(text)) => pack_split_words(text),
+        _ => return Vec::new(),
+    };
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let word = &words[i];
+        if word == "&&" || word == "||" || word == ";" || word == "|" {
+            i += 1;
+            continue;
+        }
+        if word.contains('=')
+            && word
+                .chars()
+                .take_while(|c| *c != '=')
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            i += 1;
+            continue;
+        }
+        let program = word
+            .replace('\\', "/")
+            .rsplit('/')
+            .next()
+            .unwrap_or(word)
+            .to_lowercase();
+        if !PACK_PACKAGE_MANAGERS.contains(&program.as_str()) {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        while i < words.len() {
+            let next = &words[i];
+            if next == "&&" || next == "||" || next == ";" || next == "|" {
+                break;
+            }
+            if next.starts_with('-') {
+                i += 1;
+                continue;
+            }
+            let lower = next.to_lowercase();
+            if lower == "run" || lower == "run-script" {
+                i += 1;
+                continue;
+            }
+            if PACK_PACKAGE_NON_SCRIPTS.contains(&lower.as_str()) {
+                break;
+            }
+            names.push(next.clone());
+            break;
+        }
+    }
+    names
+}
+
+fn pack_package_script_paths(
+    root: &Path,
+    commands: &[Value],
+    pack_paths: &HashSet<String>,
+) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(root.join("package.json")) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(scripts) = parsed.get("scripts").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut queue: Vec<String> = Vec::new();
+    for command in commands {
+        queue.extend(pack_package_script_names(Some(command)));
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    while !queue.is_empty() {
+        let name = queue.remove(0);
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        for variant in [name.clone(), format!("pre{name}"), format!("post{name}")] {
+            let Some(Value::String(script)) = scripts.get(&variant) else {
+                continue;
+            };
+            let command_value = Value::String(script.clone());
+            for token in pack_tokens_for_command(Some(&command_value)) {
+                if pack_should_protect_token(&token, pack_paths) {
+                    out.push(token.path);
+                }
+            }
+            for nested in pack_package_script_names(Some(&command_value)) {
+                if !seen.contains(&nested) {
+                    queue.push(nested);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(in crate::tools) fn pack_protected_check_paths(
+    checks: &[Value],
+    extra_commands: &[String],
+    extra_protected: &[String],
+    root: &Path,
+    pack_paths: &HashSet<String>,
+) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut commands: Vec<Value> = Vec::new();
+    for check in checks {
+        if let Some(command) = check.get("command") {
+            commands.push(command.clone());
+        }
+    }
+    for command in extra_commands {
+        commands.push(Value::String(command.clone()));
+    }
+    for command in &commands {
+        for token in pack_tokens_for_command(Some(command)) {
+            if pack_should_protect_token(&token, pack_paths) {
+                out.insert(token.path);
+            }
+        }
+    }
+    for helper in pack_package_script_paths(root, &commands, pack_paths) {
+        out.insert(helper);
+    }
+    for raw in extra_protected {
+        let trimmed = raw.trim().replace('\\', "/");
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains('*') || trimmed.contains('?') {
+            out.insert(trimmed);
+        } else if let Some(norm) = normalize_pack_rel_path(trimmed.trim_end_matches('/')) {
+            out.insert(norm);
+        }
+    }
+    out
+}
+
 /// Reject sensitive/env paths and gitignored, env or external indexed rows.
 fn pack_is_rejected_path(rel_path: &str, row: Option<&FileRow>) -> bool {
     if pack_is_restricted_path(rel_path) {
@@ -1010,6 +1647,7 @@ pub(super) struct PackVerifyConfig {
     pub(super) run_detected: bool,
     pub(super) timeout_ms: i64,
     pub(super) checks: Vec<PackVerifyCheck>,
+    pub(super) protected_paths: Vec<String>,
 }
 
 impl Default for PackVerifyConfig {
@@ -1019,6 +1657,7 @@ impl Default for PackVerifyConfig {
             run_detected: true,
             timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
             checks: Vec::new(),
+            protected_paths: Vec::new(),
         }
     }
 }
@@ -1053,6 +1692,16 @@ fn load_pack_verify_config(root: &Path) -> PackVerifyConfig {
     }
     if let Some(n) = obj.get("timeout_ms").and_then(Value::as_f64) {
         out.timeout_ms = pack_timeout_from_f64(n);
+    }
+    if let Some(items) = obj.get("protected_paths").and_then(Value::as_array) {
+        for item in items {
+            if let Some(path) = item.as_str() {
+                let trimmed = path.trim();
+                if !trimmed.is_empty() {
+                    out.protected_paths.push(trimmed.to_string());
+                }
+            }
+        }
     }
     if let Some(checks) = obj.get("checks").and_then(Value::as_array) {
         for check in checks {
@@ -3644,7 +4293,19 @@ fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState], order: &[usize]
             Value::Object(map)
         })
         .collect();
-    let mut allowed: Vec<String> = order.iter().map(|&idx| states[idx].path.clone()).collect();
+    let mut allowed: Vec<String> = order
+        .iter()
+        .filter_map(|&idx| {
+            let path = &states[idx].path;
+            if pack_is_automation_path(path)
+                || pack_protected_check_kind(path, ctx.protected_paths).is_some()
+            {
+                None
+            } else {
+                Some(path.clone())
+            }
+        })
+        .collect();
     if ctx.mode == "create" {
         allowed.insert(0, "*".to_string());
     }
@@ -3678,6 +4339,12 @@ fn assemble_pack(ctx: &PackFitContext, states: &[PackFileState], order: &[usize]
     obj.insert("estimatedTokens".into(), json!(0));
     obj.insert("allowedPaths".into(), json!(allowed));
     obj.insert("attempts".into(), json!(0));
+    if !ctx.check_sources.is_empty() {
+        obj.insert(
+            "checkSources".into(),
+            Value::Object(ctx.check_sources.clone()),
+        );
+    }
     Value::Object(obj)
 }
 
@@ -3732,6 +4399,8 @@ struct PackFitContext<'a> {
     root: &'a str,
     base: Option<&'a str>,
     checks: &'a [Value],
+    protected_paths: &'a BTreeSet<String>,
+    check_sources: &'a Map<String, Value>,
     verification_enabled: bool,
     token_budget: i64,
 }
@@ -4220,6 +4889,15 @@ pub(super) fn compute_task_pack_with(
         }
     }
 
+    if !verify_cfg.protected_paths.is_empty() {
+        states.retain(|state| {
+            !verify_cfg
+                .protected_paths
+                .iter()
+                .any(|entry| pack_protected_entry_matches(&state.path, entry))
+        });
+    }
+
     let summary_max_chars = (token_budget.saturating_mul(PACK_SUMMARY_CHARS_PER_TOKEN))
         .max(PACK_SUMMARY_MAX_CHARS_FLOOR as i64) as usize;
     let all_routes = ctx.store.get_all_routes().unwrap_or_default();
@@ -4252,6 +4930,80 @@ pub(super) fn compute_task_pack_with(
     }
 
     let checks = build_pack_checks(mode, root_path, verify_cfg);
+    let pack_paths: HashSet<String> = states.iter().map(|state| state.path.clone()).collect();
+    let extra_commands: Vec<String> = verify_cfg
+        .checks
+        .iter()
+        .filter_map(|check| check.command.clone())
+        .collect();
+    let protected_paths = pack_protected_check_paths(
+        &checks,
+        &extra_commands,
+        &verify_cfg.protected_paths,
+        root_path,
+        &pack_paths,
+    );
+    let mut check_sources = Map::new();
+    // Understand packs never run verify_patch; leave their token budget to files.
+    if mode != "understand" {
+        let mut hash_candidates: BTreeSet<String> = BTreeSet::new();
+        for entry in &protected_paths {
+            if !entry.contains('*') && !entry.contains('?') {
+                if let Some(norm) = normalize_pack_rel_path(entry.trim_end_matches('/')) {
+                    hash_candidates.insert(norm);
+                }
+            }
+        }
+        for state in &states {
+            if state.status == "existing" {
+                let empty = BTreeSet::new();
+                if protected_paths.contains(&state.path)
+                    || pack_protected_check_kind(&state.path, &empty).is_some()
+                {
+                    hash_candidates.insert(state.path.clone());
+                }
+            }
+        }
+        for candidate in [
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+            "tsconfig.json",
+            "jsconfig.json",
+            "pytest.ini",
+            "conftest.py",
+            "build.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "pyproject.toml",
+            "composer.json",
+            "composer.lock",
+            "go.mod",
+            "go.sum",
+            "Makefile",
+            ".trace-mcp.json",
+            ".trace.json",
+        ] {
+            hash_candidates.insert(candidate.to_string());
+        }
+        for rel in hash_candidates {
+            let mut abs = root_path.to_path_buf();
+            for part in rel.split('/') {
+                abs.push(part);
+            }
+            if !abs.is_file() {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(&abs) {
+                // Match the TS snapshot: hash the UTF-8 text, not raw bytes.
+                let text = String::from_utf8_lossy(&bytes);
+                check_sources.insert(rel, Value::String(common::sha256_hex(text.as_bytes())));
+            }
+        }
+    }
 
     let base = pack_git_head(root_path);
     let mut sha_source: Vec<(String, String, String)> = states
@@ -4299,6 +5051,8 @@ pub(super) fn compute_task_pack_with(
         root: &root,
         base: base.as_deref(),
         checks: &checks,
+        protected_paths: &protected_paths,
+        check_sources: &check_sources,
         verification_enabled: verify_cfg.enabled,
         token_budget,
     };
@@ -4959,6 +5713,7 @@ mod tests {
             enabled: true,
             run_detected: false,
             timeout_ms: PACK_DEFAULT_CHECK_TIMEOUT_MS,
+            protected_paths: Vec::new(),
             checks: vec![PackVerifyCheck {
                 name: Some("lint".to_string()),
                 command: Some("echo SECRET-COMMAND".to_string()),
@@ -5018,5 +5773,34 @@ mod tests {
             (json_tokens - model_tokens) as f64 / json_tokens as f64 >= 0.1,
             "model view saving too small: json={json_tokens}, model={model_tokens}"
         );
+    }
+
+    #[test]
+    fn protected_check_paths_cover_nested_shell_commands_and_mts_configs() {
+        let empty = BTreeSet::new();
+        for config in ["vitest.config.mts", "vitest.config.cts", "vite.config.ts"] {
+            assert_eq!(
+                pack_protected_check_kind(config, &empty),
+                Some("check"),
+                "{config}"
+            );
+        }
+        let pack_paths = HashSet::from(["app.js".to_string(), "tools/verify.js".to_string()]);
+        let out = pack_protected_check_paths(
+            &[json!({ "command": "sh -c 'node tools/verify.js';" })],
+            &[],
+            &[],
+            Path::new("."),
+            &pack_paths,
+        );
+        assert!(out.contains("tools/verify.js"), "{out:?}");
+        let out = pack_protected_check_paths(
+            &[json!({ "command": "(node tools/verify.js);" })],
+            &[],
+            &[],
+            Path::new("."),
+            &pack_paths,
+        );
+        assert!(out.contains("tools/verify.js"), "{out:?}");
     }
 }

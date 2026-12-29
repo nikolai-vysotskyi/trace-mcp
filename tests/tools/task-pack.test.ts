@@ -945,3 +945,81 @@ describe('get_task_context(mode: "pack") — pack producer', () => {
     expect(ticket?.content).toBe(fs.readFileSync(path.join(fixtureRoot, ticketRel), 'utf8'));
   });
 });
+
+describe('task pack check protection', () => {
+  it('keeps check/test/config files in files as context but out of allowedPaths', async () => {
+    const root = tmpFixture({
+      'app.js': 'const value = 1;\n',
+      'tests/foo.test.ts': 'test("x", () => {});\n',
+      'tools/verify.js': 'process.exit(0);\n',
+      'package.json': JSON.stringify({ scripts: { test: 'node tools/verify.js' } }),
+    });
+    const store = createTestStore();
+    for (const file of ['app.js', 'tests/foo.test.ts', 'tools/verify.js', 'package.json']) {
+      indexFile(store, file, fs.readFileSync(path.join(root, file), 'utf8'));
+    }
+    const pack = await getTaskPack(store, root, {
+      task: 'fix the bug in app.js',
+      files: ['tests/foo.test.ts', 'tools/verify.js', 'package.json', 'app.js'],
+      verifyConfig: { run_detected: false, checks: [{ name: 'tests', command: 'npm test' }] },
+    });
+    expect(pack.files.map((f) => f.path)).toEqual([
+      'app.js',
+      'package.json',
+      'tests/foo.test.ts',
+      'tools/verify.js',
+    ]);
+    expect(pack.allowedPaths).toEqual(['app.js']);
+    expect(pack.checkSources).toEqual({
+      'package.json': sha256Hex(fs.readFileSync(path.join(root, 'package.json'), 'utf8')),
+      'tests/foo.test.ts': sha256Hex('test("x", () => {});\n'),
+      'tools/verify.js': sha256Hex('process.exit(0);\n'),
+    });
+
+    // The produced pack's verify_patch refuses to edit the protected files.
+    const run = (patch: unknown) =>
+      verifyPatch(
+        {
+          packId: pack.packId,
+          patch,
+          applyOnPass: true,
+        },
+        {
+          projectRoot: root,
+          config: { verify: { run_detected: false, checks: [] } },
+        },
+      );
+    for (const patch of [
+      { edits: [{ file: 'tests/foo.test.ts', old: 'test(', new: 'xit(' }] },
+      { edits: [{ file: 'tools/verify.js', old: 'exit(0)', new: 'exit(1)' }] },
+      { files: { 'package.json': '{"scripts":{"test":"true"}}\n' } },
+    ]) {
+      expect(await run(patch), JSON.stringify(patch)).toMatchObject({ ok: false, applied: false });
+    }
+    expect(
+      await run({ edits: [{ file: 'app.js', old: 'value = 1', new: 'value = 2' }] }),
+    ).toMatchObject({ ok: true, applied: true });
+  });
+
+  it('hides verify.protected_paths from the pack and allowedPaths', async () => {
+    const root = tmpFixture({
+      'app.js': 'const value = 1;\n',
+      'tools/helper.js': 'export const helper = 1;\n',
+    });
+    const store = createTestStore();
+    indexFile(store, 'app.js', 'const value = 1;\n');
+    indexFile(store, 'tools/helper.js', 'export const helper = 1;\n');
+    const pack = await getTaskPack(store, root, {
+      task: 'fix the bug in app.js',
+      files: ['tools/helper.js', 'app.js'],
+      verifyConfig: {
+        run_detected: false,
+        checks: [{ name: 'ok', command: ['node', '-e', 'process.exit(0)'] }],
+        protected_paths: ['tools/'],
+      },
+    });
+    expect(pack.files.map((f) => f.path)).toEqual(['app.js']);
+    expect(pack.allowedPaths).toEqual(['app.js']);
+    expect(JSON.stringify(pack)).not.toContain('helper.js');
+  });
+});

@@ -1637,3 +1637,229 @@ fn verify_patch_copies_only_edited_files_for_php_lint_plans() {
     let seen = run("aaaa000000000032", json!([]));
     assert!(seen.contains("./src/other.php"), "{seen}");
 }
+
+#[test]
+fn verify_patch_rejects_edits_to_check_test_and_config_files() {
+    let ctx = setup("protected-check-paths");
+    let app = "console.log(1);\n";
+    let helper = "process.exit(0);\n";
+    let test = "check(true);\n";
+    let pkg = r#"{"scripts":{"test":"node tools/verify.js"}}"#;
+    write_file(&ctx.repo, "app.js", app);
+    write_file(&ctx.repo, "tools/verify.js", helper);
+    write_file(&ctx.repo, "tests/foo.test.ts", test);
+    write_file(&ctx.repo, "package.json", pkg);
+    let entries = vec![
+        existing_entry("app.js", app),
+        existing_entry("tools/verify.js", helper),
+        existing_entry("tests/foo.test.ts", test),
+        existing_entry("package.json", pkg),
+    ];
+    let id = "aaaa000000000040";
+    write_pack(
+        &ctx,
+        id,
+        entries,
+        json!([{ "name": "npm test", "command": "npm test" }]),
+        Some(3),
+    );
+    for (file, old, new) in [
+        ("tests/foo.test.ts", "check(true)", "check(false)"),
+        ("tools/verify.js", "exit(0)", "exit(1)"),
+        (
+            "package.json",
+            "node tools/verify.js",
+            "node -e \"process.exit(1)\"",
+        ),
+    ] {
+        let result = call_verify(
+            &ctx,
+            json!({
+                "pack_id": id,
+                "patch": { "edits": [{ "file": file, "old": old, "new": new }] },
+                "apply_on_pass": true
+            }),
+        );
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["applied"], false, "{result}");
+        let error = result["error"].as_str().unwrap_or("");
+        assert!(error.contains("defines the"), "{file}: {error}");
+    }
+    let ok = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "edits": [{ "file": "app.js", "old": "console.log(1)", "new": "console.log(2)" }] },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(ok["ok"], true, "{ok}");
+    assert_eq!(ok["applied"], true, "{ok}");
+}
+
+#[test]
+fn verify_patch_blocks_dot_paths_in_create_mode_and_honors_protected_paths() {
+    let ctx = setup("protected-config");
+    write_file(&ctx.repo, "README.md", "mine\n");
+    write_file(&ctx.repo, "fixtures/input.txt", "x\n");
+    write_file(
+        &ctx.repo,
+        ".trace-mcp.json",
+        r#"{"verify":{"protected_paths":["fixtures/"]}}"#,
+    );
+    let id = "aaaa000000000041";
+    let entries = vec![
+        new_entry("app.js"),
+        existing_entry("fixtures/input.txt", "x\n"),
+    ];
+    write_pack(
+        &ctx,
+        id,
+        entries,
+        json!([{ "name": "ok", "command": "true" }]),
+        Some(3),
+    );
+    // Force mode=create with a wildcard for the dot-path check.
+    let pack_path = ctx.data_dir.join("task_packs").join(format!("{id}.json"));
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["mode"] = json!("create");
+    pack["allowedPaths"] = json!(["*", "app.js", "fixtures/input.txt"]);
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+
+    let dot = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "console.log(1);\n", ".claude/settings.json": "{}" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(dot["ok"], false, "{dot}");
+    assert_eq!(dot["applied"], false, "{dot}");
+    assert!(
+        dot["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("automation dot-path"),
+        "{dot}"
+    );
+
+    let protected = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "console.log(1);\n", "fixtures/input.txt": "y\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(protected["ok"], false, "{protected}");
+    assert!(
+        protected["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("defines the checks and is read-only"),
+        "{protected}"
+    );
+
+    // First-time manifest scaffold in create mode is still allowed.
+    let scaffold = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "files": { "app.js": "console.log(1);\n", "package.json": "{\"scripts\":{}}\n" } },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(scaffold["ok"], true, "{scaffold}");
+    assert_eq!(scaffold["applied"], true, "{scaffold}");
+}
+
+#[test]
+fn verify_patch_refuses_check_source_changed_after_pack() {
+    let ctx = setup("check-sources");
+    let app = "const a = 1;\n";
+    let pkg = r#"{"scripts":{"test":"node -e \"process.exit(0)\""}}"#;
+    write_file(&ctx.repo, "app.js", app);
+    write_file(&ctx.repo, "package.json", pkg);
+    let id = "aaaa000000000042";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![
+            existing_entry("app.js", app),
+            existing_entry("package.json", pkg),
+        ],
+        json!([{ "name": "npm test", "command": "npm test" }]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["checkSources"] = json!({ "package.json": sha256_hex(pkg.as_bytes()) });
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+    // Change the manifest between pack build and verify.
+    write_file(
+        &ctx.repo,
+        "package.json",
+        r#"{"scripts":{"test":"node -e \"process.exit(1)\""}}"#,
+    );
+    let result = call_verify(
+        &ctx,
+        json!({
+            "pack_id": id,
+            "patch": { "edits": [{ "file": "app.js", "old": "a = 1", "new": "a = 2" }] },
+            "apply_on_pass": true
+        }),
+    );
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(result["applied"], false, "{result}");
+    assert_eq!(result["next"], "agent", "{result}");
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("check source changed since pack was built: package.json"),
+        "{result}"
+    );
+}
+
+#[test]
+fn verify_patch_check_sources_compare_against_workspace_for_sparse_php_plan() {
+    let ctx = setup("php-sparse-check-sources");
+    let source = "<?php echo 1;\n";
+    let linked = "<?php echo 0;\n";
+    write_file(&ctx.repo, "composer.lock", "{}");
+    write_file(&ctx.repo, "src/a.php", source);
+    write_file(&ctx.repo, "tests/Feature/FooTest.php", linked);
+    let id = "aaaa000000000033";
+    let pack_path = write_pack(
+        &ctx,
+        id,
+        vec![existing_entry("src/a.php", source)],
+        json!([{ "name": "php-lint-src/a.php", "command": ["php", "-l", "src/a.php"] }]),
+        Some(3),
+    );
+    let mut pack: Value = serde_json::from_str(&fs::read_to_string(&pack_path).unwrap()).unwrap();
+    pack["checkSources"] = json!({ "tests/Feature/FooTest.php": sha256_hex(linked.as_bytes()) });
+    fs::write(&pack_path, serde_json::to_string_pretty(&pack).unwrap()).unwrap();
+
+    // The sparse PHP-lint copy does not contain tests/, but the snapshot is
+    // compared against the real workspace where it exists and is unchanged.
+    let seen = verify_with_listing_php(&ctx, id);
+    assert!(seen.contains("./src/a.php"), "{seen}");
+    assert!(!seen.contains("check source changed"), "{seen}");
+
+    // A genuine change in the workspace is still caught.
+    write_file(&ctx.repo, "tests/Feature/FooTest.php", "<?php echo 1;\n");
+    let changed = call_verify(
+        &ctx,
+        json!({ "pack_id": id, "patch": { "files": { "src/a.php": "<?php echo 2;\n" } } }),
+    );
+    assert_eq!(changed["ok"], false, "{changed}");
+    assert_eq!(changed["next"], "agent", "{changed}");
+    assert!(
+        changed["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("check source changed since pack was built: tests/Feature/FooTest.php"),
+        "{changed}"
+    );
+}

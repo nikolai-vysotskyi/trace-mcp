@@ -120,7 +120,8 @@ pub const DEFAULT_CONFIG_JSONC: &str = r##"{
     "timeout_ms": 60000,                         // per-check default; each check is capped at 180000
     // "checks": [                               // shell commands run in the isolated copy (trust boundary)
     //   { "name": "tests", "command": "npm test", "timeout_ms": 120000 }
-    // ]
+    // ],
+    // "protected_paths": ["tools/fixtures/"]    // paths a patch may never edit (check helpers/fixtures)
   },
 
   // ── Tool exposure ────────────────────────────────────────────────

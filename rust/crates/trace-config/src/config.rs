@@ -133,6 +133,8 @@ pub struct VerifyConfig {
     pub run_detected: bool,
     pub timeout_ms: i64,
     pub checks: Vec<VerifyCheckConfig>,
+    /// Additional paths a `verify_patch` may never edit (globs/prefixes).
+    pub protected_paths: Vec<String>,
 }
 
 impl Default for VerifyConfig {
@@ -143,6 +145,7 @@ impl Default for VerifyConfig {
             run_detected: true,
             timeout_ms: 60_000,
             checks: Vec::new(),
+            protected_paths: Vec::new(),
         }
     }
 }
@@ -596,6 +599,7 @@ fn validate_raw_config(map: &Map<String, Value>) -> Result<(), Vec<String>> {
         validate_bool(&verify, "run_detected", &mut errors);
         validate_int_range(&verify, "max_attempts", 1, 10, &mut errors);
         validate_int_range(&verify, "timeout_ms", 1000, 180_000, &mut errors);
+        validate_string_array(&verify, "protected_paths", &mut errors);
         if let Some(checks) = verify.get("checks") {
             match checks {
                 Value::Array(items) => {
@@ -899,6 +903,7 @@ pub fn load_config(paths: &Paths, search_from: Option<&Path>) -> Result<Config, 
                 .and_then(Value::as_i64)
                 .map(|n| n.clamp(1000, 180_000))
                 .unwrap_or(60_000),
+            protected_paths: get_string_array(verify, "protected_paths"),
             ..VerifyConfig::default()
         };
         if let Some(checks) = verify.get("checks").and_then(Value::as_array) {
@@ -2111,6 +2116,7 @@ fn section_schema(name: &str) -> Option<Schema> {
                     ),
                 ])),
             ),
+            ("protected_paths", arr(Schema::Str)),
         ]),
         "watch" => obj(vec![
             ("enabled", Schema::Bool),
@@ -2643,6 +2649,12 @@ mod tests {
             json!({"verify": {"checks": [{"name": "t", "command": "x", "timeout_ms": 5}]}})
         )
         .is_empty());
+        // protected_paths accepts a string array and rejects other shapes.
+        assert!(
+            errors(json!({"verify": {"protected_paths": ["tools/", "**/*.fixture.ts"]}}))
+                .is_empty()
+        );
+        assert!(!errors(json!({"verify": {"protected_paths": "tools"}})).is_empty());
     }
 
     #[test]

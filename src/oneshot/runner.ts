@@ -16,6 +16,7 @@ import {
   getTaskPack,
   type TaskPackOutput,
 } from '../tools/navigation/task-pack.js';
+import { protectedCheckPaths } from '../tools/verification/check-paths.js';
 import {
   allowedPathsFor,
   normalizeRelPath,
@@ -602,9 +603,18 @@ export async function runOneshot(opts: RunOneshotOptions): Promise<OneshotResult
     // New files of the last failed attempt: they exist nowhere on disk, so the
     // reply's edits to them are merged here into one complete patch.
     let draft: Map<string, string> | undefined;
+    const protectedPaths = protectedCheckPaths({
+      root: project.absRoot,
+      checks: pack.checks,
+      verifyChecks: project.config.verify?.checks,
+      protectedPaths: project.config.verify?.protected_paths,
+      packPaths: pack.files.map((file) => file.path),
+    });
     const patchRules = {
       root: project.absRoot,
       allowed: allowedPathsFor(pack as unknown as TaskPack),
+      protectedPaths,
+      mode: pack.mode,
     };
     const mergeDraft = (patch: PatchSpec): ReturnType<typeof parsePatchResponse> => {
       if (!draft) return { ok: true, patch };
