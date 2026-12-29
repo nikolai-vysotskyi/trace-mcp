@@ -25,6 +25,16 @@ export function cleanEnv(env, allowApiKey = false) {
   return Object.fromEntries(names.filter((k) => env[k]).map((k) => [k, env[k]]));
 }
 
+/** Extra oneshot flags from BENCH_ONESHOT_ARGS, whitespace-separated; none when the variable is unset. */
+export function oneshotExtraArgs(env = {}) {
+  return (env.BENCH_ONESHOT_ARGS ?? '').split(/\s+/).filter(Boolean);
+}
+
+/** Oneshot argv with any BENCH_ONESHOT_ARGS appended. */
+export function withOneshotArgs(argv, env = {}) {
+  return [...argv, ...oneshotExtraArgs(env)];
+}
+
 export function jsonLines(text) {
   const out = [];
   for (const line of text.split('\n')) {
@@ -131,19 +141,22 @@ export function toolCounts(events) {
   return counts;
 }
 
-/** All model calls of one run, retries included. */
+/** All model calls of one run, retries included. An aborted in-flight request counts as a call, never as usage. */
 export function sumCalls(calls, effort) {
-  const sum = (key) => calls.reduce((n, c) => n + c[key], 0);
-  const costs = calls.map((c) => c.cost_usd);
+  const completed = calls.filter((c) => !c.aborted);
+  const everyCompleted = completed.length === calls.length;
+  const sum = (key) => completed.reduce((n, c) => n + (c[key] ?? 0), 0);
+  const costs = completed.map((c) => c.cost_usd);
   return {
     input_tokens: sum('input_tokens'),
     cached_input_tokens: sum('cached_input_tokens'),
     cache_write_tokens: sum('cache_write_tokens'),
     output_tokens: sum('output_tokens'),
-    cost_usd: costs.length && !costs.includes(null) ? sum('cost_usd') : null,
-    usage_known: calls.length > 0 && calls.every((c) => c.usage_known),
+    cost_usd: completed.length && everyCompleted && !costs.includes(null) ? sum('cost_usd') : null,
+    usage_known: completed.length > 0 && everyCompleted && calls.every((c) => c.usage_known),
     model_processes: calls.length,
-    effort_seen: [...new Set(calls.flatMap((c) => c.effort_seen))],
+    aborted_calls: calls.length - completed.length,
+    effort_seen: [...new Set(calls.flatMap((c) => c.effort_seen ?? []))],
     effort_verified:
       calls.some((c) => !c.title) &&
       calls.every((c) => c.title || (c.effort_seen.length === 1 && c.effort_seen[0] === effort)),
