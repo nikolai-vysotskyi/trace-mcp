@@ -30,7 +30,7 @@ BENCH_OPENCODE_AUTH_DB=<copy of opencode.db> node benchmarks/reproduce/run.mjs n
 | low | with | 3/3 | 530.8 | 98,944 (3) | $0.0595 (3) | 10, 10, 8 |
 | high | without | 2/3 | 2,008.7 | 217,209 (2) | $0.2346 (2) | 4, 5, 5 |
 | high | with | 2/3 | 1,411.4 | 79,247 (2) | $0.0476 (2) | —, 10, 10 |
-| max | without | 1/3 | 2,700 | 314,588 (1) | $0.3302 (1) | —, 8, 10 |
+| max | without | 1/3 | 2,700 | 314,588 (1) | $0.3302 (1) | 1, 8, 10 |
 | max | with | 0/3 | 2,700 | — | unknown (0) | — |
 
 2026-12-29 cohort (180-minute cap):
