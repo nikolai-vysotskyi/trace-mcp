@@ -19,15 +19,15 @@
 # month` only says the older period's users are a subset of this week's, which a
 # mature property whose audience all returned would satisfy too, and one
 # non-returning user makes `month > week` on a ten-day-old property.
-updated: "2026-12-30T06:28:46.117Z"
+updated: "2026-12-31T06:29:43.072Z"
 active_users:
-  day: 61
-  week: 193
-  month: 330
+  day: 55
+  week: 182
+  month: 340
   first_ping_date: "2026-08-29"
-  days_observed: 124
+  days_observed: 125
   month_window_full: true
-events_28d: 3064
+events_28d: 3063
 
 # Tokens the indexed answers saved against reading the same code raw, summed
 # across every install that has not opted out, since 2026-09-05 — the day
@@ -50,15 +50,15 @@ events_28d: 3064
 # "at least", never as a typical or best case. Pricing at Opus would multiply it
 # by five and need a caveat carried alongside the number forever.
 savings:
-  tokens_saved: 384808983
-  tokens_saved_raw: 881753589
-  usd_saved: 192.4
+  tokens_saved: 389378100
+  tokens_saved_raw: 885049065
+  usd_saved: 194.69
   price_model: "claude-haiku-5-5"
   price_usd_per_mtok: 0.50
   since: "2026-09-05"
-  days: 116
+  days: 117
   capped_days: 6
-  raw_ratio: 2.29
+  raw_ratio: 2.27
   inflation_suspected: true
 
 # The funnel (TRA-645) — four numbers, one per stage, so a week's distribution,
@@ -85,10 +85,10 @@ savings:
 # counter caveat above applies to all of them.
 funnel:
   arrivals_uniques_14d: null
-  new_installs_28d: 210
+  new_installs_28d: 217
   activated_pct: null
   used_pct: null
-  retention_dau_mau_pct: 18
+  retention_dau_mau_pct: 16
 
 # Activation, from the ping's `repos_indexed` param. An install that reports
 # day after day with zero indexed repositories reached the product and never
@@ -159,41 +159,41 @@ usage:
 # against `the internal arrivals ledger` in the private repository before adding another directory.
 acquisition:
   views_uniques_14d: null
-  error: "views: HTTP 403"
+  error: "popular/referrers: HTTP 403"
   referrers_uniques_14d:
     {}
 installs_28d:
-  "active": 2310
-  "upgrade": 479
-  "new": 210
+  "active": 2311
+  "upgrade": 475
+  "new": 217
   "(not set)": 40
-  "downgrade": 21
+  "downgrade": 20
 by_version:
+  "3.45.2": 116
   "3.45.4": 116
-  "3.45.2": 114
-  "3.48.1": 88
+  "3.48.1": 91
   "3.45.3": 58
   "3.46.0": 42
-  "3.45.1": 32
+  "4.5.0": 35
   "4.3.0": 25
-  "4.5.0": 24
-  "3.45.0": 22
+  "4.6.0": 20
   "4.0.0": 19
+  "3.45.0": 17
   "3.38.0": 15
-  "3.42.11": 14
-  "3.44.3": 12
-  "3.44.11": 8
+  "3.42.11": 15
+  "3.45.1": 14
+  "3.44.3": 11
+  "3.44.11": 7
   "3.47.0": 7
   "4.4.0": 7
   "3.44.0": 6
   "3.48.0": 6
+  "4.1.0": 6
   "4.4.1": 6
   "3.25.0": 5
   "3.44.10": 5
   "4.2.0": 5
   "4.2.1": 5
-  "3.27.1": 4
-  "4.1.0": 4
 
 # Whether `by_client` below — and `by_client_used_pct` above — can be read at
 # all yet (TRA-748). Derived from `by_version`, not sent by the client.
@@ -211,7 +211,7 @@ by_version:
 #               old install, so kept out of `pct` entirely.
 client_reporting:
   fix_version: "3.12.0"
-  at_or_above: 649
+  at_or_above: 659
   below: 0
   unknown: 0
   pct: 100
@@ -257,23 +257,23 @@ daemon:
   unclean_pct: null
   active_users_28d: 0
 by_country:
-  "(not set)": 105
+  "(not set)": 112
   "Brazil": 26
-  "United States": 26
   "Russia": 25
+  "United States": 25
   "China": 16
-  "United Arab Emirates": 15
+  "United Arab Emirates": 14
+  "Thailand": 11
   "Australia": 10
-  "Thailand": 10
   "Indonesia": 7
+  "Poland": 7
+  "Egypt": 6
   "Germany": 6
   "South Korea": 6
-  "Egypt": 5
   "Netherlands": 5
   "Türkiye": 5
   "Canada": 4
   "France": 4
-  "Poland": 4
   "Chile": 3
   "Italy": 3
   "Morocco": 3
@@ -282,11 +282,11 @@ by_country:
   "Belarus": 2
   "Hong Kong": 2
 by_client:
-  "unknown": 171
-  "claude-code": 86
+  "unknown": 176
+  "claude-code": 89
   "antigravity-client": 48
   "codex-mcp-client": 42
-  "opencode": 31
+  "opencode": 30
   "hermes-agent": 9
   "probe": 6
   "Cursor": 4
@@ -303,7 +303,7 @@ by_client:
   "checkout": 2
   "cursor-vscode": 2
   "gemini-cli-mcp-client": 2
-  "grok-shell-trace-mcp": 2
   "local-agent-mode-plugin:integracoes-dev-e-produtividade:trace-mcp": 2
   "local-agent-mode-trace": 2
   "omp-coding-agent": 2
+  "zcode": 2
