@@ -275,7 +275,9 @@ describe.skipIf(process.platform === 'win32')('trace-mcp-reindex.sh stats writer
   });
 
   afterEach(() => {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    // The hook dispatches its stats writer in the background. On macOS it can
+    // create a file while rm traverses the directory, yielding ENOTEMPTY.
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('writes a daemon-path JSONL line when curl returns 2xx', () => {
