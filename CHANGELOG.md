@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [4.6.1](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.6.0...v4.6.1) (2027-01-02)
+
+
+### Documentation
+
+* **benchmarks:** publish DeepSeek V4.1 Flash trace-mcp 4.6.0 cohort ([#2281](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2281)) ([2a54f3f](https://github.com/nikolai-vysotskyi/trace-mcp/commit/2a54f3fcc90e8770dee26cd817155b278a1e4009))
+
+
+### Tests
+
+* retry hook stats cleanup on macOS race ([#2279](https://github.com/nikolai-vysotskyi/trace-mcp/issues/2279)) ([0452250](https://github.com/nikolai-vysotskyi/trace-mcp/commit/0452250f27eb460800e0c10a02b834d243a9a48a))
+
 ## [4.6.0](https://github.com/nikolai-vysotskyi/trace-mcp/compare/v4.5.0...v4.6.0) (2026-12-29)
 
 
