@@ -2,7 +2,7 @@
 layout: default
 title: "Articles & Guides Catalogue — trace-mcp"
 description: "Browse all trace-mcp articles, framework guides, architecture concepts, benchmarks, tools reference, and code-intelligence MCP comparisons."
-updated: 2026-12-28
+updated: 2027-01-02
 schema: articles
 ---
 
@@ -231,7 +231,7 @@ and head-to-head comparisons against other tools in the code-intelligence ecosys
 <div class="article-card">
 <div class="article-card-meta">
 <span class="article-card-category">BENCHMARKS</span>
-<time class="article-card-date">2026-12-28</time>
+<time class="article-card-date">2027-01-02</time>
 </div>
 <h3 class="article-card-title"><a href="/benchmarks.html">Token and Cost Benchmarks — trace-mcp oneshot</a></h3>
 <p class="article-card-desc">Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos.</p>

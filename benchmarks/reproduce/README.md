@@ -163,10 +163,14 @@ logs and the screenshot. The raw logs are **not** scrubbed, so do not publish th
 
 To publish, commit `manifest.json` as `benchmarks/reproduce/results/<table>-<version>.json`.
 Anyone can then rebuild the table from it with the `table` command. The DeepSeek V4.1 Flash
-Nokia runs (`nokia-deepseek`) are published as [`../nokia-deepseek/manifest.json`](../nokia-deepseek/manifest.json),
-with the separate 2026-12-29 max/with `--split-files` rerun in
-[`../nokia-deepseek/2026-12-29-max-split/manifest.json`](../nokia-deepseek/2026-12-29-max-split/manifest.json),
-and the tables and caveats in [`../nokia-deepseek/README.md`](../nokia-deepseek/README.md).
+Nokia runs (`nokia-deepseek`) are published under [`../nokia-deepseek/`](../nokia-deepseek/README.md):
+the current 2027-01-01 cohort (`trace-mcp` 4.6.0, 3 per cell, 180-minute cap) in
+[`../nokia-deepseek/2027-01-01/manifest.json`](../nokia-deepseek/2027-01-01/manifest.json),
+the earlier 2026-12-28/29 cohorts (`trace-mcp` 4.3.0) in
+[`../nokia-deepseek/manifest.json`](../nokia-deepseek/manifest.json), and the separate
+2026-12-29 max/with `--split-files` rerun in
+[`../nokia-deepseek/2026-12-29-max-split/manifest.json`](../nokia-deepseek/2026-12-29-max-split/manifest.json).
+The tables and caveats are in [`../nokia-deepseek/README.md`](../nokia-deepseek/README.md).
 
 ## Limits and budget
 
