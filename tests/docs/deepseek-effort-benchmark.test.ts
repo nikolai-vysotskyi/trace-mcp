@@ -47,48 +47,85 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
       '## DeepSeek V4.1 Flash by reasoning effort {#deepseek-reasoning-effort}',
     );
     expect(benchmarks).toContain('not pooled');
-    expect(benchmarks).toContain('Seven of 18 runs hit the 45-minute cap');
-    expect(benchmarks).toContain('trace-mcp` 4.3.0');
+    expect(benchmarks).toContain('All 18 runs finished without hitting the 180-minute cap');
+    expect(benchmarks).toContain('trace-mcp` 4.6.0');
+    expect(benchmarks).toContain('visual scores were recorded in this cohort');
+    expect(benchmarks).toContain(
+      'have unknown usage because their final model call was cut off by a transport',
+    );
+    expect(benchmarks).toContain('195,613 + 55,813 + 68,584 output tokens');
+    expect(benchmarks).toContain('trace-mcp` 4.3.0 single-call run failed 0/3');
+    expect(benchmarks).toContain('median 251,934 output tokens, $0.1527');
   });
 
-  it('backs the homepage max/with cell with the committed split-files manifest', () => {
+  it('backs every homepage cell with the published 2027-01-01 cohort manifest', () => {
     const root = join(import.meta.dirname, '..', '..');
     const manifest = JSON.parse(
       readFileSync(
-        join(root, 'benchmarks', 'nokia-deepseek', '2026-12-29-max-split', 'manifest.json'),
+        join(root, 'benchmarks', 'nokia-deepseek', '2027-01-01', 'manifest.json'),
         'utf8',
       ),
     ) as {
-      measurement: { oneshot_args: string; trace_mcp: string };
-      runs: Array<Record<string, unknown>>;
+      measurement: { oneshot_args?: string; trace_mcp: string; timeout_min: string };
+      config: { cohort: string };
+      excluded: Array<{ id: string; reason: string }>;
+      runs: Array<{
+        id: string;
+        effort: string;
+        arm: string;
+        passed: boolean;
+        usage_known: boolean;
+        output_tokens: number | null;
+        input_tokens: number | null;
+        cost_usd: number | null;
+        timed_out: boolean;
+      }>;
     };
     const data = JSON.parse(
       readFileSync(join(root, 'docs', '_data', 'nokia_deepseek_effort.json'), 'utf8'),
     ) as { runs: Array<Record<string, unknown>> };
-    const runs = manifest.runs;
-    expect(manifest.measurement.oneshot_args).toBe('--split-files');
-    expect(manifest.measurement.trace_mcp).toBe('4.5.0');
-    expect(runs).toHaveLength(3);
-    expect(
-      runs.every(
-        (run) =>
-          run.effort === 'max' &&
-          run.arm === 'with' &&
-          run.passed === true &&
-          run.usage_known === true &&
-          run.priced === true &&
-          run.timed_out === false,
-      ),
-    ).toBe(true);
-    const median = (values: number[]) =>
-      values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
-    const row = data.runs.find((run) => run.effort === 'max' && run.arm === 'with')!;
-    expect(row.status).toBe('ok');
-    expect(row.passed).toBe(runs.filter((run) => run.passed === true).length);
-    expect(row.known).toBe(runs.filter((run) => run.usage_known === true).length);
-    expect(row.output_tokens).toBe(median(runs.map((run) => run.output_tokens as number)));
-    expect(row.prefill_tokens).toBe(median(runs.map((run) => run.input_tokens as number)));
-    expect(row.cost_usd).toBeCloseTo(median(runs.map((run) => run.cost_usd as number)), 10);
+
+    expect(manifest.measurement.trace_mcp).toBe('4.6.0');
+    expect(manifest.measurement.timeout_min).toBe('180');
+    expect(manifest.measurement.oneshot_args).toBeUndefined();
+    // The suite file still carries the old cohort label; the folder/data cohort is 2027-01-01.
+    expect(manifest.config.cohort).toBe('nokia-deepseek-2026-12-28');
+    expect(manifest.runs).toHaveLength(18);
+    expect(manifest.excluded.map((entry) => entry.id)).toEqual([
+      'nokia_deepseek-v4.1-flash_max_with_r3',
+      'nokia_deepseek-v4.1-flash_max_without_r3',
+    ]);
+    expect(data.runs).toHaveLength(6);
+
+    const median = (values: number[]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+
+    for (const effort of ['low', 'high', 'max']) {
+      for (const arm of ['without', 'with']) {
+        const cell = manifest.runs.filter((run) => run.effort === effort && run.arm === arm);
+        expect(cell, `${effort}/${arm}`).toHaveLength(3);
+        expect(cell.every((run) => run.timed_out === false)).toBe(true);
+        const known = cell.filter((run) => run.usage_known);
+        const row = data.runs.find((run) => run.effort === effort && run.arm === arm)!;
+        expect(row.cohort).toBe('2027-01-01');
+        expect(row.status).toBe('ok');
+        expect(row.total).toBe(3);
+        expect(row.passed).toBe(cell.filter((run) => run.passed).length);
+        expect(row.known).toBe(known.length);
+        expect(row.output_tokens).toBe(median(known.map((run) => run.output_tokens!)));
+        expect(row.prefill_tokens).toBe(median(known.map((run) => run.input_tokens!)));
+        expect(row.cost_usd).toBeCloseTo(median(known.map((run) => run.cost_usd!)), 10);
+        expect(row.image).toBe(`/images/nokia-deepseek/deepseek-v4.1-flash_${effort}_${arm}.webp`);
+        expect(typeof row.screenshot_run).toBe('string');
+        expect(cell.some((run) => run.id === row.screenshot_run)).toBe(true);
+        if (known.length < 3) {
+          expect(typeof row.known_note).toBe('string');
+        }
+      }
+    }
   });
 
   it('scopes the section footer to the 27 Dec matrix and documents the DeepSeek cohorts', () => {
@@ -101,10 +138,9 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
     for (const phrase of [
       '27 Dec 2026 matrix for the seven single-run models',
       'trace-mcp 4.1.0 oneshot',
-      'DeepSeek V4.1 Flash: three runs per cell with trace-mcp 4.3.0 via OpenCode Go',
-      'except max with trace-mcp, a 29 Dec 2026 rerun on trace-mcp 4.5.0 + PR #2268 in --split-files mode',
-      'Low is from the 28 Dec 2026 cohort (45-minute cap)',
-      'high and max are from the 29 Dec 2026 cohort (180-minute cap)',
+      'DeepSeek V4.1 Flash: three runs per cell with trace-mcp 4.6.0 via OpenCode Go',
+      'default oneshot, 180-minute cap, 1–2 Jan 2027 cohort',
+      'cells show pass counts and medians over the runs with known values',
     ]) {
       expect(details, phrase).toContain(phrase);
     }

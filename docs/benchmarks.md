@@ -2,7 +2,7 @@
 title: "Token and Cost Benchmarks — trace-mcp oneshot"
 description: "Paired trace-mcp oneshot benchmarks on a new Nokia 3310 page and a private existing app. Compare generation, prefill, costs and playable demos."
 category: benchmarks
-updated: 2026-12-28
+updated: 2027-01-02
 schema: benchmarks
 ---
 
@@ -29,49 +29,64 @@ for every model, including Codex; the savings above also include the newer
 The 27 December Claude and local Qwen runs used trace-mcp 4.1.0. The newer
 28 December Codex runs used trace-mcp 4.3.0 through the native Codex route.
 This comparison pools results from those builds and applies to from-scratch
-page creation. The separate 28 December [DeepSeek V4.1 Flash reasoning-effort
-rerun](#deepseek-reasoning-effort) uses 3 runs per cell and a 45-minute cap;
-its timed-out and unpriced cells are reported on their own and are not pooled
-into these paired figures or the homepage headline.
+page creation. The separate 1–2 January 2027 [DeepSeek V4.1 Flash
+reasoning-effort rerun](#deepseek-reasoning-effort) uses 3 runs per cell, a
+180-minute cap and trace-mcp 4.6.0; its unknown-usage and failed runs are
+reported on their own and are not pooled into these paired figures or the
+homepage headline.
 
 ## DeepSeek V4.1 Flash by reasoning effort {#deepseek-reasoning-effort}
 
-On 28 December 2026, the same Nokia 3310 page task was re-run on
+On 1–2 January 2027, the same Nokia 3310 page task was re-run on
 `opencode-go/deepseek-v4.1-flash` through OpenCode Go at three reasoning settings
-(low, high, max), 3 runs per cell and a 45-minute cap per run. The baseline is
-the stock OpenCode CLI agent loop; with is `trace-mcp` 4.3.0 `oneshot`.
-Medians read without → with.
+(low, high, max), 3 runs per cell and a 180-minute cap per run, with
+`trace-mcp` 4.6.0 `oneshot` at its default settings (harness `fc54c1c7`). The
+baseline is the stock OpenCode CLI agent loop. Medians read without → with. No
+visual scores were recorded in this cohort.
 
-| Effort | Passed | Median cost | Median time | Visual score |
-| --- | ---: | ---: | ---: | ---: |
-| Low | 2/3 → 3/3 | $0.213 → $0.060 (−72%) | 1,849 s → 531 s (3.5× faster) | 5 → 10 |
-| High | 2/3 → 2/3 | $0.235 → $0.048 (−80%, n=2) | 2,009 s → 1,411 s (−30%) | 5 → 10 (n=2) |
-| Max | 1/3 → 0/3 | $0.330 (n=1) → — | 2,700 s → 2,700 s (45-min cap) | 8 → — (0 pages) |
+| Effort | Passed | Median cost | Median time | Median input | Median output |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Low | 3/3 → 3/3 | $0.144 (n=1) → $0.060 | 1,945 s → 556 s (3.5× faster) | 10,040,291 (n=1) → 987 | 145,651 (n=1) → 96,678 |
+| High | 1/3 → 3/3 | $0.261 (n=1) → $0.083 | 2,187 s → 676 s (3.2× faster) | 21,796,618 (n=1) → 987 | 251,391 (n=1) → 136,030 |
+| Max | 1/3 → 3/3 | $0.335 (n=1) → $0.120 | 2,680 s → 1,222 s (2.2× faster) | 42,500,421 (n=1) → 987 | 272,202 (n=1) → 200,456 |
+
+Wall times are medians over all three runs; token and cost medians are over the
+runs with known usage.
 
 Step by step:
 
-- **Low:** +1 pass (2/3 → 3/3); median cost $0.213 → $0.060 (−72%); 3.5× faster
-  (1,849 s → 531 s); visual score 5 → 10; median input 17,913,055 → 987 tokens.
-- **High:** pass count unchanged at 2/3, with one 45-minute timeout in each arm;
-  median cost $0.235 → $0.048 (−80%, n=2 each); median time 2,009 s → 1,411 s
-  (−30%); visual score 5 → 10 (oneshot n=2); median input 25,886,580 → 987.
-- **Max:** baseline 1/3 ($0.330, n=1; visual median 8); oneshot 0/3 because all
-  three runs hit the 45-minute cap with zero completed model calls. There is no
-  usage, cost, page or confirmed setting for max oneshot: a time-cap outcome, not
-  a quality measurement.
+- **Low:** 3/3 in both arms; median cost $0.144 → $0.060 (−59%); 3.5× faster
+  (1,945 s → 556 s); median input 10,040,291 → 987 tokens; median output
+  145,651 → 96,678.
+- **High:** 1/3 → 3/3; median cost $0.261 → $0.083 (−68%); 3.2× faster
+  (2,187 s → 676 s); median input 21,796,618 → 987; median output 251,391 →
+  136,030.
+- **Max:** 1/3 → 3/3; median cost $0.335 → $0.120 (−64%); 2.2× faster
+  (2,680 s → 1,222 s); median input 42,500,421 → 987; median output 272,202 →
+  200,456.
 
-Seven of 18 runs hit the 45-minute cap. All four oneshot timeouts (high r1, max
-r1–r3) have no completed call; the three baseline timeouts (high r1, max r1 and
-max r3) rendered a page with only lower-bound partial usage, and their final cost
-is unknown and not estimated. Ten of 18 passed; one completed baseline run (low
-r3) failed because its page did not load (Vite dev entry). Visual scores are one
-fixed-rubric 0–10 pass on the fresh-load 1280×960 screenshot, covering produced
-pages only. Cost is the OpenCode Go gateway list cost from recorded usage ($1.6853
-across 11 priced runs); high cost medians use n=2 per arm, max baseline n=1 and
-max oneshot unpriced. Effort was confirmed on provider-bound requests in 14 of 18
-runs; the four unconfirmed runs had no completed response. Input token medians
-include cached input. Baseline cached input was 98.5% to 99.6% of total input.
-This cohort is not pooled with the paired savings above.
+All 18 runs finished without hitting the 180-minute cap. Six without-arm runs
+have unknown usage because their final model call was cut off by a transport
+error (`read ECONNRESET` or `read ETIMEDOUT`), not by the timeout; their tokens
+and cost are null and are never estimated or zeroed. In high and max the single
+known-value baseline run failed its page check, and the one passing baseline run
+in each cell (`high_without_r2`, `max_without_r3`) has unknown usage, so the
+baseline cost shown is the failed run, not a working-result cost. Two original
+max runs (`max_without_r3`, `max_with_r3`) were cut off by the OpenCode Go
+weekly subscription limit (HTTP 429 `GoUsageLimitError`), set aside under
+`excluded` in the manifest and re-measured the next day; they are not model
+results. `max/with` passed 3/3 even though one run used three oneshot attempts
+(195,613 + 55,813 + 68,584 output tokens; `attempts=3` in `result.json`).
+
+No HTTP 4xx/5xx or 504 errors and no split fallback appear in the results.
+Provider billing was the OpenCode Go subscription for every recorded call, and
+cost is the recorded gateway list cost. This cohort is not pooled with the
+paired savings above or with the earlier 28–29 December DeepSeek cohorts.
+
+For `max/with`, the earlier `trace-mcp` 4.3.0 single-call run failed 0/3; a 4.5.0
+rerun with `--split-files` passed 3/3 (median 251,934 output tokens, $0.1527).
+The 4.6.0 default-oneshot cohort above passes 3/3 at a median 200,456 output
+tokens and $0.1204. The cohorts remain separate measurements.
 
 ## Public-repository edits with MCP
 

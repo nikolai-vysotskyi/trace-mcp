@@ -143,52 +143,53 @@ describe('head-to-head benchmark comparison', () => {
       image: string | null;
     }>;
     const byKey = Object.fromEntries(runs.map((run) => [`${run.effort}_${run.arm}`, run]));
-    expect(runs.map((run) => run.known)).toEqual([3, 3, 1, 1, 2, 3]);
+    expect(runs.map((run) => run.known)).toEqual([1, 3, 1, 3, 1, 3]);
     expect(byKey.low_without).toMatchObject({
-      passed: 2,
+      passed: 3,
       total: 3,
-      output_tokens: 189155,
-      prefill_tokens: 17913055,
+      known: 1,
+      output_tokens: 145651,
+      prefill_tokens: 10040291,
     });
-    expect(byKey.low_without.cost_usd).toBeCloseTo(0.2134348, 7);
+    expect(byKey.low_without.cost_usd).toBeCloseTo(0.14366145, 7);
     expect(byKey.low_with).toMatchObject({
       passed: 3,
       total: 3,
-      output_tokens: 98944,
+      output_tokens: 96678,
       prefill_tokens: 987,
     });
-    expect(byKey.low_with.cost_usd).toBeCloseTo(0.05951445, 7);
+    expect(byKey.low_with.cost_usd).toBeCloseTo(0.0595964, 7);
     expect(byKey.high_without).toMatchObject({
-      passed: 2,
-      known: 1,
-      output_tokens: 243797,
-      prefill_tokens: 23804673,
-    });
-    expect(byKey.high_without.cost_usd).toBeCloseTo(0.52028255, 7);
-    expect(byKey.high_with).toMatchObject({
       passed: 1,
       known: 1,
-      output_tokens: 125483,
+      output_tokens: 251391,
+      prefill_tokens: 21796618,
+    });
+    expect(byKey.high_without.cost_usd).toBeCloseTo(0.26127146, 7);
+    expect(byKey.high_with).toMatchObject({
+      passed: 3,
+      known: 3,
+      output_tokens: 136030,
       prefill_tokens: 987,
     });
-    expect(byKey.high_with.cost_usd).toBeCloseTo(0.07543785, 7);
+    expect(byKey.high_with.cost_usd).toBeCloseTo(0.08349105, 7);
     expect(byKey.max_without).toMatchObject({
       passed: 1,
-      known: 2,
-      output_tokens: 263631.5,
-      prefill_tokens: 31174451.5,
+      known: 1,
+      output_tokens: 272202,
+      prefill_tokens: 42500421,
     });
-    expect(byKey.max_without.cost_usd).toBeCloseTo(0.41410816, 7);
+    expect(byKey.max_without.cost_usd).toBeCloseTo(0.33520075, 7);
     expect(byKey.max_with).toMatchObject({
       status: 'ok',
       passed: 3,
       total: 3,
       known: 3,
-      output_tokens: 251934,
-      prefill_tokens: 17326,
+      output_tokens: 200456,
+      prefill_tokens: 987,
       image: '/images/nokia-deepseek/deepseek-v4.1-flash_max_with.webp',
     });
-    expect(byKey.max_with.cost_usd).toBeCloseTo(0.1526878, 7);
+    expect(byKey.max_with.cost_usd).toBeCloseTo(0.12042165, 7);
     for (const run of runs) {
       if (!run.image) continue;
       expect(existsSync(join(DOCS, run.image)), `${run.image} is missing`).toBe(true);
@@ -200,24 +201,24 @@ describe('head-to-head benchmark comparison', () => {
     expect([...buttons].map((button) => button.value)).toEqual(['low', 'high', 'max']);
     const expected = {
       low: {
-        summary: 'Validation: Gain (2/3 → 3/3)',
-        changes: ['−48%', '−100.0%', '−72%'],
-        known: 'n=3 without, n=3 with',
-        cohort: 'Cohort: 28 Dec 2026.',
+        summary: 'Validation: Tie (3/3 → 3/3)',
+        changes: ['−34%', '−100.0%', '−59%'],
+        known: 'n=1 without, n=3 with',
+        cohort: 'Cohort: 1 Jan 2027.',
         images: 2,
       },
       high: {
-        summary: 'Validation: Regression (2/3 → 1/3)',
-        changes: ['−49%', '−100.0%', '−86%'],
-        known: 'n=1 without, n=1 with',
-        cohort: 'Cohort: 29 Dec 2026.',
+        summary: 'Validation: Gain (1/3 → 3/3)',
+        changes: ['−46%', '−100.0%', '−68%'],
+        known: 'n=1 without, n=3 with',
+        cohort: 'Cohort: 1 Jan 2027.',
         images: 2,
       },
       max: {
         summary: 'Validation: Gain (1/3 → 3/3)',
-        changes: ['−4%', '−99.9%', '−63%'],
-        known: 'n=2 without, n=3 with',
-        cohort: 'Cohort: 29 Dec 2026.',
+        changes: ['−26%', '−100.0%', '−64%'],
+        known: 'n=1 without, n=3 with',
+        cohort: 'Cohort: 1 Jan 2027.',
         images: 2,
       },
     } as const;
@@ -262,19 +263,19 @@ describe('head-to-head benchmark comparison', () => {
           }
         }
         if (effort === 'low' && key === 'cost_usd') {
-          expect(row.cells[1].textContent).toBe('$0.213');
+          expect(row.cells[1].textContent).toBe('$0.144');
           expect(row.cells[2].textContent).toBe('$0.060');
         }
         expect(row.cells[3].textContent).toBe(expected[effort].changes[index]);
       }
-      if (effort === 'high') {
+      if (effort === 'low') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
-          'the single known-value run failed its page check',
+          '2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)',
         );
       }
-      if (effort === 'max') {
+      if (effort === 'high' || effort === 'max') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
-          'measured with trace-mcp 4.5.0 + PR #2268 --split-files; the previous trace-mcp 4.3.0 single-call run failed 0/3 (two HTTP 504s, one 180-minute timeout)',
+          'the single known-value run failed its page check; 2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)',
         );
       }
       for (const arm of ['without', 'with'] as const) {
