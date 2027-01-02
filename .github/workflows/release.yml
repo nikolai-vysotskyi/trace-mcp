@@ -43,7 +43,7 @@ jobs:
       # pushes trigger pull_request workflows normally. No `|| GITHUB_TOKEN`
       # fallback on purpose: if the PAT expires we want a loud failure here,
       # not a silent slide back into the stuck-checks behaviour.
-      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
