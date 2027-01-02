@@ -16,9 +16,9 @@
       "cost_usd": 0.14366145,
       "image": "/images/nokia-deepseek/deepseek-v4.1-flash_low_without.webp",
       "demo": null,
-      "screenshot_run": "nokia_deepseek-v4.1-flash_low_without_r3",
+      "screenshot_run": "nokia_deepseek-v4.1-flash_low_without_r1",
       "cohort": "2027-01-01",
-      "known_note": "2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)"
+      "known_note": "2 of 3 baseline runs lost a mid-run model call's usage to a transport error (ECONNRESET, ETIMEDOUT)"
     },
     {
       "model": "deepseek-v4.1-flash",
@@ -53,7 +53,7 @@
       "demo": null,
       "screenshot_run": "nokia_deepseek-v4.1-flash_high_without_r2",
       "cohort": "2027-01-01",
-      "known_note": "the single known-value run failed its page check; 2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)"
+      "known_note": "the single known-value run failed its page check; 2 of 3 baseline runs lost a mid-run model call's usage to a transport error (ECONNRESET, ETIMEDOUT); the baseline screenshot passed the page check but its module script was blocked under file://, so it is not the working page"
     },
     {
       "model": "deepseek-v4.1-flash",
@@ -88,7 +88,7 @@
       "demo": null,
       "screenshot_run": "nokia_deepseek-v4.1-flash_max_without_r3",
       "cohort": "2027-01-01",
-      "known_note": "the single known-value run failed its page check; 2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)"
+      "known_note": "the single known-value run failed its page check; 2 of 3 baseline runs lost a mid-run model call's usage to a transport error (ECONNRESET, ETIMEDOUT); the baseline screenshot passed the page check but its module script was blocked under file://, so it is not the working page"
     },
     {
       "model": "deepseek-v4.1-flash",

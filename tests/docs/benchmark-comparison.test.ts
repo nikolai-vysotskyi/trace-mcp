@@ -270,12 +270,12 @@ describe('head-to-head benchmark comparison', () => {
       }
       if (effort === 'low') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
-          '2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)',
+          "2 of 3 baseline runs lost a mid-run model call's usage to a transport error (ECONNRESET, ETIMEDOUT)",
         );
       }
       if (effort === 'high' || effort === 'max') {
         expect(active.querySelector('.bench-known')?.textContent).toContain(
-          'the single known-value run failed its page check; 2 of 3 baseline runs lost their final usage to a dropped connection (ECONNRESET, ETIMEDOUT)',
+          "the single known-value run failed its page check; 2 of 3 baseline runs lost a mid-run model call's usage to a transport error (ECONNRESET, ETIMEDOUT); the baseline screenshot passed the page check but its module script was blocked under file://, so it is not the working page",
         );
       }
       for (const arm of ['without', 'with'] as const) {

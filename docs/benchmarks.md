@@ -66,17 +66,27 @@ Step by step:
   200,456.
 
 All 18 runs finished without hitting the 180-minute cap. Six without-arm runs
-have unknown usage because their final model call was cut off by a transport
-error (`read ECONNRESET` or `read ETIMEDOUT`), not by the timeout; their tokens
-and cost are null and are never estimated or zeroed. In high and max the single
-known-value baseline run failed its page check, and the one passing baseline run
-in each cell (`high_without_r2`, `max_without_r3`) has unknown usage, so the
-baseline cost shown is the failed run, not a working-result cost. Two original
-max runs (`max_without_r3`, `max_with_r3`) were cut off by the OpenCode Go
-weekly subscription limit (HTTP 429 `GoUsageLimitError`), set aside under
-`excluded` in the manifest and re-measured the next day; they are not model
-results. `max/with` passed 3/3 even though one run used three oneshot attempts
-(195,613 + 55,813 + 68,584 output tokens; `attempts=3` in `result.json`).
+have unknown usage because one mid-run model call lost its usage to a transport
+error (`read ECONNRESET` or `read ETIMEDOUT`), not because of a timeout; each
+run continued with further calls that have known usage, so the run total is
+unknown. Their tokens and cost are null and are never estimated or zeroed. In
+high and max the single known-value baseline run failed its page check, and the
+one passing baseline run in each cell (`high_without_r2`, `max_without_r3`) has
+unknown usage, so the baseline cost shown is the failed run, not a
+working-result cost. Two original max runs (`max_without_r3`, `max_with_r3`)
+were cut off by the OpenCode Go weekly subscription limit (HTTP 429
+`GoUsageLimitError`), set aside under `excluded` in the manifest and re-measured
+the next day; they are not model results. `max/with` passed 3/3 even though one
+run used three oneshot attempts (195,613 + 55,813 + 68,584 output tokens;
+`attempts=3` in `result.json`).
+
+Four of the five passing baseline runs (`low_without_r2`, `low_without_r3`,
+`high_without_r2`, `max_without_r3`) passed the page check but had their
+`file:///src/main.js` module script blocked by the `file://` CORS policy, so
+their screenshots show bare, unstyled HTML rather than the working page. The
+high and max baseline screenshots are from such runs; the low baseline
+screenshot uses `low_without_r1`, which has no such defect, and none of the
+oneshot runs has it.
 
 No HTTP 4xx/5xx or 504 errors and no split fallback appear in the results.
 Provider billing was the OpenCode Go subscription for every recorded call, and

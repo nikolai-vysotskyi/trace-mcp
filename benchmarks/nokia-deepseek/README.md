@@ -90,23 +90,32 @@ readability, layout; 0–2 each).
 
 ## What failed, and how to read the numbers
 
-- **Unknown usage is never estimated or zeroed.** A run whose final model call returned no usage
-  has `usage_known: false` and `null` tokens and cost. `partial_usage`, when present, is the sum
-  of the completed calls only and is a lower bound, not a total.
+- **Unknown usage is never estimated or zeroed.** A run whose calls include a call with unknown
+  usage has `usage_known: false` and `null` tokens and cost. `partial_usage`, when present, is the
+  sum of the completed calls only and is a lower bound, not a total.
 - **2027-01-01 excluded runs.** `max_without_r3` and `max_with_r3` were cut off by the
   OpenCode Go weekly subscription limit (HTTP 429 `GoUsageLimitError`) in the first pass,
   set aside under `excluded` in the manifest, and re-measured on 2027-01-02 after the
   isolated OpenCode auth copy was refreshed. They are not model results. The manifest's
   `config.cohort` still carries the suite-file label `nokia-deepseek-2026-12-28`; the
   folder and the homepage cohort date are 2027-01-01.
-- **2027-01-01 unknown usage.** Six `without` runs have `usage_known: false` because their
-  final call was cut off by a transport error, not a timeout: `low_without_r1`
-  (`read ECONNRESET`), `low_without_r2` (`read ETIMEDOUT`), `high_without_r2`
-  (`read ECONNRESET`, passed page check), `high_without_r3` (`read ETIMEDOUT`),
-  `max_without_r2` (`read ECONNRESET`), `max_without_r3` (`read ETIMEDOUT`, passed page
-  check). In `high` and `max` the single known-value baseline run failed its page check,
-  and the passing baseline run has unknown usage, so the baseline cost shown is the
-  failed run (‡), not a cost of a working result.
+- **2027-01-01 unknown usage.** Six `without` runs have `usage_known: false` because one
+  mid-run model call lost its usage to a transport error, not a timeout — call 11 of 153
+  (`low_without_r1`, `read ECONNRESET`), call 23 of 119 (`low_without_r2`, `read ETIMEDOUT`),
+  call 128 of 187 (`high_without_r2`, `read ECONNRESET`, passed page check), call 23 of 128
+  (`high_without_r3`, `read ETIMEDOUT`), call 103 of 118 (`max_without_r2`, `read ECONNRESET`)
+  and call 18 of 162 (`max_without_r3`, `read ETIMEDOUT`, passed page check). Each run
+  continued with further calls that have known usage, so the run total is unknown. In
+  `high` and `max` the single known-value baseline run failed its page check, and the
+  passing baseline run has unknown usage, so the baseline cost shown is the failed run (‡),
+  not a cost of a working result.
+- **2027-01-01 baseline screenshots.** Four of the five passing baseline runs
+  (`low_without_r2`, `low_without_r3`, `high_without_r2`, `max_without_r3`) passed the
+  page check but had their `file:///src/main.js` module script blocked by the `file://`
+  CORS policy, so the page rendered bare, unstyled HTML. `low_without_r1` has no such
+  defect and supplies the low baseline screenshot; the high and max baseline screenshots
+  are from affected runs and are not the working page. None of the oneshot runs has this
+  defect.
 - **2027-01-01 oneshot retries.** All nine `with` runs have known usage. `result.json` has
   only `oneshot: {attempts, modelCalls}`: six runs have `attempts: 1`, `low_with_r2` and
   `high_with_r2` have `attempts: 2`, and `max_with_r3` has `attempts: 3` (195,613 +

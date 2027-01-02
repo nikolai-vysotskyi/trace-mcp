@@ -51,8 +51,10 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
     expect(benchmarks).toContain('trace-mcp` 4.6.0');
     expect(benchmarks).toContain('visual scores were recorded in this cohort');
     expect(benchmarks).toContain(
-      'have unknown usage because their final model call was cut off by a transport',
+      'have unknown usage because one mid-run model call lost its usage to a transport',
     );
+    expect(benchmarks).toContain('passed the page check but had their');
+    expect(benchmarks).toContain('screenshot uses `low_without_r1`, which has no such defect');
     expect(benchmarks).toContain('195,613 + 55,813 + 68,584 output tokens');
     expect(benchmarks).toContain('trace-mcp` 4.3.0 single-call run failed 0/3');
     expect(benchmarks).toContain('median 251,934 output tokens, $0.1527');
@@ -125,6 +127,16 @@ describe('homepage DeepSeek benchmark placement and documentation', () => {
           expect(typeof row.known_note).toBe('string');
         }
       }
+    }
+    expect(
+      data.runs.find((run) => run.effort === 'low' && run.arm === 'without')?.screenshot_run,
+    ).toBe('nokia_deepseek-v4.1-flash_low_without_r1');
+    expect(
+      data.runs.find((run) => run.effort === 'low' && run.arm === 'without')?.known_note,
+    ).toContain("lost a mid-run model call's usage to a transport error");
+    for (const effort of ['high', 'max']) {
+      const row = data.runs.find((run) => run.effort === effort && run.arm === 'without');
+      expect(row?.known_note).toContain('module script was blocked under file://');
     }
   });
 
